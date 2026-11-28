@@ -733,8 +733,9 @@ min_context_cap = 200000
 # 紧急提醒阈值：达到后提醒升级为紧急级（完成当前原子步骤后立即 compress）
 max_context = "80%"
 max_context_cap = 300000
-# 提醒节奏（tokens 或百分比）
-growth_tokens = "5%"
+# 提醒节奏阈值
+growth_context = "5%"
+growth_context_cap = 10000
 
 # 示例：[zoo.context.nudge.models."<modelID>"] 下的键会覆盖上方同名阈值
 

@@ -137,7 +137,7 @@ export interface CompressConfig {
  * enable gate is gone, enablement is decided exclusively by the mode
  * profile (context-pruning hook + compress tool registered).  When the
  * section is absent the field is `undefined` and the subsystem is
- * silently absent; when present all five keys are required — any
+ * silently absent; when present all six keys are required — any
  * missing, wrong-typed, or malformed value invalidates the whole
  * section (no fallbacks; the config parse already warned).
  */

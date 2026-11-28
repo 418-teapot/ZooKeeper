@@ -916,10 +916,10 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
   }
 
   // ── Nudge section ─────────────────────────────────────────────────────
-  // Strict: all five keys are required when the section is present.  Any
-  // missing, wrong-typed, or malformed value invalidates the WHOLE section
-  // (fail to skip — the subsystem is silently absent) and logs exactly
-  // one warn.
+  // Strict: all six keys are required when the section is present.
+  // Any missing, wrong-typed, or malformed value invalidates the WHOLE
+  // section (fail to skip — the subsystem is silently absent) and logs
+  // exactly one warn.
   let nudge: ContextNudgeConfig | undefined;
   if (c.nudge !== undefined) {
     const n = c.nudge as Record<string, unknown>;
@@ -936,7 +936,12 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
         n.max_context_cap,
         (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
       ],
-      ["growth_tokens", n.growth_tokens, isValidNudgeThreshold],
+      ["growth_context", n.growth_context, isValidNudgeThreshold],
+      [
+        "growth_context_cap",
+        n.growth_context_cap,
+        (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
+      ],
     ];
     const badNudge = findBadKey(nudgeChecks);
     if (badNudge) {
@@ -947,7 +952,8 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
         minContextCap: n.min_context_cap as number,
         maxContext: n.max_context as number | string,
         maxContextCap: n.max_context_cap as number,
-        growthTokens: n.growth_tokens as number | string,
+        growthContext: n.growth_context as number | string,
+        growthContextCap: n.growth_context_cap as number,
       };
     }
   }

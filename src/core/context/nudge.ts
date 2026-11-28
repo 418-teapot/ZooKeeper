@@ -80,7 +80,7 @@ import { itemInterval } from "./view-refs.js";
  *
  * Each threshold accepts either an absolute token count or a percentage
  * string (`"60%"` → `round(percent × contextLimit)`).  Caps bound the
- * resolved thresholds via `min(cap, value)`; growth has no cap.
+ * resolved thresholds via `min(cap, value)`.
  */
 export interface NudgeConfig {
   /** Gentle-band entry threshold (absolute tokens or `"NN%"`). */
@@ -91,8 +91,10 @@ export interface NudgeConfig {
   maxContext: number | string;
   /** Upper bound for `maxContext` after percentage resolution. */
   maxContextCap: number;
-  /** Gentle re-nudge interval (absolute tokens or `"NN%"`); urgent is half. */
-  growthTokens: number | string;
+  /** Gentle re-nudge interval (absolute tokens or `"NN%"`). */
+  growthContext: number | string;
+  /** Upper bound for `growthContext` after percentage resolution. */
+  growthContextCap: number;
 }
 
 /**
@@ -201,15 +203,14 @@ function resolveRawValue(
 /**
  * Resolve raw nudge configuration into thresholds for a context window.
  *
- * For each of `minContext` / `maxContext`: absolute values pass through,
- * percentage strings resolve against `contextLimit`, then the result is
- * clamped via `min(cap, value)`.  `growthTokens` resolves the same way
- * but is NEVER capped.
+ * For each of `minContext` / `maxContext` / `growthContext`: absolute
+ * values pass through, percentage strings resolve against `contextLimit`,
+ * then the result is clamped via `min(cap, value)` with the matching cap.
  *
  * Returns `null` on ANY invalid input — wrong type, malformed percentage
  * string, non-finite caps, non-positive resolved values, or `min >= max`
- * after resolution.  The caller treats `null` as "nudge subsystem
- * disabled" and skips evaluation entirely.
+ * after resolution.  The caller treats `null` as "nudge subsystem disabled"
+ * and skips evaluation entirely.
  *
  * @param config - Raw nudge configuration.
  * @param contextLimit - The current model context window (tokens).
@@ -221,20 +222,24 @@ export function resolveThresholds(
 ): NudgeThresholds | null {
   if (
     !Number.isFinite(config.minContextCap) ||
-    !Number.isFinite(config.maxContextCap)
+    !Number.isFinite(config.maxContextCap) ||
+    !Number.isFinite(config.growthContextCap)
   ) {
     return null;
   }
   const min = resolveRawValue(config.minContext, contextLimit);
   const max = resolveRawValue(config.maxContext, contextLimit);
-  const growth = resolveRawValue(config.growthTokens, contextLimit);
+  const growth = resolveRawValue(config.growthContext, contextLimit);
   if (min === null || max === null || growth === null) return null;
 
   const minResolved = Math.min(config.minContextCap, min);
   const maxResolved = Math.min(config.maxContextCap, max);
-  if (minResolved <= 0 || maxResolved <= 0 || growth <= 0) return null;
+  const growthResolved = Math.min(config.growthContextCap, growth);
+  if (minResolved <= 0 || maxResolved <= 0 || growthResolved <= 0) {
+    return null;
+  }
   if (minResolved >= maxResolved) return null;
-  return { min: minResolved, max: maxResolved, growthTokens: growth };
+  return { min: minResolved, max: maxResolved, growthTokens: growthResolved };
 }
 
 // ---------------------------------------------------------------------------

@@ -29,6 +29,7 @@ import {
   type NudgeConfig,
   type NudgeInjectOptions,
   readLevel,
+  resolveThresholds,
 } from "./nudge.js";
 import { buildProtectionMap } from "./protection-map.js";
 import type { NumberedItem } from "./view-refs.js";
@@ -48,7 +49,8 @@ const NUDGE_CONFIG: NudgeConfig = {
   minContextCap: 200000,
   maxContext: "80%",
   maxContextCap: 300000,
-  growthTokens: "5%",
+  growthContext: "5%",
+  growthContextCap: 10000,
 };
 
 /**
@@ -128,6 +130,44 @@ function lensNudgeMessages(
 }
 
 // ---------------------------------------------------------------------------
+// Threshold resolution — growth cap
+// ---------------------------------------------------------------------------
+
+describe("resolveThresholds growth cap", () => {
+  function grown(
+    growthContext: number | string,
+    growthContextCap: number,
+  ): NudgeConfig {
+    return { ...NUDGE_CONFIG, growthContext, growthContextCap };
+  }
+
+  it("caps a percentage above the growth cap", () => {
+    assert.equal(
+      resolveThresholds(grown("10%", 8000), 200000)?.growthTokens,
+      8000,
+    );
+  });
+
+  it("keeps a percentage below the growth cap", () => {
+    assert.equal(
+      resolveThresholds(grown("2%", 10000), 200000)?.growthTokens,
+      4000,
+    );
+  });
+
+  it("disables the subsystem when the capped growth is not positive", () => {
+    assert.equal(resolveThresholds(grown("5%", 0), 200000), null);
+  });
+
+  it("disables the subsystem for a non-finite growth cap", () => {
+    assert.equal(
+      resolveThresholds(grown("5%", Number.POSITIVE_INFINITY), 200000),
+      null,
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
 // evaluateNudge — gates and watermark persistence
 // ---------------------------------------------------------------------------
 
@@ -160,7 +200,7 @@ describe("evaluateNudge gates", () => {
 
   it("returns null and leaves the watermark untouched for an invalid config", () => {
     const inverted: NudgeConfig = { ...NUDGE_CONFIG, minContext: "90%" };
-    const malformed: NudgeConfig = { ...NUDGE_CONFIG, growthTokens: "5" };
+    const malformed: NudgeConfig = { ...NUDGE_CONFIG, growthContext: "5" };
     for (const config of [inverted, malformed]) {
       const messages = lensNudgeMessages(150000);
       const state = makeState(140000);
@@ -170,6 +210,29 @@ describe("evaluateNudge gates", () => {
       assert.equal(text, null);
       assert.equal(state.nudges?.lastNudgeTokens, 140000);
     }
+  });
+
+  it("uses half of the capped growth as the urgent interval", () => {
+    const config: NudgeConfig = {
+      ...NUDGE_CONFIG,
+      growthContext: "5%",
+      growthContextCap: 2000,
+    };
+    const state = makeState();
+    const baseline = lensNudgeMessages(165000);
+    evaluateNudge(state, baseline, config, injectOpts(baseline));
+
+    const below = lensNudgeMessages(165999);
+    assert.equal(
+      evaluateNudge(state, below, config, injectOpts(below))?.text,
+      null,
+      "999 tokens is below the 1K urgent interval",
+    );
+
+    const at = lensNudgeMessages(166000);
+    const decision = evaluateNudge(state, at, config, injectOpts(at));
+    assert.equal(decision?.level, "urgent");
+    assert.ok(decision?.text !== null, "1K past the anchor fires urgent");
   });
 
   it("persists the anchor but injects nothing when no window is eligible", () => {

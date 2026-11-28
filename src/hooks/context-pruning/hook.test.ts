@@ -1304,7 +1304,8 @@ describe("context-nudge injection", () => {
     minContextCap: 200000,
     maxContext: "80%",
     maxContextCap: 300000,
-    growthTokens: "5%",
+    growthContext: "5%",
+    growthContextCap: 10000,
   };
 
   /** Token/threshold protections disabled; only message count protects. */

@@ -20,7 +20,7 @@
  *    keys, max_ranges must be a positive integer; decompress requires
  *    max_fill_percent as integer 1–100; the legacy
  *    `reject_percent` is silently ignored.
- *  - C11-05 nudge strict validation: all five keys required; invalid
+ *  - C11-05 nudge strict validation: all six keys required; invalid
  *    thresholds (string for caps, malformed percentage, negative cap)
  *    drop the whole section.
  *  - C11-06 unknown keys are silently ignored (legacy / future
@@ -284,7 +284,8 @@ describe("C11-01 fail-to-skip", () => {
             min_context_cap: 1000,
             max_context: 10000,
             max_context_cap: 2000,
-            growth_tokens: 500,
+            growth_context: 500,
+            growth_context_cap: 1000,
           },
         },
       });
@@ -303,7 +304,8 @@ describe("C11-01 fail-to-skip", () => {
             min_context_cap: -1,
             max_context: 10000,
             max_context_cap: 2000,
-            growth_tokens: 500,
+            growth_context: 500,
+            growth_context_cap: 1000,
           },
         },
       });
@@ -867,18 +869,18 @@ describe("C11-04 strict section validation", () => {
 });
 
 // =============================================================================
-// C11-05 nudge strict validation: all five keys required; invalid thresholds
+// C11-05 nudge strict validation: all six keys required; invalid thresholds
 // (string for caps, malformed percentage, negative cap) drop the whole section.
 // =============================================================================
 
 describe("C11-05 nudge strict validation", () => {
-  /** A valid 5-key nudge config — used as the baseline. */
   const VALID_NUDGE = {
     min_context: 1000,
     min_context_cap: 2000,
     max_context: 8000,
     max_context_cap: 12000,
-    growth_tokens: 500,
+    growth_context: 500,
+    growth_context_cap: 1000,
   };
 
   it("accepts a fully valid nudge (no warn)", () => {
@@ -890,7 +892,8 @@ describe("C11-05 nudge strict validation", () => {
       minContextCap: 2000,
       maxContext: 8000,
       maxContextCap: 12000,
-      growthTokens: 500,
+      growthContext: 500,
+      growthContextCap: 1000,
     });
     assert.equal(warnCount("nudge_config_invalid"), 0);
   });
@@ -901,7 +904,8 @@ describe("C11-05 nudge strict validation", () => {
       "min_context_cap",
       "max_context",
       "max_context_cap",
-      "growth_tokens",
+      "growth_context",
+      "growth_context_cap",
     ]) {
       it(`drops nudge when ${key} is missing`, () => {
         const partial: Record<string, unknown> = { ...VALID_NUDGE };
@@ -968,14 +972,14 @@ describe("C11-05 nudge strict validation", () => {
       assert.equal(warns[0].key, "max_context");
     });
 
-    it("rejects growth_tokens: null (wrong type)", () => {
+    it("rejects growth_context: null (wrong type)", () => {
       const result = parseContextConfig({
-        context: { nudge: { ...VALID_NUDGE, growth_tokens: null } },
+        context: { nudge: { ...VALID_NUDGE, growth_context: null } },
       });
       assert.equal(result.nudge, undefined);
       const warns = warnsOf("nudge_config_invalid");
       assert.equal(warns.length, 1);
-      assert.equal(warns[0].key, "growth_tokens");
+      assert.equal(warns[0].key, "growth_context");
     });
 
     it("accepts nudge thresholds as positive percentage strings", () => {
@@ -986,7 +990,8 @@ describe("C11-05 nudge strict validation", () => {
             min_context_cap: 2000,
             max_context: "80%",
             max_context_cap: 12000,
-            growth_tokens: "5%",
+            growth_context: "5%",
+            growth_context_cap: 10000,
           },
         },
       });
@@ -995,7 +1000,8 @@ describe("C11-05 nudge strict validation", () => {
         minContextCap: 2000,
         maxContext: "80%",
         maxContextCap: 12000,
-        growthTokens: "5%",
+        growthContext: "5%",
+        growthContextCap: 10000,
       });
       assert.equal(warnCount("nudge_config_invalid"), 0);
     });
@@ -1021,9 +1027,45 @@ describe("C11-05 nudge strict validation", () => {
         minContextCap: 0,
         maxContext: 8000,
         maxContextCap: 12000,
-        growthTokens: 500,
+        growthContext: 500,
+        growthContextCap: 1000,
       });
       assert.equal(warnCount("nudge_config_invalid"), 0);
+    });
+
+    for (const [label, bad] of [
+      ["-1", -1],
+      ["NaN", Number.NaN],
+      ["Infinity", Number.POSITIVE_INFINITY],
+    ] as const) {
+      it(`rejects growth_context_cap: ${label} (invalid cap)`, () => {
+        const result = parseContextConfig({
+          context: { nudge: { ...VALID_NUDGE, growth_context_cap: bad } },
+        });
+        assert.equal(result.nudge, undefined);
+        const warns = warnsOf("nudge_config_invalid");
+        assert.equal(warns.length, 1);
+        assert.equal(warns[0].key, "growth_context_cap");
+      });
+    }
+
+    it("accepts growth_context_cap: 0 (zero is allowed for caps)", () => {
+      const result = parseContextConfig({
+        context: { nudge: { ...VALID_NUDGE, growth_context_cap: 0 } },
+      });
+      assert.equal(result.nudge?.growthContextCap, 0);
+      assert.equal(warnCount("nudge_config_invalid"), 0);
+    });
+
+    it("does not fall back to the removed growth_tokens key", () => {
+      const { growth_context: _removed, ...withoutGrowth } = VALID_NUDGE;
+      const result = parseContextConfig({
+        context: { nudge: { ...withoutGrowth, growth_tokens: 500 } },
+      });
+      assert.equal(result.nudge, undefined, "the old key drives nothing");
+      const warns = warnsOf("nudge_config_invalid");
+      assert.equal(warns.length, 1);
+      assert.equal(warns[0].key, "growth_context");
     });
 
     it("rejects max_context_cap: -1 (negative cap)", () => {
@@ -1179,7 +1221,8 @@ describe("C11-06 unknown keys ignored", () => {
           min_context_cap: 2000,
           max_context: 8000,
           max_context_cap: 12000,
-          growth_tokens: 500,
+          growth_context: 500,
+          growth_context_cap: 1000,
           legacy_min_messages: 5,
         },
       },
@@ -1189,7 +1232,8 @@ describe("C11-06 unknown keys ignored", () => {
       minContextCap: 2000,
       maxContext: 8000,
       maxContextCap: 12000,
-      growthTokens: 500,
+      growthContext: 500,
+      growthContextCap: 1000,
     });
     assert.equal(warnCount("nudge_config_invalid"), 0);
   });
@@ -1375,7 +1419,8 @@ describe("parseContextConfig — fully valid config", () => {
           min_context_cap: 2000,
           max_context: 8000,
           max_context_cap: 12000,
-          growth_tokens: 500,
+          growth_context: 500,
+          growth_context_cap: 1000,
         },
         compress: {
           threshold_tokens: 1000,
@@ -1401,7 +1446,8 @@ describe("parseContextConfig — fully valid config", () => {
       minContextCap: 2000,
       maxContext: 8000,
       maxContextCap: 12000,
-      growthTokens: 500,
+      growthContext: 500,
+      growthContextCap: 1000,
     });
     assert.deepEqual(result.compress, {
       thresholdTokens: 1000,
