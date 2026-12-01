@@ -1,17 +1,6 @@
-/**
- * Direct unit tests for core/delegation.ts.
- *
- * Tests `isDelegationAllowed()` in isolation — focus on the allowlist logic:
- * restricted agents, unrestricted agents, unknown agents, and error message
- * content.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isDelegationAllowed } from "./delegation.js";
-
-// ---------------------------------------------------------------------------
-// Restricted agent (mola)
-// ---------------------------------------------------------------------------
 
 describe("isDelegationAllowed — mola (restricted)", () => {
   it("allows delegation to lynx", () => {
@@ -58,10 +47,6 @@ describe("isDelegationAllowed — mola (restricted)", () => {
     assert.ok(result.reason?.includes("execution belongs to dolphin"));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Restricted agent (beaver)
-// ---------------------------------------------------------------------------
 
 describe("isDelegationAllowed — beaver (restricted)", () => {
   it("allows delegation to lynx", () => {
@@ -119,10 +104,6 @@ describe("isDelegationAllowed — beaver (restricted)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Unrestricted agents
-// ---------------------------------------------------------------------------
-
 describe("isDelegationAllowed — unrestricted agents", () => {
   it("allows dolphin to delegate to any subagent", () => {
     for (const target of ["beaver", "lynx", "spider", "eagle", "kiwi"]) {
@@ -142,10 +123,6 @@ describe("isDelegationAllowed — unrestricted agents", () => {
     assert.equal(result.reason, undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Edge cases
-// ---------------------------------------------------------------------------
 
 describe("isDelegationAllowed — edge cases", () => {
   it("empty string caller is unrestricted", () => {

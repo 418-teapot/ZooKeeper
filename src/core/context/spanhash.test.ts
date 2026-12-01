@@ -1,15 +1,3 @@
-/**
- * Tests for rolling span hashing and block validation (`spanhash.ts`).
- *
- * Covers the rewrite scenarios a persisted block must survive or reject
- * (truncation, compaction replacement, mid-span rewrite, fork prefix —
- * prefix-survival and out-of-bounds invalidation), hidden-message
- * participation in the hash, the concatenation-ambiguity property of the
- * rolling composition, hash determinism and output format, range
- * defense, and suicide-block protection — the prune placeholders leave
- * validation passing, while a line-start ref marker in content hashes
- * verbatim and breaks it.  Fixtures are built through the lens testkit.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -32,11 +20,6 @@ import {
   validateBlock,
 } from "./spanhash.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** Six plain user/assistant messages, enough to host a `[1, 5)` block. */
 function makeTranscript(): HostMessage[] {
   return [
     makeMsg("user", ["prompt"]),
@@ -48,7 +31,6 @@ function makeTranscript(): HostMessage[] {
   ];
 }
 
-/** Create a block record over `[start, end)` with the current hash. */
 function makeBlock(
   history: HostMessage[],
   start: number,
@@ -60,10 +42,6 @@ function makeBlock(
     spanHash: computeSpanHash(projectMessages(history), start, end),
   };
 }
-
-// ---------------------------------------------------------------------------
-// Truncation (a host-side cut into the covered interval)
-// ---------------------------------------------------------------------------
 
 describe("truncation", () => {
   it("a block is invalidated when the tail is cut into its interval", () => {
@@ -78,7 +56,6 @@ describe("truncation", () => {
   it("a block survives truncation that keeps its interval intact", () => {
     const history = makeTranscript();
     const block = makeBlock(history, 1, 5);
-    // Cut exactly at the block's end and beyond: interval fully present.
     assert.equal(
       validateBlock(projectMessages(history.slice(0, 5)), block),
       true,
@@ -89,10 +66,6 @@ describe("truncation", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Compaction replacement
-// ---------------------------------------------------------------------------
 
 describe("compaction replacement", () => {
   it("a covered message replaced by a summary message invalidates the block", () => {
@@ -112,31 +85,21 @@ describe("compaction replacement", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Mid-span rewrite (the full-span hash catches it)
-// ---------------------------------------------------------------------------
-
 describe("mid-span rewrite", () => {
   it("a same-length middle rewrite is caught although endpoints are untouched", () => {
     const history = makeTranscript();
     const block = makeBlock(history, 1, 5);
     const rewritten = [...history];
-    // "answer" -> "answrX": same length, different content, first and last
-    // covered messages intact.
     rewritten[3] = makeMsg("assistant", ["answrX"]);
     assert.equal(validateBlock(projectMessages(rewritten), block), false);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fork prefix
-// ---------------------------------------------------------------------------
-
 describe("fork prefix", () => {
   it("a block fully inside the preserved prefix survives the fork", () => {
     const history = makeTranscript();
     const block = makeBlock(history, 1, 5);
-    const forked = history.slice(0, 5); // fork exactly at the block's end
+    const forked = history.slice(0, 5);
     assert.equal(validateBlock(projectMessages(forked), block), true);
   });
 
@@ -155,10 +118,6 @@ describe("fork prefix", () => {
     assert.equal(validateBlock(projectMessages(diverged), block), true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Suicide block protection
-// ---------------------------------------------------------------------------
 
 describe("suicide block protection", () => {
   it("prune placeholder replacement keeps validation passing", () => {
@@ -179,15 +138,10 @@ describe("suicide block protection", () => {
     const mutated = history[1];
     const canonBefore = canon(projectMessages([mutated]), 0);
 
-    // Tool-output prune (dedup).
     setRegionText(mutated, 3, PRUNED_TOOL_OUTPUT_REPLACEMENT);
-    // Input prune for input-heavy tools.
     setRegionText(mutated, 4, PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
-    // Error-input prune (purge-errors).
     setRegionText(mutated, 2, PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
 
-    // canon is invariant under the placeholder mutations, so the span
-    // hash is unchanged and the block still validates.
     assert.equal(canon(projectMessages([mutated]), 0), canonBefore);
     assert.equal(validateBlock(projectMessages(history), block), true);
   });
@@ -207,21 +161,11 @@ describe("suicide block protection", () => {
       makeMsg("assistant", ["answer"]),
     ];
     const block = makeBlock(history, 1, 3);
-    // Line-start ref injection into a content region.
     setRegionText(history[1], 0, "[m2] let me check");
 
-    // Content is hashed verbatim: an injected ref marker changes the
-    // projection, so the block no longer validates.  The pipeline never
-    // hits this — hashing runs before the injection phase on pristine
-    // text — but persisted text containing a line-start marker hashes
-    // verbatim (accepted consequence).
     assert.equal(validateBlock(projectMessages(history), block), false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Hidden messages
-// ---------------------------------------------------------------------------
 
 describe("hidden messages", () => {
   it("hidden messages occupy ordinals and participate in the hash", () => {
@@ -258,10 +202,6 @@ describe("hidden messages", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Rolling composition properties
-// ---------------------------------------------------------------------------
 
 describe("rolling composition", () => {
   it("is deterministic for identical input", () => {
@@ -306,10 +246,6 @@ describe("rolling composition", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// fnv1a known vectors
-// ---------------------------------------------------------------------------
-
 describe("fnv1a", () => {
   it("matches the standard FNV-1a 32-bit test vectors", () => {
     assert.equal(fnv1a(""), 0x811c9dc5);
@@ -317,10 +253,6 @@ describe("fnv1a", () => {
     assert.equal(fnv1a("foobar"), 0xbf9cf968);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Range defense
-// ---------------------------------------------------------------------------
 
 describe("range defense", () => {
   it("throws on a negative start", () => {
@@ -363,10 +295,6 @@ describe("range defense", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// checkSpan — the diagnosed form of the same comparison
-// ---------------------------------------------------------------------------
-
 describe("checkSpan", () => {
   it("reports a match with both hashes equal and the transcript length", () => {
     const history = makeTranscript();
@@ -394,7 +322,6 @@ describe("checkSpan", () => {
     assert.notEqual(check.currentHash, block.spanHash);
     assert.equal(check.currentHash?.length, 8);
     assert.equal(check.historyLength, 6);
-    // The boolean projection agrees with the diagnosed one.
     assert.equal(validateBlock(projectMessages(history), block), false);
   });
 

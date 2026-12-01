@@ -1,22 +1,3 @@
-/**
- * Tests for the session state layer (`state.ts`) and persistence
- * (`store.ts`, schema version 2).
- *
- * Covers the block and mark field contracts and the cleanup rules:
- * persistence round-trip and restart survival, defensive load (corrupt /
- * missing / old-schema files recover to an empty state), the
- * `clearConsumedBlockRange` pending-mark consumption accounting,
- * `markStale` lifecycle transitions (records
- * survive, only the status changes), the monotonic block-id allocator,
- * the compile- and runtime guarantee that a `Block` satisfies both the
- * fold view contract (`BlockSpan`) and the span validation contract
- * (`HashedSpan`), atomic write (temp file + rename, no residue),
- * `findActiveOverlap` overlap rejection at the hydration gate
- * (`store.load`), the same half-open interval rule applied inline at
- * the landing gate (`validateRange`), and the `blockIdOf` interval→id
- * lookup.  Persistence tests run against a per-suite temporary
- * directory injected into the store factory.
- */
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -49,11 +30,6 @@ import {
 } from "./state.js";
 import { createStateStore, SCHEMA_VERSION, type StateStore } from "./store.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** A block fixture; fields default to a valid `[0, 3)` active block. */
 function makeBlock(overrides: Partial<Block> = {}): Block {
   return {
     start: 0,
@@ -68,16 +44,11 @@ function makeBlock(overrides: Partial<Block> = {}): Block {
   };
 }
 
-/** Create a scratch store over a fresh temporary directory. */
 function scratchStore(): { dir: string; store: StateStore } {
   const dir = makeTmpDir("zoo-state-test");
   after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, store: createStateStore(dir) };
 }
-
-// ---------------------------------------------------------------------------
-// 1. Persistence round-trip (restart survival)
-// ---------------------------------------------------------------------------
 
 describe("persistence round-trip", () => {
   it("a written state loads back into a fresh store with equal fields", () => {
@@ -112,12 +83,8 @@ describe("persistence round-trip", () => {
     state.nudges = { lastNudgeTokens: 150000 };
     store.save("session-1", state);
 
-    // A brand-new store over the same directory simulates a process restart.
     const loaded = createStateStore(store.dir).load("session-1");
 
-    // Lookup-based comparison: JSON object keys reorder integer-like
-    // block/mark keys on parse, so entry order is a serialization
-    // artifact, not state.  Every key and every field must match.
     assert.equal(loaded.blocks.size, state.blocks.size);
     for (const [id, block] of state.blocks) {
       assert.deepEqual(loaded.blocks.get(id), block);
@@ -173,12 +140,7 @@ describe("persistence round-trip", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 1b. Field migration — files written before status / id counter existed
-// ---------------------------------------------------------------------------
-
 describe("schema migration within the persisted version", () => {
-  /** Write a raw state file shaped like a pre-status v2 write. */
   function writeLegacyFile(
     dir: string,
     sessionId: string,
@@ -217,7 +179,6 @@ describe("schema migration within the persisted version", () => {
 
     assert.equal(loaded.blocks.get(1)?.status, "active");
     assert.equal(loaded.blocks.get(2)?.status, "consumed");
-    // Both records survive the migration.
     assert.equal(loaded.blocks.size, 2);
   });
 
@@ -231,7 +192,6 @@ describe("schema migration within the persisted version", () => {
     const loaded = store.load("legacy-counter");
 
     assert.equal(loaded.nextBlockId, 8);
-    // The migrated counter keeps the no-reuse rule for the next block.
     assert.equal(allocateBlockId(loaded), 8);
   });
 
@@ -288,13 +248,7 @@ describe("schema migration within the persisted version", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 2. Defensive load — corrupt / missing / old-schema recover without throwing
-// ---------------------------------------------------------------------------
-
 describe("defensive load", () => {
-  // The overlap-rejection test initialises the logger to capture its
-  // warn; reset it so no buffer entry or flush timer survives the suite.
   const logDir = makeTmpDir("zoo-state-load");
   after(() => rmSync(logDir, { recursive: true, force: true }));
   afterEach(_resetForTesting);
@@ -314,7 +268,7 @@ describe("defensive load", () => {
     store.save("legacy", state);
     const filePath = join(dir, "legacy.json");
     const data = JSON.parse(readFileSync(filePath, "utf8"));
-    data.schema = 1; // an incompatible schema version
+    data.schema = 1;
     writeFileSync(filePath, JSON.stringify(data));
 
     const loaded = store.load("legacy");
@@ -324,9 +278,6 @@ describe("defensive load", () => {
 
   it("a hand-written version-1 state file loads as empty and never throws", () => {
     const { dir, store } = scratchStore();
-    // A file in the pre-v2 layout: schema 1 is rejected by the version
-    // gate before any field validation, so even structurally plausible
-    // entries must not surface.  Any throw here would fail the test.
     writeFileSync(
       join(dir, "v1-schema.json"),
       JSON.stringify({
@@ -415,9 +366,6 @@ describe("defensive load", () => {
   });
 
   it("a half-recorded reclaim credit is dropped, the watermark kept", () => {
-    // The credit and its anchor are pair bookkeeping: a file carrying
-    // only one half (or a malformed value) loads as if the credit had
-    // already been digested by the next measurement.
     const { dir, store } = scratchStore();
     const state = makeState();
     store.save("nudge-half", state);
@@ -446,9 +394,6 @@ describe("defensive load", () => {
   });
 
   it("a file whose active blocks intersect loads as empty state", () => {
-    // Two active blocks may never coexist: the fold would render one
-    // interval and lose the other, so the store rejects the whole file
-    // (fail-closed, like a corrupt one).
     initLogger("test", { logDir });
 
     const { store } = scratchStore();
@@ -475,7 +420,7 @@ describe("defensive load", () => {
     const { store } = scratchStore();
     const state = makeState();
     state.blocks.set(1, makeBlock({ start: 0, end: 3 }));
-    state.blocks.set(2, makeBlock({ start: 3, end: 6 })); // touching edge
+    state.blocks.set(2, makeBlock({ start: 3, end: 6 }));
     state.blocks.set(3, makeBlock({ start: 1, end: 5, status: "stale" }));
     store.save("touching", state);
 
@@ -483,10 +428,6 @@ describe("defensive load", () => {
     assert.equal(loaded.blocks.size, 3);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 3. clearConsumedBlockRange — swallow pending marks inside a landed range
-// ---------------------------------------------------------------------------
 
 describe("clearConsumedBlockRange", () => {
   it("swallows pending marks inside the range and returns their token sum", () => {
@@ -567,10 +508,6 @@ describe("clearConsumedBlockRange", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 4. Lifecycle transitions — markStale
-// ---------------------------------------------------------------------------
-
 describe("markStale", () => {
   it("transitions the named active blocks and reports how many changed", () => {
     const state = makeState();
@@ -628,16 +565,11 @@ describe("block retention", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 5. Block contract — satisfies BlockSpan and HashedSpan
-// ---------------------------------------------------------------------------
-
 describe("block contract", () => {
   it("a Block is assignable to both BlockSpan and HashedSpan (compile-time)", () => {
     const block: Block = makeBlock();
     const asSpan: BlockSpan = block;
     const asHashed: HashedSpan = block;
-    // Runtime assertions that every contract field is present.
     assert.equal(typeof asSpan.start, "number");
     assert.equal(typeof asSpan.end, "number");
     assert.equal(typeof asSpan.summary, "string");
@@ -662,10 +594,6 @@ describe("block contract", () => {
     assert.equal(block.title, undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 6. Atomic persistence — temp file + rename, no half-written files
-// ---------------------------------------------------------------------------
 
 describe("atomic persistence", () => {
   it("writes via temp file + rename, leaving no tmp residue", () => {
@@ -718,7 +646,6 @@ describe("atomic persistence", () => {
 
   it("a stale tmp file from an interrupted write is ignored on load", () => {
     const { dir, store } = scratchStore();
-    // Simulate a crashed save: only the tmp file exists, half-written.
     writeFileSync(join(dir, ".stale.json.tmp"), "{ partial garbage");
     const state = store.load("stale");
     assert.equal(state.blocks.size, 0);
@@ -726,25 +653,21 @@ describe("atomic persistence", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. findActiveOverlap — the hydration gate
-// ---------------------------------------------------------------------------
-
 describe("findActiveOverlap", () => {
   it("names the active block that intersects the interval", () => {
     const state = makeState();
     state.blocks.set(7, makeBlock({ start: 2, end: 5 }));
-    assert.equal(findActiveOverlap(state, 3, 4)?.id, 7); // fully inside
-    assert.equal(findActiveOverlap(state, 1, 3)?.id, 7); // straddles left edge
-    assert.equal(findActiveOverlap(state, 4, 6)?.id, 7); // straddles right edge
-    assert.equal(findActiveOverlap(state, 0, 8)?.id, 7); // contains the block
+    assert.equal(findActiveOverlap(state, 3, 4)?.id, 7);
+    assert.equal(findActiveOverlap(state, 1, 3)?.id, 7);
+    assert.equal(findActiveOverlap(state, 4, 6)?.id, 7);
+    assert.equal(findActiveOverlap(state, 0, 8)?.id, 7);
   });
 
   it("touching edges do not overlap (half-open intervals)", () => {
     const state = makeState();
     state.blocks.set(1, makeBlock({ start: 2, end: 5 }));
-    assert.equal(findActiveOverlap(state, 5, 7), undefined); // block end
-    assert.equal(findActiveOverlap(state, 0, 2), undefined); // block start
+    assert.equal(findActiveOverlap(state, 5, 7), undefined);
+    assert.equal(findActiveOverlap(state, 0, 2), undefined);
   });
 
   it("ignores blocks that stopped folding", () => {
@@ -760,10 +683,6 @@ describe("findActiveOverlap", () => {
     assert.equal(findActiveOverlap(state, 3, 3), undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 8. blockIdOf — interval → block id
-// ---------------------------------------------------------------------------
 
 describe("blockIdOf", () => {
   it("resolves the active block whose interval matches", () => {
@@ -788,10 +707,6 @@ describe("blockIdOf", () => {
     assert.equal(blockIdOf(state, 2, 6), 2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Keying helpers
-// ---------------------------------------------------------------------------
 
 describe("markKey", () => {
   it("keys marks by (anchorOrdinal, regionIndex?) without collision", () => {
@@ -846,14 +761,11 @@ describe("allocateBlockId", () => {
 
     assert.notEqual(second, first);
     assert.ok(second > first);
-    // The stale record is still addressable under its own id.
     assert.equal(state.blocks.get(first)?.status, "stale");
     assert.equal(state.blocks.get(second), undefined);
   });
 
   it("is not fooled by a counter that lags the stored ids", () => {
-    // A hand-edited file could carry a counter below the highest stored
-    // id; allocation must still land on a fresh id.
     const state: SessionState = {
       blocks: new Map([[12, makeBlock()]]),
       marks: new Map(),

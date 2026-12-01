@@ -1,15 +1,3 @@
-/**
- * Semantic contracts, opencode lane — the behaviours the scenario corpus
- * proves through its visible projection.
- *
- * Each test states one rule and names the scenario it drives; the
- * assertions themselves live in `../semantic-contracts.ts`.  This entry
- * only supplies the lane's scenarios, its host seam and the mark-restart
- * fixture.
- *
- * @module
- */
-
 import { afterAll, beforeEach, describe, test } from "bun:test";
 import type { ContextMessageEntry } from "../../../../src/adapters/opencode/types.js";
 import { createPipelineSandbox } from "../sandbox.js";
@@ -38,10 +26,8 @@ import { G_NUDGE_01 } from "./scenarios/nudgeRefs.js";
 import { G_PERSIST_01 } from "./scenarios/persistReport.js";
 import { G_TOOL_01 } from "./scenarios/tools.js";
 
-/** Session id of the mark-restart fixture. */
 const MARK_RESTART_SID = "zoo-contract-mark-restart";
 
-/** Test-owned storage and log root for this suite. */
 const SANDBOX = createPipelineSandbox("opencode-contracts");
 
 beforeEach(() => {
@@ -135,16 +121,8 @@ describe("mark persistence across a restart (opencode)", () => {
   });
 });
 
-/** Output long enough to clear the zero-benefit gate (~125 tokens). */
 const LONG = "x".repeat(500);
 
-/**
- * Two-message view whose assistant reports usage, so `promptTokens`
- * opens the release gate while the 200-token mark stays under the
- * threshold.
- *
- * @returns A fresh message view.
- */
 function markRestartView(): ContextMessageEntry[] {
   return [
     msg("user", "u0", [textPart("hello")], MARK_RESTART_SID),

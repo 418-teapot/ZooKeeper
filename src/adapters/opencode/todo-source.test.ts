@@ -1,10 +1,3 @@
-/**
- * Direct unit tests for adapters/opencode/todo-source.ts.
- *
- * Covers the OpenCode client-backed `TodoSource` adapter: the host status
- * vocabulary translation, dropping entries whose status is unrecognized,
- * the session id passed to the host, empty lists, and error propagation.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -13,12 +6,6 @@ import {
   todoSourceFromClient,
 } from "./todo-source.js";
 
-/**
- * Build a mock client whose `session.todo` resolves to the given items.
- *
- * @param items - Host-shaped todo items to return.
- * @returns A mock `TinyClient`.
- */
 function mockClient(items: HostTodoItem[]): TinyClient {
   return {
     session: {
@@ -27,11 +14,6 @@ function mockClient(items: HostTodoItem[]): TinyClient {
   };
 }
 
-/**
- * Build a mock client whose `session.todo` always rejects.
- *
- * @returns A mock `TinyClient` that throws on every read.
- */
 function failingClient(): TinyClient {
   return {
     session: {

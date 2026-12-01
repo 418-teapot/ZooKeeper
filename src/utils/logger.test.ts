@@ -1,11 +1,3 @@
-/**
- * Tests for the JSON Lines file logger.
- *
- * Covers: buffering & flush mechanics, level filtering, JSON output format,
- * initLogger, per-entry host/session sharding, file rotation, old-log
- * cleanup, silent failure, and all testing seams.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -24,10 +16,6 @@ import {
   log,
 } from "./logger.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function tmpDir(): string {
   return makeTmpDir("zoo-logger-test");
 }
@@ -37,10 +25,6 @@ function countLines(filePath: string): number {
   if (content.length === 0) return 0;
   return content.trimEnd().split("\n").length;
 }
-
-// ---------------------------------------------------------------------------
-// Suite
-// ---------------------------------------------------------------------------
 
 describe("logger", () => {
   let testDir: string;
@@ -58,14 +42,8 @@ describe("logger", () => {
     _resetForTesting();
     try {
       fs.rmSync(testDir, { recursive: true, force: true });
-    } catch {
-      // Silently swallow cleanup errors
-    }
+    } catch {}
   });
-
-  // -----------------------------------------------------------------------
-  // Testing seams
-  // -----------------------------------------------------------------------
 
   describe("testing seams", () => {
     it("_resetForTesting resets all module state", () => {
@@ -99,14 +77,9 @@ describe("logger", () => {
 
       _flushForTesting();
       assert.equal(_getBufferForTesting().length, 0);
-      // Snapshot is a copy and not affected by flush
       assert.equal(snapshot.length, 2);
     });
   });
-
-  // -----------------------------------------------------------------------
-  // Buffer & Flush
-  // -----------------------------------------------------------------------
 
   describe("Buffer & Flush", () => {
     it("does not write to file when buffer is under 50 entries", () => {
@@ -174,10 +147,6 @@ describe("logger", () => {
       assert.equal(_getBufferForTesting().length, 0);
     });
   });
-
-  // -----------------------------------------------------------------------
-  // Level filtering
-  // -----------------------------------------------------------------------
 
   describe("Level filtering", () => {
     it("filters out 'debug' by default (min level is 'info')", () => {
@@ -283,10 +252,6 @@ describe("logger", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Level methods
-  // -----------------------------------------------------------------------
-
   describe("Level methods", () => {
     it("derives the entry level from the method name", () => {
       const logPath = path.join(testDir, "test.log");
@@ -330,10 +295,6 @@ describe("logger", () => {
       );
     });
   });
-
-  // -----------------------------------------------------------------------
-  // JSON format
-  // -----------------------------------------------------------------------
 
   describe("JSON format", () => {
     it("produces valid JSON for every line", () => {
@@ -435,8 +396,6 @@ describe("logger", () => {
       const logPath = path.join(testDir, "test.log");
       _setLogPathForTesting(logPath);
 
-      // `level`, `timestamp` and `host` are written by the logger itself;
-      // a caller field of the same name must not override them.
       log.warn({
         hook: "h",
         event: "e",
@@ -452,7 +411,6 @@ describe("logger", () => {
       assert.equal(parsed.level, "warn");
       assert.notEqual(parsed.timestamp, "fake");
       assert.notEqual(parsed.host, "fake-host");
-      // Non-reserved extra is still present
       assert.equal(parsed.custom, "ok");
     });
 
@@ -482,10 +440,6 @@ describe("logger", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // log() before initLogger
-  // -----------------------------------------------------------------------
-
   describe("log() before initLogger", () => {
     it("emits a one-time stderr warning and still writes entries", () => {
       const logPath = path.join(testDir, "before-init.log");
@@ -501,7 +455,6 @@ describe("logger", () => {
       }) as typeof process.stderr.write;
 
       try {
-        // Called before initLogger: `_host` is still "".
         log.info({ hook: "h", event: "e", sessionId: "s" });
         log.info({ hook: "h", event: "e", sessionId: "s" });
         _flushForTesting();
@@ -521,10 +474,6 @@ describe("logger", () => {
       }
     });
   });
-
-  // -----------------------------------------------------------------------
-  // initLogger
-  // -----------------------------------------------------------------------
 
   describe("initLogger", () => {
     it("creates the log directory", () => {
@@ -552,9 +501,7 @@ describe("logger", () => {
       } finally {
         try {
           fs.rmSync(expanded, { recursive: true, force: true });
-        } catch {
-          // ignore
-        }
+        } catch {}
       }
     });
 
@@ -575,14 +522,7 @@ describe("logger", () => {
         "first init must write to dirA",
       );
 
-      // Re-init with a different log dir and host: the cached shard path
-      // from the first init must be dropped AND the primary-session
-      // attribution reset, otherwise the next sessionless entry would be
-      // attributed to the stale "sess-1" primary instead of the new host.
       initLogger("pi", { logDir: dirB });
-      // Post-re-init sessionless entry: with a stale primary session it
-      // would land in dirB/pi-sess-1.log; after the reset it stays
-      // buffered until the re-established primary session.
       log.warn({ hook: "config", event: "load_warn" });
       log.warn({ hook: "h", event: "e", sessionId: "sess-2" });
       _flushForTesting();
@@ -609,9 +549,6 @@ describe("logger", () => {
     });
 
     it("re-init under the same host keeps the primary session", () => {
-      // A reload re-initialises the logger under the same host in one
-      // module.  Both inits share this module state, so the second one must
-      // not drop the primary session the first one established.
       initLogger("opencode", { logDir: testDir });
       log.warn({ hook: "config", event: "plugin_init" });
       log.info({ hook: "h", event: "e", sessionId: "sess-1" });
@@ -632,10 +569,6 @@ describe("logger", () => {
         "sessionless entries never create a host-level file",
       );
     });
-
-    // Each init must apply the full configuration of its own generation:
-    // a field omitted by a later init reverts to its initial (disabled or
-    // default) state instead of inheriting the earlier value.
 
     it("re-init without maxFileSize stops rotating", () => {
       initLogger("opencode", { logDir: testDir, maxFileSize: 50 });
@@ -786,7 +719,6 @@ describe("logger", () => {
       _setLogPathForTesting(logPath);
       initLogger("opencode", { logDir: testDir, maxBackups: 2 });
 
-      // Write enough data that would trigger rotation if maxFileSize were set
       for (let i = 0; i < 10; i++) {
         log.info({ hook: "h", event: "e", sessionId: "s" });
       }
@@ -800,15 +732,9 @@ describe("logger", () => {
       );
     });
 
-    // No tests for zero/negative maxFileSize here: initLogger assigns the
-    // value directly (no defensive clamp — the config-parse layer already
-    // rejects non-positive values with a warn), so the low-level logger
-    // only ever receives positive values.
-
     it("rotates with simple rename when maxBackups is undefined", () => {
       const logPath = path.join(testDir, "test.log");
       _setLogPathForTesting(logPath);
-      // maxBackups omitted → simple rotation (current → .1)
       initLogger("opencode", { logDir: testDir, maxFileSize: 200 });
 
       for (let i = 0; i < 3; i++) {
@@ -833,7 +759,6 @@ describe("logger", () => {
       const past = new Date("2020-01-01").getTime() / 1000;
       fs.utimesSync(oldFile, past, past);
 
-      // retentionDays omitted → no cleanup
       initLogger("opencode", { logDir: testDir });
 
       assert.ok(
@@ -845,9 +770,6 @@ describe("logger", () => {
 
   describe("ensureLogger", () => {
     it("is a no-op for the host this module already initialised", () => {
-      // The OpenCode server entry configures the logger from config.toml;
-      // the TUI entry that loads into the same module must keep that
-      // configuration and its log directory.
       const dir = path.join(testDir, "configured");
       initLogger("opencode", { logDir: dir, maxFileSize: 50 });
 
@@ -925,10 +847,6 @@ describe("logger", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Per-entry sharding
-  // -----------------------------------------------------------------------
-
   describe("per-entry sharding", () => {
     it("writes entries with a session id to <host>-<sessionId>.log", () => {
       initLogger("opencode", { logDir: testDir });
@@ -954,8 +872,6 @@ describe("logger", () => {
       log.warn({ hook: "config", event: "load_warn" });
       _flushForTesting();
 
-      // No session has materialised: the entry must stay buffered — never
-      // written, never dropped — and no <host>.log may ever be created.
       assert.equal(
         fs.existsSync(path.join(testDir, "opencode.log")),
         false,
@@ -996,11 +912,8 @@ describe("logger", () => {
     it("sessionless entries land in the primary session's file once it emerges", () => {
       initLogger("pi", { logDir: testDir });
 
-      // Load-time sessionless entries (e.g. pi's plugin_init) buffered
-      // before any session exists.
       log.warn({ hook: "config", event: "load_warn" });
       log.warn({ hook: "config", event: "load_warn2" });
-      // The first sessioned entry establishes the primary session.
       log.info({ hook: "plugin", event: "handler", sessionId: "pi-sess" });
       _flushForTesting();
 
@@ -1029,8 +942,8 @@ describe("logger", () => {
       initLogger("opencode", { logDir: testDir });
 
       log.warn({ hook: "config", event: "load_warn" });
-      log.info({ hook: "h", event: "e", sessionId: "sess-a" }); // establishes primary
-      log.info({ hook: "h", event: "e", sessionId: "sess-b" }); // second session
+      log.info({ hook: "h", event: "e", sessionId: "sess-a" });
+      log.info({ hook: "h", event: "e", sessionId: "sess-b" });
       _flushForTesting();
 
       const primaryFile = path.join(testDir, "opencode-sess-a.log");
@@ -1097,9 +1010,6 @@ describe("logger", () => {
 
       _flushForTesting();
 
-      // No session ever materialises: the backlog remains in the buffer —
-      // never written to a host-level file, never silently discarded while
-      // the process lives (process-exit drop is the accepted semantic).
       assert.equal(_getBufferForTesting().length, 2);
       assert.equal(
         fs.existsSync(path.join(testDir, "opencode.log")),
@@ -1127,9 +1037,6 @@ describe("logger", () => {
     it("sanitises a hostile session id so the shard stays inside the log dir", () => {
       initLogger("opencode", { logDir: testDir });
 
-      // A crafted session id with directory components must not escape
-      // _logDir: only the basename is used, mirroring the Rust read side
-      // (zutil::resolve_session_path).
       log.warn({ hook: "h", event: "e", sessionId: "../evil" });
       _flushForTesting();
 
@@ -1152,10 +1059,6 @@ describe("logger", () => {
       assert.deepEqual(files, ["opencode-evil.log"]);
     });
   });
-
-  // -----------------------------------------------------------------------
-  // File rotation
-  // -----------------------------------------------------------------------
 
   describe("File rotation", () => {
     it("rotates log file when size exceeds maxFileSize", () => {
@@ -1266,7 +1169,6 @@ describe("logger", () => {
       }
       _flushForTesting();
 
-      // The current file should be deleted (rotation with maxBackups=0)
       assert.equal(
         fs.existsSync(logPath),
         false,
@@ -1279,10 +1181,6 @@ describe("logger", () => {
       );
     });
   });
-
-  // -----------------------------------------------------------------------
-  // Cleanup
-  // -----------------------------------------------------------------------
 
   describe("Cleanup", () => {
     it("removes old log files when retentionDays=0", () => {
@@ -1347,19 +1245,13 @@ describe("logger", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Silent failure
-  // -----------------------------------------------------------------------
-
   describe("Silent failure", () => {
     it("log() does not throw when writing to a non-existent directory", () => {
       const badPath = path.join(testDir, "nonexistent-dir", "test.log");
       _setLogPathForTesting(badPath);
 
       log.info({ hook: "h", event: "e", sessionId: "s" });
-      // Should not throw
       _flushForTesting();
-      // No assertion needed beyond not throwing — the error is silently swallowed
       assert.equal(fs.existsSync(badPath), false);
     });
 
@@ -1367,14 +1259,11 @@ describe("logger", () => {
       const logPath = path.join(testDir, "test.log");
       fs.writeFileSync(logPath, "");
 
-      // Make the file read-only
       fs.chmodSync(logPath, 0o444);
       _setLogPathForTesting(logPath);
       log.info({ hook: "h", event: "e", sessionId: "s" });
-      // Should not throw
       _flushForTesting();
 
-      // Restore permissions so afterEach can clean up
       fs.chmodSync(logPath, 0o644);
     });
 
@@ -1384,7 +1273,6 @@ describe("logger", () => {
 
       log.info({ hook: "h", event: "e", sessionId: "s" });
       _flushForTesting();
-      // If we reach here, no exception was thrown
       assert.ok(true);
     });
   });

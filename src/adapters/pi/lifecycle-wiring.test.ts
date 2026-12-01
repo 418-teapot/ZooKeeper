@@ -1,13 +1,3 @@
-/**
- * Tests for the pi lifecycle wiring (`lifecycle-wiring.ts`).
- *
- * The wiring is where pi's entry point meets the kernel: a session is
- * ensured on first observation without fabricating a start, a real
- * `session_start` notifies with pi's own reason, `session_shutdown` stops
- * the extension (nested sessions first) and reports cleanup failures, and a
- * stopped scope cannot be recreated by a late ensure.  The declarations are
- * injected here, so every assertion reads the kernel's observable effects.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
@@ -27,13 +17,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/**
- * Build wiring over a recording session service.
- *
- * The service logs its creation, start and disposal, so the assertions read
- * the resource effects a pi event produces rather than the calls the wiring
- * makes.
- */
 function buildWiring(
   log: string[],
   options: {
@@ -92,8 +75,6 @@ describe("pi lifecycle wiring", () => {
 
     const extension = await wiring.activateExtension();
 
-    // The kernel built the extension scope on demand, and no session exists
-    // until an event names one.
     assert.deepEqual(log, ["create:live"]);
     assert.equal(extension.services.live.sessionID(), "none");
 
@@ -106,9 +87,6 @@ describe("pi lifecycle wiring", () => {
     const wiring = buildWiring(log);
     await wiring.stopExtension(undefined);
 
-    // The extension scope is terminal: a late activation cannot resurrect
-    // it, so the wiring reports the refusal instead of handing out an empty
-    // scope.
     await assert.rejects(
       wiring.activateExtension(),
       /pi 扩展生命周期作用域已停止/,
@@ -122,7 +100,6 @@ describe("pi lifecycle wiring", () => {
     assert.equal(await wiring.ensureSession({ id: "s1" }), true);
     assert.equal(await wiring.ensureSession({ id: "s1" }), true);
 
-    // One creation, no start hook: a first-use ensure never fakes a start.
     assert.deepEqual(log, ["create:s1"]);
   });
 
@@ -167,7 +144,6 @@ describe("pi lifecycle wiring", () => {
       { id: "s1" },
     );
 
-    // pi re-seeds on every bind: the scope is reused, the notice re-runs.
     assert.deepEqual(log, ["create:s1", "start:s1:startup", "start:s1:reload"]);
   });
 
@@ -210,8 +186,6 @@ describe("pi lifecycle wiring", () => {
       { scope: "session", sessionID: "s1", service: "worker" },
     );
 
-    // A repeated stop stays report-based (the kernel replays its final
-    // report) and disposes nothing twice.
     const repeated = await wiring.stopExtension({
       type: "session_shutdown",
       reason: "quit",
@@ -241,7 +215,6 @@ describe("pi lifecycle wiring", () => {
     await wiring.stopExtension({ type: "session_shutdown", reason: "quit" });
     const afterStop = [...log];
 
-    // A late event first observing the same id must not resurrect it.
     assert.equal(await wiring.ensureSession({ id: "s1" }), false);
     const outcome = await wiring.startSession(
       { type: "session_start", reason: "resume" },
@@ -326,8 +299,6 @@ describe("pi lifecycle wiring", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    // The permit is revoked at once, and the scope is not disposed while
-    // the admitted work still runs.
     assert.equal(aborted, true);
     assert.deepEqual(log, ["create:s1"]);
 

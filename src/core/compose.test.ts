@@ -1,12 +1,3 @@
-/**
- * Tests for the assembly pipeline in `src/core/compose.ts`.
- *
- * Stage boundaries under test: the planner decides what runs (order,
- * `needs` skipping, unknown names), the binder supplies the capability
- * record, and the build stage runs every selected factory exactly once.
- * The expectations are profile/registry literals, never a re-run of the
- * planner's own logic.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../utils/logger.js";
@@ -41,7 +32,6 @@ const BASE_CAPS: Partial<Capabilities> = {
   resolveAgent: () => undefined,
 };
 
-/** Assemble a profile against the unit array and a capability bag. */
 function run(
   profile: ModeProfile | null,
   units: readonly UnitDescriptor[],
@@ -72,7 +62,6 @@ function run(
   return { composed, report: composed.report, calls };
 }
 
-/** The unit registry, in declaration order. */
 function makeUnits(): UnitDescriptor[] {
   return [
     mockUnit("dolphin", "agent", () => ({
@@ -140,7 +129,6 @@ function makeUnits(): UnitDescriptor[] {
   ];
 }
 
-/** A raw descriptor with no declared needs, wants, or uses. */
 function mockUnit(
   name: string,
   kind: UnitKind,
@@ -155,12 +143,6 @@ function mockUnit(
   return { name, kind, needs, wants, uses, create } as UnitDescriptor;
 }
 
-/**
- * A hook unit whose factory names only the slots it contributes to.
- *
- * Hook units go through `defineHook` rather than the raw descriptor, so
- * the mocks exercise the same slot completion the real registry does.
- */
 function mockHookUnit(
   name: string,
   create: (
@@ -173,7 +155,6 @@ function mockHookUnit(
   return defineHook({ name, needs, uses, create });
 }
 
-/** Profile listing every unit in the registry. */
 const ALL_UNITS_PROFILE: ModeProfile = {
   name: "poly",
   agents: ["dolphin", "beaver", "mola"],
@@ -183,7 +164,6 @@ const ALL_UNITS_PROFILE: ModeProfile = {
   commands: ["go", "custom"],
 };
 
-/** Profile enabling a subset of units across several kinds. */
 const SUBSET_PROFILE: ModeProfile = {
   name: "lite",
   agents: ["mola"],
@@ -193,7 +173,6 @@ const SUBSET_PROFILE: ModeProfile = {
   commands: [],
 };
 
-/** Profile with every category empty (non-null, no defaults). */
 const EMPTY_PROFILE: ModeProfile = {
   name: "empty",
   agents: [],
@@ -203,7 +182,6 @@ const EMPTY_PROFILE: ModeProfile = {
   commands: [],
 };
 
-/** Profile naming units absent from the registry, one per category. */
 const UNKNOWN_PROFILE: ModeProfile = {
   name: "poly",
   agents: ["dolphin", "ghost-agent"],
@@ -213,7 +191,6 @@ const UNKNOWN_PROFILE: ModeProfile = {
   commands: ["go", "ghost-command"],
 };
 
-/** Profile enabling exactly one unit of each kind, empty hook list. */
 const ONE_OF_EACH_PROFILE: ModeProfile = {
   name: "one",
   agents: ["beaver"],
@@ -222,10 +199,6 @@ const ONE_OF_EACH_PROFILE: ModeProfile = {
   tools: ["compress"],
   commands: ["custom"],
 };
-
-// ---------------------------------------------------------------------------
-// Full profile
-// ---------------------------------------------------------------------------
 
 describe("assemble — full profile", () => {
   it("instantiates every listed unit once, in registry order", () => {
@@ -286,10 +259,6 @@ describe("assemble — full profile", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// gateNeedsCaller aggregation
-// ---------------------------------------------------------------------------
-
 describe("assemble — gateNeedsCaller aggregation", () => {
   it("is false when no enabled judge needs the caller", () => {
     const { composed } = run(ALL_UNITS_PROFILE, makeUnits());
@@ -324,10 +293,6 @@ describe("assemble — gateNeedsCaller aggregation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Null profile
-// ---------------------------------------------------------------------------
-
 describe("assemble — null profile", () => {
   it("returns an empty result without instantiating any unit", () => {
     const { calls, composed } = run(null, makeUnits());
@@ -356,10 +321,6 @@ describe("assemble — null profile", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Subset profile — order preservation
-// ---------------------------------------------------------------------------
-
 describe("assemble — subset profile", () => {
   it("instantiates only enabled units, preserving registry order", () => {
     const { calls, composed } = run(SUBSET_PROFILE, makeUnits());
@@ -377,10 +338,6 @@ describe("assemble — subset profile", () => {
     assert.deepEqual(Object.keys(composed.commands), []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Per-kind selection
-// ---------------------------------------------------------------------------
 
 describe("assemble — per-kind selection", () => {
   it("selects agent / skill / tool / command units independently", () => {
@@ -410,11 +367,6 @@ describe("assemble — per-kind selection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Orchestrator role policy
-// ---------------------------------------------------------------------------
-
-/** The role map the full profile's agents declare. */
 const FULL_MODES: Record<string, "primary" | "subagent"> = {
   dolphin: "primary",
   beaver: "subagent",
@@ -423,8 +375,6 @@ const FULL_MODES: Record<string, "primary" | "subagent"> = {
 
 describe("assemble — orchestrator role policy", () => {
   it("instantiates the profile when the declared orchestrator is a primary", () => {
-    // mola is the second agent of the profile, so the role is never
-    // inferred from array position.
     const { calls, report } = run(
       ALL_UNITS_PROFILE,
       makeUnits(),
@@ -438,8 +388,6 @@ describe("assemble — orchestrator role policy", () => {
   });
 
   it("runs no factory when the declared orchestrator is unavailable", () => {
-    // The profile enables three agents, two of them primary, but the
-    // declared orchestrator is none of them: nothing may run.
     const { calls, composed } = run(
       ALL_UNITS_PROFILE,
       makeUnits(),
@@ -459,8 +407,6 @@ describe("assemble — orchestrator role policy", () => {
   });
 
   it("never promotes another primary into the declared role", () => {
-    // dolphin is a selected primary while the declared orchestrator is
-    // not primary: the selection is invalid, not silently re-roled.
     const { calls, composed } = run(
       ALL_UNITS_PROFILE,
       makeUnits(),
@@ -478,9 +424,6 @@ describe("assemble — orchestrator role policy", () => {
   });
 
   it("runs no factory when the host will not materialise a selected agent", () => {
-    // The profile resolves dolphin as its orchestrator and the host
-    // materialises it, but beaver and mola are missing from the host's
-    // agent table: no unit factory may run.
     const { calls, composed } = run(
       ALL_UNITS_PROFILE,
       makeUnits(),
@@ -615,11 +558,6 @@ describe("assemble — orchestrator role policy", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Capability matching (needs / wants)
-// ---------------------------------------------------------------------------
-
-/** A profile enabling exactly the given tool units, every other kind empty. */
 function toolProfile(tools: string[]): ModeProfile {
   return {
     name: "cap",
@@ -672,7 +610,6 @@ describe("assemble — capability matching", () => {
       ["toolHost", "contextConfig"],
     );
 
-    // `BASE_CAPS` carries `contextConfig` but no `toolHost`.
     const { calls, report, composed } = run(toolProfile(["compress"]), [unit], {
       ...BASE_CAPS,
     });
@@ -752,9 +689,6 @@ describe("assemble — capability matching", () => {
   });
 
   it("passes function capabilities through without invoking them", () => {
-    // Ports carry behavior, not values: the build stage must hand a function
-    // capability over by reference and never call it — the unit decides the
-    // timing (pi's tool baseline is forbidden during extension load).
     let calls = 0;
     const resolveCallerAgent = (sessionID: string) => {
       calls++;
@@ -790,10 +724,6 @@ describe("assemble — capability matching", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Factory count
-// ---------------------------------------------------------------------------
-
 describe("assemble — factory count", () => {
   it("runs every selected factory exactly once", () => {
     const { calls } = run(ALL_UNITS_PROFILE, makeUnits());
@@ -827,10 +757,6 @@ describe("assemble — factory count", () => {
     assert.equal(units.length, 3);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Uses projection
-// ---------------------------------------------------------------------------
 
 describe("assemble — uses projection", () => {
   it("projects only the declared facts, in profile order", () => {
@@ -876,10 +802,6 @@ describe("assemble — uses projection", () => {
   });
 
   it("reads the full static selection even from a unit built first", () => {
-    // The hook unit sits before the tool unit in the registry, so its
-    // factory runs before `compress` is built.  The projection is a
-    // selection fact, not a registration side effect: it already knows the
-    // tool was selected.
     let seen: readonly string[] | undefined;
     const seenTools = (uses: Record<string, unknown>): void => {
       seen = uses.tools as readonly string[];
@@ -919,8 +841,6 @@ describe("assemble — uses projection", () => {
   });
 
   it("does not activate anything implicitly through a read fact", () => {
-    // The tool is declared by the profile but not selected (its need is
-    // unbindable); a reader of the `tools` fact must not see it.
     const compress = mockUnit(
       "compress",
       "tool",
@@ -955,10 +875,6 @@ describe("assemble — uses projection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Agent contributions
-// ---------------------------------------------------------------------------
-
 describe("assemble — agent contributions", () => {
   it("contributes exactly the selected agents, one contribution each", () => {
     const agent = (name: string) =>
@@ -987,10 +903,6 @@ describe("assemble — agent contributions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Unknown profile names
-// ---------------------------------------------------------------------------
-
 describe("assemble — unknown profile names", () => {
   it("warns once per profile name absent from the unit array", () => {
     const { calls, composed } = run(UNKNOWN_PROFILE, makeUnits());
@@ -1010,7 +922,6 @@ describe("assemble — unknown profile names", () => {
       ],
     );
 
-    // Known names still instantiate and contribute.
     assert.deepEqual(calls, [
       "dolphin",
       "beaver-tdd",
@@ -1042,10 +953,6 @@ describe("assemble — unknown profile names", () => {
     assert.equal(warns.length, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Frozen selection
-// ---------------------------------------------------------------------------
 
 describe("assemble — selection", () => {
   it("returns the frozen selection the build ran from", () => {

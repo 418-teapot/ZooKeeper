@@ -1,47 +1,3 @@
-/**
- * Lens-based context report producer — computes the context report
- * (`ContextReport`) from the host-agnostic lens transcript
- * (`HostMessage[]`), with no host message structures unpacked.
- *
- * Field rules:
- * - `exact` — API-reported tokens of the last completed assistant
- *   (input + output + reasoning + cache read + cache write).
- * - `cacheHitRate` — `cacheRead / (input + cacheRead + cacheWrite)` of
- *   that assistant, or null when no completed assistant exists or the
- *   denominator is zero.
- * - `heuristic` — CJK-aware estimate of every non-hidden message after
- *   the last completed assistant.
- * - `total` — exact + heuristic.
- * - categories: `user` / `tool` from part-level heuristics, `assistant`
- *   from API-reported `tokens.output` (with a text-only heuristic
- *   fallback), `system` as the residual `total − user − assistant −
- *   tool` (clamped at 0).
- *
- * Pruned tool calls are recognized by placeholder text: a tool-output
- * region whose text starts with `PRUNED_TOOL_OUTPUT_REPLACEMENT`
- * contributes the placeholder estimate instead of the original output,
- * so the tool category counts `input + placeholder` — what the model
- * actually sees after pruning.  A consumer that reports over a storage
- * transcript (which keeps the pre-prune original text) overlays the
- * state's effective marks with `materializeEffectiveMarks` first; the
- * overlay skips the marks the release phase protects, so the report
- * measures the same regions the model holds.  The overlaid placeholder
- * then flows through this same recognition, so the mark signal and the
- * text signal are complementary and never double-counted.
- *
- * Compaction boundary: category statistics (user/tool/assistant) only
- * reflect messages at/after the last message marked `compaction` (a
- * host-native compaction summary); messages before it are historical and
- * excluded.  The total/exact/heuristic fields are unaffected — they
- * always cover the whole transcript.
- *
- * A consumer that reports over the model-visible view materializes the
- * folded view as a lens transcript with `foldedLensTranscript` and feeds
- * it to the producer.
- *
- * @module
- */
-
 import type { ContextReport } from "./context-report.js";
 import type { HostMessage, ViewItem } from "./lens.js";
 import {
@@ -53,23 +9,6 @@ import { PRUNED_TOOL_OUTPUT_REPLACEMENT } from "./message-parts.js";
 import { blockIdOf, type SessionState } from "./state.js";
 import { formatSummaryText } from "./view-refs.js";
 
-// ---------------------------------------------------------------------------
-// Compaction boundary
-// ---------------------------------------------------------------------------
-
-/**
- * Compute the start ordinal for the report's category breakdown.
- *
- * The category statistics only reflect messages at/after the last
- * compaction-marked message (a host-native compaction summary); the
- * transcript interval before it is historical and excluded.  Returns 0
- * when no compaction message exists, so the category breakdown then
- * covers the whole transcript from the first message.
- *
- * @param messages - The lens transcript.
- * @returns The start ordinal for category statistics (the ordinal of the
- *   last compaction-marked message, or 0 when none exists).
- */
 function categoryStartIndex(messages: HostMessage[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i]?.compaction === true) return i;
@@ -77,31 +16,17 @@ function categoryStartIndex(messages: HostMessage[]): number {
   return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Report producer
-// ---------------------------------------------------------------------------
-
 /**
- * Compute a context report from the host-agnostic lens transcript.
+ * Builds the context report from the last exact usage plus later heuristics.
  *
- * Hidden messages are skipped by estimation, the heuristic tail, and the
- * category breakdown.  Category statistics start at the last compaction
- * boundary (see `categoryStartIndex`).
- *
- * @param messages - The lens transcript (host-projected, ordinal-aligned).
- * @returns The computed context report.
+ * Indexes from zero when the transcript has no completed assistant message;
+ * a null transcript is reported as empty.
  */
 export function computeContextReportLens(
   messages: HostMessage[] | undefined | null,
 ): ContextReport {
   const transcript = messages ?? [];
-
-  // ── Step 0: Find compaction boundary ──────────────────────────────
-  // After compaction, category statistics only reflect messages at/after
-  // the boundary; total (based on last completed assistant) is unchanged.
   const catStartIdx = categoryStartIndex(transcript);
-
-  // ── Step 1: Find the last completed assistant ──────────────────────
   const { index: lastAssistantIdx, exactTokens } =
     findLastCompletedAssistant(transcript);
   const exact = lastAssistantIdx >= 0 ? exactTokens : 0;
@@ -120,7 +45,6 @@ export function computeContextReportLens(
     }
   }
 
-  // ── Heuristic for messages after the last assistant (or all) ────────
   let heuristic = 0;
   const startIdx = lastAssistantIdx >= 0 ? lastAssistantIdx + 1 : 0;
   for (let i = startIdx; i < transcript.length; i++) {
@@ -129,10 +53,6 @@ export function computeContextReportLens(
 
   const total = exact + heuristic;
 
-  // ── Category breakdown (boundary-aware) ─────────────────────────────
-  // user / tool: part-level (region-level) CJK-aware heuristic.
-  // assistant: API exact output when available, else text-only heuristic
-  // fallback (tool regions excluded — they already landed in tool).
   let userTokens = 0;
   let toolTokens = 0;
   let assistantTokens = 0;
@@ -172,7 +92,6 @@ export function computeContextReportLens(
     }
   }
 
-  // ── System (residual) ───────────────────────────────────────────────
   const systemTokens = Math.max(
     0,
     total - userTokens - assistantTokens - toolTokens,
@@ -192,26 +111,10 @@ export function computeContextReportLens(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Folded transcript
-// ---------------------------------------------------------------------------
-
 /**
- * Materialize a folded view as a host-agnostic lens transcript.
+ * Folds the view into a transcript, replacing summary items with their text.
  *
- * A consumer that wants the report to reflect the model-visible view
- * (a host that folds compression blocks itself) feeds the folded
- * transcript to `computeContextReportLens`.  Each summary item becomes a
- * synthetic user-role content message whose text is `formatSummaryText`
- * — the same label/body the host adapters render — and each original
- * item keeps its backing lens messages verbatim.  Returns undefined when
- * nothing was folded, so the caller falls back to the raw transcript.
- *
- * @param items - The folded view items, in view order.
- * @param messages - The lens transcript aligned 1:1 with the items'
- *   original ordinals.
- * @param state - The session state (block map, for summary ids).
- * @returns The folded lens transcript, or undefined when nothing folded.
+ * Returns undefined when the view holds no summary item.
  */
 export function foldedLensTranscript(
   items: ViewItem[],

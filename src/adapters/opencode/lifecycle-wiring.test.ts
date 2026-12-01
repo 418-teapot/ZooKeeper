@@ -1,29 +1,3 @@
-/**
- * Tests for the OpenCode lifecycle wiring (`lifecycle-wiring.ts`).
- *
- * The wiring owns one kernel per plugin instance: it creates a session
- * scope on first use (an event other than `session.created` may be the
- * first thing the host says about a session), maps the host's own session
- * events onto that kernel, and tears everything down on plugin dispose.
- * The expectations below are the resources created and disposed, plus the
- * process-level records a deletion drops — never the wiring's internal
- * bookkeeping.
- *
- * Two boundaries get their own assertions: a deletion drops a session
- * exactly once whether or not a scope existed, and a dispose keeps the
- * persisted context of the sessions it stops because those sessions still
- * exist on the host side.  The two stops also differ by mode: the deletion
- * stops with `delete-session`, the dispose with `release-runtime`.  A
- * deletion that overlaps a running dispose still deletes the session, a
- * repeated deletion stays idempotent, and one failing record leaves the
- * other records applied and the failure reported.
- *
- * `withSessionWork` gets the same kind of assertions: every hook, tool and
- * per-session event enters through its session's permit, a call without a
- * live session runs nothing, and a stop cancels and awaits the work it
- * admits.  A session lifetime event bypasses that admission, because the
- * deletion of a stopped session still has to run.
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -62,16 +36,13 @@ import { createOpenCodeHostServices } from "./services.js";
 
 let _loggerDir: string;
 
-/** Scratch store directories the current test created. */
 const _storeDirs: string[] = [];
 
-/** The plugin instance under test. */
 let process: ProcessState;
 let store: StateStore;
 let runtime: ContextRuntime;
 let sessionCatalog: SessionResourceCatalog;
 
-/** Create a fresh instance runtime over a new scratch store. */
 function installSandbox(): StateStore {
   const dir = makeTmpDir("zoo-opencode-wiring-store");
   _storeDirs.push(dir);
@@ -99,16 +70,9 @@ afterEach(() => {
   }
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // shard cleanup is best effort
-  }
+  } catch {}
 });
 
-/**
- * Create an instance runtime over a scratch store and record deletions.
- *
- * @returns The store, its directory, and the session ids it deleted.
- */
 function sandboxStore() {
   const sandbox = installSandbox();
   const deletes: string[] = [];
@@ -120,7 +84,6 @@ function sandboxStore() {
   return { store: sandbox, dir: "", deletes };
 }
 
-/** Stage one cached compression for a session, as the transform would. */
 async function stageBlock(sessionID: string): Promise<void> {
   await runtime.commit(permitFor(sessionID), (state) => {
     state.blocks.set(1, {
@@ -136,16 +99,12 @@ async function stageBlock(sessionID: string): Promise<void> {
   });
 }
 
-/** An OpenCode session event as the `event` hook receives it. */
 function sessionEvent(type: string, id?: string) {
   return { type, properties: { info: id === undefined ? {} : { id } } };
 }
 
-/** Wiring over the real OpenCode declarations. */
 function buildWiring() {
   const declarations = createOpenCodeHostServices({
-    // No profile: the composition declares no settle strategy, so this
-    // wiring carries an engine-less session runtime.
     scope: createConfigScope({}, {}),
     client: {},
     directory: "",
@@ -160,7 +119,6 @@ function buildWiring() {
   });
 }
 
-/** Wiring over declarations whose disposers record (and optionally fail). */
 function buildRecordingWiring(options: { failSession?: boolean } = {}) {
   const log: string[] = [];
   const extension = defineExtensionService({
@@ -307,8 +265,6 @@ describe("OpenCode lifecycle wiring — host session events", () => {
 
   it("deletes the records of a session this instance never ensured", async () => {
     const wiring = buildWiring();
-    // The host wrote process-level records for a session whose events
-    // predate this plugin instance: no scope exists, the records do.
     process.sessionAgents.bind("ghost", "dolphin");
     runtime.setModelLimit(permitFor("ghost"), 1000, "model");
 
@@ -438,7 +394,6 @@ describe("OpenCode lifecycle wiring — deletion boundary", () => {
     await stageBlock("s1");
     process.sessionAgents.bind("s1", "dolphin");
 
-    // Hold one admitted hook so the dispose cannot finish its release.
     const blocker = gate();
     let holding = false;
     const hooks = withSessionWork(
@@ -467,8 +422,6 @@ describe("OpenCode lifecycle wiring — deletion boundary", () => {
 
     assert.deepEqual(disposedReport.errors, []);
     assert.equal(outcome.action, "stop-session");
-    // The host deleted the session, so nothing may stay behind even
-    // though the release ran first.
     assert.equal(store.load("s1").blocks.size, 0);
     assert.equal(process.sessionAgents.resolve("s1"), undefined);
     assert.deepEqual([...new Set(deletes)], ["s1"]);
@@ -618,7 +571,6 @@ describe("OpenCode lifecycle wiring — dispose", () => {
   });
 });
 
-/** Wait until `predicate` holds, or fail the test. */
 async function waitFor(predicate: () => boolean): Promise<void> {
   for (let tick = 0; tick < 200 && !predicate(); tick += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1));
@@ -626,7 +578,6 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   assert.equal(predicate(), true, "the expected state was never reached");
 }
 
-/** A promise the test releases by hand. */
 function gate() {
   let open = () => {};
   const waited = new Promise<void>((resolve) => {
@@ -635,12 +586,10 @@ function gate() {
   return { waited, open };
 }
 
-/** The `event` hook input as the host sends it. */
 type EventInput = {
   event: { type: string; properties?: Record<string, unknown> };
 };
 
-/** A tool entry as the composition hands it to the host. */
 function toolEntry(
   execute: (args: unknown, toolCtx: unknown) => Promise<ToolResult>,
 ) {
@@ -659,7 +608,6 @@ describe("session work around ordinary hooks", () => {
     const hooks = withSessionWork(
       {
         "tool.execute.before": async (input: { sessionID: string }) => {
-          // The session's scope exists by the time the body runs.
           log.push(`body:${input.sessionID}`);
         },
       },
@@ -1139,8 +1087,6 @@ describe("session work around host events", () => {
 
     await hooks.event({ event: sessionEvent("session.created", "s1") });
     await hooks.event({ event: sessionEvent("session.deleted", "s1") });
-    // The id is tombstoned by then: a permit would be refused, so this
-    // proves the deletion took the lifecycle path instead.
     const late = await hooks.event({
       event: sessionEvent("session.deleted", "s1"),
     });

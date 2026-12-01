@@ -1,22 +1,3 @@
-/**
- * Tests for the lens-based purge-errors producer (`producers/purge-errors.ts`).
- *
- * Two layers:
- * 1. **Purge semantics** — the lens producer's decisions over
- *    `HostMessage` transcripts are pinned literally: marks every
- *    error-status call's input region (across messages and within one
- *    message), skips non-error statuses, absent statuses, text-only
- *    messages, protected tools, zero-benefit inputs, and already-marked
- *    calls (idempotent re-runs), and honours the message-count
- *    protection window.
- * 2. **Lens-specific semantics** — explicit self-gating parameters
- *    (minMessages, thresholdContext), the protection map fail-closed, the
- *    folded/
- *    pruned ordinal predicate, the call-level idempotency across both
- *    region keys, and the canon-invariance linkage (acceptance:
- *    replacing an error input with the placeholder never changes
- *    `canon`).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -44,32 +25,18 @@ import {
   runPurgeErrors,
 } from "./purge-errors.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
-/** Input long enough to reclaim tokens against the error-input placeholder. */
 const LONG_INPUT = "very long command ".repeat(50);
 
-/** Input too short to reclaim tokens against the error-input placeholder. */
 const SHORT_INPUT = "ls";
 
-/** Output long enough to reclaim tokens against the output placeholder. */
 const LONG_OUTPUT = "detailed error trace ".repeat(20);
 
-/** Output too short to reclaim tokens against the output placeholder. */
 const SHORT_OUTPUT = "err";
 
-/** Model limit used to open the context-fraction gate. */
 const MODEL_LIMIT = 1_000_000;
 
-/**
- * Net reclaim of one LONG_INPUT mark: ceil(900/4) = 225 tokens minus the
- * error-input placeholder estimate of 18 tokens.
- */
 const INPUT_MARK_TOKENS = 207;
 
-/** One tool call in a fixture message. */
 interface CallSpec {
   tool: string;
   input: string;
@@ -77,7 +44,6 @@ interface CallSpec {
   status?: string;
 }
 
-/** An error-status call with the given fields. */
 function errCall(
   tool = "bash",
   input = LONG_INPUT,
@@ -87,13 +53,6 @@ function errCall(
   return { tool, input, output, status };
 }
 
-/**
- * Pi-shaped lens transcript: the call's input and output live in
- * different messages, paired by call identity into the invocation
- * table at projection time (see `adapters/pi/history.ts`).
- *
- * @returns The transcript: user, assistant tool-call, tool-result.
- */
 function piLensPair(): HostMessage[] {
   return [
     makeMsg("user", ["do it"]),
@@ -112,10 +71,6 @@ function piLensPair(): HostMessage[] {
   ];
 }
 
-/**
- * Plant a pre-existing output-region mark (e.g. written by dedup)
- * on the given state.
- */
 function seedOutputMark(
   state: SessionState,
   ordinal: number,
@@ -131,10 +86,6 @@ function seedOutputMark(
   });
 }
 
-/**
- * Purge-errors options with both gates open over the given transcript
- * (empty protection window, no protected tools).
- */
 function purgeOptions(
   messages: HostMessage[],
   overrides: Partial<PurgeErrorsProducerOptions> = {},
@@ -148,10 +99,6 @@ function purgeOptions(
   };
 }
 
-/**
- * Run purge-errors with the common open options over a fresh state and
- * return the created mark keys (sorted) and the reported reclaim tokens.
- */
 function runOpen(
   messages: HostMessage[],
   overrides: Partial<PurgeErrorsProducerOptions> = {},
@@ -164,10 +111,6 @@ function runOpen(
   );
   return { keys: [...state.marks.keys()].sort(), tokens: result.tokens };
 }
-
-// ===========================================================================
-// Purge semantics
-// ===========================================================================
 
 describe("purge semantics", () => {
   it("marks an error-status call's input region and returns pending marks", () => {
@@ -222,9 +165,6 @@ describe("purge semantics", () => {
   });
 
   it("honours the message-count protection window", () => {
-    // Protected ordinals [2, 4) are excluded from the scan entirely.
-    // Each input "call-a".repeat(20) = 120 chars → ceil(120/4) = 30
-    // tokens, net 30 − 18 (placeholder) = 12 per mark.
     const lens = [
       lensMsg([errCall("bash", "call-a".repeat(20), "out-a")]),
       lensMsg([errCall("bash", "call-b".repeat(20), "out-b")]),
@@ -254,8 +194,6 @@ describe("purge semantics", () => {
   });
 
   it("protects a tool region anchored at a user instruction ordinal", () => {
-    // The map protects instruction ordinals outside the active tail too,
-    // so the middle failed call is skipped.
     const lens = [
       lensMsg([errCall()]),
       lensMsg([errCall()]),
@@ -321,7 +259,6 @@ describe("purge semantics", () => {
   });
 
   it("ignores calls without a status field", () => {
-    // No status property at all (the `errCall` default would inject one).
     const lens = [
       lensMsg([{ tool: "bash", input: LONG_INPUT, output: LONG_OUTPUT }]),
     ];
@@ -335,10 +272,6 @@ describe("purge semantics", () => {
     assert.equal(result.tokens, INPUT_MARK_TOKENS);
   });
 });
-
-// ===========================================================================
-// Lens-specific gating semantics
-// ===========================================================================
 
 describe("lens-specific gating semantics", () => {
   it("fail-closed: an absent protection map skips with zero side effects", () => {
@@ -378,7 +311,7 @@ describe("lens-specific gating semantics", () => {
       thresholdContext: 0,
       protection: buildProtectionMap(above, 0, 0),
     });
-    assert.equal(r21.created, 21); // one input mark per error call
+    assert.equal(r21.created, 21);
   });
 
   it("context gate: below threshold skips, at threshold opens, above runs", () => {
@@ -394,7 +327,6 @@ describe("lens-specific gating semantics", () => {
     });
     assert.equal(rBelow.created, 0);
 
-    // Equality opens the gate.
     const at = makeState();
     const rAt = runPurgeErrors(at, projectMessages(lens), {
       minMessages: 0,
@@ -418,8 +350,6 @@ describe("lens-specific gating semantics", () => {
     const lens = [lensMsg([errCall()])];
     const total = measureMessages(lens).total;
 
-    // total / (2 * total) == 0.5 — equality with the configured
-    // threshold opens.
     const at = makeState();
     const rAt = runPurgeErrors(at, projectMessages(lens), {
       minMessages: 0,
@@ -429,7 +359,6 @@ describe("lens-specific gating semantics", () => {
     });
     assert.equal(rAt.created, 1);
 
-    // total / (3 * total) < 0.5 — closed.
     const below = makeState();
     const rBelow = runPurgeErrors(below, projectMessages(lens), {
       minMessages: 0,
@@ -465,10 +394,6 @@ describe("lens-specific gating semantics", () => {
   });
 });
 
-// ===========================================================================
-// Lens-specific skip and mark semantics
-// ===========================================================================
-
 describe("lens-specific skip and mark semantics", () => {
   it("skips ordinals reported as folded or pruned via prunedOrdinals", () => {
     const state = makeState();
@@ -480,7 +405,7 @@ describe("lens-specific skip and mark semantics", () => {
       protection: buildProtectionMap(lens, 0, 0),
       prunedOrdinals: (ordinal) => ordinal === 0,
     });
-    assert.equal(result.created, 1); // only the second call survives
+    assert.equal(result.created, 1);
     assert.equal(state.marks.size, 1);
     assert.ok(state.marks.has(markKey(1, 0)));
   });
@@ -506,7 +431,6 @@ describe("lens-specific skip and mark semantics", () => {
   });
 
   it("an existing mark on either region of the call suppresses the whole call", () => {
-    // Pre-existing input mark.
     const stateA = makeState();
     stateA.marks.set(markKey(0, 0), {
       anchorOrdinal: 0,
@@ -527,7 +451,6 @@ describe("lens-specific skip and mark semantics", () => {
     assert.equal(stateA.marks.size, 1);
     assert.equal(stateA.marks.get(markKey(0, 0))?.content, "preexisting");
 
-    // Pre-existing output mark (e.g. written by dedup) also suppresses.
     const stateB = makeState();
     stateB.marks.set(markKey(0, 1), {
       anchorOrdinal: 0,
@@ -597,7 +520,6 @@ describe("lens-specific skip and mark semantics", () => {
     assert.ok(inputMark);
     assert.equal(inputMark.content.length, 16_000);
     assert.equal(inputMark.content, "x".repeat(16_000));
-    // contentTokens still reflects the full-content reclaim.
     assert.equal(
       inputMark.contentTokens,
       estimateTokenCount(big) -
@@ -613,10 +535,6 @@ describe("lens-specific skip and mark semantics", () => {
   });
 });
 
-// ===========================================================================
-// Cross-message output lookup (pi-shaped lens)
-// ===========================================================================
-
 describe("cross-message output lookup via the invocation table", () => {
   it("marks the input region when the output lives in another message", () => {
     const lens = piLensPair();
@@ -628,11 +546,6 @@ describe("cross-message output lookup via the invocation table", () => {
   });
 
   it("an existing mark on the referenced output region suppresses the call", () => {
-    // The dedup producer holds the output-region key of the
-    // linked tool-result message; purge-errors must see it through the
-    // invocation entry's output address (a layout scan for a
-    // same-message sibling on pi would find nothing and re-mark the
-    // call).
     const state = makeState();
     seedOutputMark(state, 2, 0);
     const lens = piLensPair();
@@ -675,7 +588,7 @@ describe("cross-message output lookup via the invocation table", () => {
             input: LONG_INPUT,
             output: "",
             status: "error",
-            outputRef: { ordinal: 2 }, // regionIndex absent → 0
+            outputRef: { ordinal: 2 },
           },
         ],
       }),
@@ -690,8 +603,6 @@ describe("cross-message output lookup via the invocation table", () => {
   });
 
   it("a dangling output reference (non tool-output region) has no output key", () => {
-    // The ref points at a content region — there is no output key to
-    // cross-check, so the call is still marked on its input key.
     const lens = [
       makeMsg("user", ["do it"]),
       makeAssistantMsg({
@@ -711,10 +622,6 @@ describe("cross-message output lookup via the invocation table", () => {
     assert.deepEqual(keys, [markKey(1, 0)]);
   });
 });
-
-// ===========================================================================
-// Canon invariance (acceptance: purge never changes the block hash input)
-// ===========================================================================
 
 describe("canon invariance under purge-errors", () => {
   it("replacing the error input with the placeholder leaves canon unchanged", () => {
@@ -749,8 +656,6 @@ describe("canon invariance under purge-errors", () => {
     });
     assert.equal(result.created, 1);
 
-    // Simulate the release phase: replace every marked input region
-    // with the error-input placeholder.
     for (const mark of state.marks.values()) {
       setRegionText(
         lens[mark.anchorOrdinal],

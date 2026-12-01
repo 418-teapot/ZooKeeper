@@ -1,17 +1,3 @@
-/**
- * Tests for the pipeline's side-effect-free preview (`pipeline.ts`).
- *
- * Boundary: `previewRound` — it runs the transform's phases over a
- * supplied session state and returns the round's view, its numbering and
- * the projection of the messages the transform would send.  The real
- * transform (state commit, notices, logs, published view) is exercised
- * elsewhere; here every assertion checks that the preview produced the
- * same rendering while writing nothing.
- *
- * Fixtures use the pi adapter, because the pi transcript splits one tool
- * call across an assistant `toolCall` block and a separate `toolResult`
- * message — the shape the page must keep together.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { createPiAdapter } from "../../adapters/pi/adapter.js";
@@ -33,14 +19,8 @@ afterEach(() => {
   _resetForTesting();
 });
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** A config with no protection map: no mark is released or produced. */
 const CONFIG: ContextPruningConfig = {};
 
-/** One user turn, one assistant turn with thinking + a tool call, its result. */
 function transcript(): PiAgentMessage[] {
   return [
     { role: "user", content: "看一下目录" },
@@ -67,7 +47,6 @@ function transcript(): PiAgentMessage[] {
   ];
 }
 
-/** Preview one transcript against the given state. */
 function preview(
   messages: PiAgentMessage[],
   state = makeState(),
@@ -82,10 +61,6 @@ function preview(
     config,
   });
 }
-
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
 
 describe("previewRound rendering", () => {
   it("returns the round's numbering, view items and rendered projection", () => {
@@ -104,8 +79,6 @@ describe("previewRound rendering", () => {
     const round = preview(transcript());
 
     assert.ok(round !== undefined);
-    // The assistant message carries m2's line ref; the result message is
-    // part of the same fold unit and stays unnumbered.
     assert.deepEqual(
       round.rendered.messages[1]?.regions.map((region) => region.get()),
       ["思考".repeat(40), "[m2] 我来执行", '{"command":"ls"}'],
@@ -169,8 +142,6 @@ describe("previewRound rendering", () => {
       round.numbered.map((entry) => entry.n),
       [1, 2],
     );
-    // The page reads this: the ref the transform injected, the block label
-    // and the summary text the model receives.
     assert.deepEqual(
       round.rendered.messages.map((message) =>
         message.regions.map((region) => region.get()),
@@ -179,10 +150,6 @@ describe("previewRound rendering", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Isolation
-// ---------------------------------------------------------------------------
 
 describe("previewRound isolation", () => {
   it("leaves the supplied state untouched", () => {
@@ -225,7 +192,6 @@ describe("previewRound isolation", () => {
 
     assert.ok(round !== undefined);
     assert.deepEqual(_getBufferForTesting(), []);
-    // The stale transition happened on the copy only.
     assert.equal(state.blocks.get(1)?.status, "active");
   });
 

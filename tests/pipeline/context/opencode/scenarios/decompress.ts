@@ -1,26 +1,8 @@
-/**
- * Scenarios — decompress dual path and restore gate.
- *
- * - G-DEC-01: restore vs recall — active block restores (two-round view
- *   effect), a block that stopped folding keeps its record and recalls
- *   its persisted summary (idempotent, zero state change), a 17000-char
- *   summary block is created and then consumed (its recall truncates to
- *   the cap), and invalid / missing block ids error loudly listing every
- *   retained block.
- * - G-DEC-02: maxFillPercent gate three states — restore skipped when no
- *   model limit is known, restore rejected at a 20000-token limit (delta
- *   guidance, zero state change), and the same restore allowed at a
- *   500000-token limit.
- *
- * @module
- */
-
 import type { Scenario } from "../types.js";
 import { longConversation, makeRange } from "./conversation.js";
 
 const SID = "golden-g-dec-01";
 
-/** Compress + decompress config shared by both scenarios. */
 function decConfig(maxFillPercent: number) {
   return {
     activeMessages: 15,
@@ -36,18 +18,6 @@ function decConfig(maxFillPercent: number) {
   };
 }
 
-/**
- * G-DEC-01 — restore and recall dual path.
- *
- * b1 is consumed by b2, and the record stays in the map: recall of b1
- * reads back its persisted summary with zero state change.  Restoring b2
- * consumes it the same way, so both records stay recallable (b2's recall
- * carries b1's index line) and the invented-id error lists them all.  A
- * third block with a 17000-char summary is created as b3 — the id
- * counter only moves forward — and then consumed by b4; recall of b3
- * truncates to `RECALL_MAX_CHARS` with a Chinese tail note.  Invalid ids
- * error loudly.
- */
 export const G_DEC_01: Scenario = {
   id: "G-DEC-01",
   sessionID: SID,
@@ -116,9 +86,6 @@ export const G_DEC_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // m10 is the long block's folded summary → resolves to its
-        // interval [9, 13); m13 is a16 → end 16, the last ordinal the
-        // protection boundary (16) admits: [9, 16) swallows the block.
         ranges: [
           {
             fromRef: "m0010",
@@ -137,16 +104,6 @@ export const G_DEC_01: Scenario = {
   ],
 };
 
-/**
- * G-DEC-02 — maxFillPercent gate three states.
- *
- * Restore of b1 with no model limit skips the gate.  The restored block
- * stays in the map and the id counter only moves forward, so the block
- * created in round 4 takes the next id (b2); restoring it with a
- * 20000-token limit at 30% fill is rejected with the delta-guidance
- * error text and zero state change, and the same restore with a
- * 500000-token limit passes.
- */
 export const G_DEC_02: Scenario = {
   id: "G-DEC-02",
   sessionID: "golden-g-dec-02",
@@ -186,9 +143,6 @@ export const G_DEC_02: Scenario = {
       label: "restore-rejected-at-limit",
       messages: longConversation("golden-g-dec-02"),
       action: {
-        // b2 (the round-4 block — the restored b1 keeps its record, so
-        // ids never repeat) is still active: restoring it at 30% of
-        // 20000 trips the fill gate with the delta-guidance error text.
         kind: "decompress-tool",
         blockId: "b2",
       },

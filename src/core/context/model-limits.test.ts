@@ -1,11 +1,3 @@
-/**
- * Tests for the per-session model context-limit registry.
- *
- * Boundary: `createModelLimitRegistry` (the registry instance the context
- * runtime composes).  Covers: set/get round-trip, unknown-session reads,
- * invalid-input rejection, overwrite semantics, single-session clearing,
- * and the isolation of two instances.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createModelLimitRegistry } from "./model-limits.js";

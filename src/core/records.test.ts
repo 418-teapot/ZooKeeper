@@ -1,10 +1,3 @@
-/**
- * Tests for the shared plain-record guard (`src/core/records.ts`).
- *
- * The guard is the single definition every persisted-payload parser uses, so
- * the boundary under test is the exported predicate itself: what counts as a
- * spreadable / indexable plain record and what does not.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isRecord } from "./records.js";

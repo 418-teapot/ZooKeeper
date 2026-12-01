@@ -1,27 +1,3 @@
-/**
- * Tests for the OpenCode `session.idle` loop settle wiring.
- *
- * Covers the settled-turn wake path end to end through `buildPlugin`'s
- * persistent `event` hook: the todo list is the sole wake authority — a
- * dolphin idle with unfinished active work wakes via `promptAsync` with
- * the core-rendered text whatever the settled turn did (read-only, no,
- * or delegating), and prose never suppresses the wake because a real
- * wait on the user is declared through the `blocked` status.  Structural
- * exemptions stay silent: aborted turns and turns ending at an
- * unanswered question tool.  A delivered wake locks the session: a
- * text-only reply to a wake stays silent without spending budget, any
- * tool activity releases the lock, and a real user message clears both
- * the lock and the budget.  Non-dolphin sessions, an exhausted budget,
- * and a profile without an `onSettled` contribution or without a valid
- * `[zoo.continuation].max_wakes` all stay silent.
- *
- * A second suite drives the auto-debug strategy end to end against a
- * real `zdebug` release binary and an on-disk Case: verify exit 0
- * converges silently, exit 1 wakes with the re-run verdict, a
- * broken criterion (exit > 1) silences as `verify-error`, a spent wake
- * budget stops further wakes, and an aborted turn is interdicted before
- * the strategy is consulted.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -40,21 +16,11 @@ import { makeTmpDir } from "../../testkits/tmp.js";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
 import { CONTINUATION_PROMPT } from "../todo-continuation/decide.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** An OpenCode todo payload with active work. */
 const ACTIVE_TODOS = [
   { content: "Wire source", status: "in_progress", priority: "high", id: "1" },
   { content: "Update tests", status: "pending", priority: "medium", id: "2" },
 ];
 
-/**
- * A settled turn that performed mutating work: a user boundary, then an
- * assistant message carrying a `write` tool call and an ordinary final
- * text (a status report, not a user-directed question).
- */
 const WORKED_TURN = [
   {
     info: { role: "user" },
@@ -69,24 +35,13 @@ const WORKED_TURN = [
   },
 ];
 
-/**
- * The host's injected wake, echoed back into the transcript as a user
- * message (the turn boundary of the reply being classified).
- */
 const WAKE_ECHO = {
   info: { role: "user" },
   parts: [{ type: "text", text: CONTINUATION_PROMPT }],
 };
 
-/**
- * The agent-role table config.toml declares: dolphin is the orchestrator.
- *
- * The OpenCode host hands this role to the planner, so the fixture must
- * declare it or the selection is invalid and nothing registers.
- */
 const RAW_AGENTS = { agent: { dolphin: { mode: "primary" } } };
 
-/** The profile that enables the todo-continuation settle judge. */
 const CONTINUATION_PROFILE = {
   agents: ["dolphin"],
   skills: [],
@@ -95,13 +50,6 @@ const CONTINUATION_PROFILE = {
   commands: [],
 };
 
-/**
- * Build a `[zoo]` config with the loop profile enabled.
- *
- * @param maxWakes - The `[zoo.continuation].max_wakes` value.
- * @param hooks - The profile hooks list.
- * @returns The zoo config.
- */
 function zooConfig(maxWakes = 3, hooks = ["todo-continuation"]) {
   return {
     mode: { poly: { ...CONTINUATION_PROFILE, hooks } },
@@ -109,7 +57,6 @@ function zooConfig(maxWakes = 3, hooks = ["todo-continuation"]) {
   };
 }
 
-/** A recorded `promptAsync` call. */
 type PromptCall = {
   path: { id: string };
   body: {
@@ -119,17 +66,6 @@ type PromptCall = {
   };
 };
 
-/**
- * Build a stub OpenCode client exposing the APIs the loop path
- * reads (`session.todo`, `session.messages`, `session.promptAsync`).
- *
- * The transcript is mutable through `setTranscript` so one test can
- * replay a sequence of settles (wake, then the turn the wake triggered).
- *
- * @param opts - Per-test overrides for todos and the transcript.
- * @returns The client, the recorded `promptAsync` calls, and a transcript
- *   setter.
- */
 function makeClient(
   opts: {
     todos?: Array<Record<string, unknown>>;
@@ -143,8 +79,6 @@ function makeClient(
   const calls: PromptCall[] = [];
   let transcript = opts.messages ?? WORKED_TURN;
   const client = {
-    // The plugin pre-reads the host config; the wake path registers only
-    // the agent table's dolphin as the default primary agent.
     config: { get: async () => ({ data: RAW_AGENTS }) },
     session: {
       todo: async () => ({ data: opts.todos ?? ACTIVE_TODOS }),
@@ -164,13 +98,6 @@ function makeClient(
   };
 }
 
-/**
- * Bind a session to an agent through the infrastructure event hook.
- *
- * @param plugin - The plugin built by `buildPlugin`.
- * @param agent - The agent to bind.
- * @param sessionID - The session to bind.
- */
 async function bindAgent(
   plugin: Record<string, any>,
   agent: string,
@@ -184,12 +111,6 @@ async function bindAgent(
   });
 }
 
-/**
- * Send a `session.idle` event for a session.
- *
- * @param plugin - The plugin built by `buildPlugin`.
- * @param sessionID - The settled session.
- */
 async function idle(
   plugin: Record<string, any>,
   sessionID = "s1",
@@ -203,10 +124,6 @@ afterEach(() => {
   _resetForTesting();
   _resetOpenCodeProcessStateForTesting();
 });
-
-// ---------------------------------------------------------------------------
-// Wake path
-// ---------------------------------------------------------------------------
 
 describe("session.idle — dolphin wake path", () => {
   it("wakes once with the core reminder text", async () => {
@@ -293,10 +210,6 @@ describe("session.idle — dolphin wake path", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Stop-cause classification
-// ---------------------------------------------------------------------------
-
 describe("session.idle — awaiting-input classification", () => {
   it("stays silent when the transcript ends at an unanswered question", async () => {
     const { client, calls } = makeClient({
@@ -347,18 +260,7 @@ describe("session.idle — awaiting-input classification", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Settled turns: the todo list is the sole wake authority
-// ---------------------------------------------------------------------------
-
 describe("session.idle — the list decides wakefulness", () => {
-  /**
-   * Build a transcript with a user boundary and one assistant message
-   * carrying the given parts.
-   *
-   * @param parts - The assistant message parts.
-   * @returns The transcript.
-   */
   function turnWith(
     parts: Array<Record<string, unknown>>,
   ): Array<Record<string, unknown>> {
@@ -386,8 +288,6 @@ describe("session.idle — the list decides wakefulness", () => {
   });
 
   it("wakes when the settled turn's only tool call is read-only", async () => {
-    // The old no-progress false-negative hole: a read-only or planning
-    // turn is still activity, and wakefulness is the list's call.
     for (const tool of ["read", "grep", "todo"]) {
       const { client, calls } = makeClient({
         messages: turnWith([
@@ -405,8 +305,6 @@ describe("session.idle — the list decides wakefulness", () => {
   });
 
   it("wakes even when the settled turn made no tool call at all", async () => {
-    // Without a prior wake there is no lock, so a pure-text settle with
-    // unfinished active work still wakes: prose is never a stop signal.
     const { client, calls } = makeClient({
       messages: turnWith([{ type: "text", text: "Everything is done." }]),
     });
@@ -419,8 +317,6 @@ describe("session.idle — the list decides wakefulness", () => {
   });
 
   it("wakes for a task delegation whatever the delegated agent", async () => {
-    // The executor/read-only distinction is gone: any tool call is
-    // activity, the list decides wakefulness.
     for (const agent of ["beaver", "lynx"]) {
       const { client, calls } = makeClient({
         messages: turnWith([
@@ -442,8 +338,6 @@ describe("session.idle — the list decides wakefulness", () => {
   });
 
   it("wakes even when the final text solicits the user's approval", async () => {
-    // A genuine wait on the user is declared through a blocked task,
-    // never guessed from the turn's prose.
     const { client, calls } = makeClient({
       messages: turnWith([
         { type: "tool", tool: "write", state: { status: "completed" } },
@@ -513,10 +407,6 @@ describe("session.idle — the list decides wakefulness", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Blocked tasks: the declared wait on the user
-// ---------------------------------------------------------------------------
-
 describe("session.idle — blocked tasks", () => {
   it("stays silent when every remaining task is blocked", async () => {
     const { client, calls } = makeClient({
@@ -544,8 +434,6 @@ describe("session.idle — blocked tasks", () => {
   });
 
   it("wakes a mixed list and renders blocked lines without a suffix", async () => {
-    // The OpenCode todo payload carries no blocker field, so the
-    // waiting-on suffix is absent there by construction.
     const { client, calls } = makeClient({
       todos: [
         {
@@ -577,12 +465,7 @@ describe("session.idle — blocked tasks", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Awaiting-progress lock
-// ---------------------------------------------------------------------------
-
 describe("session.idle — awaiting-progress lock", () => {
-  /** Consume the wake's user-message echo exactly as the host would. */
   async function feedWakeEcho(
     plugin: Record<string, any>,
     messageID: string | undefined,
@@ -602,7 +485,6 @@ describe("session.idle — awaiting-progress lock", () => {
     });
   }
 
-  /** An assistant message carrying the given parts. */
   function assistantTurn(
     parts: Array<Record<string, unknown>>,
   ): Record<string, unknown> {
@@ -618,8 +500,6 @@ describe("session.idle — awaiting-progress lock", () => {
     assert.equal(calls.length, 1, "the working settle wakes");
     await feedWakeEcho(plugin, calls[0].body.messageID);
 
-    // The woken turn merely answers in prose: silence, and the lock
-    // holds.
     setTranscript([
       ...WORKED_TURN,
       WAKE_ECHO,
@@ -628,8 +508,6 @@ describe("session.idle — awaiting-progress lock", () => {
     await idle(plugin);
     assert.equal(calls.length, 1, "a text-only reply to a wake stays silent");
 
-    // A later active turn still wakes: the silenced reply left the
-    // second allowance untouched.
     setTranscript([
       ...WORKED_TURN,
       WAKE_ECHO,
@@ -651,8 +529,6 @@ describe("session.idle — awaiting-progress lock", () => {
     assert.equal(calls.length, 1);
     await feedWakeEcho(plugin, calls[0].body.messageID);
 
-    // Any tool call releases the lock — reads and todo updates
-    // included — and the list is re-judged normally.
     setTranscript([
       ...WORKED_TURN,
       WAKE_ECHO,
@@ -684,8 +560,6 @@ describe("session.idle — awaiting-progress lock", () => {
     await idle(plugin);
     assert.equal(calls.length, 1, "the lock silences the text-only reply");
 
-    // A genuine user turn resets the budget AND clears the lock, so
-    // even a text-only settle under the fresh budget wakes again.
     await plugin.event({
       event: {
         type: "message.updated",
@@ -770,10 +644,6 @@ describe("session.idle — aborted classification", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Budget
-// ---------------------------------------------------------------------------
-
 describe("session.idle — reminder budget", () => {
   it("stops injecting once the budget is spent", async () => {
     const { client, calls } = makeClient();
@@ -791,14 +661,11 @@ describe("session.idle — reminder budget", () => {
     const plugin = await buildPlugin({ client }, zooConfig(1), RAW_AGENTS);
     await bindAgent(plugin, "dolphin");
 
-    // First wake consumes the single reminder and records the injected
-    // message id used to recognize its echo.
     await idle(plugin);
     assert.equal(calls.length, 1);
     const echoID = calls[0].body.messageID;
     assert.ok(echoID, "the injected message carries an id");
 
-    // The wake echo is a user message too — it must not reset.
     await plugin.event({
       event: {
         type: "message.updated",
@@ -810,7 +677,6 @@ describe("session.idle — reminder budget", () => {
     await idle(plugin);
     assert.equal(calls.length, 1, "echo must not reset the budget");
 
-    // A genuine user message resets the budget.
     await plugin.event({
       event: {
         type: "message.updated",
@@ -834,14 +700,9 @@ describe("session.idle — reminder budget", () => {
     const plugin = await buildPlugin({ client }, zooConfig(1), RAW_AGENTS);
     await bindAgent(plugin, "dolphin");
 
-    // First wake consumes the single reminder; the echoed
-    // `message.updated` has not arrived yet.
     await idle(plugin);
     assert.equal(calls.length, 1);
 
-    // A genuine user message arrives before the echo.  Its id does not
-    // match the recorded injection, so it must reset the budget instead
-    // of being swallowed as the echo.
     await plugin.event({
       event: {
         type: "message.updated",
@@ -865,11 +726,6 @@ describe("session.idle — reminder budget", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Auto-debug end to end (real zdebug binary + on-disk Case)
-// ---------------------------------------------------------------------------
-
-/** A profile enabling only the auto-debug settle strategy. */
 const AUTODEBUG_PROFILE = {
   agents: ["dolphin"],
   skills: [],
@@ -878,12 +734,6 @@ const AUTODEBUG_PROFILE = {
   commands: [],
 };
 
-/**
- * Build a `[zoo]` config enabling the auto-debug strategy.
- *
- * @param maxWakes - The `[zoo.autodebug].max_wakes` allowance.
- * @returns The zoo config.
- */
 function autoDebugZooConfig(maxWakes = 3) {
   return {
     mode: { poly: { ...AUTODEBUG_PROFILE } },
@@ -896,18 +746,15 @@ function autoDebugZooConfig(maxWakes = 3) {
 describe("session.idle — auto-debug end to end", () => {
   let origDebug: string | undefined;
 
-  // The strategy's silence reason is only observable at debug level.
   beforeEach(() => {
     origDebug = saveEnv("ZOO_DEBUG");
     process.env.ZOO_DEBUG = "1";
-    // Fail loudly, never skip, when the release binary is missing.
     requireZdebugBinary();
   });
   afterEach(() => {
     restoreEnv("ZOO_DEBUG", origDebug);
   });
 
-  /** The auto-debug strategy's silence reason for the last settle. */
   function silenceReason(): unknown {
     const silent = _getBufferForTesting().filter(
       (entry) =>
@@ -916,13 +763,6 @@ describe("session.idle — auto-debug end to end", () => {
     return silent.at(-1)?.reason;
   }
 
-  /**
-   * Build the plugin over a fixture workspace, wiring the real binary.
-   *
-   * @param fixture - The workspace/Case fixture.
-   * @param maxWakes - The auto-debug wake allowance.
-   * @returns The plugin and its recorded wake calls.
-   */
   async function pluginFor(fixture: CaseFixture, maxWakes = 3) {
     const { client, calls } = makeClient();
     const plugin = await buildPlugin(
@@ -1029,11 +869,6 @@ describe("session.idle — auto-debug end to end", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Settle cancellation (session or extension stop)
-// ---------------------------------------------------------------------------
-
-/** A promise plus its resolvers, used to hold a step mid-flight. */
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
@@ -1044,25 +879,16 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/**
- * Run the pending microtasks so a parked promise can complete.
- *
- * Admission and stop are promise chains, so a bounded number of turns is
- * enough to reach the point where a stop either completed or parked on the
- * admitted work.
- */
 async function flushMicrotasks(turns = 20): Promise<void> {
   for (let i = 0; i < turns; i += 1) await Promise.resolve();
 }
 
-/** A workspace holding one discoverable Case directory. */
 function caseWorkspace(): string {
   const workspace = makeTmpDir("zoo-loop-cancel");
   mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
   return workspace;
 }
 
-/** A `case status` report whose verify pointer is materialized. */
 const OPEN_CASE_REPORT = {
   stdout: JSON.stringify({
     ok: true,
@@ -1076,7 +902,6 @@ const OPEN_CASE_REPORT = {
   exitCode: 0,
 };
 
-/** Whether the log holds an entry named `event` since the last reset. */
 function loggedEvent(event: string): boolean {
   return _getBufferForTesting().some((entry) => entry.event === event);
 }

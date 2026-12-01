@@ -1,19 +1,9 @@
-/**
- * Tests for the pure selection planner in `src/core/selection.ts`.
- *
- * The planner is the only place that decides which declared units run:
- * it reads the mode profile, the unit array, the capability availability
- * keys and the agent-modes map, and returns an immutable `Selection`.
- * Every expectation here is an independent literal (a known profile /
- * registry pair), never a re-computation of the planner's own logic.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ModeProfile } from "./config-types.js";
 import { derivePrimaries, planSelection } from "./selection.js";
 import type { CapabilityKey, UnitDescriptor, UnitKind } from "./unit.js";
 
-/** A descriptor whose factory must never run under the planner. */
 function mockUnit(
   name: string,
   kind: UnitKind,
@@ -31,7 +21,6 @@ function mockUnit(
   } as UnitDescriptor;
 }
 
-/** The registry used by most cases, deliberately not in profile order. */
 const UNITS: UnitDescriptor[] = [
   mockUnit("pruning", "hook"),
   mockUnit("compress", "tool"),
@@ -41,7 +30,6 @@ const UNITS: UnitDescriptor[] = [
   mockUnit("beaver-tdd", "skill"),
 ];
 
-/** A profile listing agents in a different order than the registry. */
 const PROFILE: ModeProfile = {
   name: "poly",
   agents: ["mola", "dolphin"],
@@ -436,14 +424,12 @@ describe("planSelection — primaries", () => {
 });
 
 describe("planSelection — orchestrator role policy", () => {
-  /** Agents in the registry, with the profile enabling them. */
   const ROLE_UNITS: UnitDescriptor[] = [
     mockUnit("dolphin", "agent"),
     mockUnit("mola", "agent"),
     mockUnit("beaver", "agent"),
   ];
 
-  /** A profile whose orchestrator is deliberately not the first agent. */
   const ROLE_PROFILE: ModeProfile = {
     name: "p",
     agents: ["mola", "dolphin"],
@@ -467,7 +453,6 @@ describe("planSelection — orchestrator role policy", () => {
     assert.equal(selection.status, "ready");
     assert.equal(selection.orchestrator, "dolphin");
     assert.deepEqual(selection.report.invalid, null);
-    // Every primary stays declared; the orchestrator is a role on top.
     assert.deepEqual(selection.primaries, ["mola", "dolphin"]);
   });
 
@@ -538,7 +523,6 @@ describe("planSelection — orchestrator role policy", () => {
       cause: "needs-missing",
       primaries: ["dolphin"],
     });
-    // The remaining primary is never promoted to orchestrator.
     assert.equal(selection.orchestrator, undefined);
   });
 
@@ -577,13 +561,11 @@ describe("planSelection — orchestrator role policy", () => {
 });
 
 describe("planSelection — host materialisation", () => {
-  /** The registry of the materialisation cases. */
   const MATERIALISED_UNITS: UnitDescriptor[] = [
     mockUnit("dolphin", "agent"),
     mockUnit("mola", "agent"),
   ];
 
-  /** A profile enabling both agents of that registry. */
   const TWO_AGENTS: ModeProfile = {
     name: "p",
     agents: ["dolphin", "mola"],
@@ -593,7 +575,6 @@ describe("planSelection — host materialisation", () => {
     commands: [],
   };
 
-  /** Both agents declared primary in the config's role table. */
   const TWO_PRIMARIES = { dolphin: "primary", mola: "primary" } as const;
 
   it("is ready when the host materialises every selected agent", () => {
@@ -634,7 +615,6 @@ describe("planSelection — host materialisation", () => {
     assert.equal(selection.status, "invalid");
     assert.equal(selection.orchestrator, undefined);
     assert.deepEqual(selection.report.unmaterialised, ["mola"]);
-    // The role itself resolved: only the host fact is missing.
     assert.deepEqual(selection.report.invalid, null);
   });
 
@@ -712,8 +692,6 @@ describe("planSelection — host materialisation", () => {
   });
 
   it("is invalid when the host could not answer what it materialises", () => {
-    // Unanswered facts are not "no constraint": the selection cannot be
-    // judged, so it runs nothing and keeps the reason for the log.
     const selection = planSelection({
       profile: TWO_AGENTS,
       units: MATERIALISED_UNITS,
@@ -734,15 +712,12 @@ describe("planSelection — host materialisation", () => {
       cause: "no-api",
       detail: "宿主 SDK 客户端缺少 config.get",
     });
-    // The unanswered fact is not reported as an orchestration failure.
     assert.deepEqual(selection.report.invalid, null);
     assert.deepEqual(selection.report.unmaterialised, []);
     assert.deepEqual(selection.report.selected, ["dolphin", "mola"]);
   });
 
   it("keeps the orchestrator cause when the host facts are unavailable", () => {
-    // The role itself is unsatisfiable here, so that cause survives next
-    // to the unanswered host fact: the log names both.
     const molaOnly: ModeProfile = { ...TWO_AGENTS, agents: ["mola"] };
     const selection = planSelection({
       profile: molaOnly,
@@ -767,8 +742,6 @@ describe("planSelection — host materialisation", () => {
   });
 
   it("imposes no constraint when the host has no materialisation facts", () => {
-    // A host without the notion answers `not-applicable`: the agents it
-    // never enumerates are not "unmaterialised".
     const selection = planSelection({
       profile: TWO_AGENTS,
       units: MATERIALISED_UNITS,
@@ -826,10 +799,6 @@ describe("planSelection — immutability", () => {
     assert.deepEqual(selection.agents, ["mola", "dolphin"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// derivePrimaries
-// ---------------------------------------------------------------------------
 
 describe("derivePrimaries", () => {
   it("returns an empty set for an empty agents array", () => {

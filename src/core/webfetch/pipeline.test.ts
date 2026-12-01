@@ -1,10 +1,3 @@
-/**
- * Unit tests for the web fetch pipeline.
- *
- * `globalThis.fetch` is replaced per test so no real network request is made.
- * URLs use public IP literals to bypass DNS, except where the SSRF guard is
- * the behavior under test.
- */
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -24,25 +17,15 @@ import {
   type TruncateHeadFn,
 } from "./pipeline.js";
 
-// ---------------------------------------------------------------------------
-// Test harness
-// ---------------------------------------------------------------------------
-
 type FetchInput = Parameters<typeof fetch>[0];
 
 const tempDirs: string[] = [];
 let calls: string[] = [];
 
-/**
- * Install a fake `fetch` that records every requested URL.
- */
 function mockFetch(handler: (url: string) => Response): void {
   calls = installFetchMock(handler).calls;
 }
 
-/**
- * Build a response with optional content type and location headers.
- */
 function makeResponse(
   body: string,
   init: { status?: number; contentType?: string; location?: string } = {},
@@ -55,9 +38,6 @@ function makeResponse(
   return new Response(body, { status: init.status ?? 200, headers });
 }
 
-/**
- * Create a temp directory registered for cleanup after the test.
- */
 function makeTempDir(): string {
   const dir = makeTmpDir("zoo-fetch-test");
   tempDirs.push(dir);
@@ -72,12 +52,6 @@ function assertOk(
 
 const identity: HtmlConverter = (html) => html;
 
-/**
- * Head truncator matching pi's defaults (2000 lines / 50KB).
- *
- * The pipeline takes truncation as an injected function so it stays free
- * of host imports; this stand-in makes the truncation tests deterministic.
- */
 const mockTruncate: TruncateHeadFn = (content) => {
   const maxLines = 2000;
   const maxBytes = 50 * 1024;
@@ -109,10 +83,6 @@ afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// SSRF pre-checks
-// ---------------------------------------------------------------------------
 
 describe("fetchWebContent SSRF pre-check", () => {
   it("blocks localhost without issuing a request", async () => {
@@ -162,10 +132,6 @@ describe("fetchWebContent SSRF pre-check", () => {
     assert.match(result.output, /^Error fetching http:\/\/127\.0\.0\.1\//);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Content conversion and dispatch
-// ---------------------------------------------------------------------------
 
 describe("fetchWebContent content conversion", () => {
   it("converts HTML through the injected converter", async () => {
@@ -259,10 +225,6 @@ describe("fetchWebContent content conversion", () => {
     assert.match(result.output, /XML/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Redirects
-// ---------------------------------------------------------------------------
 
 describe("fetchWebContent redirects", () => {
   it("follows a redirect and reports the final URL", async () => {
@@ -372,10 +334,6 @@ describe("fetchWebContent redirects", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Response limits and status handling
-// ---------------------------------------------------------------------------
-
 describe("fetchWebContent response limits", () => {
   it("rejects bodies larger than the 5MB default limit", async () => {
     const oversized = "a".repeat(5 * 1024 * 1024 + 1);
@@ -419,10 +377,6 @@ describe("fetchWebContent response limits", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Truncation
-// ---------------------------------------------------------------------------
-
 describe("fetchWebContent truncation", () => {
   it("persists the full content and appends a notice when truncated", async () => {
     const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`);
@@ -465,10 +419,6 @@ describe("fetchWebContent truncation", () => {
     assert.equal(result.output, "short");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Charset decoding
-// ---------------------------------------------------------------------------
 
 describe("fetchWebContent charset decoding", () => {
   it("decodes a GBK body declared in the content type", async () => {
@@ -536,10 +486,6 @@ describe("fetchWebContent charset decoding", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Missing content type
-// ---------------------------------------------------------------------------
-
 describe("fetchWebContent missing content type", () => {
   it("rejects a typeless binary body containing NUL bytes", async () => {
     const body = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01]);
@@ -572,11 +518,6 @@ describe("fetchWebContent missing content type", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Timeouts and aborts
-// ---------------------------------------------------------------------------
-
-/** A stream that emits one chunk and never closes until aborted. */
 function dripResponse(init?: RequestInit): Response {
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const stream = new ReadableStream<Uint8Array>({
@@ -632,10 +573,6 @@ describe("fetchWebContent timeouts and aborts", () => {
     assert.match(result.output, /aborted/i);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Temp-file retention
-// ---------------------------------------------------------------------------
 
 describe("fetchWebContent temp file retention", () => {
   it("sweeps stale zoo-fetch files, keeping fresh and unrelated files", async () => {

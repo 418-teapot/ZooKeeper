@@ -1,23 +1,3 @@
-/**
- * Tests for the pi message → lens mapping adapter (`history.ts`).
- *
- * Layers:
- * 1. Mapping table — every pi block type maps to the expected region kind,
- *    message-level fields (`role`, `usage`) map to the lens fields, and
- *    edge shapes (empty content, images, null/undefined tool arguments) are
- *    covered.
- * 2. Tool pair linkage — a `toolCall` block resolves its linked
- *    `toolResult` message by call id: the tool-input region's metadata
- *    carries the core status (`"error"` for failed results, `"completed"`
- *    for clean ones) and the positional address of the result's
- *    tool-output region; unlinked calls carry neither.
- * 3. Region write-back — the adapter's regions mutate the backing pi
- *    message in place, including tool arguments parsed back to an object or
- *    wrapped in `{ pruned }` when they do not parse.
- * 4. Injection provenance — `isInjectableRegion` marks exactly the
- *    text-derived content regions and tool-output regions; images, thinking,
- *    and tool inputs are never targets.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { HostMessage, TextRegion } from "../../core/context/lens.js";
@@ -50,10 +30,6 @@ import type {
   PiCustomMessage,
   PiToolCallPart,
 } from "./types.js";
-
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
 
 function compactionSummaryMessage(
   summary: string,
@@ -95,18 +71,9 @@ function regionsOf(message: PiAgentMessage): TextRegion[] {
   return messagesOf([message])[0].regions;
 }
 
-/**
- * The region view of a pi transcript (most tests here ignore the
- * invocation table; pairing is pinned in "tool pair status and
- * linkage").
- */
 function messagesOf(piMessages: PiAgentMessage[]): HostMessage[] {
   return history(piMessages).messages;
 }
-
-// ---------------------------------------------------------------------------
-// Mapping table
-// ---------------------------------------------------------------------------
 
 describe("pi block → region mapping", () => {
   it("user string content maps to a content region", () => {
@@ -332,10 +299,6 @@ describe("pi block → region mapping", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Tool pair linkage (the invocation table)
-// ---------------------------------------------------------------------------
-
 describe("tool pair status and linkage", () => {
   it("errored pair surfaces error status on the invocation entry", () => {
     const messages: PiAgentMessage[] = [
@@ -352,7 +315,6 @@ describe("tool pair status and linkage", () => {
         output: { ordinal: 2, regionIndex: 0 },
       },
     ]);
-    // Regions are a pure text lens: no pairing travels on them.
     const input = snapshot.messages[1].regions[0];
     const output = snapshot.messages[2].regions[0];
     assert.equal(input.kind, "tool-input");
@@ -370,7 +332,6 @@ describe("tool pair status and linkage", () => {
     assert.equal(invocation.status, "completed");
     assert.deepEqual(invocation.input, { ordinal: 1, regionIndex: 0 });
     assert.deepEqual(invocation.output, { ordinal: 2, regionIndex: 0 });
-    // The reverse index resolves both halves to the same entry.
     assert.equal(snapshot.byRegion.get("1:0"), invocation);
     assert.equal(snapshot.byRegion.get("2:0"), invocation);
   });
@@ -430,7 +391,6 @@ describe("tool pair status and linkage", () => {
       ],
     );
 
-    // Each output half addresses a real tool-output region.
     for (const invocation of snapshot.invocations) {
       const output = invocation.output;
       assert.ok(output);
@@ -441,19 +401,6 @@ describe("tool pair status and linkage", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Summary and non-LLM roles (post-compaction transcript regression)
-// ---------------------------------------------------------------------------
-
-/**
- * pi's `context` event delivers the whole `AgentMessage` list, which after
- * an automatic compaction also contains roles without a `content` field.
- * The projection must route every unrecognised role safely: the
- * toolResult mapping reads `message.content.length`, so a role without a
- * `content` field must not reach it, or the pruning handler crashes for
- * the rest of the session.  These tests pin that the projection is a
- * total function over host message shapes.
- */
 function postCompactionTranscript(): PiAgentMessage[] {
   return [
     compactionSummaryMessage("compact summary text", 40000),
@@ -486,7 +433,6 @@ describe("summary and non-LLM roles", () => {
     const summary = snapshot.messages[0];
     assert.equal(summary.compaction, true);
     assert.ok(estimateMessageHeuristic(summary) > 0);
-    // A branch summary is counted too, but is not a boundary.
     const branch = snapshot.messages[2];
     assert.equal(branch.compaction, undefined);
     assert.ok(estimateMessageHeuristic(branch) > 0);
@@ -513,10 +459,6 @@ describe("summary and non-LLM roles", () => {
     assert.equal(snapshot.messages[2].regions.length, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Region write-back
-// ---------------------------------------------------------------------------
 
 describe("pi region write-back", () => {
   it("content region set rewrites an assistant text block", () => {
@@ -590,7 +532,6 @@ describe("pi region write-back", () => {
     const region = messagesOf([message])[0].regions[0];
     (region as WritableRegion).set("replaced");
     assert.equal(message.summary, "replaced");
-    // The region reads live, so a later projection pass sees the edit.
     assert.equal(region.get(), "replaced");
   });
 
@@ -601,10 +542,6 @@ describe("pi region write-back", () => {
     assert.equal(message.content, "[pruned]");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Injection provenance
-// ---------------------------------------------------------------------------
 
 describe("isInjectableRegion", () => {
   it("text-derived content regions are injectable", () => {

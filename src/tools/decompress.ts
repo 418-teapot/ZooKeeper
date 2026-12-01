@@ -1,40 +1,3 @@
-/**
- * Decompression tool adapter — the inverse of the range-mode compress tool.
- *
- * Exposes the decompression core (`src/core/context/decompress.ts`) as a
- * host tool so the model can address a compression block by its
- * persistent `b<N>` id and either restore it or recall its summary:
- *
- * - **restore** — the block is active: move it to `consumed` so the next
- *   transform round stops folding its interval and the original messages
- *   reappear in the view.  A context-limit gate rejects restores that
- *   would push the estimated prompt over `maxFillPercent` of the model
- *   window.  The ToolResult is a single-line confirmation carrying the
- *   expansion amount and the "下一轮生效" caveat — never the original
- *   message content.
- * - **recall** — the block is in a terminal status (`consumed`, stale,
- *   or previously restored): read-only and idempotent, returns the
- *   persisted summary body (truncated to `RECALL_MAX_CHARS`) framed by a
- *   note that says out loud that NO original text is being restored and
- *   that the view is unchanged.  Zero state change, zero view impact, no
- *   notification.
- *
- * The host tool services, the parsed context-pruning config and the plugin
- * instance's context runtime are captured by the factory closure.  Every
- * state operation runs under the call's permit: the recall path reads, the
- * restore path reads and writes inside one `runtime.commit`, and a missing
- * or lapsed permit changes nothing.  The call's own session ID names the
- * state.  The history the restore gate measures
- * is the round view published by the context transform (the same address
- * space the model sees), with the host's history read only as a fallback on
- * hosts that guarantee it is the same source.  Loud Chinese guidance errors
- * from the core propagate to the model unchanged — including the not-found
- * error that lists the currently available block numbers — the model
- * self-corrects by re-picking a valid block id or freeing context first.
- *
- * @module
- */
-
 import type { ContextPruningConfig } from "../core/config-types.js";
 import { formatTokens } from "../core/context/context-report.js";
 import {
@@ -59,24 +22,11 @@ type DecompressToolInput = {
   blockId: string;
 };
 
-/** The decompress tool's host-independent metadata. */
 type DecompressToolMetadata = Pick<
   ToolContribution,
   "description" | "args" | "required"
 >;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Validate the tool arguments: a single required string `blockId`.
- *
- * @param args - The raw tool arguments.
- * @returns The validated input.
- * @throws A loud Chinese error when the arguments are not an object or
- *   `blockId` is not a string.
- */
 function validateDecompressArgs(args: unknown): DecompressToolInput {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     throw new Error(
@@ -94,19 +44,6 @@ function validateDecompressArgs(args: unknown): DecompressToolInput {
   return { blockId };
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
-/**
- * Build the host-independent decompress tool metadata.
- *
- * The description and JSON-schema args depend only on the parsed context
- * config, not on host services.
- *
- * @param _contextConfig - The parsed context-pruning config.
- * @returns The tool description and args schema.
- */
 function buildDecompressToolMetadata(
   _contextConfig: ContextPruningConfig,
 ): DecompressToolMetadata {
@@ -126,18 +63,7 @@ function buildDecompressToolMetadata(
   };
 }
 
-/**
- * Create the decompression tool.
- *
- * The host and the parsed context config are captured by the closure so
- * each `execute` call is self-contained.
- *
- * @param host - The host tool services (session resolution, history,
- *   best-effort notification).
- * @param contextConfig - The parsed context-pruning config (decompress
- *   gate).
- * @returns The decompress tool definition.
- */
+/** Builds the decompress tool; each call needs an active context permit. */
 export function createDecompressTool(
   host: ToolHost,
   contextConfig: ContextPruningConfig,
@@ -155,11 +81,6 @@ export function createDecompressTool(
       }
       const input = validateDecompressArgs(args);
 
-      // ── Config check (loud Chinese guidance) ─────────────────────
-      // The registration gate only registers the tool when the profile's
-      // tools list names it, so reaching this branch with an undefined
-      // section (or missing threshold) means the config hook handed the
-      // tool a stale config — guide the user to fix config.toml.
       const decompressCfg = contextConfig.decompress;
       if (!decompressCfg || decompressCfg.maxFillPercent === undefined) {
         throw new Error(
@@ -169,10 +90,6 @@ export function createDecompressTool(
         );
       }
 
-      // ── Recall path: read-only, idempotent, zero view impact ─────
-      // No notification — nothing changed in the view.  A stale block
-      // takes this path too: its summary survives, its original span
-      // does not, and `recallOutput` says so.
       const recall = runtime.read(permit, (state) => {
         const target = resolveTarget(state, input.blockId);
         return target.kind === "recall"
@@ -200,14 +117,6 @@ export function createDecompressTool(
         return { text: recall.text };
       }
 
-      // ── Restore path ─────────────────────────────────────────────
-      // The read and the write are one commit: the block status and the
-      // pending-view-change flag become committed only while the permit
-      // stays active and the write succeeds.  Same source rule as the
-      // compress tool: the round view published by the transform is the
-      // history this tool measures and restores against; the host read is
-      // only a fallback for rounds that ran without a published view (and
-      // only on hosts that wire it).
       const outcome = await runtime.commit(permit, async (state) => {
         const target = resolveTarget(state, input.blockId);
         if (target.kind !== "restore") {
@@ -232,7 +141,6 @@ export function createDecompressTool(
         const currentPromptTokens = measureMessages(view).total;
         const contextLimit = runtime.modelLimit(sessionID)?.context;
 
-        // Gate: undefined context limit skips the gate by design.
         const gate = evaluateGate(
           currentPromptTokens,
           target.block,
@@ -241,15 +149,10 @@ export function createDecompressTool(
           decompressCfg.maxFillPercent,
         );
         if (!gate.allowed) {
-          // State untouched — the block stays active and nothing is saved.
           throw new Error(gate.reason);
         }
 
         const restored = applyDecompress(state, target.blockId, view);
-        // The view differs next round (the block stops folding) — flag the
-        // view change so the next transform releases pending marks.  The
-        // flag rides on this draft, so it commits and fails with the block
-        // status it belongs to.
         state.pendingViewChange = true;
         return { restored, delta: restored.restoredTokens };
       });
@@ -269,8 +172,6 @@ export function createDecompressTool(
         deltaTokens: outcome.delta,
       });
 
-      // Ignored chat notification (best-effort — the status change is
-      // already committed).  Same shape as the compress tool.
       const notifyMsg = `上下文解压：已恢复压缩块 b${outcome.restored.blockId} 的 ${outcome.restored.messageCount} 条原始消息，约回胀 ${formatTokens(outcome.delta)} tokens，下一轮上下文生效——本轮请勿引用其原文。`;
       try {
         await host.notify(sessionID, notifyMsg);
@@ -283,18 +184,12 @@ export function createDecompressTool(
         });
       }
 
-      // Single-line short text — never the original content.
       return { text: notifyMsg };
     },
   };
 }
 
-/**
- * Decompress tool unit descriptor.
- *
- * The tool contribution carries the decompression adapter; `name`
- * doubles as the registry key and the tool key.
- */
+/** Registry unit of the decompress tool; it needs the same host ports. */
 export const unit = defineTool({
   name: "decompress",
   needs: ["toolHost", "contextConfig", "contextRuntime"],

@@ -1,26 +1,3 @@
-/**
- * `/debug` command handling logic (self-contained command unit).
- *
- * The command is the ONLY user entry that creates an investigation Case:
- * the raw text typed after `/debug` becomes, verbatim, the Case
- * objective, and the Case is materialized in the session workspace by
- * `zdebug case init`.  On success the command injects a model-visible
- * startup message through the host's `MessageInjector`, so the agent
- * loads the `auto-debug` skill and begins investigating in place — the
- * auto-debug strategy then keeps the loop alive on later turns (see
- * `docs/autodebug-design.md` §8.1).
- *
- * Zero flag parsing: every character of the argument string (spaces,
- * punctuation, newlines) is forwarded to the CLI unchanged, so no
- * `--verify` or other option is accepted here.  The host dependency is
- * typed against the host-agnostic `ToolHost` port and the injected
- * `zdebug` runner is the `ZdebugExec` port, so the handler stays
- * framework-agnostic and tests inject a fake instead of running the real
- * binary.
- *
- * @module
- */
-
 import { join } from "node:path";
 import type {
   AutoDebugFs,
@@ -31,70 +8,22 @@ import type { MessageInjector } from "../../core/ports/handoff.js";
 import type { ToolHost } from "../../core/ports/tool-host.js";
 import { log } from "../../utils/logger.js";
 
-/** Directory under the workspace holding the per-Case subdirectories. */
 const CASE_ROOT = join(".zoo", "debug");
 
-/** Case ids the command allocates, matched against existing directories. */
 const CASE_ID_PATTERN = /^CASE-(\d+)$/;
 
-/**
- * Upper bound on `CASE_EXISTS` retries.
- *
- * Each retry re-scans the workspace, so many rounds only happen under a
- * pathological collision storm; the cap reports a failure instead of
- * spinning forever.
- */
+/** Upper bound of case-id retries when a concurrent create wins. */
 export const MAX_CASE_ID_ATTEMPTS = 100;
 
-/** Capabilities the `/debug` handler needs from its unit factory. */
+/** Host ports and inputs the /debug command needs to open a case. */
 export interface DebugCommandOptions {
-  /** Injected `zdebug` runner (defaults to the subprocess wrapper). */
   zdebugExec: ZdebugExec;
-  /**
-   * The command's cancellation: the permit of the session it runs in.
-   *
-   * A command is admitted session work, so a stop cancels its `zdebug`
-   * invocation instead of leaving it running.
-   */
   signal: AbortSignal;
-  /**
-   * Injected read-only filesystem used to enumerate existing Case ids.
-   *
-   * The command derives the next id from the directory listing, so a
-   * missing `.zoo/debug/` (listed as empty) starts the sequence at
-   * `CASE-1`.
-   */
   fs: AutoDebugFs;
-  /**
-   * Session workspace: the invocation cwd and, through the CLI's default
-   * `<cwd>/.zoo/debug/<id>` layout, the Case location root the
-   * auto-debug strategy scans.
-   */
   directory: string;
-  /**
-   * Host user-message injector used to start the investigation turn.
-   *
-   * The injected text is model-visible (unlike `ToolHost.notify`), so the
-   * agent begins the auto-debug loop without a further user prompt.
-   * `undefined` on hosts that wire no injector — the command then reports
-   * the Case was created but could not auto-start.
-   */
   messageInjector: MessageInjector | undefined;
 }
 
-/**
- * Allocate the next sequential Case id for the workspace.
- *
- * Scans `<workspace>/.zoo/debug/` for `CASE-<n>` directories and returns
- * one past the highest `n`; an absent directory or no match yields
- * `CASE-1` (the injected fs lists a missing directory as empty).  The
- * `CASE-` form matches the skill vocabulary and the CLI's own
- * convention.
- *
- * @param fs - Read-only filesystem used to list the Case root.
- * @param workspace - Session workspace holding `.zoo/debug/`.
- * @returns The next `CASE-N` id.
- */
 async function nextCaseId(fs: AutoDebugFs, workspace: string): Promise<string> {
   const entries = await fs.listDir(join(workspace, CASE_ROOT));
   let highest = 0;
@@ -108,29 +37,10 @@ async function nextCaseId(fs: AutoDebugFs, workspace: string): Promise<string> {
   return `CASE-${highest + 1}`;
 }
 
-/**
- * Derive a human-readable Case title from the objective.
- *
- * Newlines and runs of whitespace collapse to single spaces; the title
- * is the single-lined objective in full, so nothing is discarded at
- * write time.  Any display-width limit is a rendering concern, not the
- * stored title's.
- *
- * @param objective - The raw objective text.
- * @returns The objective as a single line.
- */
 function deriveTitle(objective: string): string {
   return objective.replace(/\s+/gu, " ").trim();
 }
 
-/**
- * Assemble the `case init` CLI arguments.
- *
- * `--json` selects the stable envelope used to read a business-error
- * code; `--workspace` is passed explicitly so the snapshot is pinned to
- * the session workspace even though the CLI would otherwise default it to
- * its cwd.
- */
 function buildInitArgs(
   caseId: string,
   title: string,
@@ -151,20 +61,11 @@ function buildInitArgs(
   ];
 }
 
-/** The `{"ok":false,...}` business-error envelope read from stderr. */
 interface CliError {
-  /** Machine error code, e.g. `"CASE_EXISTS"`. */
   code: string;
-  /** Human message emitted by the CLI (English). */
   message: string;
 }
 
-/**
- * Parse the CLI's error envelope from stderr.
- *
- * @returns The code/message pair, or `null` when stderr carries no
- *   `{"ok":false,...}` payload (crash, warning-only output).
- */
 function parseCliError(stderr: string): CliError | null {
   let parsed: unknown;
   try {
@@ -181,25 +82,10 @@ function parseCliError(stderr: string): CliError | null {
   };
 }
 
-/** Extract a printable reason from an unknown thrown value. */
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Create the Case, allocating the next sequential id and retrying when a
- * concurrent creation wins the race.
- *
- * A `CASE_EXISTS` business error means the id was taken between the scan
- * and the CLI call, so the id is re-scanned and the attempt repeats (up
- * to {@link MAX_CASE_ID_ATTEMPTS}); every other outcome — launch
- * failure, non-zero exit, or a different business error — throws a
- * Chinese-message `Error` at once.
- *
- * @param options - Injected runner, filesystem, and workspace.
- * @param objective - The raw objective text.
- * @returns The id the CLI accepted.
- */
 async function initCase(
   options: DebugCommandOptions,
   objective: string,
@@ -237,21 +123,8 @@ async function initCase(
   );
 }
 
-/**
- * Render the model-visible startup message for a newly created Case.
- *
- * Names the Case id and directory, repeats the objective verbatim, and
- * tells the agent to load the `auto-debug` skill and start investigating
- * immediately — so the injected user turn begins the loop.
- *
- * @param caseId - The created Case id.
- * @param objective - The raw objective text (verbatim).
- * @returns The startup message.
- */
+/** Startup message that names the new case and asks to start work. */
 export function buildStartupText(caseId: string, objective: string): string {
-  // Display path is always forward-slashed: the zdebug layout and its
-  // docs use `.zoo/debug/<id>`, and the model reads this text on every
-  // platform, so Windows must not see `.zoo\\debug\\<id>`.
   const caseDir = [".zoo", "debug", caseId].join("/");
   return [
     `【调试 Case ${caseId} 已创建】目录：\`${caseDir}/\``,
@@ -265,25 +138,8 @@ export function buildStartupText(caseId: string, objective: string): string {
 }
 
 /**
- * Handle the `/debug` command.
- *
- * - Whitespace-only arguments → show the usage hint; no Case is created.
- * - Otherwise → create a Case whose objective is the raw argument
- *   string, then inject a model-visible startup message that loads the
- *   `auto-debug` skill so the agent starts investigating in place.
- *
- * All failures throw a Chinese-message `Error` for the unit descriptor's
- * notification wrapper; the CLI itself is never left to crash the
- * caller.  A Case that was created but whose startup injection failed is
- * reported directly (never silently swallowed) and does not rethrow —
- * the user must still learn the Case exists.
- *
- * @param toolHost - Host tool services (notify).
- * @param sessionID - The current session identifier.
- * @param args - The raw arguments string after `/debug`, passed verbatim.
- * @param options - Injected runner, workspace settings, and injector.
- * @throws Error (Chinese message) when `zdebug` cannot be launched or
- *   returns a business error.
+ * Creates a debug case for the objective and requests investigation.
+ * Empty arguments print the usage text instead.
  */
 export async function handleDebugCommand(
   toolHost: ToolHost | null | undefined,
@@ -342,22 +198,6 @@ export async function handleDebugCommand(
   );
 }
 
-/**
- * Tell the user the Case exists but the investigation did not auto-start.
- *
- * The persisted notification alone is not a reliable channel on every
- * host: OpenCode suppresses `notify` when the session agent cannot be
- * resolved — exactly the case that also makes injection fail — so the
- * user would never see the notice.  A transient toast is therefore sent
- * as well through the optional `toast` port, which does not depend on
- * agent resolution.  Both calls are best-effort; the handler never
- * rethrows here because the Case already exists.
- *
- * @param toolHost - Host tool services (notify and optional toast).
- * @param sessionID - The current session identifier.
- * @param caseId - The created Case id.
- * @param reason - A short cause description.
- */
 async function reportInjectFailure(
   toolHost: ToolHost | null | undefined,
   sessionID: string,
@@ -368,7 +208,5 @@ async function reportInjectFailure(
     `已创建调试 Case ${caseId}，但未能自动启动调查：${reason}。` +
     "请手动加载 `auto-debug` skill 继续。";
   await toolHost?.notify(sessionID, text);
-  // Fallback for hosts whose `notify` is suppressed in this situation;
-  // the optional call covers hosts that wire no toast port at all.
   toolHost?.toast?.(sessionID, { source: "debug", level: "warning", text });
 }

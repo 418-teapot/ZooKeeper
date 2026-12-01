@@ -1,17 +1,3 @@
-/**
- * Tests for the pi session-scoped fleet (`fleet-session.ts`).
- *
- * The resources are the only owner of the host writes a session's fleet
- * widget needs — the `setWidget` binding and the terminal-input listener —
- * so the tests drive the host `ui` surface and read those writes: fail
- * closed without a ui or a primary, idempotent re-registration, and a
- * disposed scope that writes nothing.
- *
- * The fleet itself is per session: its widget, its todo column cache and its
- * listener belong to one session scope, so the tests also drive two sessions
- * at once and read that neither one's render, todo read, nor dispose reaches
- * the other.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TodoStateStore } from "../../core/todo/store.js";
@@ -27,7 +13,6 @@ import {
 import { createPiProcessState } from "./process.js";
 import type { FleetWidget } from "./tui/widget.js";
 
-/** A fleet widget stand-in recording the calls the resources make. */
 function mockWidget() {
   const calls: string[] = [];
   const keys: string[] = [];
@@ -59,7 +44,6 @@ function mockWidget() {
   };
 }
 
-/** A ui surface recording widget registrations and listener binds. */
 function mockUi(
   options: { setWidget?: boolean; onTerminalInput?: boolean } = {},
 ) {
@@ -115,7 +99,6 @@ describe("pi fleet session resources", () => {
     assert.equal(state.binds, 1);
     assert.deepEqual(calls, ["refresh"]);
 
-    // The bound listener forwards raw input to the widget's key handler.
     state.handlers[0]?.("j");
     assert.deepEqual(recorder.keys, ["j"]);
   });
@@ -148,7 +131,6 @@ describe("pi fleet session resources", () => {
     assert.ok(calls.includes("attach"), "the factory attaches the widget");
     assert.ok(calls.includes("refresh"), "invalidate nudges a re-render");
 
-    // The component's own dispose releases the listener and the widget.
     component.dispose();
     assert.equal(state.unsubscribes, 1);
     assert.ok(calls.includes("dispose"));
@@ -235,7 +217,6 @@ describe("pi fleet session resources", () => {
   });
 });
 
-/** One session's fleet, recording every call routed to it. */
 function mockSession(sessionID: string, calls: string[]): PiFleetSession {
   return {
     sessionID,
@@ -268,8 +249,6 @@ describe("pi fleet session registry", () => {
     registry.refresh("s2");
     registry.refreshTodoView("s1");
     registry.seedTodoView("s2");
-    // An unknown, absent or blank id does nothing: routing fails closed
-    // rather than falling back to some other session's fleet.
     for (const unknown of ["s3", undefined, "", "   "]) {
       registry.register(unknown);
       registry.refresh(unknown);
@@ -290,12 +269,10 @@ describe("pi fleet session registry", () => {
     const registry = createPiFleetSessionRegistry();
     const first = mockSession("s1", calls);
     const second = mockSession("s2", calls);
-    // Interleaved ensure: s1's scope is created first, s2's second.
     registry.bind(first);
     registry.bind(second);
     registry.register("s1");
 
-    // s2 stops while s1 is still live: its release must not clear s1.
     registry.release(second);
     registry.register("s1");
     registry.register("s2");
@@ -319,10 +296,8 @@ describe("pi fleet session registry", () => {
       },
     };
     registry.bind(previous);
-    // The scope was recreated for the same id (reload / resume).
     registry.bind(current);
 
-    // The stopped scope's release must not unroute its replacement.
     registry.release(previous);
     registry.register("s1");
 
@@ -330,15 +305,10 @@ describe("pi fleet session registry", () => {
   });
 });
 
-/** A phase list holding one task. */
 function phases(content: string): TodoPhase[] {
   return [{ name: "Todos", tasks: [{ content, status: "pending" }] }];
 }
 
-/**
- * One session's fleet harness: a widget-recording ui, a todo store that
- * records the session ids it is asked for, and the fleet bound to both.
- */
 function fleetHarness(sessionID: string, task: string) {
   const calls: Array<[string, unknown]> = [];
   const reads: string[] = [];
@@ -382,7 +352,6 @@ function fleetHarness(sessionID: string, task: string) {
   return { session, calls, reads, state };
 }
 
-/** Let a fire-and-forget todo refresh settle. */
 async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -397,7 +366,6 @@ describe("pi fleet session", () => {
     b.session.refreshTodoView();
     await flush();
 
-    // Each widget renders the todo column of its own session's store.
     assert.deepEqual(a.reads, ["sess-a"]);
     assert.deepEqual(b.reads, ["sess-b"]);
     const renderedA = renderZooWidget(a.calls);
@@ -423,7 +391,6 @@ describe("pi fleet session", () => {
 
     a.session.dispose();
 
-    // A's listener is released; B's stays live and re-registers cleanly.
     assert.deepEqual(a.state, { widgets: 1, binds: 1, unsubscribes: 1 });
     assert.deepEqual(b.state, { widgets: 1, binds: 1, unsubscribes: 0 });
     b.session.register();

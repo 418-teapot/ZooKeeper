@@ -1,16 +1,7 @@
-/**
- * Tests for the host start publisher protocol (`src/core/publisher.ts`).
- *
- * The protocol is exercised at its own boundary: two phases, in order, and
- * a failing phase stops the start.  The shared start protocol
- * (`core/runtime.ts`) runs every host start through `runPublisher`, so this
- * suite pins the guarantees they inherit.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type Publisher, runPublisher } from "./publisher.js";
 
-/** A publisher whose phases record into `calls`. */
 function recordingPublisher(
   calls: string[],
   options: { failPrepare?: boolean; failPublish?: boolean } = {},

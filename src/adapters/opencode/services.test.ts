@@ -1,20 +1,3 @@
-/**
- * Tests for the OpenCode host service declarations (`services.ts`).
- *
- * The session-scoped runtime owns the state the always-on event hook used
- * to keep in extension-level collections: whether a turn was observed
- * aborting, the id of the wake this host injected whose echo must not
- * reset the reminder budget, and this session's loop handle (its reminder
- * budget and awaiting lock).  The expectations below are the observable
- * answers of one session's runtime, so an implementation that shares
- * state between sessions fails here.
- *
- * The release expectations are split by stop mode: only a deletion ends a
- * session's persisted context, while a `release-runtime` stop (a plugin
- * dispose) must leave it restorable.  A deletion runs through the session
- * lifecycle coordinator, which stops the scope and then applies the
- * session records.
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -38,10 +21,8 @@ import { permitFor } from "../../testkits/context-runtime.js";
 import { makeTmpDir } from "../../testkits/tmp.js";
 import { createOpenCodeHostServices, sessionScopeState } from "./services.js";
 
-/** The plugin instance under test. */
 let process: ProcessState;
 
-/** Scratch store directories the current test created. */
 const tmpDirs: string[] = [];
 
 afterEach(() => {
@@ -50,7 +31,6 @@ afterEach(() => {
   }
 });
 
-/** The plugin instance of the current test. */
 let runtime: ContextRuntime;
 let sessionCatalog: SessionResourceCatalog;
 
@@ -65,12 +45,6 @@ beforeEach(() => {
   ]);
 });
 
-/**
- * Create an instance runtime over a scratch store and stage one block.
- *
- * @param sessionID - The session to stage.
- * @returns The sandbox store directory.
- */
 function sandboxWithCachedBlock(sessionID: string): string {
   const dir = makeTmpDir("zoo-opencode-services");
   tmpDirs.push(dir);
@@ -94,7 +68,6 @@ function sandboxWithCachedBlock(sessionID: string): string {
   return dir;
 }
 
-/** The zoo config enabling one settle strategy (todo-continuation). */
 const SETTLE_ZOO = {
   mode: {
     poly: {
@@ -108,17 +81,8 @@ const SETTLE_ZOO = {
   continuation: { max_wakes: 3 },
 };
 
-/** The agent table marking the profile agent primary. */
 const SETTLE_RAW = { agent: { dolphin: { mode: "primary" } } };
 
-/**
- * Build a kernel over the OpenCode declarations.
- *
- * @param withSettle - Whether the profile contributes a settle strategy
- *   (and thus builds a loop engine).
- * @returns The kernel, its coordinator and the declarations it was built
- *   from.
- */
 function buildKernel(withSettle = false) {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope(
@@ -175,7 +139,6 @@ describe("OpenCode session runtime — wake echo", () => {
     assert.ok(session);
     session.expectEcho("msg_wake");
     assert.equal(session.takeEcho("msg_user"), false);
-    // The unmatched message did not consume the recorded echo.
     assert.equal(session.takeEcho("msg_wake"), true);
     assert.equal(session.takeEcho("msg_wake"), false);
   });
@@ -253,7 +216,6 @@ describe("OpenCode session runtime — release mode", () => {
     await lifecycle.ensureSession("s1");
     process.sessionAgents.bind("s1", "dolphin");
 
-    // The reason is diagnostic only: the deletion alone selects the cleanup.
     await lifecycle.deleteSession("s1", "extension.reload");
 
     assert.equal(createStateStore(dir).load("s1").blocks.size, 0);

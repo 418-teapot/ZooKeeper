@@ -1,15 +1,3 @@
-/**
- * Tests for the fetch tool unit (`src/tools/fetch.ts`).
- *
- * Covers the fail-closed registration gate (no `htmlConverter` or no
- * `truncateHead` bound by the host → the planner skips the unit; both
- * present → exactly one `fetch` tool), the
- * argument-validation branches (non-object args, missing/empty/non-string
- * `url`, non-positive/non-numeric/an over-ceiling `timeout`) with their
- * Chinese guidance text, the caller abort signal forwarded to the request,
- * and an end-to-end execute through the real fetch pipeline with a
- * mocked `globalThis.fetch` (a public IP literal avoids DNS).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { ModeProfile } from "../core/config-types.js";
@@ -23,14 +11,8 @@ import { callFor } from "../testkits/context-runtime.js";
 import { installFetchMock, restoreFetch } from "../testkits/fetch.js";
 import { createFetchTool, unit as fetchUnit } from "./fetch.js";
 
-// ---------------------------------------------------------------------------
-// Harness
-// ---------------------------------------------------------------------------
-
-/** An identity converter — the pipeline's output then equals the body. */
 const identity: HtmlConverter = (html) => html;
 
-/** A head truncator that keeps the whole body (never flags truncation). */
 const keepAll: TruncateHeadFn = (content) => ({
   content,
   truncated: false,
@@ -39,7 +21,6 @@ const keepAll: TruncateHeadFn = (content) => ({
   outputLines: 1,
 });
 
-/** Build deps carrying an optional converter and head-truncator port. */
 function deps(
   htmlConverter?: HtmlConverter,
   truncateHead?: TruncateHeadFn,
@@ -50,12 +31,10 @@ function deps(
   } as unknown as Partial<Capabilities>;
 }
 
-/** Replace `globalThis.fetch` with a recorded fake. */
 function mockFetch(handler: (url: string) => Response): void {
   installFetchMock(handler);
 }
 
-/** A single-line HTML response with the given content type. */
 function htmlResponse(body: string, contentType = "text/html"): Response {
   return new Response(body, {
     status: 200,
@@ -63,10 +42,8 @@ function htmlResponse(body: string, contentType = "text/html"): Response {
   });
 }
 
-/** The call context a fetch call receives. */
 const CALL = callFor("sess-fetch");
 
-/** Assert that executing the tool rejects with the given guidance text. */
 async function assertArgError(
   tool: ReturnType<typeof createFetchTool>,
   args: unknown,
@@ -86,11 +63,6 @@ afterEach(() => {
   restoreFetch();
 });
 
-// ---------------------------------------------------------------------------
-// Registration gate
-// ---------------------------------------------------------------------------
-
-/** A minimal mode profile enabling exactly the fetch tool unit. */
 const FETCH_TOOL_PROFILE: ModeProfile = {
   name: "test",
   agents: [],
@@ -144,10 +116,6 @@ describe("fetch unit registration gate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Argument validation
-// ---------------------------------------------------------------------------
-
 describe("fetch tool argument validation", () => {
   const tool = createFetchTool(identity, keepAll);
 
@@ -187,10 +155,6 @@ describe("fetch tool argument validation", () => {
     await assertArgError(tool, { url: valid, timeout: 1e9 }, message);
   });
 });
-
-// ---------------------------------------------------------------------------
-// End-to-end execute
-// ---------------------------------------------------------------------------
 
 describe("fetch tool execute", () => {
   it("converts an HTML page through the injected converter", async () => {

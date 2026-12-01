@@ -1,12 +1,3 @@
-/**
- * Tests for the OpenCode profile-driven hooks.
- *
- * Covers the event keys the fragment exposes, the `tool.definition`
- * translation (the deep-copy view boundary and the change detection that
- * decides which fields the write-back touches), the per-handler isolation
- * of `tool.execute.after`, the isolated transform and text-completion
- * runners, and the slash-command short circuit.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { Capabilities } from "../../core/ports/index.js";
@@ -24,7 +15,6 @@ import {
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
 import { assembleProfileHooks, COMMAND_HANDLED } from "./profile-hooks.js";
 
-/** Minimal deps: only `limits`/`resolveCallerAgent` are read. */
 const DEPS: Partial<Capabilities> = {
   limits: {},
   resolveAgent: () => undefined,
@@ -34,12 +24,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/**
- * Assemble the hooks fragment under test.
- *
- * @param overrides - The composition slots to fill.
- * @returns The hooks fragment.
- */
 function hooksFor(
   overrides: Parameters<typeof composedResult>[0] = {},
 ): Record<string, any> {
@@ -51,14 +35,12 @@ function hooksFor(
   );
 }
 
-/** Count the buffered `handler_crashed` entries. */
 function crashedEntries(): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter(
     (entry) => entry.event === "handler_crashed",
   );
 }
 
-/** A raw OpenCode `tool.definition` output fixture. */
 function output(): {
   description: string;
   parameters: Record<string, unknown>;
@@ -74,10 +56,6 @@ function output(): {
     },
   };
 }
-
-// ---------------------------------------------------------------------------
-// Event keys
-// ---------------------------------------------------------------------------
 
 describe("assembleProfileHooks — event keys", () => {
   it("always carries the config hook and no contribution hook", () => {
@@ -121,10 +99,6 @@ describe("assembleProfileHooks — event keys", () => {
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// tool.definition
-// ---------------------------------------------------------------------------
 
 describe("tool.definition", () => {
   it("maps the host's task tool onto the canonical subagent name", async () => {
@@ -276,10 +250,6 @@ describe("tool.definition", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// tool.execute.after
-// ---------------------------------------------------------------------------
-
 describe("tool.execute.after", () => {
   it("runs the handlers in order and normalizes the tool name", async () => {
     const order: string[] = [];
@@ -345,10 +315,6 @@ describe("tool.execute.after", () => {
     assert.equal(crashed[0].callId, "c");
   });
 });
-
-// ---------------------------------------------------------------------------
-// transform / text.complete isolation
-// ---------------------------------------------------------------------------
 
 describe("transform / text.complete isolation", () => {
   it("isolates a crashing messages.transform contribution and runs later ones", async () => {
@@ -436,10 +402,6 @@ describe("transform / text.complete isolation", () => {
     assert.equal(crashed[0].error, "Error: text boom");
   });
 });
-
-// ---------------------------------------------------------------------------
-// command.execute.before
-// ---------------------------------------------------------------------------
 
 describe("command.execute.before", () => {
   it("short-circuits a registered command with the shared sentinel", async () => {

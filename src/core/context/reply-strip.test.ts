@@ -1,18 +1,6 @@
-/**
- * Tests for the outbound reply ref-stripping (`reply-strip.ts`).
- *
- * Covers the strict start-of-text rule: an exact `[mN] ` prefix (natural
- * integer, single trailing space) is removed repeatedly, while every
- * deviation — a missing trailing space, leading whitespace/newline, a
- * malformed form, or a mid-text occurrence — leaves the text unchanged.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { stripLineStartRefs } from "./reply-strip.js";
-
-// ---------------------------------------------------------------------------
-// Exact prefix stripping
-// ---------------------------------------------------------------------------
 
 describe("stripLineStartRefs", () => {
   it("strips an exact leading [mN] prefix", () => {
@@ -35,10 +23,6 @@ describe("stripLineStartRefs", () => {
     const input = "plain reply text";
     assert.equal(stripLineStartRefs(stripLineStartRefs(input)), input);
   });
-
-  // -------------------------------------------------------------------------
-  // Unchanged cases — no fuzzy tolerance
-  // -------------------------------------------------------------------------
 
   it("returns text without a prefix unchanged", () => {
     const input = "just a reply";

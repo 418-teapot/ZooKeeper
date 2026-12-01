@@ -1,18 +1,3 @@
-/**
- * Semantic contracts — named assertions over the externally observable
- * projection of a scenario round (`view`, `toolResult`, `toolError`,
- * `notifications`).
- *
- * The snapshots pin the exact projection of every round; the checks here
- * state the rule behind a projection, so a failure names a user-visible
- * behaviour instead of an implementation field.  Round labels and
- * expected values stay at the call site (each lane's
- * `contracts.test.ts`), this module only carries the shared reading
- * helpers and the per-scenario-family checks both lanes drive.
- *
- * @module
- */
-
 import { expect } from "bun:test";
 import { runScenario } from "./runner-core.js";
 import type {
@@ -22,34 +7,19 @@ import type {
   ScenarioCapture,
 } from "./types.js";
 
-/** Folded-block header: `[Block b4 · 7 条] 第四段`. */
 const FOLD_HEADER_RE = /\[Block (b\d+) · (\d+) 条\] ?(.*)/;
 
-/** Superseded-block index line: `--- b3: 长摘要 ---`. */
 const SUPERSEDED_RE = /^--- (b\d+): (.+?) ---$/gm;
 
-/** Marker prefix of the injected context-pressure reminder. */
 const NUDGE_MARKER = "<internal-reminder>";
 
-/** One compression block as the view renders it. */
 export interface FoldedBlock {
-  /** Persistent block id from the header. */
   id: string;
-  /** Covered message count from the header. */
   covered: number;
-  /** One-line topic label after the header. */
   title: string;
-  /** Ids of the superseded blocks the summary lists below itself. */
   superseded: string[];
 }
 
-/**
- * Read one captured round by label.
- *
- * @param capture - The scenario capture.
- * @param label - The round label.
- * @returns The captured round.
- */
 export function roundByLabel(
   capture: ScenarioCapture,
   label: string,
@@ -64,16 +34,6 @@ export function roundByLabel(
   return round;
 }
 
-/**
- * Read the compression blocks a round's view renders.
- *
- * The synthetic summary message is the folded block's whole external
- * surface: its header carries the id, the covered-message count and the
- * topic label, and its body lists the superseded blocks it absorbed.
- *
- * @param round - The captured round.
- * @returns The rendered blocks, in view order.
- */
 export function foldedBlocks(round: RoundCapture): FoldedBlock[] {
   const blocks: FoldedBlock[] = [];
   for (const message of round.view) {
@@ -95,57 +55,24 @@ export function foldedBlocks(round: RoundCapture): FoldedBlock[] {
   return blocks;
 }
 
-/**
- * Read the message indexes whose tool output reads back a prune
- * placeholder.
- *
- * @param round - The captured round.
- * @returns The affected message indexes, in view order.
- */
 export function prunedOutputs(round: RoundCapture): number[] {
   return round.view.flatMap((message, index) =>
     message.toolParts.some((part) => part.pruned) ? [index] : [],
   );
 }
 
-/**
- * Read the message indexes whose tool input reads back a prune
- * placeholder (the failed-call variant).
- *
- * @param round - The captured round.
- * @returns The affected message indexes, in view order.
- */
 export function prunedInputs(round: RoundCapture): number[] {
   return round.view.flatMap((message, index) =>
     message.toolParts.some((part) => part.inputPruned) ? [index] : [],
   );
 }
 
-/**
- * Read the context-pressure reminders a round's view carries.
- *
- * @param round - The captured round.
- * @returns The reminder texts, in view order (empty when the reminder
- *   stayed silent).
- */
 export function nudgeTexts(round: RoundCapture): string[] {
   return round.view.flatMap((message) =>
     (message.text ?? "").includes(NUDGE_MARKER) ? [message.text ?? ""] : [],
   );
 }
 
-/**
- * Assert the dedup gate, the two-turn mark lifecycle and the exclusion
- * rules.
- *
- * The gate is open when the measured total clears the configured
- * `thresholdContext` fraction and the view clears `minMessages`; a mark
- * the producer writes is pending, so it shows up as a placeholder one
- * turn later.
- *
- * @param scenario - The lane's G-MS-01 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectDedupGateTwoTurnEffect<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -214,16 +141,6 @@ export async function expectDedupGateTwoTurnEffect<M>(
   ).toEqual([]);
 }
 
-/**
- * Assert the two-turn lifecycle of a failed-call input mark and its
- * exclusion rules.
- *
- * The mark replaces the failed call's input, never its output, and only
- * after the turn that created it.
- *
- * @param scenario - The lane's G-MS-02 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectPurgeErrorsTwoTurnEffect<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -259,13 +176,6 @@ export async function expectPurgeErrorsTwoTurnEffect<M>(
   }
 }
 
-/**
- * Assert that pending marks flush both on the release threshold and on
- * the view-change bypass.
- *
- * @param scenario - The lane's G-MS-04 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectBatchReleaseLifecycle<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -333,19 +243,6 @@ export async function expectBatchReleaseLifecycle<M>(
   ).toEqual([]);
 }
 
-/**
- * Assert the nudge watermark's trigger and silence branches.
- *
- * The watermark is one anchor that ratchets down with a shrinking
- * context and holds flat while it is frozen; a reminder fires only when
- * the token level sits past a band entry and the distance from the
- * anchor exceeds the band's interval.  The injected reminder is the whole
- * external surface of that decision, so silence and firing are both
- * observable.
- *
- * @param scenario - The lane's G-NUDGE-01 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectNudgeWatermark<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -380,16 +277,6 @@ export async function expectNudgeWatermark<M>(
   }
 }
 
-/**
- * Assert that a block which stops validating restores its messages.
- *
- * Each stale block drops out of the folded view and the covered messages
- * reappear — the external trace of a record surviving in its terminal
- * status while nothing folds.
- *
- * @param scenario - The lane's G-FOLD-02 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectStaleBlockUnfolds<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -418,19 +305,6 @@ export async function expectStaleBlockUnfolds<M>(
   ).toEqual([]);
 }
 
-/**
- * Assert that a view change detected mid-turn releases marks on the next
- * turn.
- *
- * The detecting turn arms the one-shot view-change flag during its fold
- * phase, after its release phase already ran — so it writes no
- * placeholder and announces nothing.  The following turn consumes the
- * flag, flushes every pending mark and announces the batch; the turn
- * after that re-applies the now-effective marks silently.
- *
- * @param scenario - The lane's G-FOLD-03 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectViewChangeReleasesNextTurn<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -492,16 +366,6 @@ export async function expectViewChangeReleasesNextTurn<M>(
   ).toEqual([]);
 }
 
-/**
- * Assert that a rejected compress batch leaves no block behind.
- *
- * Every validation rejection reports the failing range and creates
- * nothing, so the block map never gains an entry — the external trace of
- * the "会话状态未改动" promise.
- *
- * @param scenario - The lane's G-COMP-02 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectRangeRejectionsCreateNoBlock<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -527,16 +391,6 @@ export async function expectRangeRejectionsCreateNoBlock<M>(
   }
 }
 
-/**
- * Assert that a disjoint batch lands one block per range.
- *
- * Each range of the accepted batch folds on the same turn, so the view
- * carries both summaries with their own titles and the notice counts
- * both ranges.
- *
- * @param scenario - The lane's G-COMP-02 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectDisjointBatchLandsOneBlockPerRange<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -560,17 +414,6 @@ export async function expectDisjointBatchLandsOneBlockPerRange<M>(
   ).toEqual(["主题一", "主题二"]);
 }
 
-/**
- * Assert the decompress `maxFillPercent` gate's three states.
- *
- * With no model limit the gate is skipped and the block is restored; at a
- * 20000-token limit the same restore is rejected and the block keeps
- * folding; at 500000 tokens it is allowed.  The block id never moves, so
- * a rejected restore also consumes no id.
- *
- * @param scenario - The lane's G-DEC-02 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectDecompressFillGate<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -609,16 +452,6 @@ export async function expectDecompressFillGate<M>(
   ).toEqual([]);
 }
 
-/**
- * Assert that a block record survives a simulated process crash.
- *
- * The block written before the crash keeps folding afterwards with the
- * same id, span and title — the on-disk state is reloaded rather than
- * rebuilt.
- *
- * @param scenario - The lane's G-PERSIST-01 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectBlockSurvivesRestart<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -642,15 +475,6 @@ export async function expectBlockSurvivesRestart<M>(
   ).toEqual(before);
 }
 
-/**
- * Assert that rejected tool calls change nothing observable.
- *
- * Every argument-validation and configuration rejection reports a loud
- * error and leaves the folded view exactly as the previous turn left it.
- *
- * @param scenario - The lane's G-TOOL-01 scenario.
- * @param host - The lane's host seam.
- */
 export async function expectRejectedToolCallsPreserveView<M>(
   scenario: Scenario<M>,
   host: PipelineHost<M>,
@@ -687,32 +511,13 @@ export async function expectRejectedToolCallsPreserveView<M>(
   }
 }
 
-/**
- * A restart fixture: a session, a mark target and the view replayed
- * before and after the simulated crash.
- */
 export interface RestartMarkCase<M> {
-  /** Scenario id (recorded in the capture). */
   id: string;
-  /** Session id, unique against the snapshot corpus. */
   sessionID: string;
-  /** Call id whose tool output the pending mark anchors to. */
   callID: string;
-  /** The view replayed before and after the simulated crash. */
   view: () => M[];
 }
 
-/**
- * Assert that a pending mark survives a simulated process crash.
- *
- * The mark is seeded below the release threshold, so only the
- * pending-view-change bypass can flush it.  A reloaded state that lost
- * the mark would write nothing, so the post-restart placeholder is the
- * external proof of persistence.
- *
- * @param host - The lane's host seam.
- * @param testCase - The lane's session, mark target and view fixture.
- */
 export async function expectPendingMarkSurvivesRestart<M>(
   host: PipelineHost<M>,
   testCase: RestartMarkCase<M>,
@@ -720,8 +525,6 @@ export async function expectPendingMarkSurvivesRestart<M>(
   const scenario: Scenario<M> = {
     id: testCase.id,
     sessionID: testCase.sessionID,
-    // The 5000-token threshold (5 % of the 100000-token prompt) stays
-    // above the 200-token mark, so only the bypass can release it.
     config: {
       activeMessages: 0,
       activeTokens: 0,

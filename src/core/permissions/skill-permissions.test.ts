@@ -1,14 +1,3 @@
-/**
- * Tests for skill-permission parsing and evaluation
- * (`src/core/permissions/skill-permissions.ts`).
- *
- * Covers the `[agent.<name>].permission.skill` extraction contract used by
- * the pi `resources_discover` handler to filter the contributed skill
- * directories: declared-key-order preservation, `ask` → deny treatment,
- * malformed-entry skip + warn, missing sub-table → agent absent (no
- * filtering), and the most-specific-wins evaluation (exact beats glob,
- * longer glob beats shorter, first-declared breaks ties, default allow).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
@@ -23,14 +12,9 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** Filter the log buffer for entries with the given event name. */
 function warnsOf(event: string): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter((e) => e.event === event);
 }
-
-// ---------------------------------------------------------------------------
-// parseSkillPermissions
-// ---------------------------------------------------------------------------
 
 describe("parseSkillPermissions", () => {
   it("returns an empty map for an absent or non-object agent table", () => {
@@ -47,8 +31,6 @@ describe("parseSkillPermissions", () => {
   });
 
   it("omits an agent without a permission.skill sub-table (no filtering)", () => {
-    // dolphin-like config: top-level permission + bash/skill tables where
-    // the skill sub-table is absent → no rules, so no filtering applies.
     const result = parseSkillPermissions({
       agent: { dolphin: { permission: { bash: { "rm *": "deny" } } } },
     });
@@ -145,12 +127,7 @@ describe("parseSkillPermissions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// isSkillAllowed — most-specific-wins
-// ---------------------------------------------------------------------------
-
 describe("isSkillAllowed — most-specific-wins", () => {
-  /** A typical mola ruleset: default deny with a few allows. */
   const MOLA_RULES: Array<{ pattern: string; action: "allow" | "deny" }> = [
     { pattern: "*", action: "deny" },
     { pattern: "first-principles", action: "allow" },
@@ -171,8 +148,6 @@ describe("isSkillAllowed — most-specific-wins", () => {
   });
 
   it("no match at all → default allow", () => {
-    // Empty rules (or rules that never match) fall back to allowing the
-    // skill — mirrors OpenCode's default-allow semantics.
     assert.equal(isSkillAllowed([], "wiki-query"), true);
     assert.equal(isSkillAllowed([], "beaver-tdd"), true);
   });
@@ -191,12 +166,10 @@ describe("isSkillAllowed — most-specific-wins", () => {
       { pattern: "beaver-*", action: "allow" },
     ];
     assert.equal(isSkillAllowed(rules, "beaver-tdd"), true);
-    // The catch-all still denies anything outside the longer glob.
     assert.equal(isSkillAllowed(rules, "wiki-query"), false);
   });
 
   it("ties → first declared wins", () => {
-    // Two equal-length globs both match: the first declared one wins.
     const rules: SkillPermissionRule[] = [
       { pattern: "beaver-*", action: "deny" },
       { pattern: "beav-*", action: "allow" },
@@ -211,7 +184,6 @@ describe("isSkillAllowed — most-specific-wins", () => {
         { pattern: "kiwi-*", action: "deny" },
         { pattern: "mola-*", action: "deny" },
       ];
-    // No "*" rule → the unlisted skills stay allowed.
     assert.equal(isSkillAllowed(DOLPHIN_RULES, "beaver-tdd"), false);
     assert.equal(isSkillAllowed(DOLPHIN_RULES, "kiwi-verify"), false);
     assert.equal(isSkillAllowed(DOLPHIN_RULES, "mola-plan"), false);
@@ -238,20 +210,13 @@ describe("isSkillAllowed — most-specific-wins", () => {
       { pattern: "*", action: "deny" },
       { pattern: "wiki-*", action: "allow" },
     ];
-    // The '*' only matches whole names — a plain '*' mid-name matches
-    // the whole string (no partial matching outside the wildcard).
     assert.equal(isSkillAllowed(rules, "wiki-query"), true);
     assert.equal(isSkillAllowed(rules, "wiki-ingest"), true);
     assert.equal(isSkillAllowed(rules, "wiki"), false);
     assert.equal(isSkillAllowed(rules, "xwiki-query"), false);
-    // A wildcard matches any run of characters after the prefix.
     assert.equal(isSkillAllowed(rules, "wiki-query-x"), true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// filterAllowedSkills
-// ---------------------------------------------------------------------------
 
 describe("filterAllowedSkills", () => {
   const PROFILE = ["wiki-query", "beaver-tdd", "grill", "mola-plan"];
@@ -259,7 +224,6 @@ describe("filterAllowedSkills", () => {
   it("returns the full list in profile order when the agent has no rules", () => {
     const kept = filterAllowedSkills(PROFILE, undefined);
     assert.deepEqual(kept, PROFILE);
-    // A fresh array: callers must not alias the profile list.
     assert.notEqual(kept, PROFILE);
   });
 

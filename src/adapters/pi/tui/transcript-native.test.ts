@@ -1,24 +1,3 @@
-/**
- * Tests for the transcript overlay's native tool rendering path.
- *
- * pi's native `ToolExecutionComponent` renders through the module-level
- * `theme` singleton of `@earendil-works/pi-coding-agent`, which must be
- * initialized with `initTheme()` before construction.  This file groups the
- * assertions on the exact native call card — its call line, its result fold
- * and the `ctrl+o` expansion — against that real theme.
- *
- * The scenarios the file covers:
- *   - a paired tool_start + tool_end renders through the native component
- *     (pi's generic call card: bold tool name + the result text) rather than
- *     the structured `→ <name>` fallback;
- *   - `ctrl+o` (pi's `app.tools.expand` key) flips every native tool
- *     component between collapsed (result folded at ten lines + hint) and
- *     expanded (full output), and back.
- *
- * Assertions strip the real ANSI codes (the native components emit truecolor
- * sequences; the markdown records still go through the stub theme's
- * `<color>` tags, which are irrelevant to the tool-line assertions).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -29,11 +8,8 @@ import {
   type TranscriptThemeLike,
 } from "./transcript.js";
 
-// pi's tool renderers need the module-level theme singleton; the built-in
-// dark theme ships with the installed package and needs no configuration.
 initTheme();
 
-/** A theme stub for the markdown records (mirrors `transcript.test.ts`). */
 const THEME: TranscriptThemeLike = makeTheme({
   fg: colorTag,
   bold: (text) => `<b>${text}</b>`,
@@ -42,23 +18,19 @@ const THEME: TranscriptThemeLike = makeTheme({
   strikethrough: (text) => `<s>${text}</s>`,
 });
 
-/** A stub TUI with a tall terminal so the whole body fits the viewport. */
 const TUI = {
   ...stubTui(),
   terminal: { rows: 40 },
 };
 
-/** Render an overlay's component tree to plain text lines. */
 function renderComponent(component: unknown, width: number): string[] {
   return (component as { render(width: number): string[] }).render(width);
 }
 
-/** Drive one input through the overlay component. */
 function sendInput(component: unknown, data: string): void {
   (component as { handleInput(data: string): void }).handleInput(data);
 }
 
-/** Strip ANSI color codes and OSC sequences from a rendered line. */
 function stripAnsi(line: string): string {
   const ansi = new RegExp(`${esc("1b")}\\[[0-9;]*m`, "g");
   const osc = new RegExp(
@@ -68,12 +40,10 @@ function stripAnsi(line: string): string {
   return line.replace(ansi, "").replace(osc, "");
 }
 
-/** A literal control character (avoiding raw escapes in regex literals). */
 function esc(hex: string): string {
   return String.fromCharCode(parseInt(hex, 16));
 }
 
-/** A bash tool call with 12 result lines (over the ten-line card fold). */
 function bashLog() {
   const log = createRunLog();
   log.appendToolStart("bash", { command: "npm test" }, 1, "c1");
@@ -92,7 +62,6 @@ function bashLog() {
   return log;
 }
 
-/** Build the overlay over the bash facts. */
 function bashOverlay(): unknown {
   return createTranscriptOverlay({
     title: "beaver · 实现任务",
@@ -108,12 +77,10 @@ describe("createTranscriptOverlay — native tool rendering (theme initialized)"
     const component = bashOverlay();
     const lines = renderComponent(component, 100).map(stripAnsi);
 
-    // The native generic call card renders the tool name...
     assert.ok(
       lines.some((l) => l.includes("bash")),
       `native call card expected: ${lines.join(" | ")}`,
     );
-    // ...and its result text (collapsed: the first ten lines are shown).
     assert.ok(
       lines.some((l) => l.includes("line1")),
       `result head must render: ${lines.join(" | ")}`,
@@ -122,7 +89,6 @@ describe("createTranscriptOverlay — native tool rendering (theme initialized)"
       lines.some((l) => l.includes("line10")),
       `result head must render: ${lines.join(" | ")}`,
     );
-    // Not the structured fallback (`→ <name>` + JSON args code block).
     assert.ok(
       !lines.some((l) => l.includes("→ bash")),
       `structured fallback must not render: ${lines.join(" | ")}`,
@@ -133,8 +99,6 @@ describe("createTranscriptOverlay — native tool rendering (theme initialized)"
     const component = bashOverlay();
     let lines = renderComponent(component, 100).map(stripAnsi);
 
-    // Collapsed: the generic result card folds at ten lines — the fold hint
-    // is present, the tail lines are hidden.
     assert.ok(
       lines.some((l) => l.includes("more lines")),
       `collapsed fold hint expected: ${lines.join(" | ")}`,
@@ -148,7 +112,6 @@ describe("createTranscriptOverlay — native tool rendering (theme initialized)"
       `folded tail must be hidden: ${lines.join(" | ")}`,
     );
 
-    // ctrl+o (0x0f) → expanded: full output, fold hint gone.
     sendInput(component, "\u000f");
     lines = renderComponent(component, 100).map(stripAnsi);
     assert.ok(
@@ -164,7 +127,6 @@ describe("createTranscriptOverlay — native tool rendering (theme initialized)"
       `expanded fold hint must be gone: ${lines.join(" | ")}`,
     );
 
-    // ctrl+o again → collapsed again.
     sendInput(component, "\u000f");
     lines = renderComponent(component, 100).map(stripAnsi);
     assert.ok(

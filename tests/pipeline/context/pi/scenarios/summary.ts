@@ -1,21 +1,3 @@
-/**
- * Scenario — pi summary materialization semantics.
- *
- * PI-SUMMARY-01 pins down how the pi render layer materializes folded
- * blocks (the core render plan in `src/core/context/render-plan.ts`
- * composes the summary text, `src/adapters/pi/render.ts` wraps it): the
- * summary renders as a synthetic pi USER message whose string content
- * carries the `[mN] ` line prefix, the `[Block bN · K 条]` label and
- * the summary body — there is no `isCompacted`/summary flag on the
- * message (that marker is reserved for host compaction boundaries; the
- * capture surfaces it as `boundary`).  The scenario also proves
- * `validateBlock` survives across rounds: an unchanged view keeps
- * folding the same blocks, and turning one block stale un-folds it
- * while the other keeps folding.
- *
- * @module
- */
-
 import type { PiAgentMessage } from "../../../../../src/adapters/pi/types.js";
 import {
   assistantMsg,
@@ -28,7 +10,6 @@ import type { Scenario } from "../types.js";
 
 const SID = "golden-pi-summary-01";
 
-/** Seven-message view: u0, two tool pairs, trailing user, answer. */
 function summaryView(): PiAgentMessage[] {
   return [
     userMsg("开场问题", { id: "u0" }),
@@ -46,10 +27,6 @@ function summaryView(): PiAgentMessage[] {
 
 const BASE_CONFIG = { dedup: {}, purgeErrors: {} };
 
-/**
- * PI-SUMMARY-01 — folded summaries materialize as pi user messages and
- * survive across rounds.
- */
 export const PI_SUMMARY_01: Scenario = {
   id: "PI-SUMMARY-01",
   sessionID: SID,

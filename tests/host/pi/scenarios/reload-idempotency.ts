@@ -1,13 +1,3 @@
-/**
- * Core scenario 3: reload idempotency.
- *
- * pi's real reload tears the extension runtime down and rebuilds it.  The
- * plugin must re-register exactly once and keep the todo state, and it must
- * survive a second reload — so this scenario reloads twice and checks the
- * tool inventory and the single execution of one todo call after each
- * reload.
- */
-
 import { MARKERS, PLAN_COMPLETE_TEXT } from "../harness/constants.js";
 import {
   assertNoExternalProvider,
@@ -18,14 +8,6 @@ import {
   type ScenarioDefinition,
 } from "../harness/scenario-runtime.js";
 
-/**
- * Record the reload assertions that apply to one reload.
- *
- * @param ctx - Scenario context.
- * @param label - Check id suffix (`first`, `repeated`).
- * @param reload - The reload prompt step.
- * @param view - The read-back prompt step after the reload.
- */
 function assertReload(
   ctx: ScenarioContext,
   label: string,
@@ -110,7 +92,6 @@ export const reloadIdempotency: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // Second reload: the rebuilt runtime must stay idempotent.
     assertReload(
       ctx,
       "repeated",

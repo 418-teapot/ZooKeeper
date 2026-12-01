@@ -1,14 +1,3 @@
-/**
- * Tests for the pi host services (`services.ts`).
- *
- * These are the state owners the entry point used to keep as unnamed
- * locals: the session contexts, the tool baselines, the published profile
- * catalog, the todo catalog, the fleet surface and the switch surface.  The
- * tests drive them through the real lifecycle kernel, so they read what an
- * event or a consumer observes — what a baseline capture costs, what a
- * lazy reader sees after the profile is published, what survives an
- * extension stop — rather than which fields the services keep.
- */
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { createContextRuntime } from "../../core/context/runtime.js";
@@ -37,7 +26,6 @@ import {
 import type { ExtensionAPI } from "./types.js";
 import { buildPiCapabilities } from "./wire.js";
 
-/** The pi process this test file drives: one owner per test. */
 let piProcess: PiProcessState = createPiProcessState();
 
 beforeEach(() => {
@@ -45,12 +33,6 @@ beforeEach(() => {
   _resetForTesting();
 });
 
-/**
- * A pi API stand-in that counts the baseline reads.
- *
- * `getActiveTools` is the action method pi forbids during extension loading,
- * so the count is how these tests prove the capture stays lazy.
- */
 function fakeApi(tools: string[]) {
   const state = { reads: 0 };
   const api = {
@@ -63,23 +45,19 @@ function fakeApi(tools: string[]) {
   return { state, api };
 }
 
-/** The context records of the instance under test. */
 const CONTEXT = createContextRuntime();
 
-/** The session records of the instance under test. */
 const SESSION_CATALOG = createSessionResourceCatalog([
   ...contextSessionResources(CONTEXT),
   createSessionAgentResource(createPiProcessState().sessionAgents),
 ]);
 
-/** The pure host helpers the services take from the entry point. */
 const HOST_HELPERS = {
   colorizeAgent: (name: string) => name,
   titleForRun: (run: RunSnapshot) => run.agent,
   borderColorizeForRun: () => undefined,
 };
 
-/** A profile enabling only the todo-continuation settle strategy. */
 const SETTLE_ZOO = {
   mode: {
     poly: {
@@ -93,10 +71,8 @@ const SETTLE_ZOO = {
   continuation: { max_wakes: 3 },
 };
 
-/** The agent table marking that profile's agent primary. */
 const SETTLE_RAW = { agent: { dolphin: { mode: "primary" } } };
 
-/** A one-phase todo state. */
 function phase(contents: string[]): TodoPhase[] {
   return [
     {
@@ -106,13 +82,6 @@ function phase(contents: string[]): TodoPhase[] {
   ];
 }
 
-/**
- * A session transcript holding one todo snapshot.
- *
- * The todo tool persists its state as the `details` of a tool-result
- * message, so a transcript is the `sessionManager.getBranch()` entry list
- * the pi scanner reads.
- */
 function transcript(contents: string[]): unknown[] {
   return [
     {
@@ -142,8 +111,6 @@ describe("pi tool baselines", () => {
   });
 
   it("freezes the baseline against a live host array", () => {
-    // pi hands back its own tool list; a later `setActiveTools` mutates that
-    // same array, so a baseline that kept the reference would drift.
     const tools = ["edit", "bash"];
     const { api } = fakeApi(tools);
     const baselines = createPiToolBaselines(api);
@@ -161,9 +128,6 @@ describe("pi tool baselines", () => {
   });
 
   it("keeps every tool of the capture, ask included", () => {
-    // Permission is decided by config, not by the baseline: ask is visible
-    // only while the running session has a question channel, which the
-    // active-tool writer enforces.
     const { api } = fakeApi(["fetch", "edit", "ask"]);
     const baselines = createPiToolBaselines(api);
 
@@ -175,13 +139,9 @@ describe("pi tool baselines", () => {
     const { state, api } = fakeApi(tools);
     const baselines = createPiToolBaselines(api);
 
-    // The session captures the baseline, then its trim removes the agent's
-    // denied tool from the live face.
     assert.deepEqual(baselines.primary(), ["fetch", "edit", "bash"]);
     tools.splice(0, 1);
 
-    // A delegation settles against the untrimmed set: only the target's own
-    // denies apply there, so the caller's deny never reaches it.
     assert.deepEqual(baselines.primary(), ["fetch", "edit", "bash"]);
     assert.equal(state.reads, 1, "one host read serves every consumer");
   });
@@ -216,8 +176,6 @@ describe("pi tool baselines", () => {
 describe("pi profile catalog", () => {
   it("publishes the composed skills to every lazy reader", () => {
     const catalog = createPiProfileCatalog();
-    // The two consumers: the subagent driver's per-run thunk and the
-    // resources_discover handler's read.
     const driverRead = () => catalog.get();
     assert.deepEqual(catalog.get(), [], "nothing is published before compose");
 
@@ -250,8 +208,6 @@ describe("pi profile catalog", () => {
     const catalog = createPiProfileCatalog();
 
     catalog.release();
-    // The stop is terminal: a late composition (a reload that re-runs the
-    // factory on the same scope) must not revive the catalog.
     catalog.publish(["grill"]);
 
     assert.deepEqual(catalog.get(), []);
@@ -283,7 +239,6 @@ describe("pi settle state", () => {
     state.enterPrompt();
     state.resetPrompt();
     assert.equal(state.awaitingInput(), false);
-    // A start notice is not a stop: the recorded run stays.
     assert.deepEqual(state.lastRun(), [{ role: "assistant" }]);
   });
 
@@ -302,14 +257,6 @@ describe("pi settle state", () => {
 });
 
 describe("pi host services — declarations", () => {
-  /**
-   * Build the declarations over a pi API stand-in and a profile.
-   *
-   * @param piApi - The pi API stand-in.
-   * @param zoo - The `zoo` section; empty for a null profile.
-   * @param raw - The whole config root (the agent tables).
-   * @returns The host inputs the declarations close over.
-   */
   function buildHost(
     piApi?: ExtensionAPI,
     zoo: any = {},
@@ -340,8 +287,6 @@ describe("pi host services — declarations", () => {
 
     const extension = await wiring.activateExtension();
 
-    // The pre-compose surfaces exist now; no session was created to get
-    // here, so the composition can be built without inventing a session.
     assert.equal(
       extension.services.sessionContexts.forSession("s1"),
       undefined,
@@ -371,8 +316,6 @@ describe("pi host services — declarations", () => {
     services.todo.set("s1", phase(["a"]));
     assert.deepEqual(await services.todo.get("s1"), phase(["a"]));
 
-    // A second session gets its own store: the first one's state is not
-    // reachable through it.
     await wiring.ensureSession({ id: "s2" });
     assert.deepEqual(await services.todo.get("s2"), []);
     assert.deepEqual(await services.todo.get("s1"), phase(["a"]));
@@ -400,9 +343,6 @@ describe("pi host services — declarations", () => {
     });
     await wiring.ensureSession({ id: "s1" });
 
-    // The failing read is reported, and the store's no-cache-on-failure
-    // policy is preserved: the next access retries instead of pinning an
-    // empty plan.
     assert.deepEqual(await services.todo.get("s1"), []);
     assert.deepEqual(await services.todo.get("s1"), []);
     assert.equal(reads, 2, "a failed read is not cached as empty");
@@ -424,8 +364,6 @@ describe("pi host services — declarations", () => {
       getSessionID: (ctx) => (ctx as { id?: string } | undefined)?.id,
     });
     const { services } = await wiring.activateExtension();
-    // Every scan records the session whose transcript it read, so a read of
-    // one session can be proven not to touch another's history.
     const scans: string[] = [];
     const publish = (sessionID: string, task: string): void => {
       services.sessionContexts.bind(sessionID, {
@@ -443,10 +381,6 @@ describe("pi host services — declarations", () => {
     await wiring.ensureSession({ id: "s1" });
     await wiring.ensureSession({ id: "s2" });
 
-    // The two sessions are interleaved: the latest handled one is s2, yet a
-    // read for s1 must restore s1's plan, not s2's.
-    // A restore runs the one-in-progress normalisation, so the first task
-    // of the restored plan is `in_progress`.
     assert.deepEqual(await services.todo.get("s1"), [
       {
         name: "Todos",
@@ -483,8 +417,6 @@ describe("pi host services — declarations", () => {
       },
     });
 
-    // A session this host never observed has no transcript to read: it must
-    // not borrow another session's.
     assert.deepEqual(await services.todo.get("s-unknown"), []);
     assert.deepEqual(await services.todo.get("s-unknown"), []);
     assert.deepEqual(scans, [], "no other session's transcript is scanned");
@@ -524,9 +456,6 @@ describe("pi host services — declarations", () => {
     const { services } = await wiring.activateExtension();
 
     assert.equal(services.switchHost.host, undefined);
-    // Claiming and draining without the surface are no-ops, never throws:
-    // the `session_start` and `before_agent_start` handlers call them
-    // unconditionally.
     services.switchHost.claimPending("s1", {
       reason: "new",
       parentSession: "s0",
@@ -572,9 +501,6 @@ describe("pi host services — declarations", () => {
     });
     const { services } = await wiring.activateExtension();
 
-    // The widget renders nothing without a primary; with one, the session
-    // registration reaches the host ui it was bound to.  The binding is
-    // per session, so it names the session under test.
     piProcess.sessionAgents.bind("s1", "dolphin");
     const calls: unknown[] = [];
     services.sessionContexts.bind("s1", {
@@ -603,7 +529,6 @@ describe("pi host services — declarations", () => {
     const { services } = extensionScope;
     piProcess.sessionAgents.bind("s1", "dolphin");
     piProcess.sessionAgents.bind("s2", "dolphin");
-    /** A ui recording the widget registrations of exactly one session. */
     const widgetUi = () => {
       const calls: Array<[string, unknown]> = [];
       const state = { widgets: 0, unsubscribes: 0 };
@@ -638,16 +563,12 @@ describe("pi host services — declarations", () => {
     services.fleet.register("s2");
     assert.deepEqual([a.state.widgets, b.state.widgets], [1, 1]);
 
-    // Stopping s1 releases its listener and drops only its own context;
-    // s2's fleet and context stay live.
     await kernel.stopSession("s1", "test", "release-runtime");
     assert.deepEqual(a.state, { widgets: 1, unsubscribes: 1 });
     assert.deepEqual(b.state, { widgets: 1, unsubscribes: 0 });
     assert.equal(services.sessionContexts.forSession("s1"), undefined);
     assert.equal(services.sessionContexts.forSession("s2"), contextB);
 
-    // A late call for the stopped session writes nothing; the sibling
-    // re-registers through its own (still live) widget.
     services.fleet.register("s1");
     assert.equal(a.state.widgets, 1, "the stopped session registers nothing");
     services.fleet.register("s2");
@@ -676,7 +597,6 @@ describe("pi host services — declarations", () => {
     piProcess.sessionAgents.bind("s1", "dolphin");
     piProcess.sessionAgents.bind("s2", "dolphin");
 
-    /** One session's ui plus a tui counting the widget's render requests. */
     const sessionUi = () => {
       const calls: Array<[string, unknown]> = [];
       const state = { renders: 0 };
@@ -823,7 +743,6 @@ describe("pi host services — declarations", () => {
     assert.deepEqual(second.lastRun(), []);
     assert.equal(second.awaitingInput(), false);
 
-    // A later call for the same session reads the state it already wrote.
     const again = await stateOf("s1");
     assert.equal(again, first);
     assert.deepEqual(first.lastRun(), [{ role: "assistant" }]);
@@ -845,8 +764,6 @@ describe("pi host services — declarations", () => {
 
     await kernel.stopSession("s1", "quit", "release-runtime");
 
-    // The state went away with the scope: a retained reference serves
-    // nothing, so no later read sees the stopped session's run.
     assert.deepEqual(state.lastRun(), []);
     assert.equal(state.awaitingInput(), false);
   });
@@ -874,7 +791,6 @@ describe("pi host services — declarations", () => {
     assert.equal(first.used("strategy"), 1);
     assert.equal(second.used("strategy"), 0, "a sibling is untouched");
 
-    // A later call for the same session reads the handle it already wrote.
     assert.equal(await loopOf("s1"), first);
   });
 
@@ -912,8 +828,6 @@ describe("pi host services — declarations", () => {
 
     await kernel.stopSession("s1", "quit", "release-runtime");
 
-    // The scope owned the handle, so the stopped session's budget is
-    // unreachable and no sibling is affected.
     assert.equal(await kernel.ensureSession("s1"), null);
     assert.equal(second.used("strategy"), 1);
   });
@@ -925,8 +839,6 @@ describe("pi host services — declarations", () => {
     );
     const sessionNames: string[] = declarations.session.map((def) => def.name);
 
-    // The kernel rejects a name declared in both scopes; keeping the sets
-    // disjoint here states the dependency direction explicitly.
     assert.deepEqual(
       extensionNames.filter((name) => sessionNames.includes(name)),
       [],
@@ -942,9 +854,6 @@ describe("pi host services — declarations", () => {
   it("declares the session context owner before the services reading it", () => {
     const declarations = createPiHostServices(buildHost(undefined));
 
-    // A session's services are disposed in reverse creation order, so the
-    // context view that session's todo store and fleet read must be created
-    // before both of them: it is then released last.
     assert.deepEqual(
       declarations.session.map((definition) => definition.name),
       [

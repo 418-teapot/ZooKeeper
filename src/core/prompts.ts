@@ -1,29 +1,4 @@
-/**
- * Prompt-text constants injected by ZooKeeper hooks and tools.
- *
- * These are static strings injected into tool output to guide the orchestrator
- * LLM's behavior. Each section groups related prompts by their hook origin.
- *
- * Scope: hook/tool-injected nudge and reminder texts only. Agent prompt
- * fragments (DELEGATION_FORMAT_TEXT, SUBAGENT_PROMPT_HINT, ...) live in
- * `src/agents/parts.ts`; full agent prompts live in `src/agents/<name>.ts`.
- *
- * Constants are framework-independent text only — no imports, no types,
- * no logic.
- *
- * @module
- */
-
-// ---------------------------------------------------------------------------
-// Direct-work nudge (edit/write tool output)
-// ---------------------------------------------------------------------------
-
-/**
- * Full nudge text appended to edit/write tool output.
- *
- * Helps dolphin re-evaluate the delivery boundary after a direct edit without
- * treating delegation as a mandatory action.
- */
+/** Reminder to re-check task bounds after a direct file edit. */
 export const DIRECT_WORK_NUDGE = `<internal-reminder>
 你刚刚直接修改了文件。根据当前任务的边界重新核对：
 
@@ -31,12 +6,7 @@ export const DIRECT_WORK_NUDGE = `<internal-reminder>
 - 这是仍需探索才能确定范围或验收条件的开放问题吗？如果是，**停止**改动并**回退**，重新获取必要事实，并进行委派。
 </internal-reminder>`;
 
-/**
- * Nudge text appended to grep/glob tool output for the dolphin agent.
- *
- * Distinguishes an independently requested exploration result from local
- * investigation needed to complete or verify a bounded task.
- */
+/** Reminder to weigh delegating a codebase search to lynx. */
 export const SEARCH_DELEGATE_NUDGE = `<internal-reminder>
 你刚刚搜索了代码库。根据搜索的目的重新判断：
 
@@ -47,14 +17,7 @@ export const SEARCH_DELEGATE_NUDGE = `<internal-reminder>
 不要因为执行过搜索就自动委派，也不要用无目标的搜索代替明确的交付结果。
 </internal-reminder>`;
 
-// ---------------------------------------------------------------------------
-// Post-subagent verification reminder
-// ---------------------------------------------------------------------------
-
-/**
- * Reminder text injected after every task() call, instructing the
- * orchestrator to verify the subagent's work before proceeding.
- */
+/** Instruction to verify a subagent result against its acceptance. */
 export const VERIFY_REMINDER = `子 agent 声称完成了工作，它很可能在撒谎。先把返回的结果作为待核验结果处理，完成结论以实际验收证据为准。
 
 对照原委派的 SUMMARY、CONTEXT 和 ACCEPTANCE，确认：
@@ -70,14 +33,7 @@ export const VERIFY_REMINDER = `子 agent 声称完成了工作，它很可能�
 
 验收证据完整时，重新检查整个交付目标，再决定继续、并行、调整路径或收尾。发现范围偏移、证据缺口或结果不完整时，明确缺口，并选择补充同一交付单元、创建新的封闭交付单元、直接处理局部修正、请求用户决定或报告阻塞。`;
 
-// ---------------------------------------------------------------------------
-// Todo-update nudges
-// ---------------------------------------------------------------------------
-
-/**
- * Nudge text injected when there are multiple in-progress or pending
- * items, reminding the orchestrator to update the todo list.
- */
+/** Reminder that a finished subagent task needs TODO updates. */
 export const TODO_PROGRESS_NUDGE = `<internal-reminder>
 **TODO UPDATE REQUIRED** — a subagent just completed work.
 
@@ -85,10 +41,7 @@ Before proceeding, mark finished items as \`completed\` and set the next item to
 UNMARKED TODO = UNTRACKED WORK = LOST PROGRESS.
 </internal-reminder>`;
 
-/**
- * Nudge text injected when exactly 1 task remains `in_progress` and
- * 0 tasks are `pending`, reminding the orchestrator to close it out.
- */
+/** Reminder that one task stays `in_progress` on a finished list. */
 export const TODO_DONE_NUDGE = `<internal-reminder>
 **TODO UPDATE REQUIRED** — last task still in_progress.
 
@@ -96,10 +49,7 @@ export const TODO_DONE_NUDGE = `<internal-reminder>
 UNCLOSED LIST = STALE STATUS = LOST PROGRESS.
 </internal-reminder>`;
 
-/**
- * Nudge text injected when all todos are completed or cancelled but work
- * is still happening (analogous to PLAN_RESUME_NUDGE for plan).
- */
+/** Reminder that a closed TODO list needs new items to continue. */
 export const TODO_RESUME_NUDGE = `<internal-reminder>
 **TODO LIST DONE** — all items completed or cancelled.
 
@@ -107,14 +57,7 @@ If work continues, add new items and set one to \`in_progress\`.
 CLEARED LIST = BROKEN TRACKING = LOST PROGRESS.
 </internal-reminder>`;
 
-// ---------------------------------------------------------------------------
-// Plan progress nudges
-// ---------------------------------------------------------------------------
-
-/**
- * Nudge text shown when an executing plan has unchecked TODOs.
- * `{slug}`, `{done}`, `{total}` are replaced at injection time.
- */
+/** Plan progress nudge; fills `{slug}`, `{path}`, `{done}`, `{total}`. */
 export const PLAN_PROGRESS_NUDGE = `<internal-reminder>
 **PLAN PROGRESS — {slug}** ({done}/{total} TODOs completed)
 
@@ -123,10 +66,7 @@ Open \`{path}\` and check off completed TODOs.
 UNMARKED TODO = UNTRACKED WORK = LOST PROGRESS.
 </internal-reminder>`;
 
-/**
- * Nudge text shown when all TODOs are checked off but plan status is still "executing".
- * `{slug}` is replaced at injection time.
- */
+/** Nudge for a plan whose TODOs are done but status is still `executing`. */
 export const PLAN_DONE_NUDGE = `<internal-reminder>
 **PLAN COMPLETE — {slug}** All TODOs are checked off but the plan status is still "executing".
 
@@ -135,10 +75,7 @@ Open \`{path}\` — mark status as "done" or add new TODOs.
 UNCLOSED PLAN = STALE STATUS = LOST PROGRESS.
 </internal-reminder>`;
 
-/**
- * Nudge text shown when the plan status is "done" but code edits are still happening.
- * `{slug}` is replaced at injection time.
- */
+/** Nudge for a `done` plan that the agent is still editing. */
 export const PLAN_RESUME_NUDGE = `<internal-reminder>
 **PLAN RESURRECTED — {slug}** This plan is marked "done" but you are still editing files.
 
@@ -147,24 +84,7 @@ Open \`{path}\` — revert status to "executing" or add new TODOs.
 RESURRECTED PLAN = BROKEN TRACKING = LOST PROGRESS.
 </internal-reminder>`;
 
-// ---------------------------------------------------------------------------
-// Context nudge (context-pressure reminders)
-// ---------------------------------------------------------------------------
-
-/**
- * Skeleton for the context-pressure reminder injected by the pruning
- * nudge phase.
- *
- * Placeholders `{HEADER}`, `{tokens}`, `{percent}`, `{limit}`,
- * `{startRef}`, `{endRef}`, `{reclaim}`, `{ACTION}`, `{TEACHING}` and
- * `{EQUATION}` are replaced at injection time from the evaluated level's
- * copy slots (see CONTEXT_NUDGE_LEVELS).
- *
- * The window line conveys the SAME boundaries the `compress` tool
- * enforces — both refs are INCLUSIVE bounds: each ref points at a
- * message that gets compressed.  The model picks its own contiguous
- * sub-range inside the window — stopping inside it is always fine.
- */
+/** Body of the context nudge; brace placeholders are filled on render. */
 export const CONTEXT_NUDGE_TEMPLATE = `<internal-reminder>
 **{HEADER} — {tokens} ({percent} of {limit} window)**
 
@@ -179,19 +99,11 @@ Pick your own contiguous sub-range inside — compressing everything is optional
 {EQUATION}
 </internal-reminder>`;
 
-/**
- * Pointer to the `compress-usage` skill, filling the `{TEACHING}`
- * slot of every nudge level — range-selection and segmentation strategy
- * lives in the skill file, not inline.
- */
+/** Points the agent at the skill that documents `compress` ranges. */
 export const COMPRESS_USAGE_POINTER =
   "Range selection and segmentation: load the `compress-usage` skill.";
 
-/**
- * Level-specific copy slots filled into CONTEXT_NUDGE_TEMPLATE at
- * injection time, keyed by the nudge level returned by the decision
- * layer (`"gentle" | "urgent"`).
- */
+/** `gentle` and `urgent` variants of the context nudge. */
 export const CONTEXT_NUDGE_LEVELS = {
   gentle: {
     header: "CONTEXT GROWING",
@@ -209,33 +121,14 @@ export const CONTEXT_NUDGE_LEVELS = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Subagent-prompt advisory nudge
-// ---------------------------------------------------------------------------
-
-/**
- * Header line prefixed to the soft-warning list appended to a delegated
- * `subagent` call's output.
- */
+/** Heading that separates next-time guidance in a subagent reply. */
 export const SUBAGENT_GUIDANCE_HEADER = "--- Guidance for next time ---";
 
-// ---------------------------------------------------------------------------
-// JSON error recovery
-// ---------------------------------------------------------------------------
-
-/**
- * Marker string prefixed to the JSON error reminder.
- * Used for deduplication — if output already contains this marker, skip.
- *
- * NOTE: Must be defined before JSON_ERROR_REMINDER which references it.
- */
+/** Marker that detects an already injected JSON error reminder. */
 export const JSON_ERROR_REMINDER_MARKER =
   "[JSON PARSE ERROR - IMMEDIATE ACTION REQUIRED]";
 
-/**
- * Full reminder text appended to tool output when a JSON parse error is
- * detected.
- */
+/** Instruction to fix and retry a tool call that sent invalid JSON. */
 export const JSON_ERROR_REMINDER = `${JSON_ERROR_REMINDER_MARKER}
 
 You sent invalid JSON arguments. The system could not parse your tool call.

@@ -1,17 +1,3 @@
-/**
- * Tests for the auto-debug strategy (`decide.ts`).
- *
- * Locks the discovery gates (`no-case` / `discovery-error` / `closed` /
- * `no-verify`) — the newest `CASE-<n>` directory wins and non-matching
- * names are ignored — the convergence branch on
- * the verification experiment's
- * `exit_code` (0 / 1 / >1), the `verify-error` silences for a thrown
- * port, a timeout, and a non-zero CLI exit (e.g. `CASE_BUSY`), and the
- * wake-text contract (the re-run verdict, the read pointer, the
- * continuation directive, the recording reminder, and determinism).  All
- * ports and the filesystem are injected fakes — no real binary or disk is
- * touched.
- */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { beforeEach, describe, it } from "node:test";
@@ -34,10 +20,8 @@ import {
 const WORKSPACE = "/ws";
 const DEBUG_ROOT = join(WORKSPACE, ".zoo", "debug");
 
-/** The criterion time limit the fake status payload declares. */
 const VERIFY_TIMEOUT_MS = 12_000;
 
-/** A successful `{"ok":true,"result":...}` report as a process result. */
 function ok(result: unknown): ZdebugExecResult {
   return {
     stdout: JSON.stringify({ ok: true, result }),
@@ -46,7 +30,6 @@ function ok(result: unknown): ZdebugExecResult {
   };
 }
 
-/** Build a fake filesystem from a directory table. */
 function fakeFs(tree: {
   dirs?: Record<string, AutoDebugDirEntry[]>;
 }): AutoDebugFs {
@@ -55,12 +38,6 @@ function fakeFs(tree: {
   };
 }
 
-/**
- * Build a workspace with the given Case directory names.
- *
- * @param entries - Case directory names as object keys.
- * @returns The fake filesystem and the resolved Case directories.
- */
 function workspace(entries: Record<string, unknown>): {
   fs: AutoDebugFs;
   caseDirs: string[];
@@ -79,7 +56,6 @@ function workspace(entries: Record<string, unknown>): {
   return { fs: fakeFs({ dirs }), caseDirs };
 }
 
-/** A discovery-complete OPEN Case status payload. */
 function openStatus(overrides: Record<string, unknown> = {}): unknown {
   return {
     case_id: "CASE-1",
@@ -129,7 +105,6 @@ function openStatus(overrides: Record<string, unknown> = {}): unknown {
   };
 }
 
-/** A recording `zdebug` fake keyed on the subcommand. */
 function execFake(options: {
   status?: unknown;
   statusByDir?: Record<string, unknown>;
@@ -168,7 +143,6 @@ const CONTEXT: AutoDebugContext = {
   signal: new AbortController().signal,
 };
 
-/** Bundle an fs and an exec into the strategy's ports. */
 function ports(fs: AutoDebugFs, exec: ZdebugExec): AutoDebugPorts {
   return { zdebugExec: exec, fs };
 }
@@ -445,7 +419,6 @@ describe("decide — cancellation", () => {
     _resetForTesting();
   });
 
-  /** An aborted settle's decision. */
   const CANCELLED: AutoDebugDecision = {
     kind: "silence",
     reason: "cancelled",
@@ -504,7 +477,6 @@ describe("decide — cancellation", () => {
       CANCELLED,
     );
     assert.equal(calls.length, 1, "the re-run never starts");
-    // A stop is not a broken criterion: it must not be reported as one.
     assert.deepEqual(
       _getBufferForTesting().map((entry) => entry.event),
       [],
@@ -539,8 +511,6 @@ describe("decide — cancellation", () => {
   });
 
   it("does not judge a re-run that finished after the stop", async () => {
-    // Exit 1 is the wake verdict; the stop arrived before the process died,
-    // so the result must not be turned into one.
     const { fs } = workspace({ "CASE-1": {} });
     const controller = new AbortController();
     const exec: ZdebugExec = async (args) => {

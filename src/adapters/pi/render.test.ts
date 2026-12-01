@@ -1,22 +1,3 @@
-/**
- * Tests for the pi render adapter (`render.ts`).
- *
- * Coverage:
- * - each block kind maps through `history` and materializes back
- *   correctly;
- * - `RegionEdit`s are applied to the right region and unresolvable
- *   anchors are skipped;
- * - line-number prefixes are injected only on injectable regions;
- * - a folded block materializes as a synthetic user message carrying the
- *   planned summary text;
- * - a fold unit that spans an assistant message and its tool results
- *   occupies one line and keeps every member in the output;
- * - the input array and every input message object are left untouched.
- *
- * The plan itself (numbering, line placement, summary text) is covered by
- * the core tests (`core/context/render-plan.test.ts`); these tests pair
- * it with the pi message shape and delivery.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { RegionEdit, ViewItem } from "../../core/context/lens.js";
@@ -45,10 +26,6 @@ import type {
   PiUserMessage,
 } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
 function seedBlock(
   state: SessionState,
   messages: PiAgentMessage[],
@@ -71,15 +48,6 @@ function seedBlock(
   });
 }
 
-/**
- * Run one publish phase over a pi conversation: number the view the way
- * the pipeline does, plan it, and materialize the plan.
- *
- * @param messages - The pi conversation after the release-phase edits.
- * @param items - The folded view items, in view order.
- * @param state - The session state (block map, for summary ids).
- * @returns The materialized pi message array.
- */
 function materializeRound(
   messages: PiAgentMessage[],
   items: ViewItem[],
@@ -92,10 +60,6 @@ function materializeRound(
   );
   return materialize(messages, planViewRender(lens, items, numbered, state));
 }
-
-// ---------------------------------------------------------------------------
-// Render output
-// ---------------------------------------------------------------------------
 
 describe("pi render", () => {
   it("injects line refs on text content and tool-output only", () => {
@@ -126,7 +90,6 @@ describe("pi render", () => {
         .thinking,
       "trace",
     );
-    // Tool-call arguments are not injection targets.
     assert.deepEqual(
       (
         (out[2] as PiAssistantMessage).content[0] as {
@@ -139,19 +102,11 @@ describe("pi render", () => {
       ((out[3] as PiToolResultMessage).content[0] as { text: string }).text,
       "[m4] output",
     );
-    // Image message keeps its image part and receives no prefix, but still
-    // occupies a visible line.
     assert.deepEqual((out[4] as PiUserMessage).content, [imagePart()]);
     assert.equal((out[5] as PiUserMessage).content, "[m6] follow-up");
   });
 
   it("numbers hidden transcript entries like the published round view", () => {
-    // The context-pruning hook publishes its round view numbered with the
-    // real hidden predicate over the lens projection — that published
-    // numbering is the address space the compression tools resolve `mN`
-    // refs against.  An entry the pi lens projects as hidden (no valid
-    // role, see `hiddenEmptyProjection`) must therefore be skipped by the
-    // render numbering too, or the model is shown refs the tools reject.
     const hiddenEntry = {
       separator: "system divider",
     } as unknown as PiAgentMessage;
@@ -167,8 +122,6 @@ describe("pi render", () => {
       end: ordinal + 1,
     }));
 
-    // The predicate the hook applies to its published view, restated here
-    // over the same projection type.
     const lens = history(messages).messages;
     assert.ok(lens[1].hidden, "fixture: the entry must project as hidden");
     const published = numberView(items, (ordinal) => lens[ordinal].hidden);
@@ -184,8 +137,6 @@ describe("pi render", () => {
 
     const out = materializeRound(messages, items, state);
 
-    // The rendered prefixes match the published numbering line for line:
-    // dense over visible entries, no hole where the hidden entry sits.
     const rendered = out
       .map((message) =>
         typeof (message as PiUserMessage).content === "string"
@@ -258,10 +209,6 @@ describe("pi render", () => {
   });
 
   it("renders a unit-boundary block without widening its interval", () => {
-    // The fold layer snaps surviving block boundaries to fold units, so a
-    // rendered summary already covers a whole call/result unit; the
-    // adapter no longer widens a half-pair interval (that defense moved
-    // into fold).
     const messages: PiAgentMessage[] = [
       userMessage("question"),
       assistantMessage([toolCallPart("call-1", "bash", { cmd: "ls" })]),
@@ -280,8 +227,6 @@ describe("pi render", () => {
 
     const out = materializeRound(messages, items, state);
 
-    // The block interval [1, 3) renders as-is — no expansion, so the
-    // block id stays resolvable and the covered count is unchanged.
     assert.equal(out.length, 3);
     assert.equal((out[0] as PiUserMessage).content, "[m1] question");
     assert.equal(
@@ -292,10 +237,6 @@ describe("pi render", () => {
   });
 
   it("renders a cross-message unit under one line with both messages", () => {
-    // A fold unit may span an assistant message and its tool results.  The
-    // unit occupies one line, the prefix lands on the assistant's content
-    // region (the first injectable region by message order), and every
-    // member message still appears in the output.
     const messages: PiAgentMessage[] = [
       userMessage("question"),
       assistantMessage([
@@ -314,7 +255,6 @@ describe("pi render", () => {
 
     const out = materializeRound(messages, items, state);
 
-    // Both members of the unit survive (assistant + toolResult).
     assert.equal(out.length, 4);
     assert.equal((out[0] as PiUserMessage).content, "[m1] question");
     const assistant = out[1] as PiAssistantMessage;
@@ -322,14 +262,11 @@ describe("pi render", () => {
       (assistant.content[0] as { text: string }).text,
       "[m2] preface",
     );
-    // The tool-call arguments are never an injection target.
     assert.deepEqual(
       (assistant.content[1] as { arguments: Record<string, unknown> })
         .arguments,
       { cmd: "ls" },
     );
-    // The unit's line number is injected once — the tool result keeps its
-    // raw text.
     assert.equal(
       ((out[2] as PiToolResultMessage).content[0] as { text: string }).text,
       "output",
@@ -389,20 +326,14 @@ describe("pi render", () => {
 
     const out = materializeRound(messages, items, state);
 
-    // Every input message survives the round trip (content conservation).
     assert.equal(out.length, messages.length);
-    // The host-authored summary and the derived bash block carry no
-    // injectable region: they render back byte-identical, never prefixed
-    // with a line ref.
     assert.deepEqual(out[0], snapshot[0]);
     assert.deepEqual(out[2], snapshot[2]);
-    // Ordinary messages keep the usual per-round line refs.
     assert.equal((out[1] as PiUserMessage).content, "[m2] question");
     assert.deepEqual((out[3] as PiAssistantMessage).content[0], {
       type: "text",
       text: "[m4] answer",
     });
-    // The input conversation itself is never mutated.
     assert.deepEqual(messages, snapshot);
   });
 });

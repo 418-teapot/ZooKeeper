@@ -1,16 +1,7 @@
-/**
- * Unit tests for the SSRF guard.
- *
- * DNS resolution is injected so every case runs deterministically without
- * touching the network. IP-literal cases never invoke the resolver at all.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SsrfError, validateRemoteUrl } from "./ssrf.js";
 
-/**
- * Build a resolver that always returns the given addresses.
- */
 function fixedLookup(addresses: string[]) {
   return async () => addresses;
 }

@@ -1,13 +1,3 @@
-/**
- * Tests for `src/agents/env-tools.ts`.
- *
- * Detection scans a PATH string (injected for determinism) for executable
- * files, so each case builds a temporary directory holding executable and
- * non-executable stubs and points the detector at it.  The prompt-rule
- * builders are asserted against known literals so the expectations never
- * recompute the way the code does.  A final suite checks that every agent
- * prompt actually embeds the built rules, so a dropped interpolation fails.
- */
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,18 +12,8 @@ import { LYNX_PROMPT } from "./lynx.js";
 import { buildMolaPrompt } from "./mola.js";
 import { SPIDER_PROMPT } from "./spider.js";
 
-/** Temporary directories created by this suite, removed by `afterEach`. */
 const tmpDirs: string[] = [];
 
-/**
- * Create a unique temporary directory and remember it for cleanup.
- *
- * The caller owns cleanup (see `testkits/tmp.ts`); recording each directory
- * here lets the single `afterEach` below remove them all.
- *
- * @param prefix - Directory-name prefix; defaults to `zoo-env-tools`.
- * @returns The absolute path of the created directory.
- */
 function tmpDir(prefix = "zoo-env-tools"): string {
   const dir = makeTmpDir(prefix);
   tmpDirs.push(dir);
@@ -44,30 +24,22 @@ afterEach(() => {
   for (const dir of tmpDirs) {
     try {
       rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
   tmpDirs.length = 0;
 });
 
-/** Create an executable (0755) stub file in `dir`. */
 function makeExec(dir: string, name: string): void {
   const path = join(dir, name);
   writeFileSync(path, "#!/bin/sh\n");
   chmodSync(path, 0o755);
 }
 
-/** Create a non-executable (0644) stub file in `dir`. */
 function makeNonExec(dir: string, name: string): void {
   const path = join(dir, name);
   writeFileSync(path, "");
   chmodSync(path, 0o644);
 }
-
-// ---------------------------------------------------------------------------
-// detectEnvTools — rg
-// ---------------------------------------------------------------------------
 
 describe("detectEnvTools — rg", () => {
   it("reports rg present when an executable rg is on PATH", () => {
@@ -88,16 +60,11 @@ describe("detectEnvTools — rg", () => {
   });
 
   it("reports rg absent when rg is a directory", () => {
-    // Directories carry the execute bit on POSIX; they must not count.
     const dir = tmpDir("zoo-env-tools");
     mkdirSync(join(dir, "rg"));
     assert.equal(detectEnvTools(dir).rg, false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// detectEnvTools — fd
-// ---------------------------------------------------------------------------
 
 describe("detectEnvTools — fd", () => {
   it("prefers fd over fdfind when both are executable", () => {
@@ -133,10 +100,6 @@ describe("detectEnvTools — fd", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// detectEnvTools — PATH scanning
-// ---------------------------------------------------------------------------
-
 describe("detectEnvTools — PATH scanning", () => {
   it("scans every PATH entry", () => {
     const first = tmpDir("zoo-env-tools-a");
@@ -155,25 +118,15 @@ describe("detectEnvTools — PATH scanning", () => {
   });
 
   it("reports nothing for an empty PATH", () => {
-    // Guards the empty-entry filter: without it an empty segment would
-    // resolve tool names against the filesystem root ("/rg").
     assert.deepEqual(detectEnvTools(""), { rg: false, fd: null });
   });
 });
-
-// ---------------------------------------------------------------------------
-// ENV_TOOLS
-// ---------------------------------------------------------------------------
 
 describe("ENV_TOOLS", () => {
   it("matches a fresh detection against the live process PATH", () => {
     assert.deepEqual(ENV_TOOLS, detectEnvTools());
   });
 });
-
-// ---------------------------------------------------------------------------
-// envToolsRules
-// ---------------------------------------------------------------------------
 
 describe("envToolsRules", () => {
   it("defaults to the machine-level ENV_TOOLS constant", () => {
@@ -214,19 +167,9 @@ describe("envToolsRules", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Agent prompt wiring
-// ---------------------------------------------------------------------------
-
 describe("agent prompt wiring", () => {
-  // Each template interpolates `envToolsRules()` once at module load, so the
-  // expected text is exactly that call's output.  A host without the tools
-  // yields `""`, which carries nothing to assert, hence the skip below.  A
-  // host that has them fails this suite as soon as one template drops its
-  // interpolation.
   const rules = envToolsRules();
 
-  /** Poly selection: every leaf agent present, so the poly variant is used. */
   const POLY_AGENTS: readonly string[] = [
     "dolphin",
     "mola",
@@ -237,7 +180,6 @@ describe("agent prompt wiring", () => {
     "kiwi",
   ];
 
-  /** Mono selection: no leaf agents, so the mono variant is used. */
   const MONO_AGENTS: readonly string[] = ["dolphin", "mola"];
 
   const prompts: Array<[string, string]> = [

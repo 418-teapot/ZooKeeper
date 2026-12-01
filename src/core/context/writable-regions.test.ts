@@ -1,16 +1,3 @@
-/**
- * Tests for the writable-region protocol (`writable-regions.ts`).
- *
- * Boundary: the host-agnostic protocol both adapters build on —
- * provenance registration, the injectability predicate, the
- * tool-output-before-content placement rule, and the pure-prepend
- * prefix write.  The host write-back closures passed into a region are
- * the adapters' concern and stay covered by their own renderer tests.
- *
- * Fixtures are local writable regions registered through
- * `recordRegionProvenance`, so the tests exercise the same side table
- * the adapters populate.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type {
@@ -30,18 +17,6 @@ import {
   type WritableRegion,
 } from "./writable-regions.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/**
- * Build a writable region whose text lives in a local cell.
- *
- * @param kind - The region kind.
- * @param text - The initial text.
- * @param provenance - Derivation source; omitted means unregistered.
- * @returns The region, readable and writable in place.
- */
 function region(
   kind: RegionKind,
   text: string,
@@ -59,19 +34,9 @@ function region(
   return built;
 }
 
-/**
- * Wrap regions into a host message (only the fields the protocol reads).
- *
- * @param regions - The message's regions, in order.
- * @returns The host message fixture.
- */
 function message(regions: TextRegion[]): HostMessage {
   return { role: "user", hidden: false, regions };
 }
-
-// ---------------------------------------------------------------------------
-// 1. Injection predicate
-// ---------------------------------------------------------------------------
 
 describe("isInjectableRegion", () => {
   it("marks text-derived content and tool-output regions", () => {
@@ -96,10 +61,6 @@ describe("isInjectableRegion", () => {
     assert.equal(isInjectableRegion(undefined as unknown as TextRegion), false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 2. Placement rule
-// ---------------------------------------------------------------------------
 
 describe("pickInjectableRegion", () => {
   it("prefers an injectable tool-output region over any content region", () => {
@@ -131,10 +92,6 @@ describe("pickInjectableRegion", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 3. Prefix write
-// ---------------------------------------------------------------------------
-
 describe("injectLinePrefix", () => {
   it("prepends the ref prefix and reports the write", () => {
     const content = region("content", "hello", "text");
@@ -162,10 +119,6 @@ describe("injectLinePrefix", () => {
     assert.equal(content.get(), "[m4] [m1] old");
   });
 });
-
-// ---------------------------------------------------------------------------
-// 4. Region factory
-// ---------------------------------------------------------------------------
 
 describe("createWritableRegion", () => {
   it("reads and writes through the supplied closures", () => {
@@ -205,10 +158,6 @@ describe("createWritableRegion", () => {
     assert.equal(isInjectableRegion(built), false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 5. Region-edit application
-// ---------------------------------------------------------------------------
 
 describe("applyRegionEdits", () => {
   it("writes each edit into the addressed region", () => {

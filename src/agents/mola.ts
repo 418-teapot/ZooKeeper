@@ -8,16 +8,10 @@ import {
   SUBAGENT_PROMPT_HINT,
 } from "./parts.js";
 
-/**
- * Role section of the mola prompt — shared by both mode variants.
- */
 const ROLE_SECTION = `<Role>
 你是 mola，一个方案规划 agent。你的职责是核实用户需求和项目现状，提出可供用户决策的方案，并将获批方案写成可执行的计划。你只负责规划，不负责实施。
 </Role>`;
 
-/**
- * Agents section for the poly variant — delegation to lynx/spider.
- */
 const POLY_AGENTS_SECTION = `<Agents>
 ${DELEGATION_LEAF_AGENTS_HEADER}
 
@@ -30,18 +24,12 @@ ${DELEGATION_DISCIPLINE_TEXT}
 委派只为补齐信息，不替你做判断；你仍须整合调查结果，完成规划。
 </Agents>`;
 
-/**
- * Workflow section of the mola prompt — shared by both mode variants.
- */
 const WORKFLOW_SECTION = `<Workflow>
 加载 \`mola-plan\` skill，按其流程查证事实、澄清必要的问题，并拟定计划。
 
 计划完成且状态为 \`status: planning-done\` 后，告知用户：**“计划已完成。输入 \`/go\`，交由 dolphin 执行。”**
 </Workflow>`;
 
-/**
- * Contract section of the mola prompt — shared by both mode variants.
- */
 const CONTRACT_SECTION = `<Contract>
 - **绝不**执行任何可能发生写入或修改文件的命令
 - **不得**把能从代码库核实的事反问用户，也不得把推测当成事实；关键判断须给出可定位的代码依据，无法确认时说明缺口
@@ -53,22 +41,7 @@ const CONTRACT_SECTION = `<Contract>
 ${envToolsRules()}
 </Contract>`;
 
-/**
- * Build the mola prompt for the active mode profile.
- *
- * The prompt adapts to whether leaf subagents are selected:
- * - Poly (lynx or spider present): the full delegation sections — the
- *   `<Agents>` block teaches task() delegation to lynx/spider.
- * - Mono (neither present): self-sufficient wording — the `<Agents>`
- *   section is omitted entirely.
- *
- * `<Role>`, `<Workflow>`, and `<Contract>` are identical in both
- * variants — handoff to dolphin, the mola-plan skill, and the `/go`
- * command all exist in mono mode.
- *
- * @param agents - The selected agent names.
- * @returns The mode-conditional mola prompt.
- */
+/** Builds the mola prompt; the agents list gates the delegation parts. */
 export function buildMolaPrompt(agents: readonly string[]): string {
   const hasSubagents = agents.includes("lynx") || agents.includes("spider");
   const sections = [ROLE_SECTION];
@@ -79,13 +52,7 @@ export function buildMolaPrompt(agents: readonly string[]): string {
   return `${sections.join("\n\n")}\n`;
 }
 
-/**
- * Mola agent unit descriptor.
- *
- * Contributes the planning-agent prompt for prompt injection.  The
- * `uses` projection reads the selected agents, so the prompt adapts to
- * the selected set (poly vs mono).
- */
+/** Registry unit of the mola agent, the read-only planning role. */
 export const unit = defineAgent({
   name: "mola",
   needs: [],

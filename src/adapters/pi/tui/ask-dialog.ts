@@ -1,40 +1,3 @@
-/**
- * Ask-form dialog — the pi TUI surface of the `ask` tool.
- *
- * ONE panel drives the whole form: a chip strip selects the question pages
- * plus a trailing Submit summary page (multi-question forms only), the body
- * renders the active page, and the footer carries the key hints.  The
- * component resolves through pi's `ui.custom` `done` callback with ONE
- * `AskResult` per question, so the caller never has to interpret keys.
- *
- * Result semantics (the three core slots, assembled per question):
- *   - a committed answer is always preserved, whatever closes the form;
- *   - Enter on an option commits the answer and advances (a single-question
- *     form closes); on the Submit page Enter closes with the answers;
- *   - Esc closes the form: an unanswered question the user had been shown
- *     (the active page, or one paged onto and back) is `declined`; an
- *     unanswered question the user never reached is
- *     `unavailable("aborted")`;
- *   - a final submit (Enter on the Submit page) declines every question the
- *     user left unanswered — skipping is a user decision, not a
- *     system-side termination;
- *   - the timeout closes the form: every unanswered question is
- *     `unavailable("timeout")`;
- *   - an external abort (the host's AbortSignal) closes the form: every
- *     unanswered question is `unavailable("aborted")`.
- *
- * Geometry: the panel height is measured ONCE, at the first render, from
- * the tallest page's natural content and clamped to 70% of the terminal
- * rows; it never changes afterwards (tab switches, cursor moves, and later
- * answers all keep the box rigid), and content that no longer fits scrolls.
- *
- * Headless-testable by construction: pi's `Theme` / `TUI` are duck-typed to
- * the members used here, the timers are injectable, and the component comes
- * from a plain factory taking `(tui, theme, done)`.
- *
- * @module
- */
-
 import {
   Editor,
   type EditorTheme,
@@ -52,122 +15,89 @@ import type {
 } from "../../../core/ask.js";
 import { toOneLine } from "../../../core/ask.js";
 
-// ---------------------------------------------------------------------------
-// Public types
-// ---------------------------------------------------------------------------
-
-/**
- * A question as the ask adapter hands it to the dialog.
- *
- * Alias of the core's {@link AskFormQuestion}: a normalized question plus
- * `recommended` — an adapter-only UI hint (badge + initial cursor position)
- * that never enters the core protocol or the answer payload.
- */
+/** Question the dialog asks; the dialog asks each question in order. */
 export type AskDialogQuestion = AskFormQuestion;
 
-/** How the form closed; drives the unanswered questions' slots. */
+/** How the dialog ended; the closure decides unanswered result status. */
 export type AskDialogClosure = "submit" | "cancel" | "timeout" | "abort";
 
-/** The value the dialog resolves `done` with. */
+/** Answers in question order plus the closure that ended the dialog. */
 export interface AskDialogOutcome {
-  /** One result per question, in question order. */
   results: AskResult[];
-  /** How the form closed (logging only — `results` is already complete). */
   closure: AskDialogClosure;
 }
 
-/** Structural subset of pi's `TUI` the dialog needs. */
+/** Terminal handle; the dialog reads `terminal` to size its panel. */
 export interface AskDialogTuiLike {
-  /** Request a re-render after any state change. */
   requestRender(force?: boolean): void;
-  /** Terminal geometry — the height clamp and the Editor's own viewport. */
   terminal: { rows: number; columns: number };
 }
 
-/** Structural subset of pi's `Theme` the dialog colors lines with. */
+/** Theme subset; `fg` colors text and `bold` marks the review heading. */
 export interface AskDialogThemeLike {
   fg(color: string, text: string): string;
   bold?(text: string): string;
 }
 
-/** Injectable timer surface (tests drive expiry deterministically). */
+/** Timer source for the countdown; tests pass a fake clock. */
 export interface AskDialogTimers {
   setTimeout(cb: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
   setInterval(cb: () => void, ms: number): unknown;
   clearInterval(handle: unknown): void;
-  /** Clock in ms (defaults to `Date.now`). */
   now?(): number;
 }
 
-/** The component object handed back to pi's `ui.custom` factory. */
+/** Focusable pi component; the host renders it and forwards keys. */
 export interface AskDialogComponent {
   render(width: number): string[];
   handleInput(data: string): void;
   invalidate(): void;
-  /** Stop timers and ignore further input (pi calls it on teardown). */
   dispose(): void;
-  /** Mirrored onto the embedded Editor so it can emit the hardware cursor. */
   focused: boolean;
 }
 
-/** The dialog handle the ask adapter keeps for external aborts. */
+/** Open dialog; `abort` closes it as aborted and reports through `done`. */
 export interface AskDialog {
-  /** The pi component (returned from the `ui.custom` factory). */
   component: AskDialogComponent;
-  /** Close the form as aborted (idempotent; ignored once closed). */
   abort(): void;
 }
 
-/** Construction dependencies of {@link createAskDialog}. */
+/** Dialog inputs; `done` receives the outcome exactly once. */
 export interface AskDialogDeps {
   questions: AskDialogQuestion[];
   tui: AskDialogTuiLike;
   theme: AskDialogThemeLike;
   done: (outcome: AskDialogOutcome) => void;
-  /** Timeout in seconds; absent → the form waits indefinitely. */
   timeoutSeconds?: number;
-  /** Timer surface (defaults to the wall clock). */
   timers?: AskDialogTimers;
 }
 
-/** One body line span belonging to a question row (inclusive bounds). */
+/** Inclusive line range of the body that one selectable row occupies. */
 export interface AskRowSpan {
   from: number;
   to: number;
 }
 
-/** A rendered page: its content lines and each row's line span. */
+/** Page body lines and the span of each selectable row in the cursor order. */
 export interface AskPageBody {
   lines: string[];
   spans: AskRowSpan[];
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/** Minimum panel height in rows (never smaller, even on tiny terminals). */
 const MIN_PANEL_ROWS = 10;
-/** Minimum body rows left after the box chrome is subtracted. */
 const MIN_BODY_ROWS = 3;
-/** Panel height clamp as a fraction of the terminal height. */
 const MAX_HEIGHT_FRACTION = 0.7;
-/** Assumed terminal height when the host reports none. */
 const DEFAULT_TERM_ROWS = 24;
-/** Suffix marking the recommended candidate (UI only, never in answers). */
 const RECOMMENDED_SUFFIX = " (Recommended)";
-/** The freeform row's label. */
 const FREEFORM_LABEL = "Type something.";
-/** Narrowest width the box renders at (below it borders would collapse). */
 const MIN_BOX_WIDTH = 20;
-/** Marker glyphs — pi-tui ships no radio/checkbox symbol table. */
 const RADIO_ON = "◉";
 const RADIO_OFF = "○";
 const CHECK_ON = "☑";
 const CHECK_OFF = "☐";
 
-/** The wall-clock timer default. */
+/** Real clock timers; pass `timers` to drive the dialog from another clock. */
 export const REAL_TIMERS: AskDialogTimers = {
   setTimeout: (cb, ms) => setTimeout(cb, ms),
   clearTimeout: (handle) =>
@@ -178,26 +108,17 @@ export const REAL_TIMERS: AskDialogTimers = {
   now: () => Date.now(),
 };
 
-// ---------------------------------------------------------------------------
-// Width / layout helpers (exported for tests)
-// ---------------------------------------------------------------------------
-
-/** Pad or truncate `text` to exactly `width` display columns. */
+/** Clips one line to `width` visible columns and keeps escape sequences. */
 export function fitColumns(text: string, width: number): string {
   return truncateToWidth(text, Math.max(0, width), "", true);
 }
 
-/** Append `text` to `lines`, word-wrapped at `width`. */
 function addWrapped(lines: string[], text: string, width: number): void {
   for (const line of wrapTextWithAnsi(text, Math.max(1, width))) {
     lines.push(line);
   }
 }
 
-/**
- * Append `text` to `lines` with a hanging indent, so every wrapped
- * continuation line aligns under the start of the text.
- */
 function addPrefixed(
   lines: string[],
   prefix: string,
@@ -216,14 +137,10 @@ function addPrefixed(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Pure state helpers (exported for tests)
-// ---------------------------------------------------------------------------
-
-/** A body row of a question page. */
+/** One selectable body row: a listed option or the freeform entry. */
 export type AskRow = { kind: "option"; option: AskOption } | { kind: "other" };
 
-/** The question's rows: its options plus the freeform row when allowed. */
+/** Selectable rows of a question; the freeform row comes last. */
 export function rowsOf(q: AskDialogQuestion): AskRow[] {
   const rows: AskRow[] = q.options.map((option) => ({
     kind: "option",
@@ -233,7 +150,7 @@ export function rowsOf(q: AskDialogQuestion): AskRow[] {
   return rows;
 }
 
-/** Initial cursor position: the recommended option when one is declared. */
+/** Cursor index of the recommended option, clamped to the option list. */
 export function initialCursor(q: AskDialogQuestion): number {
   const max = Math.max(0, q.options.length - 1);
   const rec = q.recommended;
@@ -243,12 +160,7 @@ export function initialCursor(q: AskDialogQuestion): number {
   return 0;
 }
 
-/**
- * The pending answer of a question, derived from its toggles.
- *
- * Option picks win over a freeform answer — each commit clears the other,
- * so the two are never both set.  `undefined` while nothing is selected.
- */
+/** Answer built from the current selection; undefined until the user picks. */
 export function pendingAnswer(
   q: AskDialogQuestion,
   state: { selected: Set<string>; custom?: string },
@@ -265,21 +177,7 @@ export function pendingAnswer(
   return undefined;
 }
 
-/**
- * Build the per-question results for a closing kind.
- *
- * Committed answers always survive.  A `cancel` declines every unanswered
- * question the user had been shown (`reached`) and aborts the unanswered
- * questions the form never surfaced; a `timeout` marks every unanswered
- * question as timed out; an `abort` reports them aborted; and a `submit`
- * declines the gaps — finishing the form without answering is the user's own
- * decision, which is the `declined` slot, not a system-side `unavailable`.
- *
- * @param committed - The committed slot per question (undefined = open).
- * @param reached - Indices of the question pages the user was shown.
- * @param closure - How the form closed.
- * @returns One `AskResult` per question.
- */
+/** Results in question order; unanswered slots take the closure status. */
 export function buildResults(
   committed: (AskResult | undefined)[],
   reached: ReadonlySet<number>,
@@ -297,41 +195,21 @@ export function buildResults(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Dialog
-// ---------------------------------------------------------------------------
-
-/** Per-question dialog state. */
 interface QuestionState {
-  /** Committed slot (undefined until Enter confirms an answer). */
   committed?: AskResult;
-  /** Pending multi-select labels (Space toggles, Enter commits). */
   selected: Set<string>;
-  /** Pending freeform text (set by the Editor's submit). */
   custom?: string;
-  /** Cursor index into the question's row list. */
   cursor: number;
-  /** First visible body line (overflow scrolling). */
   scroll: number;
-  /** True after PgUp/PgDn — stops the cursor from dragging the window. */
   manual: boolean;
-  /** True while the embedded Editor owns the keyboard. */
   editing: boolean;
 }
 
-/**
- * Build the ask dialog.
- *
- * @param deps - Questions, the duck-typed TUI / theme, the `done` resolver,
- *   and the optional timeout (with its injectable timer surface).
- * @returns The pi component plus the external `abort()` handle.
- */
+/** Creates the dialog and starts its countdown; the caller mounts it. */
 export function createAskDialog(deps: AskDialogDeps): AskDialog {
   const { questions, tui, theme, done } = deps;
   const timers = deps.timers ?? REAL_TIMERS;
-  /** Multi-question forms get the chip strip and the Submit page. */
   const multi = questions.length > 1;
-  /** Tab index of the Submit page (meaningful only when `multi`). */
   const submitTab = questions.length;
   const tabCount = multi ? questions.length + 1 : questions.length;
 
@@ -344,23 +222,11 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
   }));
 
   let active = 0;
-  /**
-   * The question pages the user has been shown.
-   *
-   * Free paging (Tab / arrows) means the active tab is not the only question
-   * the user has seen, and Esc must record a refusal (`declined`) for every
-   * unanswered one they had the chance to answer.  The first question is
-   * shown at mount; the Submit page is not a question, so landing on it
-   * marks nothing.
-   */
   const reached = new Set<number>([0]);
   let closed = false;
-  /** Panel height, measured once at the first render (see `ensureHeight`). */
   let panelRows: number | undefined;
   let cachedLines: string[] | undefined;
 
-  /** The active question's state (the Submit page borrows the last one for
-   * its freeform/editor state, which is always idle there). */
   function activeState(): QuestionState {
     return states[Math.min(active, questions.length - 1)];
   }
@@ -374,19 +240,16 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return multi && active === submitTab;
   }
 
-  /** Move to a tab, recording a question page as seen. */
   function goTab(index: number): void {
     active = index;
     if (index < questions.length) reached.add(index);
   }
 
-  /** The effective answer of a question (committed, else pending). */
   function answerOf(index: number): AskResult | undefined {
     const state = states[index];
     return state.committed ?? pendingAnswer(questions[index], state);
   }
 
-  /** Questions with no answer yet (pending toggles count as answered). */
   function unansweredCount(): number {
     let missing = 0;
     for (let i = 0; i < questions.length; i++) {
@@ -394,8 +257,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     }
     return missing;
   }
-
-  // --- freeform editor ----------------------------------------------------
 
   const editorTheme: EditorTheme = {
     borderColor: (text) => theme.fg("accent", text),
@@ -411,8 +272,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
   editor.onSubmit = (value) => {
     if (closed) return;
     const trimmed = value.trim();
-    // An empty submit keeps the user in the editor — there is nothing to
-    // commit, and dropping back to the list would silently lose the answer.
     if (trimmed.length === 0) return;
     const state = activeState();
     state.custom = trimmed;
@@ -422,7 +281,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     commitAndAdvance();
   };
 
-  /** Leave freeform mode, discarding an unsubmitted draft. */
   function exitEditor(): void {
     const state = activeState();
     if (state.editing) {
@@ -430,8 +288,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
       editor.setText("");
     }
   }
-
-  // --- countdown ----------------------------------------------------------
 
   const timeoutSeconds = deps.timeoutSeconds;
   let expireHandle: unknown;
@@ -451,7 +307,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
       finish("timeout");
     }, remaining * 1000);
     tickHandle = timers.setInterval(() => {
-      // Deadline-based display: a slow render cannot drift the countdown.
       const left = Math.max(0, Math.ceil((deadline - clock()) / 1000));
       if (left !== remaining) {
         remaining = left;
@@ -468,24 +323,18 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     tickHandle = undefined;
   }
 
-  /** Any accepted keypress restarts the countdown from its full length. */
   function resetTimer(): void {
     if (timeoutSeconds === undefined || closed) return;
     stopTimer();
     startTimer();
   }
 
-  /** The panel title: plain `Ask`, or `Ask (Ns)` while a countdown runs. */
   function titleText(): string {
     return timeoutSeconds === undefined ? "Ask" : `Ask (${remaining}s)`;
   }
 
-  // --- closing ------------------------------------------------------------
-
   function finish(closure: AskDialogClosure): void {
     if (closed) return;
-    // A final submit adopts every pending toggle, so editing a question and
-    // submitting without re-pressing Enter still lands.
     if (closure === "submit") {
       for (let i = 0; i < questions.length; i++) {
         const pending = pendingAnswer(questions[i], states[i]);
@@ -505,14 +354,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     });
   }
 
-  /**
-   * Commit the active question's pending answer and move on.
-   *
-   * A no-op while nothing is selected (on a multi-select question the
-   * footer explains that Space toggles first).  A single-question form
-   * closes; a multi-question form advances to the next question, then to
-   * the Submit page.
-   */
   function commitAndAdvance(): void {
     const index = Math.min(active, questions.length - 1);
     const pending = pendingAnswer(questions[index], states[index]);
@@ -526,8 +367,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     goTab(index + 1 < questions.length ? index + 1 : submitTab);
     refresh();
   }
-
-  // --- input --------------------------------------------------------------
 
   function moveCursor(delta: number): void {
     const state = activeState();
@@ -545,7 +384,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     refresh();
   }
 
-  /** Switch tabs (wrap-around); only multi-question forms bind Tab keys. */
   function handleTabKey(data: string): boolean {
     if (!multi) return false;
     const forward = matchesKey(data, Key.tab) || matchesKey(data, Key.right);
@@ -563,8 +401,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     resetTimer();
     const state = activeState();
 
-    // While freeform input is open the Editor owns every key; Esc hands the
-    // keyboard back to the option list (it does NOT cancel the question).
     if (state.editing) {
       if (matchesKey(data, Key.escape)) {
         exitEditor();
@@ -611,7 +447,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     const rows = rowsOf(question);
     const row = rows[Math.min(state.cursor, rows.length - 1)];
 
-    // Space toggles a candidate on multi-select questions only.
     if (question.multiple && matchesKey(data, Key.space)) {
       if (row && row.kind === "option") {
         if (state.selected.has(row.option.label)) {
@@ -634,8 +469,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
       return;
     }
     if (question.multiple) {
-      // Enter confirms the pending selection; it never toggles, so a
-      // confirm cannot silently deselect the row under the cursor.
       commitAndAdvance();
       return;
     }
@@ -645,14 +478,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     commitAndAdvance();
   }
 
-  // --- page content -------------------------------------------------------
-
-  /** Render one question page: content lines plus each row's line span.
-   *
-   * `editing` is passed explicitly so the height measurement can reserve the
-   * freeform block (blank + prompt + editor) even while the page is in list
-   * mode — otherwise entering freeform would push the option list off a
-   * small fixed-height panel. */
   function questionPage(
     index: number,
     inner: number,
@@ -709,7 +534,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return { lines, spans };
   }
 
-  /** Render the Submit summary page (answers + the unanswered warning). */
   function submitPage(inner: number): AskPageBody {
     const lines: string[] = [];
     const heading = theme.bold
@@ -722,8 +546,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
       const head = theme.fg("muted", `Q${i + 1}: `);
       let body: string;
       if (answer === undefined) {
-        // Skipping is a refusal to answer, which is what a final submit
-        // records for this row (see `buildResults`).
         body = theme.fg("warning", "declined");
       } else if (answer.status === "answered") {
         body = theme.fg(
@@ -750,7 +572,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return { lines, spans: [] };
   }
 
-  /** The chip strip: one chip per question plus the Submit chip. */
   function chipsLine(inner: number): string {
     const parts: string[] = [];
     for (let i = 0; i < questions.length; i++) {
@@ -770,7 +591,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return fitColumns(parts.join(""), inner);
   }
 
-  /** The footer hint line, switched by the active mode. */
   function footerLine(inner: number, clipped: string): string {
     const state = activeState();
     let hint: string;
@@ -786,14 +606,10 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return fitColumns(`${theme.fg("dim", hint)}${clipped}`, inner);
   }
 
-  // --- box geometry -------------------------------------------------------
-
-  /** Box rows that are never body: top border, chips, footer, bottom. */
   function chromeRows(): number {
     return multi ? 4 : 3;
   }
 
-  /** The body height — fixed once the panel height was measured. */
   function bodyRows(): number {
     return Math.max(
       MIN_BODY_ROWS,
@@ -816,16 +632,11 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return `${bar} ${fitColumns(content, Math.max(0, width - 4))} ${bar}`;
   }
 
-  /**
-   * Measure the panel height ONCE (at the first render, the panel's spawn)
-   * from the tallest page and clamp it to the terminal-height fraction.
-   */
   function ensureHeight(width: number): void {
     if (panelRows !== undefined) return;
     const inner = Math.max(1, width - 4);
     let natural = 1;
     for (let i = 0; i < questions.length; i++) {
-      // Reserve the freeform block for any question that can open it.
       const page = questionPage(i, inner, questions[i].allowFreeform);
       natural = Math.max(natural, page.lines.length);
     }
@@ -841,7 +652,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     );
   }
 
-  /** Window the page body to the fixed panel, following the cursor. */
   function windowBody(body: AskPageBody): string[] {
     const rows = bodyRows();
     const state = activeState();
@@ -849,9 +659,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
       state.scroll = 0;
       return [...body.lines];
     }
-    // While freeform input is open its block sits at the END of the page, so
-    // the fixed-height window is pinned to the bottom — otherwise typing
-    // would happen off-screen.
     if (state.editing) {
       state.scroll = body.lines.length - rows;
       return body.lines.slice(state.scroll, state.scroll + rows);
@@ -870,7 +677,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     return body.lines.slice(state.scroll, state.scroll + rows);
   }
 
-  /** The footer clip indicator (`↑` / `↓` / `↕`), empty when nothing hides. */
   function clipIndicator(body: AskPageBody): string {
     const rows = bodyRows();
     if (body.lines.length <= rows) return "";
@@ -890,8 +696,6 @@ export function createAskDialog(deps: AskDialogDeps): AskDialog {
     const body: AskPageBody = isSubmitPage()
       ? submitPage(inner)
       : questionPage(active, inner);
-    // The window is resolved first — the indicator reports where THIS
-    // frame's window sits, not the previous frame's.
     const windowed = windowBody(body);
     const clipped = clipIndicator(body);
     const out: string[] = [topBorder(w)];

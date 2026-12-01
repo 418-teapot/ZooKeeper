@@ -1,16 +1,3 @@
-/**
- * Tests for the core render plan (`render-plan.ts`).
- *
- * Boundary: `planViewRender` + `applyLineInjections` — the
- * host-agnostic algorithm that turns an already-numbered folded view
- * into an ordered list of materialization entries and writes the
- * round's line refs back through the lens.  Host message construction
- * and delivery stay with the adapters and are not exercised here.
- *
- * Fixtures are local writable regions registered through
- * `recordRegionProvenance`, so the tests exercise the same side table
- * the adapters populate.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { HostMessage, RegionKind, TextRegion, ViewItem } from "./lens.js";
@@ -27,18 +14,6 @@ import {
   type WritableRegion,
 } from "./writable-regions.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/**
- * Build a writable region whose text lives in a local cell.
- *
- * @param kind - The region kind.
- * @param text - The initial text.
- * @param provenance - Derivation source; omitted means unregistered.
- * @returns The region, readable and writable in place.
- */
 function region(
   kind: RegionKind,
   text: string,
@@ -56,31 +31,14 @@ function region(
   return built;
 }
 
-/**
- * Wrap regions into a host message.
- *
- * @param regions - The message's regions, in order.
- * @param hidden - Whether the message is hidden.
- * @returns The host message fixture.
- */
 function message(regions: TextRegion[], hidden = false): HostMessage {
   return { role: "user", hidden, regions };
 }
 
-/** An empty session state. */
 function emptyState(): SessionState {
   return { blocks: new Map(), marks: new Map() };
 }
 
-/**
- * Plan a render the way the pipeline does: number the view over the
- * lens' hidden predicate, then plan.
- *
- * @param lens - The lens transcript.
- * @param items - The folded view items.
- * @param state - The session state.
- * @returns The render plan.
- */
 function plan(
   lens: HostMessage[],
   items: ViewItem[],
@@ -93,7 +51,6 @@ function plan(
   return planViewRender(lens, items, numbered, state);
 }
 
-/** Original items covering every ordinal one-by-one. */
 function unitItems(count: number): ViewItem[] {
   return Array.from({ length: count }, (_, ordinal) => ({
     type: "original",
@@ -101,10 +58,6 @@ function unitItems(count: number): ViewItem[] {
     end: ordinal + 1,
   }));
 }
-
-// ---------------------------------------------------------------------------
-// Line placement
-// ---------------------------------------------------------------------------
 
 describe("planViewRender line placement", () => {
   it("takes line numbers from the published view and skips hidden units", () => {
@@ -127,9 +80,6 @@ describe("planViewRender line placement", () => {
   });
 
   it("places a unit's line on its first member that carries an injectable region", () => {
-    // A fold unit spans two messages: the assistant's thinking trace and
-    // a tool result.  Only the tool result is injectable, so the unit's
-    // single line lands there while both members stay in the plan.
     const lens = [
       message([region("thinking", "trace", "thinking")]),
       message([region("tool-output", "out", "tool")]),
@@ -160,8 +110,6 @@ describe("planViewRender line placement", () => {
   });
 
   it("treats a transcript hole inside a unit as hidden", () => {
-    // Ordinal 0 addresses no lens message (a hole): the unit stays
-    // visible through its second member and the line moves there.
     const lens = [
       undefined,
       message([region("content", "a", "text")]),
@@ -176,10 +124,6 @@ describe("planViewRender line placement", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Summary text
-// ---------------------------------------------------------------------------
 
 describe("planViewRender summary text", () => {
   it("renders the folded block through the shared summary format", () => {
@@ -227,17 +171,11 @@ describe("planViewRender summary text", () => {
       },
     ];
 
-    // No block id in the map: the plan carries the label without the
-    // `bN` segment and no id for host-owned sentinels to reuse.
     assert.deepEqual(plan(lens, items, emptyState()), [
       { kind: "summary", text: "[m1] [Block 1 条] 标题\n正文" },
     ] as RenderEntry[]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Injection
-// ---------------------------------------------------------------------------
 
 describe("applyLineInjections", () => {
   it("writes each planned line as a prefix on the addressed message only", () => {

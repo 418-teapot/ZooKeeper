@@ -1,45 +1,19 @@
-/**
- * OpenCode host adapter — message-shape helpers for idle classification.
- *
- * The `session.idle` loop reads a session transcript to decide why a turn
- * settled.  OpenCode's message and part shapes are duck-typed here (the
- * adapter imports no host SDK type): a few host variants rename the tool
- * field, so `tool` / `name` / `toolName` and the tool-part `type` spellings
- * are all probed.  Every payload is untrusted — a malformed entry simply
- * does not match, so the caller keeps its fail-closed verdict.
- *
- * @module
- */
-
-/** Tool names that pose a question to the user and wait for an answer. */
 const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set([
   "question",
   "ask_user_question",
   "askuserquestion",
 ]);
 
-/** Assistant-turn error names that report an aborted request. */
+/** Host error names that mark an aborted assistant message. */
 export const ABORT_ERROR_NAMES: ReadonlySet<string> = new Set([
   "MessageAbortedError",
   "AbortError",
 ]);
 
-/**
- * Build a message id in the host's own layout (`msg_` + 12 hex
- * characters + 12 base62 characters, mirroring OpenCode's identifier
- * encoding).  `promptAsync` honors a caller-supplied id, so the host can
- * recognize the resulting `message.updated` as its own injected
- * wake by `info.id` — the only stable discriminator that event
- * carries: `message.updated` transports message identity, not content
- * (text arrives separately via `message.part.updated`).
- *
- * @returns A fresh, host-format user message id.
- */
+/** Creates a host message ID for injected prompts so echoes can be matched. */
 export function newInjectedMessageID(): string {
   const alphabet =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-  // Low 48 bits of the (ms timestamp * 4096) counter, matching the
-  // upstream identifier so the id sorts with its contemporaries.
   const time = (BigInt(Date.now()) * 4096n) & ((1n << 48n) - 1n);
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   let suffix = "";
@@ -47,54 +21,26 @@ export function newInjectedMessageID(): string {
   return `msg_${time.toString(16).padStart(12, "0")}${suffix}`;
 }
 
-/** The minimal message shape read while classifying a settle cause. */
+/** Message fields the idle checks read from host session messages. */
 export interface IdleMessageEntry {
   info?: {
     role?: string;
     error?: { name?: string };
-    /** Host-marked synthetic message (our own injections, summaries). */
     synthetic?: boolean;
   };
   parts?: Array<Record<string, unknown>>;
 }
 
-/**
- * Extract a tool name from a tool part.
- *
- * The OpenCode SDK names the tool `tool`; a few host variants expose it
- * as `name` / `toolName`, so all three are probed.
- *
- * @param part - A raw message part.
- * @returns The tool name, or `undefined` when the part carries none.
- */
 function getPartToolName(part: Record<string, unknown>): string | undefined {
   const name = part.tool ?? part.name ?? part.toolName;
   return typeof name === "string" ? name : undefined;
 }
 
-/**
- * Whether a message part is a tool call.
- *
- * The OpenCode SDK uses `tool`; a few host variants expose `tool_use` or
- * `tool-invocation`, so all three are accepted.
- *
- * @param part - A raw message part.
- * @returns `true` when the part represents a tool call.
- */
 function isToolPart(part: Record<string, unknown>): boolean {
   const type = part.type;
   return type === "tool" || type === "tool_use" || type === "tool-invocation";
 }
 
-/**
- * Whether a message part is an unanswered question-tool call.
- *
- * A question tool that has not reached the `completed` state is still
- * waiting for the user's answer.
- *
- * @param part - A raw message part.
- * @returns `true` when the part is a pending question call.
- */
 function isUnansweredQuestionPart(part: Record<string, unknown>): boolean {
   if (!isToolPart(part)) return false;
   const name = getPartToolName(part)?.toLowerCase();
@@ -103,18 +49,7 @@ function isUnansweredQuestionPart(part: Record<string, unknown>): boolean {
   return state?.status !== "completed";
 }
 
-/**
- * Whether the transcript ends at a question tool call awaiting an answer.
- *
- * Messages are scanned backward: the first real user message terminates
- * the search (the question was answered or the turn interrupted), and
- * the first assistant message decides it.  Synthetic user messages (our
- * own wake injections, block summaries) are skipped so they do
- * not mask a still-pending question.
- *
- * @param messages - The session transcript in chronological order.
- * @returns `true` when an unanswered question tool call is pending.
- */
+/** Reports whether the latest assistant message leaves a question open. */
 export function hasUnansweredQuestion(
   messages: readonly IdleMessageEntry[],
 ): boolean {
@@ -133,16 +68,7 @@ export function hasUnansweredQuestion(
   return false;
 }
 
-/**
- * Whether the last assistant message reports an aborted turn.
- *
- * The `session.error` event is the primary abort signal; this inspection
- * is the fallback for an abort observed only in the persisted
- * transcript.
- *
- * @param messages - The session transcript in chronological order.
- * @returns `true` when the last assistant turn carries an abort error.
- */
+/** Reports whether the latest assistant message ended with an abort error. */
 export function lastAssistantAborted(
   messages: readonly IdleMessageEntry[],
 ): boolean {
@@ -155,19 +81,7 @@ export function lastAssistantAborted(
   return false;
 }
 
-/**
- * Count the well-formed tool calls the settled turn issued.
- *
- * The turn begins after the last user message: every user message is a
- * turn boundary.  The host's own wake injection also arrives as a user
- * message (a recorded id echo with customType-less text parts), so it
- * too starts a fresh turn — which is exactly the turn being
- * classified.  Only well-formed tool parts (ones carrying a name) are
- * counted; tool names are never inspected further.
- *
- * @param messages - The session transcript in chronological order.
- * @returns The number of tool calls in the turn.
- */
+/** Counts named tool calls made since the latest user message. */
 export function countTurnToolCalls(
   messages: readonly IdleMessageEntry[],
 ): number {

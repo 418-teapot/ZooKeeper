@@ -1,38 +1,14 @@
-/**
- * OpenCode handoff target for the plan handoff protocol.
- *
- * Adapts the OpenCode v1 client slice to the host-agnostic
- * `HandoffTarget` contract used by `executeHandoff` (in
- * `src/core/handoff.ts`): session creation with the executor agent set
- * at create time, plan-reference injection via `promptAsync` plus a
- * silent `noReply` confirmation, and TUI focus switching via
- * `route.navigate` + `tui.publish`.
- *
- * @module
- */
-
 import type { HandoffTarget } from "../../core/handoff.js";
 import { buildConfirmText } from "../../core/plan.js";
 import { log } from "../../utils/logger.js";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * Minimal client interface required for the OpenCode handoff target.
- *
- * Only the APIs used by the handoff target are declared.  The full
- * OpenCode client object is much larger; this interface keeps the
- * handoff target thin while remaining trivially compatible.
- */
+/** Host client surface used to create, prompt, focus, and route sessions. */
 export interface PlanClient {
   session?: {
     create?: (input: {
       body: { parentID?: string; title?: string; agent?: string };
       query?: { directory?: string };
     }) => Promise<{ data?: { id?: string }; error?: unknown }>;
-    /** Raw SDK format: path.id + body.{agent, parts}. */
     promptAsync?: (input: {
       path: { id: string };
       body: { agent?: string; parts: Array<{ type: "text"; text: string }> };
@@ -55,45 +31,12 @@ export interface PlanClient {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Handoff target factory
-// ---------------------------------------------------------------------------
-
-/**
- * Build the OpenCode handoff target from a v1 client.
- *
- * The factory itself never throws — the plugin builds the handoff
- * target even when the client is partial (e.g. a null profile).
- * Validation happens at `create` time, when `/go` actually runs: the
- * missing-client API is a fail-closed error there.
- *
- * The workspace directory is captured at construction: the
- * `HandoffTarget` contract's `create` receives the parentage, title and
- * executor but not the directory, while the OpenCode session-create API
- * needs it in its query.  The executor is NOT captured — it arrives with
- * each handoff and rides through the returned session, so one target
- * serves every `/go` call.
- *
- * @param client - The OpenCode v1 client slice (may be partial or absent).
- * @param directory - The workspace directory for the new session.
- * @returns The OpenCode handoff target.
- */
+/** Builds the handoff target; new sessions root at the given directory. */
 export function createOpenCodeHandoffTarget(
   client: PlanClient | null | undefined,
   directory: string,
 ): HandoffTarget {
   return {
-    /**
-     * Create the new session with the executor agent set at create time.
-     *
-     * @param ctx - The handoff context: the parent session id, the
-     *   session title derived from the resolved plan, and the executor
-     *   agent identity.
-     * @returns The created session carrying that executor and the
-     *   parent session the handoff replaces.
-     * @throws Error when the session-create API is unavailable (fail
-     *   closed, the missing-client behaviour).
-     */
     async create(ctx) {
       if (!client?.session?.create) {
         throw new Error(
@@ -122,25 +65,8 @@ export function createOpenCodeHandoffTarget(
       };
     },
 
-    /**
-     * Prepare the session's agent identity — a no-op on OpenCode because
-     * the agent is set at create time.
-     */
     async installAgent() {},
 
-    /**
-     * Deliver the plan reference into the new session.
-     *
-     * Sends the plan reference via `promptAsync` as the session's
-     * executor, then the silent confirmation via `session.prompt(noReply)`
-     * (the confirmation text appears in the TUI but is never processed by
-     * the LLM).  The confirmation is best-effort — a failure is logged and
-     * swallowed.
-     *
-     * @param session - The created session.
-     * @param planReference - The plan-reference prompt text.
-     * @throws Error when `promptAsync` is unavailable or rejects.
-     */
     async deliver(session, planReference) {
       if (!client?.session?.promptAsync) {
         throw new Error(
@@ -186,16 +112,6 @@ export function createOpenCodeHandoffTarget(
       }
     },
 
-    /**
-     * Move the TUI focus to the new session.
-     *
-     * Navigates to home first (a clean break from the old session so
-     * keyboard up-arrow stays within the new session's history), then
-     * publishes the `tui.session.select` SSE event that the TUI
-     * frontend reacts to.
-     *
-     * @param session - The created session.
-     */
     async focus(session) {
       if (client?.route?.navigate) {
         client.route.navigate("home");

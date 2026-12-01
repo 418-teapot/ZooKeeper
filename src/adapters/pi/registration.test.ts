@@ -1,11 +1,3 @@
-/**
- * Tests for the pi registration boundary (`src/adapters/pi/registration.ts`).
- *
- * Covers: the command-slot assembly (`buildPiCommandRegistrationPlan`), the
- * registration-boundary tool-definition application
- * (`applyToolDefinitionContributions`), and the event-key registration
- * (`registerPiHandlers`) with its gate and settle keys.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { SUBAGENT_PROMPT_HINT } from "../../agents/parts.js";
@@ -27,10 +19,6 @@ import type { ExtensionAPI, PiEventHandlers } from "./types.js";
 afterEach(() => {
   _resetForTesting();
 });
-
-// ---------------------------------------------------------------------------
-// buildPiCommandRegistrationPlan
-// ---------------------------------------------------------------------------
 
 describe("buildPiCommandRegistrationPlan", () => {
   it("produces one registration per composed command with description passthrough", () => {
@@ -201,16 +189,10 @@ describe("buildPiCommandRegistrationPlan", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// applyToolDefinitionContributions
-// ---------------------------------------------------------------------------
-
-/** The subagent-prompt enhancement contribution (the real hook handler). */
 const HINT_CONTRIBUTIONS = [
   { name: "enhanceSubagentDefinition", handle: enhanceSubagentDefinition },
 ];
 
-/** A subagent tool contribution carrying the delegation argument schemas. */
 function subagentToolWithArgs(): ToolContribution {
   return {
     name: "subagent",
@@ -251,8 +233,6 @@ describe("applyToolDefinitionContributions", () => {
       prompt.description?.includes(SUBAGENT_PROMPT_HINT),
       "prompt description must embed the format hint at the boundary",
     );
-    // Untouched fields ride through: the schema type survives and a
-    // sibling argument keeps its exact description and identity.
     assert.equal(prompt.type, "string");
     const agent = tools.subagent.args?.agent as
       | { description?: string }
@@ -335,11 +315,6 @@ describe("applyToolDefinitionContributions", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// registerPiHandlers
-// ---------------------------------------------------------------------------
-
-/** A pi `on` recorder: every event key and the handler bound to it. */
 function recordingPi(): {
   registrations: Array<[string, unknown]>;
   on(event: string, handler: unknown): void;
@@ -353,8 +328,6 @@ function recordingPi(): {
   };
 }
 
-/** A handler stub; `hasSettledHandlers` / `hasGateHandlers` decide the
- * settle- and gate-key registration gates. */
 function stubHandlers(
   hasSettledHandlers: boolean,
   hasGateHandlers = false,
@@ -398,8 +371,6 @@ describe("registerPiHandlers", () => {
       ],
       "only the resident keys register without a settle handler",
     );
-    // Each key must carry ITS handler, not a neighbour's: a swapped pair
-    // would silently disable one event and mis-fire another.
     const expected: Record<string, unknown> = {
       session_start: handlers.sessionStart,
       session_shutdown: handlers.sessionShutdown,
@@ -446,7 +417,6 @@ describe("registerPiHandlers", () => {
   });
 
   it("adds the gate key only when the composition contributes a gate", () => {
-    // Gate only: the resident keys plus `tool_call` bound to its handler.
     const pi = recordingPi();
     const handlers = stubHandlers(false, true);
     registerPiHandlers(pi as unknown as ExtensionAPI, handlers);
@@ -466,7 +436,6 @@ describe("registerPiHandlers", () => {
     );
     assert.equal(new Map(pi.registrations).get("tool_call"), handlers.toolCall);
 
-    // Both gates on: resident, gate, then settle.
     const both = recordingPi();
     registerPiHandlers(
       both as unknown as ExtensionAPI,
@@ -492,7 +461,6 @@ describe("registerPiHandlers", () => {
       ],
     );
 
-    // No gate → the key stays unregistered (fail-closed).
     const none = recordingPi();
     registerPiHandlers(
       none as unknown as ExtensionAPI,

@@ -1,16 +1,3 @@
-/**
- * Unit tests for the pipeline test sandbox — the test-owned root that
- * every pipeline suite installs before driving a scenario.
- *
- * A sandbox owns one temporary directory holding the session-state store
- * and the log shards of the suite that installs it.  These tests pin the
- * properties the suites rely on: the shared store and the logger resolve
- * inside the root, a reset wipes the previous test's files, and disposal
- * leaves no root behind for a late log flush to rebuild.
- *
- * @module
- */
-
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +7,6 @@ import { _flushForTesting, log } from "../../../src/utils/logger.js";
 import { createPipelineSandbox } from "./sandbox.js";
 import { resetPipelineState } from "./teardown.js";
 
-/** The sandbox these tests drive. */
 const SANDBOX = createPipelineSandbox("sandbox-unit");
 
 afterEach(() => {
@@ -31,7 +17,6 @@ afterAll(() => {
   SANDBOX.dispose();
 });
 
-/** An empty session state (the shape `store.save` accepts). */
 function emptyState(): SessionState {
   return { blocks: new Map(), marks: new Map() };
 }
@@ -76,8 +61,6 @@ describe("pipeline sandbox", () => {
     other.dispose();
     expect(existsSync(other.root)).toBe(false);
 
-    // One flush tick of the logger's 500ms timer; a live timer writing the
-    // buffered entry would recreate the root the dispose just removed.
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(existsSync(other.root)).toBe(false);
   });

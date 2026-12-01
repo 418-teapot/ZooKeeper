@@ -1,13 +1,3 @@
-/**
- * Tests for the dual-column layout primitives
- * (`src/adapters/pi/tui/columns.ts`).
- *
- * The primitives are pure, ANSI-aware string composition, so every case is
- * asserted against pi-tui's `visibleWidth` rather than raw string length:
- * padding must reach a target visible width without counting escape codes,
- * and joined rows must keep a constant visible width with the separator drawn
- * on every line.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -55,7 +45,6 @@ describe("joinColumns", () => {
 
     assert.equal(out.length, 1);
     assert.equal(visibleWidth(out[0]), 103);
-    // 55 left columns, then the separator's leading space, then the bar.
     assert.equal(out[0].indexOf("│"), 56);
     assert.equal(out[0].slice(0, 55), padToWidth("a", 55));
     assert.equal(out[0].slice(58), padToWidth("b", 45));
@@ -79,7 +68,6 @@ describe("joinColumns", () => {
 
     assert.equal(visibleWidth(out[0]), 103);
     assert.ok(out[0].includes("..."), "over-wide line is truncated");
-    // Truncation appends a zero-width ANSI reset, so match on the tail.
     assert.ok(out[0].endsWith(padToWidth("r", 45)));
   });
 });

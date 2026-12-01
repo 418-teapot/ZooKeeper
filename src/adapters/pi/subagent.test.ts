@@ -1,16 +1,3 @@
-/**
- * Tests for the pi subagent driver (`src/adapters/pi/subagent.ts`).
- *
- * Covers the driver's contract with injected mock factories (never loading
- * the real pi SDK):
- * - the request's tool set is NOT forwarded to the session factory;
- * - the parent abort signal triggers `session.abort()`;
- * - `session.dispose()` always runs in `finally` (on ok, abort, error, and
- *   SDK throw);
- * - the outcome is classified from the final assistant stop reason;
- * - every SDK exception collapses into an `error` result (no throw
- *   escapes).
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -58,7 +45,6 @@ afterEach(() => {
   _resetLoggerForTesting();
 });
 
-/** A mock pi message with the minimal fields the driver reads. */
 function rawMessage(overrides: {
   role: string;
   text?: string;
@@ -75,17 +61,6 @@ function rawMessage(overrides: {
   };
 }
 
-/**
- * A controllable mock pi session.
- *
- * `prompt` resolves immediately (pi's `prompt()` resolves on abort, never
- * rejects).  Like pi's agent loop, it echoes the prompt back as a user
- * `message_end` before the scripted events (which follow when `prompt`
- * resolves), so a test drives the same event stream a real session emits.
- * `echoPrompt: false` scripts a host that never echoes the prompt.
- * `abort()` releases a hanging `prompt` and marks the run
- * aborted, modelling pi's abort → resolved prompt behaviour.
- */
 function mockSession(): {
   session: PiAgentSession;
   aborts: number;
@@ -127,10 +102,6 @@ function mockSession(): {
       if (promptBehavior.kind === "throw") {
         throw new Error(promptBehavior.message ?? "prompt threw");
       }
-      // A real session echoes the prompt back before the assistant stream:
-      // pi's agent loop emits `message_start` / `message_end` for the
-      // messages it was handed before entering the loop, so the echo is
-      // part of every started run — including one aborted mid-stream.
       if (promptBehavior.echoPrompt !== false) {
         emit([
           {
@@ -150,8 +121,6 @@ function mockSession(): {
     },
     abort() {
       aborts += 1;
-      // pi's `prompt()` resolves (not rejects) once the run is aborted, so
-      // release any hanging prompt.
       releaseHang?.();
     },
     dispose() {
@@ -176,12 +145,6 @@ function mockSession(): {
   };
 }
 
-/**
- * A duck-typed settings manager over fixed snapshots.
- *
- * `reload()` keeps the snapshots, so the test observes the reads a real
- * reload leaves unchanged.
- */
 function fakeSettingsManager(snapshots: {
   merged: PiSettingsSnapshot;
   global: PiSettingsSnapshot;
@@ -195,12 +158,10 @@ function fakeSettingsManager(snapshots: {
   };
 }
 
-/** A mock session manager with a fixed session id. */
 function mockSessionManager(id = "child-session"): PiSessionManager {
   return { getSessionId: () => id };
 }
 
-/** Events completing a run with a normal assistant stop. */
 function okEvents(text = "ok"): PiSessionEvent[] {
   return [
     {
@@ -211,12 +172,6 @@ function okEvents(text = "ok"): PiSessionEvent[] {
   ];
 }
 
-/**
- * Build a driver wired to a controllable mock session.
- *
- * Returns the driver plus the harness to drive events and inspect the
- * factory arguments.
- */
 function harness(options: { parentSession?: string; model?: string } = {}) {
   const s = mockSession();
   const factoryCalls: Array<PiCreateSessionOptions> = [];
@@ -250,10 +205,6 @@ function harness(options: { parentSession?: string; model?: string } = {}) {
   return { driver, s, factoryCalls, managerCalls };
 }
 
-// ---------------------------------------------------------------------------
-// Factory wiring
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — factory wiring", () => {
   it("does not forward the request's tool set to the session factory", async () => {
     const h = harness();
@@ -268,9 +219,6 @@ describe("pi subagent driver — factory wiring", () => {
     );
     assert.equal(result.kind, "ok");
     assert.equal(h.factoryCalls.length, 1);
-    // The sub-session keeps pi's own registered directory and default active
-    // set; the child runtime trims its active tools by the agent's config
-    // denies, so an SDK allowlist would trim the registry twice.
     assert.equal((h.factoryCalls[0] as { tools?: unknown }).tools, undefined);
   });
 
@@ -312,9 +260,6 @@ describe("pi subagent driver — factory wiring", () => {
       },
       createSessionManager: async () => mockSessionManager(),
       resolveModel: async (model) => {
-        // The concatenated `"Dummy/dummy/prefixed-id"` must split on the
-        // FIRST `/`: provider `Dummy`, id `dummy/prefixed-id` (the full pi
-        // registry id, itself provider-prefixed).
         const slash = model.indexOf("/");
         const provider = model.slice(0, slash);
         const id = model.slice(slash + 1);
@@ -357,8 +302,6 @@ describe("pi subagent driver — factory wiring", () => {
       },
       { signal: new AbortController().signal },
     );
-    // Strict mode: an unresolvable configured model is an error — no
-    // fallback to the sub-session default model.
     assert.equal(result.kind, "error");
     if (result.kind === "error") {
       assert.ok(
@@ -377,10 +320,6 @@ describe("pi subagent driver — factory wiring", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Prompt and outcome classification
-// ---------------------------------------------------------------------------
 
 describe("pi subagent driver — prompt and outcome classification", () => {
   it("calls prompt with the request prompt", async () => {
@@ -465,10 +404,6 @@ describe("pi subagent driver — prompt and outcome classification", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Abort wiring
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — abort wiring", () => {
   it("parent abort triggers session.abort() and yields an aborted result", async () => {
     const h = harness();
@@ -478,7 +413,6 @@ describe("pi subagent driver — abort wiring", () => {
       { agent: "beaver", prompt: "t", model: "p/m" },
       { signal: controller.signal },
     );
-    // Let the run reach the hanging prompt, then abort the parent signal.
     await new Promise((resolve) => setTimeout(resolve, 20));
     controller.abort();
     const result: SubagentResult = await runPromise;
@@ -507,15 +441,10 @@ describe("pi subagent driver — abort wiring", () => {
       { agent: "beaver", prompt: "t", model: "p/m" },
       { signal: controller.signal },
     );
-    // Aborting after completion must not re-abort the disposed session.
     controller.abort();
     assert.equal(h.s.aborts, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// dispose in finally
-// ---------------------------------------------------------------------------
 
 describe("pi subagent driver — dispose in finally", () => {
   it("disposes the session after an ok run", async () => {
@@ -553,10 +482,6 @@ describe("pi subagent driver — dispose in finally", () => {
     assert.equal(h.s.disposed, 1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// SDK exception collapse
-// ---------------------------------------------------------------------------
 
 describe("pi subagent driver — SDK exception collapse", () => {
   it("collapses a session-factory throw into an error result", async () => {
@@ -614,16 +539,6 @@ describe("pi subagent driver — SDK exception collapse", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Progress reports
-// ---------------------------------------------------------------------------
-
-/**
- * Run a scripted event stream through the driver.
- *
- * Returns the progress reports the driver emitted, the run's fact log, and
- * the facts recorded in it — the two channels a caller observes.
- */
 async function drive(
   h: ReturnType<typeof harness>,
   events: PiSessionEvent[],
@@ -679,12 +594,8 @@ describe("pi subagent driver — progress reports", () => {
     ]);
     const start = reports[0];
     assert.equal(start.currentTool, "bash");
-    // The end report carries the explicit clear (`null`), not silence: an
-    // absent field would mean "leave unchanged" and the finished tool's name
-    // would linger in the card title between calls.
     const end = reports[1];
     assert.equal(end.currentTool, null);
-    // The next tool's start sets its own name again.
     assert.equal(reports[2].currentTool, "edit");
   });
 
@@ -709,20 +620,14 @@ describe("pi subagent driver — progress reports", () => {
       { type: "tool_execution_start", toolName: "bash" },
       usage(1500, 300, 90, 1890),
     ]);
-    // Each report holds the prompt its request was sent with, so the newest
-    // one replaces the previous value instead of adding to it; every later
-    // report (the tool bookends too) carries it.
     assert.equal(reports[0].tokens, 1500);
     assert.equal(reports[1].tokens, 1500);
     assert.equal(reports[2].tokens, 1800);
-    // The terminal report carries the latest snapshot as well.
     assert.equal(reports[reports.length - 1].tokens, 1800);
   });
 
   it("omits the context length until a message reports usage, and needs no log", async () => {
     const h = harness();
-    // No fact log is handed over: the value a report carries can only come
-    // from the driver's own reader, never from scanning the log.
     const { reports } = await drive(
       h,
       [
@@ -773,8 +678,6 @@ describe("pi subagent driver — progress reports", () => {
     const driver = createPiSubagentDriver({
       createSession: async () => ({ session: h.s.session }),
       createSessionManager: async () => manager,
-      // Strict mode: the configured model must resolve so the run proceeds
-      // to the session stage (where the session file path is captured).
       resolveModel: async () => ({
         model: { provider: "p", id: "m" },
         modelRuntime: { getModel: () => ({ provider: "p", id: "m" }) },
@@ -818,10 +721,6 @@ describe("pi subagent driver — progress reports", () => {
         onProgress: (p) => reports.push(p),
       },
     );
-    // The sub-session file exists from the moment the session manager is
-    // created, so every report — including the running (done: false) ones —
-    // carries the session path, letting enter-inspect open the growing JSONL
-    // while the subagent is still running.
     assert.ok(reports.length > 0, "expected at least one report");
     assert.ok(
       reports.some((p) => p.done === false),
@@ -858,16 +757,8 @@ describe("pi subagent driver — progress reports", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Run fact log
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — run fact log", () => {
   it("records the delegation prompt as a leading user_message fact", async () => {
-    // The transcript overlay shows the prompt through this fact.  It comes
-    // from the user `message_end` the session echoes back for the prompt it
-    // was handed (the same message a replay reads off the session file), so
-    // it is the FIRST fact of a run that sends a prompt, stored verbatim.
     const h = harness();
     const prompt = "SUMMARY: implement X\n\nCONTEXT: nothing\n";
     const log = createRunLog();
@@ -888,8 +779,6 @@ describe("pi subagent driver — run fact log", () => {
       log.facts().every((later, index) => index === 0 || later.at >= fact.at),
       "the prompt fact precedes every event fact",
     );
-    // The instruction is neither a turn nor a token report: only the
-    // assistant message of the scripted stream counts.
     assert.deepEqual(deriveCounters(log.facts()), {
       turnCount: 1,
       toolCallCount: 0,
@@ -919,21 +808,17 @@ describe("pi subagent driver — run fact log", () => {
         isError: false,
       },
     ]);
-    // facts[0] is the prompt's user_message fact; the tool facts follow.
     assert.equal(facts.length, 3);
     const start = facts[1] as Extract<RunFact, { type: "tool_start" }>;
     assert.equal(start.type, "tool_start");
     assert.equal(start.toolName, "bash");
     assert.equal(start.toolCallId, "tc-1");
-    // The args are stored by reference and untruncated.
     assert.deepEqual(start.args, args);
     const end = facts[2] as Extract<RunFact, { type: "tool_end" }>;
     assert.equal(end.type, "tool_end");
     assert.equal(end.toolName, "bash");
     assert.equal(end.isError, false);
     assert.equal(end.toolCallId, "tc-1");
-    // Only text parts are recorded (images have no renderer yet); a long
-    // result is stored whole, never truncated.
     assert.deepEqual(end.content, [{ type: "text", text: "build ok" }]);
   });
 
@@ -950,7 +835,6 @@ describe("pi subagent driver — run fact log", () => {
     ]);
     const end = facts[2] as Extract<RunFact, { type: "tool_end" }>;
     assert.equal(end.isError, true);
-    // A string content payload is normalized into one text part.
     assert.deepEqual(end.content, [{ type: "text", text: "boom" }]);
   });
 
@@ -1032,9 +916,6 @@ describe("pi subagent driver — run fact log", () => {
         },
       },
     ]);
-    // Nothing reportable is stored — the fact carries no usage rather than
-    // a zeroed envelope, so derived counters stay absent.  (The leading
-    // user_message fact is not a message: it has no usage field either.)
     for (const fact of facts) {
       if (fact.type === "user_message") continue;
       const message = fact as Extract<RunFact, { type: "message_end" }>;
@@ -1064,10 +945,6 @@ describe("pi subagent driver — run fact log", () => {
         },
       },
     ]);
-    // The driver stores per-message usage verbatim, so the counters the
-    // views project from the log survive a restart (the progress channel
-    // carries the same latest snapshot, but the log stays the durable
-    // record).
     assert.deepEqual(deriveCounters(facts), {
       turnCount: 2,
       toolCallCount: 0,
@@ -1076,9 +953,6 @@ describe("pi subagent driver — run fact log", () => {
   });
 
   it("appends one user_message fact per echoed user message", async () => {
-    // The user fact is projected from the host's own user `message_end`, so
-    // a second user message (a steered input) gets its own fact, and the
-    // prompt itself is never appended twice.
     const h = harness();
     const { facts } = await drive(h, [
       {
@@ -1098,9 +972,6 @@ describe("pi subagent driver — run fact log", () => {
   });
 
   it("appends no user fact when the host never echoes the prompt", async () => {
-    // The fact records what the session observed, not what the driver sent:
-    // a session that never emits the user message leaves no user fact, so a
-    // replay of that session and the live run agree.
     const h = harness();
     const log = createRunLog();
     h.s.setPromptBehavior({
@@ -1129,8 +1000,6 @@ describe("pi subagent driver — run fact log", () => {
   });
 
   it("appends no user fact when the prompt never reaches the session", async () => {
-    // A pre-aborted run skips `prompt()` entirely, so no user message is
-    // echoed and no user fact exists — the record stays what happened.
     const h = harness();
     const log = createRunLog();
     const controller = new AbortController();
@@ -1161,11 +1030,6 @@ describe("pi subagent driver — run fact log", () => {
   });
 
   it("survives a throwing log listener on every event it appends", async () => {
-    // Regression guard for the transcript-overlay throw path: the driver
-    // appends facts synchronously from inside the host's event delivery, so
-    // a listener that throws (a UI projection building components from the
-    // fact) must never unwind into that delivery, lose a later fact, or
-    // change the run's outcome.
     initLogger("pi");
     const h = harness();
     const log = createRunLog();
@@ -1200,9 +1064,6 @@ describe("pi subagent driver — run fact log", () => {
       { signal: new AbortController().signal, log },
     );
     assert.equal(result.kind, "ok", "the run must finish normally");
-    // user_message (the prompt) + tool_start + tool_end + message_end reach
-    // the listener (agent_end appends nothing); every append still stored
-    // its fact.
     assert.equal(notified, 4);
     assert.deepEqual(
       log.facts().map((fact) => fact.type),
@@ -1227,7 +1088,6 @@ describe("pi subagent driver — run fact log", () => {
       ],
       { log: false },
     );
-    // Progress reports still flow — only the fact recording is skipped.
     assert.ok(
       reports.some((r) => r.done === false),
       "expected a running report",
@@ -1235,11 +1095,6 @@ describe("pi subagent driver — run fact log", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Streaming partials
-// ---------------------------------------------------------------------------
-
-/** An assistant `message_update` carrying the accumulated partial message. */
 function partialEvent(text: string): PiSessionEvent {
   return {
     type: "message_update",
@@ -1248,11 +1103,6 @@ function partialEvent(text: string): PiSessionEvent {
   };
 }
 
-/**
- * An assistant `message_update` whose accumulated partial message carries raw
- * pi content parts (the shape pi's stream hands over: text and thinking
- * blocks interleaved), with the delta envelope naming the last delta.
- */
 function partialPartsEvent(
   content: unknown[],
   deltaType: string,
@@ -1264,22 +1114,14 @@ function partialPartsEvent(
   };
 }
 
-/** A pi-shaped thinking content block. */
 function piThinking(thinking: string): unknown {
   return { type: "thinking", thinking };
 }
 
-/** A pi-shaped text content block. */
 function piText(text: string): unknown {
   return { type: "text", text };
 }
 
-/**
- * Run the driver over a scripted stream while collecting everything the run
- * delivers on its data stream, so a test can see the streaming state as the
- * run advances (it is transient by contract and gone once the run settles)
- * AND the order the deliveries arrived in.
- */
 async function driveStreaming(
   h: ReturnType<typeof harness>,
   events: PiSessionEvent[],
@@ -1305,12 +1147,6 @@ async function driveStreaming(
   };
 }
 
-/**
- * A human-readable trace of one delivery, for order assertions.
- *
- * `partial:<body>` for a forming-head delivery (`partial:none` once retired),
- * `fact:<kind>` for an appended fact.
- */
 function streamShape(event: LogEvent): string {
   if (event.kind === "fact") return `fact:${event.fact.type}`;
   if (event.parts.length === 0) return "partial:none";
@@ -1342,8 +1178,6 @@ describe("pi subagent driver — streaming partials", () => {
       [{ type: "text", text: "Hello there" }],
       [],
     ]);
-    // The whole run is one ordered stream: the prompt fact, the deltas, then
-    // the retirement the append delivered for it, then the fact itself.
     assert.deepEqual(
       delivered.map(streamShape),
       [
@@ -1356,8 +1190,6 @@ describe("pi subagent driver — streaming partials", () => {
       ],
       "the retirement sits immediately before the fact that finalizes it",
     );
-    // The streamed text reaches the record exactly once — as the finalized
-    // fact, never as a partial masquerading as one.
     assert.deepEqual(
       log.facts().map((f) => f.type),
       ["user_message", "message_end"],
@@ -1366,9 +1198,6 @@ describe("pi subagent driver — streaming partials", () => {
   });
 
   it("retires the partial through the stream, not through a driver call", async () => {
-    // The stream's contract: the driver never clears on `message_end` —
-    // `RunLog.append` emits the empty-partial delivery before its fact
-    // delivery, so a streaming surface drops exactly when the fact exists.
     const h = harness();
     const log = createRunLog();
     const partialAtFact: Array<readonly MessagePart[]> = [];
@@ -1401,9 +1230,6 @@ describe("pi subagent driver — streaming partials", () => {
   });
 
   it("drops a dangling partial when the stream never finalizes the message", async () => {
-    // An abort or a provider cut mid-message leaves no `message_end`: the
-    // run's finally must clear the transient text so an open overlay never
-    // keeps a frozen half-message.
     const h = harness();
     const { log, partials } = await driveStreaming(h, [
       partialEvent("streamed but never finished"),
@@ -1447,9 +1273,6 @@ describe("pi subagent driver — streaming partials", () => {
   });
 
   it("streams thinking deltas onto the partial as thinking parts", async () => {
-    // The reason the partial contract carries content parts: reasoning
-    // arrives as its own delta kind, and an open transcript has to show it
-    // while it streams — not only once the message finalizes.
     const h = harness();
     const { log, partials } = await driveStreaming(h, [
       partialPartsEvent([piThinking("Let me")], "thinking_delta"),
@@ -1466,21 +1289,14 @@ describe("pi subagent driver — streaming partials", () => {
     assert.deepEqual(partials, [
       [{ type: "thinking", thinking: "Let me" }],
       [{ type: "thinking", thinking: "Let me think" }],
-      // The last entry is the retirement `append` delivered for the fact
-      // below — the driver never clears it itself.
       [],
     ]);
-    // The finalized fact keeps the same shape, so the streaming surface and
-    // the record never disagree on what the part was.
     assert.deepEqual((log.facts()[1] as { content: MessagePart[] }).content, [
       { type: "thinking", thinking: "Let me think" },
     ]);
   });
 
   it("preserves text/thinking interleaving from the partial message", async () => {
-    // pi accumulates the partial message itself, so the driver maps its
-    // content rather than re-summing deltas; the order the model produced
-    // must survive to the projection untouched.
     const h = harness();
     const { partials } = await driveStreaming(h, [
       partialPartsEvent([piThinking("think-1")], "thinking_delta"),
@@ -1490,8 +1306,6 @@ describe("pi subagent driver — streaming partials", () => {
         "thinking_delta",
       ),
     ]);
-    // The last notification is the run's teardown clear (no `message_end`
-    // was scripted), so the final streamed shape is the one before it.
     assert.deepEqual(partials[partials.length - 2], [
       { type: "thinking", thinking: "think-1" },
       { type: "text", text: "say-1" },
@@ -1500,8 +1314,6 @@ describe("pi subagent driver — streaming partials", () => {
   });
 
   it("drops tool-call parts from a streamed partial", async () => {
-    // A partial message also carries tool-call blocks; no projection renders
-    // them, so the partial holds only what a surface can show.
     const h = harness();
     const { partials } = await driveStreaming(h, [
       partialPartsEvent(
@@ -1513,18 +1325,7 @@ describe("pi subagent driver — streaming partials", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Skill resource loader injection
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — subagent skill discovery", () => {
-  /**
-   * Build a driver whose session/loader factories are observed.
-   *
-   * The four skill options are injected directly (the wiring seam); the
-   * resource-loader factory records every call and echoes its arguments so
-   * a test can assert the loader the session factory received.
-   */
   function skillHarness(
     skill: Pick<
       PiSubagentDriverOptions,
@@ -1556,7 +1357,6 @@ describe("pi subagent driver — subagent skill discovery", () => {
     return { driver, s, factoryCalls, loaderCalls };
   }
 
-  /** Run one subagent to completion through the harness. */
   async function run(
     h: ReturnType<typeof skillHarness>,
     agent = "beaver",
@@ -1568,7 +1368,6 @@ describe("pi subagent driver — subagent skill discovery", () => {
     );
   }
 
-  /** Rule set mirroring config.toml's `[agent.lynx]`: catch-all deny. */
   const ALLOW_ONLY_WIKI: SkillPermissionRule[] = [
     { pattern: "*", action: "deny" },
     { pattern: "wiki-query", action: "allow" },
@@ -1609,7 +1408,6 @@ describe("pi subagent driver — subagent skill discovery", () => {
   it("applies the rules of the target subagent, not another agent's", async () => {
     const skillPermissions: SkillPermissionMap = {
       beaver: ALLOW_ONLY_WIKI,
-      // kiwi declares no rules → default-allow, every profile skill passes.
       kiwi: [],
     };
     const profile = ["wiki-query", "grill", "beaver-tdd"];
@@ -1679,7 +1477,6 @@ describe("pi subagent driver — subagent skill discovery", () => {
   it("omits the resource loader when the wiring supplies no profile skills", async () => {
     const h = skillHarness({
       skillPermissions: { beaver: ALLOW_ONLY_WIKI },
-      // getProfileSkills omitted → the skill machinery stays off.
       collectSkillPaths: (names) => names.map((n) => `/skills/${n}`),
     });
     await run(h);
@@ -1691,7 +1488,6 @@ describe("pi subagent driver — subagent skill discovery", () => {
     const h = skillHarness({
       skillPermissions: { beaver: ALLOW_ONLY_WIKI },
       getProfileSkills: () => ["wiki-query"],
-      // collectSkillPaths omitted → the skill machinery stays off.
     });
     await run(h);
     assert.equal(h.loaderCalls.length, 0);
@@ -1699,15 +1495,8 @@ describe("pi subagent driver — subagent skill discovery", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Child extension identity
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — child extension identity", () => {
   it("hands the delegated agent to the child extension factory", async () => {
-    // The child runtime is built for exactly one delegation, so the agent
-    // the request names is the identity its factory fixes — nested
-    // delegations pass their own agent the same way.
     const agents: string[] = [];
     const s = mockSession();
     s.setPromptBehavior({ kind: "resolves", emitOnPrompt: okEvents() });
@@ -1737,17 +1526,7 @@ describe("pi subagent driver — child extension identity", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sub-session cleanup
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — sub-session cleanup", () => {
-  /**
-   * Build a driver whose inline child extension hands one close per run.
-   *
-   * The fake loader runs the factory of its own run, so each run's close
-   * reaches the driver the way the real child runtime does.
-   */
   function cleanupHarness(
     makeClose: (
       run: number,
@@ -1788,7 +1567,6 @@ describe("pi subagent driver — sub-session cleanup", () => {
     return { driver, s, loaderCalls };
   }
 
-  /** Run one subagent through the harness. */
   function run(
     h: ReturnType<typeof cleanupHarness>,
     signal: AbortSignal = new AbortController().signal,
@@ -1847,7 +1625,6 @@ describe("pi subagent driver — sub-session cleanup", () => {
       failures.map((entry) => entry.sessionId),
       ["child-1", "child-1"],
     );
-    // Cleanup failures never fail the run.
     assert.equal(h.s.disposed, 1);
   });
 
@@ -1870,8 +1647,6 @@ describe("pi subagent driver — sub-session cleanup", () => {
   });
 
   it("runs without a child extension (no close to call)", async () => {
-    // A driver whose host supplies no inline extension has no close handle:
-    // the cleanup step is a no-op and the session is still disposed.
     const s = mockSession();
     const driver = createPiSubagentDriver({
       createSession: async () => ({ session: s.session }),
@@ -1906,13 +1681,10 @@ describe("pi subagent driver — sub-session cleanup", () => {
     await run(h);
     await run(h);
 
-    // Neither run reuses the other's handle, and neither is stopped twice.
     assert.deepEqual(closed, [0, 1]);
   });
 
   it("routes concurrent sub-sessions to their own close", async () => {
-    // Two runs overlap: each must stop the scope of the runtime it created,
-    // never the other run's.
     const events: string[] = [];
     const sessions: Array<ReturnType<typeof mockSession>> = [];
     let runIndex = 0;
@@ -1955,7 +1727,6 @@ describe("pi subagent driver — sub-session cleanup", () => {
 
     const first = start();
     const second = start();
-    // Both runs are in flight before either completes.
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(sessions.length, 2);
     sessions[0].session.abort();
@@ -2027,10 +1798,6 @@ describe("pi subagent driver — sub-session cleanup", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Inline extension loader
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — inline extension loader", () => {
   it("builds the loader for the inline extension even with no skill", async () => {
     const loaderCalls: PiResourceLoaderOptions[] = [];
@@ -2077,7 +1844,6 @@ describe("pi subagent driver — inline extension loader", () => {
       "-builtin:mcp",
     ]);
     assert.deepEqual(filtered.defaultTools, ["bash"]);
-    // The snapshot is only read: the input keeps its entry.
     assert.deepEqual(snapshot.extensions, [
       entry,
       "/e2e/probe-entry.ts",
@@ -2095,8 +1861,6 @@ describe("pi subagent driver — inline extension loader", () => {
   });
 
   it("matches the entry through a symlinked path", () => {
-    // pi resolves the settings entry, so the stored and the real path of
-    // one file can differ.  The comparison follows symlinks on both sides.
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "zoo-entry-"));
     try {
       const real = path.join(root, "pi.ts");
@@ -2153,17 +1917,12 @@ describe("pi subagent driver — inline extension loader", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Default child loader (real pi SDK)
-// ---------------------------------------------------------------------------
-
 describe("pi subagent driver — default child loader", () => {
   it("excludes the host entry before its factory runs", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "zoo-child-loader-"));
     const agentDir = path.join(root, "agent");
     fs.mkdirSync(agentDir, { recursive: true });
     const markers = path.join(root, "markers.txt");
-    // One extension file per role: a marker line proves the factory ran.
     const extensionFile = (name: string): string => {
       const file = path.join(root, name);
       fs.writeFileSync(
@@ -2229,8 +1988,6 @@ describe("pi subagent driver — default child loader", () => {
         !paths.includes(entry),
         `the host entry stays out: ${JSON.stringify(paths)}`,
       );
-      // The entry factory never ran: the settings it reads were filtered
-      // before the loader resolved any extension path.
       assert.equal(fs.readFileSync(markers, "utf8"), "probe-entry.js\n");
     } finally {
       if (previousAgentDir === undefined) {

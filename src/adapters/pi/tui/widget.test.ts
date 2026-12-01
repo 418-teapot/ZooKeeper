@@ -1,25 +1,3 @@
-/**
- * Tests for the pi `zoo` fleet widget (`src/adapters/pi/tui/widget.ts`).
- *
- * The widget is the component factory registered above the editor: it tracks
- * the active primary plus the current session's subagent runs (from the core
- * run registry) and drives the collapsed one-liner / expanded scrolling list,
- * the keyboard state machine, and the spinner/clock timer.
- *
- * Test strategy: the widget is pure component logic with injectable timers
- * and a fake clock, so every timer behaviour (start / advance / clear on
- * dispose / no dangling handles) is asserted deterministically without real
- * wall-clock waits.  Each test writes its runs into its own registry.
- *
- * Coverage:
- *   - collapsed line's three forms (no activity / running / counts).
- *   - expanded keyboard state machine (↓ expand / ↑↓ jk move / esc collapse /
- *     ↑-at-top collapse / enter on a selected run / editor-focus guard).
- *   - window-follow behaviour (a deep selection stays in view as the window
- *     slides).
- *   - timer lifecycle (started while running/expanded, cleared when idle
- *     collapsed, disposed without a dangling handle).
- */
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -39,11 +17,6 @@ beforeEach(() => {
   runs = createRunRegistry();
 });
 
-/**
- * A fake interval/clock pair so timer behaviour is asserted without real
- * timers.  `advance(ms)` fires each due interval once per period and moves
- * the fake clock forward.
- */
 function fakeTimer() {
   let now = 0;
   let nextId = 1;
@@ -83,10 +56,8 @@ function fakeTimer() {
   return { setIntervalFn, clearIntervalFn, nowFn, advance, activeCount };
 }
 
-/** A theme stub that wraps each colorized string in `<color>` tags. */
 const THEME = makeTheme({ fg: colorTag, bg: colorTag });
 
-/** A focusable fake TUI (defaults to an empty focused editor). */
 function tuiOf(overrides: { focused?: unknown } = {}): {
   tui: { requestRender: () => void; focusedComponent: unknown };
 } {
@@ -105,7 +76,6 @@ function tuiOf(overrides: { focused?: unknown } = {}): {
   };
 }
 
-/** Register a top-level run under the current session (with a session path). */
 function seedRun(id: string, startedAt: number, agent = "lynx"): void {
   runs.start({
     id,
@@ -116,7 +86,6 @@ function seedRun(id: string, startedAt: number, agent = "lynx"): void {
   });
 }
 
-/** Default deps overridable per test. */
 function depsOf(
   overrides: {
     getPrimary?: () => string | undefined;
@@ -149,7 +118,6 @@ function depsOf(
   };
 }
 
-/** A phase whose tasks are all pending (for the dual-column tests). */
 function pendingPhase(name: string, contents: readonly string[]): TodoPhase {
   return {
     name,
@@ -157,17 +125,11 @@ function pendingPhase(name: string, contents: readonly string[]): TodoPhase {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Collapsed rendering
-// ---------------------------------------------------------------------------
-
 describe("fleet widget — collapsed line", () => {
   it("renders only the primary with no activity", () => {
     const { deps } = depsOf();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    // The primary segment carries no hue (it is pre-colorized by the host),
-    // so it is emitted verbatim — never wrapped in the muted hue.
     assert.deepEqual(w.render(80), ["◆ <c>dolphin</c>"]);
     w.dispose();
   });
@@ -179,14 +141,9 @@ describe("fleet widget — collapsed line", () => {
     w.attach(tuiOf().tui, THEME);
     t.advance(5000);
     const line = w.render(80)[0];
-    // The running segment shows the spinner + agent + elapsed, wrapped in the
-    // running (warning) hue; the primary stays unwrapped.  The agent name is
-    // colorized by colorizeAgent (the `<c>` stub wraps the whole name).
     assert.ok(line.includes("<c>dolphin</c>"), line);
     assert.ok(line.includes("<warning>"), line);
     assert.ok(line.includes("<c>lynx</c> 0:05"), line);
-    // The running segment is wrapped on its own: the closing `</warning>`
-    // lands after the elapsed, and no dim wrap ever encloses the primary.
     assert.ok(line.includes("</warning>"), line);
     assert.ok(!line.includes("</dim>"), line);
     w.dispose();
@@ -201,14 +158,10 @@ describe("fleet widget — collapsed line", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     t.advance(83000);
-    // Both running runs appear in top-level order (beaver then lynx); the
-    // done count follows after.
     const line = w.render(200)[0];
     assert.ok(line.includes("<c>beaver</c> 1:23"), line);
     assert.ok(line.includes("<c>lynx</c> 0:34"), line);
     assert.ok(line.includes("<success>●</success> 1"), line);
-    // Only the two spinners are wrapped in the warning hue — the agent names,
-    // durations, and separators stay uncolored.
     const count = line.split("<warning>").length - 1;
     assert.equal(count, 2, `expected exactly two colored spinners: ${line}`);
     assert.ok(!line.includes("<warning>beaver"), line);
@@ -219,16 +172,12 @@ describe("fleet widget — collapsed line", () => {
 
   it("colorizes each running run's agent name with its configured color", () => {
     const { deps, t } = depsOf();
-    // beaver and lynx carry configured colors; spider has none (the default
-    // stub colorizeAgent still wraps every name for visibility).
     seedRun("r0", 0, "beaver");
     seedRun("r1", 49000, "lynx");
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     t.advance(83000);
     const line = w.render(200)[0];
-    // Each running agent name is wrapped by colorizeAgent (the `<c>` stub
-    // wraps the whole name), leaving the spinner hue and the elapsed plain.
     assert.ok(line.includes("<c>beaver</c> 1:23"), line);
     assert.ok(line.includes("<c>lynx</c> 0:34"), line);
     w.dispose();
@@ -236,23 +185,18 @@ describe("fleet widget — collapsed line", () => {
 
   it("leaves running agent names plain when no color is configured", () => {
     const { deps, t } = depsOf();
-    deps.colorizeAgent = (name: string) => name; // unconfigured → plain
+    deps.colorizeAgent = (name: string) => name;
     seedRun("r0", 0, "beaver");
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     t.advance(5000);
     const line = w.render(80)[0];
-    // The agent name falls back to its default (no ANSI / no wrap tags).
     assert.ok(line.includes("beaver 0:05"), line);
     assert.ok(!line.includes("<c>beaver</c>"), line);
     w.dispose();
   });
 
   it("counts a nested running run inside a done parent in the collapsed line", () => {
-    // A finished top-level run whose nested delegation (one level deep) is
-    // still running must drive the collapsed running segment: the collapsed
-    // line counts and lists the NESTED run's agent + elapsed, not just the
-    // top-level runners.
     const { deps, t } = depsOf();
     seedRun("parent", 0, "beaver");
     runs.finish("parent", { status: "done", childSession: "child-ses-1" });
@@ -266,19 +210,14 @@ describe("fleet widget — collapsed line", () => {
     w.attach(tuiOf().tui, THEME);
     t.advance(5000);
     const line = w.render(200)[0];
-    // The nested running lynx appears with its own spinner segment + elapsed,
-    // its agent name colorized by colorizeAgent.
     assert.ok(line.includes("<c>dolphin</c>"), line);
     assert.ok(line.includes("<warning>"), line);
     assert.ok(line.includes("<c>lynx</c> 0:03"), line);
-    // The collapsed running hue is driven by the nested run's presence.
     assert.ok(line.includes("</warning>"), line);
     w.dispose();
   });
 
   it("counts a third-generation running run in the collapsed line", () => {
-    // A running run two levels below a finished top-level run must still
-    // drive the collapsed spinner segment and its count.
     const { deps, t } = depsOf();
     seedRun("parent", 0, "beaver");
     runs.finish("parent", { status: "done", childSession: "child-a" });
@@ -299,7 +238,6 @@ describe("fleet widget — collapsed line", () => {
     w.attach(tuiOf().tui, THEME);
     t.advance(5000);
     const line = w.render(200)[0];
-    // The deep running lynx appears with its own spinner segment + elapsed.
     assert.ok(line.includes("<warning>"), line);
     assert.ok(line.includes("<c>lynx</c> 0:03"), line);
     w.dispose();
@@ -307,7 +245,6 @@ describe("fleet widget — collapsed line", () => {
 
   it("renders the done and failed dots with zero-count omission", () => {
     const { deps, t } = depsOf();
-    // r0 finishes done, r1 finishes error, r2 stays running.
     seedRun("r0", 0);
     seedRun("r1", 1000);
     seedRun("r2", 2000);
@@ -316,17 +253,8 @@ describe("fleet widget — collapsed line", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     t.advance(3000);
-    // Render wide: the `<color>` stub tags count as visible width (the real
-    // pi theme emits zero-width ANSI), so a narrow width would truncate the
-    // line before the trailing dots.
     const line = w.render(200)[0];
-    // Each count splits into a separator, a colored status symbol, and an
-    // uncolored number — only the bare symbol is wrapped, so the literal
-    // `● 1 ■ 1` is broken up by the color tags that enclose just the
-    // symbols (the failed count renders the canonical error square).
     assert.ok(line.includes("<success>●</success> 1 <error>■</error> 1"), line);
-    // The separator before the first dot (` · `) and between the dots (` `)
-    // must never be wrapped into a status color.
     assert.ok(
       !line.includes("<success> · ") && !line.includes(" · </success>"),
       line,
@@ -337,10 +265,6 @@ describe("fleet widget — collapsed line", () => {
   });
 
   it("colors each segment independently so embedded ANSI is not washed out", () => {
-    // The colorizer stub records every `theme.fg` invocation so we can prove
-    // the segments are wrapped individually — the pre-colorized primary (with
-    // its own embedded ANSI reset `\x1b[39m`) must never be wrapped together
-    // with the trailing dots (which would reset their color mid-line).
     const calls: Array<{ color: string; text: string }> = [];
     const spyTheme = {
       fg: (color: string, text: string) => {
@@ -358,19 +282,12 @@ describe("fleet widget — collapsed line", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, spyTheme);
     t.advance(1000);
-    // Render wide: the spy theme's `<color>` tags count as visible width (the
-    // real pi theme emits zero-width ANSI), so a narrow width would truncate
-    // the trailing dots out of the rendered line.
     const line = w.render(200)[0];
 
-    // The primary (embedded-ANSI) segment is never passed to theme.fg.
     assert.ok(
       !calls.some((c) => c.text.includes("\u001b[")),
       `embedded ANSI must not be wrapped: ${calls.map((c) => c.text).join(" | ")}`,
     );
-    // The done and failed dots are wrapped with their own success/error
-    // colors (each colored segment is one colorized call); the separators
-    // (` · ` / ` `) and the numbers are uncolored segments emitted verbatim.
     assert.ok(
       calls.some((c) => c.color === "success" && c.text === "●"),
       `success dot must be wrapped standalone: ${calls.map((c) => `${c.color}:${c.text}`).join(" | ")}`,
@@ -379,8 +296,6 @@ describe("fleet widget — collapsed line", () => {
       calls.some((c) => c.color === "error" && c.text === "■"),
       `error square must be wrapped standalone: ${calls.map((c) => `${c.color}:${c.text}`).join(" | ")}`,
     );
-    // No separator or number may be passed to theme.fg: the dots are the
-    // only colorized pieces of the count segments.
     assert.ok(
       !calls.some(
         (c) =>
@@ -389,17 +304,11 @@ describe("fleet widget — collapsed line", () => {
       ),
       `only the bare dots may be colorized: ${calls.map((c) => `${c.color}:${c.text}`).join(" | ")}`,
     );
-    // The rendered line keeps the dots visibly colored (not reset by the
-    // primary's ANSI reset sequence).
     assert.ok(line.includes("\u001b[38;2;255;0;0mdolphin\u001b[39m"), line);
     assert.ok(line.includes("<success>●</success> 1 <error>■</error> 1"), line);
     w.dispose();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Expanded rendering
-// ---------------------------------------------------------------------------
 
 describe("fleet widget — expanded agent colorization", () => {
   it("colorizes the agent name of each expanded row (top-level and nested)", () => {
@@ -408,11 +317,9 @@ describe("fleet widget — expanded agent colorization", () => {
     seedRun("r1", 2000, "lynx");
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     t.advance(3000);
     const lines = w.render(200);
-    // Each row's agent name is wrapped by colorizeAgent; the glyph hue and
-    // the label/duration stay uncolored (elapsed = now - startedAt).
     assert.ok(
       lines.some((l) => l.includes("<c>beaver</c> · 0:02")),
       lines.join("\n"),
@@ -421,7 +328,6 @@ describe("fleet widget — expanded agent colorization", () => {
       lines.some((l) => l.includes("<c>lynx</c> · 0:01")),
       lines.join("\n"),
     );
-    // The glyph is still status-hued (running spinner / success dot).
     assert.ok(
       lines.some((l) => l.includes("<warning>")),
       lines.join("\n"),
@@ -441,12 +347,9 @@ describe("fleet widget — expanded agent colorization", () => {
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     t.advance(5000);
     const lines = w.render(200);
-    // The nested child row's agent name is colorized too; the glyph stays
-    // status-hued and the duration stays plain.  The exact spinner frame is
-    // timer-driven, so only the colorized name + duration are asserted.
     assert.ok(
       lines.some((l) => /└─ .+<c>lynx<\/c> · 0:03/.test(l)),
       lines.join("\n"),
@@ -456,11 +359,11 @@ describe("fleet widget — expanded agent colorization", () => {
 
   it("leaves expanded row agent names plain when no color is configured", () => {
     const { deps } = depsOf();
-    deps.colorizeAgent = (name: string) => name; // unconfigured → plain
+    deps.colorizeAgent = (name: string) => name;
     seedRun("r0", 0, "beaver");
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     const lines = w.render(80);
     assert.ok(
       lines.some((l) => l.includes("beaver")),
@@ -471,16 +374,7 @@ describe("fleet widget — expanded agent colorization", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Corrupted run graph
-// ---------------------------------------------------------------------------
-
 describe("fleet widget — corrupted run graph", () => {
-  /**
-   * Register the self-looped tree: `top` delegates into `ses-top` and `self`
-   * reports `ses-top` as both its parent and its own child session, so the
-   * registry's child query matches the run itself.
-   */
   function seedSelfLoop(): void {
     seedRun("top", 0, "beaver");
     runs.finish("top", { status: "done", childSession: "ses-top" });
@@ -493,10 +387,6 @@ describe("fleet widget — corrupted run graph", () => {
     });
   }
 
-  /**
-   * Register the two-run cycle: `top` → `a` → `b`, with `b` pointing its
-   * child session back at the main session so `childrenOf(b)` matches `top`.
-   */
   function seedTwoRunCycle(): void {
     seedRun("top", 0, "beaver");
     runs.finish("top", { status: "done", childSession: "ses-top" });
@@ -537,7 +427,7 @@ describe("fleet widget — corrupted run graph", () => {
     seedTwoRunCycle();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     t.advance(5000);
     const lines = w.render(200);
     assert.ok(
@@ -559,10 +449,9 @@ describe("fleet widget — corrupted run graph", () => {
     seedTwoRunCycle();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand, selects top
-    w.handleKey("j"); // a
-    w.handleKey("j"); // b
-    // The roster ends at `b`; the cycle must not re-enter `top`.
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
+    w.handleKey("j");
     w.handleKey("j");
     const lines = w.render(200);
     const banded = lines.filter((l) => l.includes("<selectedBg>"));
@@ -571,10 +460,6 @@ describe("fleet widget — corrupted run graph", () => {
     w.dispose();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Keyboard state machine
-// ---------------------------------------------------------------------------
 
 describe("fleet widget — keyboard state machine", () => {
   it("expands on ↓ with an empty focused editor and consumes the key", () => {
@@ -587,8 +472,6 @@ describe("fleet widget — keyboard state machine", () => {
     const lines = w.render(80);
     assert.ok(lines.length > 1, "expanded must render more than one line");
     assert.ok(lines[0].includes("dolphin"), lines[0]);
-    // Width 80 is the narrow stacked layout, so the hint is the compact
-    // key list rather than the wide-mode verbs.
     assert.ok(lines[1].includes("↑↓/jk"), lines[1]);
     w.dispose();
   });
@@ -613,8 +496,6 @@ describe("fleet widget — keyboard state machine", () => {
     w.handleKey("\u001b");
     assert.equal(w.render(80).length, 1);
 
-    // Re-expand, then ↑ at the top (the first roster entry is selected)
-    // collapses again.
     w.handleKey("\u001b[B");
     const up = w.handleKey("\u001b[A");
     assert.deepEqual(up, { consume: true });
@@ -629,14 +510,11 @@ describe("fleet widget — keyboard state machine", () => {
     seedRun("r0", 0);
     seedRun("r1", 1000);
     seedRun("r2", 2000);
-    w.handleKey("\u001b[B"); // expand, selects r0
-    w.handleKey("j"); // r1
-    w.handleKey("\u001b[B"); // r2
-    w.handleKey("k"); // back to r1
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
+    w.handleKey("\u001b[B");
+    w.handleKey("k");
     const lines = w.render(80);
-    // Selection is presentation only: exactly one row carries the
-    // `selectedBg` background band (the theme's `bg` in tests), and no
-    // marker text is emitted.
     const selectedLines = lines.filter((l) => l.includes("<selectedBg>"));
     assert.equal(
       selectedLines.length,
@@ -644,10 +522,8 @@ describe("fleet widget — keyboard state machine", () => {
       `expected one selected row: ${lines}`,
     );
     assert.ok(selectedLines[0].includes("lynx"), selectedLines[0]);
-    // The band must wrap the whole row, with per-segment fg colors intact
-    // inside it (no reverse-video cell swaps).
     assert.ok(selectedLines[0].includes("</selectedBg>"), selectedLines[0]);
-    const chevron = "\u25b8"; // the fold glyph — must never appear as a marker
+    const chevron = "\u25b8";
     assert.ok(!lines.some((l) => l.includes(chevron)), lines.join("\n"));
     w.dispose();
   });
@@ -655,13 +531,10 @@ describe("fleet widget — keyboard state machine", () => {
   it("falls back to raw ANSI background when the theme has no bg", () => {
     const { deps } = depsOf();
     const w = createFleetWidget(deps);
-    // A minimal theme without `bg` — the widget must still highlight the
-    // selected row with the raw ANSI band (256-color gray 239) approximating
-    // pi's default dark theme `selectedBg: #3a3a4a`.
     w.attach(tuiOf().tui, { fg: THEME.fg });
     seedRun("r0", 0);
     seedRun("r1", 1000);
-    w.handleKey("\u001b[B"); // expand, selects r0
+    w.handleKey("\u001b[B");
     const lines = w.render(80);
     const selectedLines = lines.filter((l) => l.includes("\x1b[48;5;239m"));
     assert.equal(
@@ -684,8 +557,8 @@ describe("fleet widget — keyboard state machine", () => {
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0);
     seedRun("r1", 1000);
-    w.handleKey("\u001b[B"); // r0
-    w.handleKey("j"); // r1
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
     w.handleKey("\r");
     assert.ok(entered, "enterRun must fire on enter");
     assert.equal(entered?.id, "r1");
@@ -693,14 +566,11 @@ describe("fleet widget — keyboard state machine", () => {
   });
 
   it("does not swallow enter when no enterRun action is provided", () => {
-    // pi's widget factory has no command context, so `enterRun` is absent:
-    // enter must fall through to the editor instead of being consumed (the
-    // expanded list only steals enter when an overlay can be opened).
-    const { deps } = depsOf(); // no enterRun
+    const { deps } = depsOf();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     const result = w.handleKey("\r");
     assert.equal(
       result,
@@ -711,8 +581,6 @@ describe("fleet widget — keyboard state machine", () => {
   });
 
   it("does not swallow enter when no run is selected", () => {
-    // An expanded widget over an empty roster has no selected run, so enter
-    // has nothing to inspect and must not be consumed.
     let entered = 0;
     const { deps } = depsOf({
       enterRun: () => {
@@ -721,7 +589,7 @@ describe("fleet widget — keyboard state machine", () => {
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand over an empty roster
+    w.handleKey("\u001b[B");
     const result = w.handleKey("\r");
     assert.equal(result, undefined, "enter must not be consumed without a run");
     assert.equal(entered, 0, "enterRun must not fire");
@@ -729,9 +597,6 @@ describe("fleet widget — keyboard state machine", () => {
   });
 
   it("does not swallow enter when the selected run has no sessionPath", () => {
-    // A run whose session file could not be located has no `sessionPath` —
-    // the host's `enterRun` reports that no overlay opened (false), so
-    // enter must fall through to the editor instead of being consumed.
     let entered = 0;
     const { deps } = depsOf({
       enterRun: (run) => {
@@ -741,9 +606,8 @@ describe("fleet widget — keyboard state machine", () => {
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    // A run recorded WITHOUT a sessionPath (locateSessionFile miss).
     runs.start({ id: "no-path", agent: "lynx", parentSession: "main" });
-    w.handleKey("\u001b[B"); // expand, selects no-path
+    w.handleKey("\u001b[B");
     const result = w.handleKey("\r");
     assert.equal(
       result,
@@ -765,7 +629,6 @@ describe("fleet widget — keyboard state machine", () => {
     seedRun("r0", 0);
     w.handleKey("\u001b[B");
     assert.ok(w.render(80).length > 1);
-    // Focus leaves the editor → any key is ignored and the widget collapses.
     w.attach(tuiOf({ focused: undefined }).tui, THEME);
     const result = w.handleKey("x");
     assert.equal(result, undefined);
@@ -774,17 +637,13 @@ describe("fleet widget — keyboard state machine", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Collapse control surface
-// ---------------------------------------------------------------------------
-
 describe("fleet widget — collapse control surface", () => {
   it("collapses an expanded widget back to the single stable line", () => {
     const { deps } = depsOf();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     assert.ok(w.render(80).length > 1);
     w.collapse();
     assert.equal(w.render(80).length, 1);
@@ -796,9 +655,6 @@ describe("fleet widget — collapse control surface", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0);
-    // Collapse while already collapsed: no throw, the line stays one, and the
-    // timer keeps running only because a run is active (collapse itself never
-    // starts or clears the idle timer).
     w.collapse();
     w.collapse();
     assert.equal(w.render(80).length, 1);
@@ -810,7 +666,7 @@ describe("fleet widget — collapse control surface", () => {
     const { deps, t } = depsOf();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand with nothing running
+    w.handleKey("\u001b[B");
     assert.equal(t.activeCount(), 1, "expanded keeps the timer alive");
     w.collapse();
     assert.equal(
@@ -826,10 +682,9 @@ describe("fleet widget — collapse control surface", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     w.collapse();
     assert.equal(w.render(80).length, 1);
-    // The normal ↓ path still re-expands after a control-surface collapse.
     const result = w.handleKey("\u001b[B");
     assert.deepEqual(result, { consume: true });
     assert.ok(w.render(80).length > 1);
@@ -837,19 +692,13 @@ describe("fleet widget — collapse control surface", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Window following
-// ---------------------------------------------------------------------------
-
 describe("fleet widget — window following", () => {
   it("keeps a deep selection in view as the window slides", () => {
     const { deps } = depsOf();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    // 10 top-level runs so the 7-row window must slide.
     for (let i = 0; i < 10; i++) seedRun(`r${i}`, i * 1000);
-    w.handleKey("\u001b[B"); // r0
-    // Move down to r8 — the window must follow it into view.
+    w.handleKey("\u001b[B");
     for (let i = 0; i < 8; i++) w.handleKey("j");
     const lines = w.render(80);
     const selected = lines.find((l) => l.includes("<selectedBg>"));
@@ -880,9 +729,9 @@ describe("fleet widget — window following", () => {
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand, selects r0
-    w.handleKey("j"); // c0
-    w.handleKey("j"); // g0 — only reachable if the roster walks the whole tree
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
+    w.handleKey("j");
     const lines = w.render(200);
     const banded = lines.filter((l) => l.includes("<selectedBg>"));
     assert.equal(banded.length, 1, lines.join("\n"));
@@ -894,11 +743,6 @@ describe("fleet widget — window following", () => {
     const { deps } = depsOf();
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    // 10 top-level runs so the 7-row window slides with both ↑ and ↓
-    // indicators visible; a nested child on several tops doubles their rows,
-    // so the assembled expanded view overflows the ~10-line budget.  The
-    // trailing ↓ indicator (the line a naive tail-slice would cut) must
-    // survive.
     for (let i = 0; i < 10; i++) seedRun(`r${i}`, i * 1000);
     for (const parent of ["r2", "r5", "r8"]) {
       runs.start({
@@ -909,9 +753,9 @@ describe("fleet widget — window following", () => {
       });
       runs.finish(parent, { status: "done", childSession: `child-${parent}` });
     }
-    w.handleKey("\u001b[B"); // expand, selects r0
-    w.handleKey("j"); // r1
-    w.handleKey("j"); // r2 → both ↑ and ↓ indicators visible
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
+    w.handleKey("j");
     const lines = w.render(80);
     assert.ok(
       lines.length <= FLEET_MAX_LINES,
@@ -928,10 +772,6 @@ describe("fleet widget — window following", () => {
     w.dispose();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Timer lifecycle
-// ---------------------------------------------------------------------------
 
 describe("fleet widget — timer lifecycle", () => {
   it("starts the timer while a run is active and advances the line", () => {
@@ -979,8 +819,6 @@ describe("fleet widget — timer lifecycle", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     assert.equal(t.activeCount(), 1, "timer runs while a run is active");
-    // A `refresh()` after both finish must detect the idle fleet and stop the
-    // spinner/clock — the finished widget must not keep animating.
     runs.finish("r0", { status: "done" });
     runs.finish("r1", { status: "error", error: "boom" });
     w.refresh();
@@ -998,10 +836,6 @@ describe("fleet widget — timer lifecycle", () => {
     assert.equal(t.activeCount(), 0, "dispose must clear the timer");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Dual-column: collapsed summary
-// ---------------------------------------------------------------------------
 
 describe("fleet widget — dual-column collapsed summary", () => {
   it("joins the fleet and todo summaries with a separator", () => {
@@ -1041,10 +875,6 @@ describe("fleet widget — dual-column collapsed summary", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Dual-column: focus routing
-// ---------------------------------------------------------------------------
-
 describe("fleet widget — dual-column focus routing", () => {
   it("toggles the focused column on tab and consumes the key", () => {
     const { deps } = depsOf({
@@ -1053,10 +883,9 @@ describe("fleet widget — dual-column focus routing", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0);
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
 
     assert.deepEqual(w.handleKey("\t"), { consume: true });
-    // The todo column now bands its selection (its first projected row).
     const focused = w.render(80);
     assert.ok(
       focused.some((l) => l.includes("<selectedBg>") && l.includes("▾ A")),
@@ -1072,7 +901,7 @@ describe("fleet widget — dual-column focus routing", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0, "lynx");
-    w.handleKey("\u001b[B"); // expand, the fleet column owns focus
+    w.handleKey("\u001b[B");
 
     const fleetFocus = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.equal(
@@ -1082,7 +911,7 @@ describe("fleet widget — dual-column focus routing", () => {
     );
     assert.ok(fleetFocus[0].includes("lynx"), fleetFocus[0]);
 
-    w.handleKey("\t"); // focus the todo column
+    w.handleKey("\t");
     const todoFocus = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.equal(
       todoFocus.length,
@@ -1092,7 +921,7 @@ describe("fleet widget — dual-column focus routing", () => {
     assert.ok(todoFocus[0].includes("▾ A"), todoFocus[0]);
     assert.ok(!todoFocus[0].includes("lynx"), todoFocus[0]);
 
-    w.handleKey("\t"); // back to the fleet column
+    w.handleKey("\t");
     const backToFleet = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.equal(
       backToFleet.length,
@@ -1108,7 +937,7 @@ describe("fleet widget — dual-column focus routing", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0, "lynx");
-    w.handleKey("\u001b[B"); // expand, the fleet column owns focus
+    w.handleKey("\u001b[B");
 
     assert.deepEqual(w.handleKey("\t"), { consume: true });
     const banded = w.render(120).filter((l) => l.includes("<selectedBg>"));
@@ -1128,15 +957,14 @@ describe("fleet widget — dual-column focus routing", () => {
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
-    assert.deepEqual(w.handleKey("\t"), { consume: true }); // focus todo
+    w.handleKey("\u001b[B");
+    assert.deepEqual(w.handleKey("\t"), { consume: true });
     let banded = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.ok(
       banded.some((l) => l.includes("\u25be A")),
       banded.join("\n"),
     );
 
-    // The fleet column is hidden (no primary, no runs): tab stays on todo.
     assert.deepEqual(w.handleKey("\t"), { consume: true });
     banded = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.equal(banded.length, 1, banded.join("\n"));
@@ -1156,9 +984,9 @@ describe("fleet widget — dual-column focus routing", () => {
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0, "beaver");
     seedRun("r1", 1000, "lynx");
-    w.handleKey("\u001b[B"); // expand, fleet selects r0
-    w.handleKey("\t"); // focus todo
-    w.handleKey("j"); // todo selection 0 → 1 (the first task)
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
+    w.handleKey("j");
 
     const lines = w.render(80);
     assert.ok(
@@ -1169,7 +997,6 @@ describe("fleet widget — dual-column focus routing", () => {
       !lines.some((l) => l.includes("<selectedBg>") && l.includes("t2")),
       lines.join("\n"),
     );
-    // Back on the fleet column, enter still inspects the first roster run.
     w.handleKey("\t");
     assert.deepEqual(w.handleKey("\r"), { consume: true });
     assert.equal(
@@ -1214,14 +1041,12 @@ describe("fleet widget — dual-column focus routing", () => {
     const { deps } = depsOf({ getTodoPhases: () => phases });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
-    w.handleKey("\t"); // focus the todo column (first header selected)
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
 
-    // Collapsed by default: the settled tasks are hidden.
     const before = w.render(80);
     assert.ok(!before.some((l) => l.includes("t1")), before.join("\n"));
 
-    // Enter on the settled header expands its struck rows.
     assert.deepEqual(w.handleKey("\r"), { consume: true });
     const expanded = w.render(80);
     assert.ok(
@@ -1233,7 +1058,6 @@ describe("fleet widget — dual-column focus routing", () => {
       expanded.join("\n"),
     );
 
-    // A second enter on the same header collapses it again.
     assert.deepEqual(w.handleKey("\r"), { consume: true });
     const collapsed = w.render(80);
     assert.ok(!collapsed.some((l) => l.includes("t1")), collapsed.join("\n"));
@@ -1249,16 +1073,14 @@ describe("fleet widget — dual-column focus routing", () => {
     const { deps } = depsOf({ getTodoPhases: () => phases });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
-    w.handleKey("\t"); // focus the todo column (open header selected)
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
 
-    // Open phases enumerate by default.
     assert.ok(
       w.render(80).some((l) => l.includes("t1")),
       "open phase must enumerate by default",
     );
 
-    // Enter folds the open phase to its header.
     assert.deepEqual(w.handleKey("\r"), { consume: true });
     const folded = w.render(80);
     assert.ok(!folded.some((l) => l.includes("t1")), folded.join("\n"));
@@ -1267,7 +1089,6 @@ describe("fleet widget — dual-column focus routing", () => {
       folded.join("\n"),
     );
 
-    // A second enter re-expands it.
     assert.deepEqual(w.handleKey("\r"), { consume: true });
     assert.ok(
       w.render(80).some((l) => l.includes("t1")),
@@ -1281,9 +1102,9 @@ describe("fleet widget — dual-column focus routing", () => {
     const { deps } = depsOf({ getTodoPhases: () => phases });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
-    w.handleKey("\t"); // focus the todo column (header selected)
-    w.handleKey("j"); // move onto the t1 task row
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
+    w.handleKey("j");
     const before = w.render(80);
     assert.deepEqual(w.handleKey("\r"), { consume: true });
     assert.deepEqual(w.render(80), before, "enter on a task row is a no-op");
@@ -1297,16 +1118,16 @@ describe("fleet widget — dual-column focus routing", () => {
     const { deps } = depsOf({ getTodoPhases: () => phases });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
-    w.handleKey("\t"); // focus the todo column
-    w.handleKey("\r"); // expand Done
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
+    w.handleKey("\r");
     assert.ok(
       w.render(80).some((l) => l.includes("t1")),
       "expansion should be visible",
     );
     w.collapse();
-    w.handleKey("\u001b[B"); // re-expand (fleet column by default)
-    w.handleKey("\t"); // focus the todo column again
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
     assert.ok(
       !w.render(80).some((l) => l.includes("t1")),
       "collapse must reset the settled-phase expansion",
@@ -1319,16 +1140,16 @@ describe("fleet widget — dual-column focus routing", () => {
     const { deps } = depsOf({ getTodoPhases: () => phases });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand
-    w.handleKey("\t"); // focus the todo column
-    w.handleKey("\r"); // fold the open phase
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
+    w.handleKey("\r");
     assert.ok(
       !w.render(80).some((l) => l.includes("t1")),
       "open phase should be folded",
     );
     w.collapse();
-    w.handleKey("\u001b[B"); // re-expand (fleet column by default)
-    w.handleKey("\t"); // focus the todo column again
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
     assert.ok(
       w.render(80).some((l) => l.includes("t1")),
       "collapse must reset the fold override to the status default",
@@ -1352,16 +1173,13 @@ describe("fleet widget — dual-column focus routing", () => {
   });
 
   it("focuses the visible todo column on expand when the fleet is empty", () => {
-    // Production guards registration on a primary existing, but the
-    // widget contract is self-consistent: expanding a todo-only state must
-    // hand the navigation keys to the column that actually renders.
     const { deps } = depsOf({
       getPrimary: () => undefined,
       getTodoPhases: () => [pendingPhase("A", ["t1", "t2"])],
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    w.handleKey("\u001b[B"); // expand — no fleet, todo owns focus
+    w.handleKey("\u001b[B");
 
     const banded = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.equal(banded.length, 1, banded.join("\n"));
@@ -1370,8 +1188,6 @@ describe("fleet widget — dual-column focus routing", () => {
   });
 
   it("clamps a stale todo selection before moving on up/down", () => {
-    // Select a deep row, then shrink the plan under the cursor.  The stale
-    // index must not swallow the next keypress on an invisible row.
     let phases: TodoPhase[] = [
       pendingPhase("A", ["t1", "t2", "t3", "t4", "t5", "t6"]),
     ];
@@ -1379,16 +1195,12 @@ describe("fleet widget — dual-column focus routing", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0, "lynx");
-    w.handleKey("\u001b[B"); // expand (fleet focus)
-    w.handleKey("\t"); // focus todo, header selected (index 0)
-    for (let i = 0; i < 5; i++) w.handleKey("j"); // index 5 (t5)
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
+    for (let i = 0; i < 5; i++) w.handleKey("j");
 
-    // The plan shrinks to three rows (header + t1 + t2).
     phases = [pendingPhase("A", ["t1", "t2"])];
 
-    // Without the pre-move clamp the up move would land on 4 and render
-    // would clamp it back to the last row (no visible movement); it must
-    // now move to t1.
     w.handleKey("k");
     const banded = w.render(80).filter((l) => l.includes("<selectedBg>"));
     assert.equal(banded.length, 1, banded.join("\n"));
@@ -1410,20 +1222,16 @@ describe("fleet widget — dual-column focus routing", () => {
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
     seedRun("r0", 0, "lynx");
-    w.handleKey("\u001b[B"); // expand (fleet focus)
-    w.handleKey("\t"); // focus todo, Done header selected
-    w.handleKey("\r"); // expand the settled Done phase
+    w.handleKey("\u001b[B");
+    w.handleKey("\t");
+    w.handleKey("\r");
     assert.ok(
       w.render(80).some((l) => l.includes("t1")),
       "Done must expand",
     );
 
-    // Select the last projected row (p4 at index 7).
     for (let i = 0; i < 7; i++) w.handleKey("j");
 
-    // A data refresh hands back a new, shorter phases array.  The settled
-    // phase's expansion lives in a name set (not the array), so it survives
-    // the swap, and the stale selection clamps to the new range on render.
     phases = [
       { name: "Done", tasks: [completed("t1")] },
       pendingPhase("Open", ["p1"]),
@@ -1451,24 +1259,20 @@ describe("fleet widget — dual-column focus routing", () => {
     seedRun("r0", 0, "beaver");
     seedRun("r1", 1000, "lynx");
     w.handleKey("\u001b[B");
-    w.handleKey("\t"); // focus the todo column
-    w.handleKey("\u001b"); // collapse resets the focus
+    w.handleKey("\t");
+    w.handleKey("\u001b");
     assert.equal(w.render(80).length, 1);
 
-    w.handleKey("\u001b[B"); // re-expand on the fleet column
-    w.handleKey("j"); // fleet selection moves to r1
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
     const band = w.render(80).find((l) => l.includes("<selectedBg>"));
     assert.ok(band?.includes("lynx"), w.render(80).join("\n"));
 
-    w.handleKey("\u001b"); // collapse
+    w.handleKey("\u001b");
     assert.equal(w.handleKey("\t"), undefined, "tab is inert while collapsed");
     w.dispose();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Dual-column: layout
-// ---------------------------------------------------------------------------
 
 describe("fleet widget — dual-column layout", () => {
   it("renders a full-width header above the joined columns on a wide terminal", () => {
@@ -1483,16 +1287,12 @@ describe("fleet widget — dual-column layout", () => {
     const width = 120;
     const lines = w.render(width);
     assert.ok(lines.length > 2, lines.join("\n"));
-    // The shared header spans the whole width as the first two rows, with no
-    // column separator bleeding into it.
     for (const line of lines.slice(0, 2)) {
       assert.equal(visibleWidth(line), width, line);
       assert.ok(!line.includes("│"), line);
     }
     assert.ok(lines[0].includes("<c>dolphin</c>"), lines[0]);
     assert.ok(lines[1].includes("select"), lines[1]);
-    // Every column body row below the header carries the separator and
-    // fills the full width.
     for (const line of lines.slice(2)) {
       assert.equal(visibleWidth(line), width, line);
       assert.ok(line.includes("│"), line);
@@ -1539,8 +1339,6 @@ describe("fleet widget — dual-column layout", () => {
     const lines = w.render(80);
     const fleetIndex = lines.findIndex((l) => l.includes("<c>lynx</c>"));
     const todoIndex = lines.findIndex((l) => l.includes("t1"));
-    // The shared header renders first (title then hint), above the fleet body
-    // and the todo body.
     assert.ok(lines[0].includes("<c>dolphin</c>"), lines[0]);
     assert.ok(lines[1].includes("↑↓/jk"), lines[1]);
     assert.ok(fleetIndex >= 2, lines.join("\n"));
@@ -1564,12 +1362,10 @@ describe("fleet widget — dual-column layout", () => {
     w.attach(tuiOf().tui, THEME);
     for (let i = 0; i < 10; i++) seedRun(`r${i}`, i * 1000);
     w.handleKey("\u001b[B");
-    w.handleKey("j"); // r1
-    w.handleKey("j"); // r2 — both fleet indicators in view
+    w.handleKey("j");
+    w.handleKey("j");
 
     const lines = w.render(80);
-    // Title, hint, fleet rows, the ↑/↓ indicators, and the stacked todo rows
-    // all begin at column 0 — no row carries the legacy two-space indent.
     for (const line of lines) {
       assert.ok(
         !line.startsWith(" "),
@@ -1597,15 +1393,12 @@ describe("fleet widget — dual-column layout", () => {
     });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    // Three runs give the left column the same height as the right column,
-    // so every joined row carries content on both sides.
     seedRun("r0", 0);
     seedRun("r1", 1000);
     seedRun("r2", 2000);
     w.handleKey("\u001b[B");
 
     const lines = w.render(120);
-    // The full-width header is flush-left too.
     assert.ok(!lines[0].startsWith(" "), JSON.stringify(lines[0]));
     assert.ok(!lines[1].startsWith(" "), JSON.stringify(lines[1]));
     for (const line of lines.slice(2)) {
@@ -1645,7 +1438,6 @@ describe("fleet widget — dual-column layout", () => {
       w.handleKey("\u001b[B");
     }
 
-    // Narrow: compact segments, each conditional respected.
     assert.ok(
       withTodo.render(80)[1].includes("↑↓/jk · tab · enter · esc"),
       withTodo.render(80)[1],
@@ -1657,7 +1449,6 @@ describe("fleet widget — dual-column layout", () => {
     assert.ok(!narrowNoEnter.includes("enter"), narrowNoEnter);
     assert.ok(narrowNoEnter.includes("↑↓/jk · tab · esc"), narrowNoEnter);
 
-    // Wide: the full hint text is unchanged.
     assert.ok(
       withTodo
         .render(120)[1]
@@ -1668,10 +1459,6 @@ describe("fleet widget — dual-column layout", () => {
   });
 
   it("treats a task-less phase shell as no todo column", () => {
-    // A plan whose phases hold no tasks projects zero rows, so it must be
-    // indistinguishable from the no-todo single-column widget: hidden from
-    // the collapsed line, from the ` · tab switch` hint, and from `tab`
-    // routing (focusing it would move the band onto nothing).
     const { deps } = depsOf({
       getTodoPhases: () => [{ name: "Empty", tasks: [] }],
     });
@@ -1682,7 +1469,6 @@ describe("fleet widget — dual-column layout", () => {
     w.attach(tuiOf().tui, THEME);
     plain.attach(tuiOf().tui, THEME);
 
-    // Collapsed: byte-identical to the plain single-column widget.
     assert.deepEqual(w.render(120), plain.render(120));
 
     w.handleKey("\u001b[B");
@@ -1692,7 +1478,6 @@ describe("fleet widget — dual-column layout", () => {
     assert.ok(!lines.some((l) => l.includes("tab switch")), lines.join("\n"));
     assert.ok(!lines.some((l) => l.includes("\u2502")), lines.join("\n"));
 
-    // `tab` stays on the fleet column: the todo column is not focusable.
     assert.deepEqual(w.handleKey("\t"), { consume: true });
     const banded = w.render(120).filter((l) => l.includes("<selectedBg>"));
     assert.equal(banded.length, 1, banded.join("\n"));
@@ -1715,7 +1500,6 @@ describe("fleet widget — dual-column layout", () => {
     const lines = w.render(120);
     assert.ok(!lines.some((l) => l.includes("\u2502")), lines.join("\n"));
     assert.ok(!lines.some((l) => l.includes("\u5f85\u529e")), lines.join("\n"));
-    // Byte-identical to the pre-dual-column widget (no todo source wired).
     assert.deepEqual(lines, plain.render(120));
     w.dispose();
     plain.dispose();
@@ -1761,9 +1545,9 @@ describe("fleet widget — dual-column layout", () => {
       });
       runs.finish(parent, { status: "done", childSession: `child-${parent}` });
     }
-    w.handleKey("\u001b[B"); // expand, selects r0
-    w.handleKey("j"); // r1
-    w.handleKey("j"); // r2 → both ↑ and ↓ indicators visible
+    w.handleKey("\u001b[B");
+    w.handleKey("j");
+    w.handleKey("j");
 
     const lines = w.render(80);
     assert.ok(
@@ -1795,8 +1579,6 @@ describe("fleet widget — dual-column layout", () => {
     seedRun("r0", 0, "lynx");
     w.handleKey("\u001b[B");
 
-    // header + 7 tasks = 8 projected rows; the wide body budget is
-    // FLEET_MAX_LINES - header = 8, so every row renders with no overflow.
     const lines = w.render(120);
     assert.equal(lines.length, FLEET_MAX_LINES, lines.join("\n"));
     for (let i = 1; i <= 7; i++) {
@@ -1823,8 +1605,6 @@ describe("fleet widget — dual-column layout", () => {
     w.attach(tuiOf().tui, THEME);
     w.handleKey("\u001b[B");
 
-    // No fleet column and no header: the todo column owns the whole
-    // FLEET_MAX_LINES budget (header + 9 tasks = 10 projected rows).
     const lines = w.render(120);
     assert.equal(lines.length, FLEET_MAX_LINES, lines.join("\n"));
     for (let i = 1; i <= 9; i++) {
@@ -1837,10 +1617,6 @@ describe("fleet widget — dual-column layout", () => {
     w.dispose();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Dual-column: todo spinner clock
-// ---------------------------------------------------------------------------
 
 describe("fleet widget — todo spinner clock", () => {
   it("keeps the timer running for an in-progress todo and animates its glyph", () => {
@@ -1856,15 +1632,13 @@ describe("fleet widget — todo spinner clock", () => {
     const { deps, t } = depsOf({ getTodoPhases: () => phases });
     const w = createFleetWidget(deps);
     w.attach(tuiOf().tui, THEME);
-    // The collapsed todo summary has no animated element, so an in-progress
-    // task alone must not keep the shared clock alive.
     assert.equal(
       t.activeCount(),
       0,
       "collapsed with only an in-progress todo runs no timer",
     );
 
-    w.handleKey("\u001b[B"); // expand
+    w.handleKey("\u001b[B");
     assert.equal(t.activeCount(), 1, "the expanded todo spinner runs");
     assert.ok(
       w.render(80).some((l) => l.includes(SPINNER_FRAMES[0])),

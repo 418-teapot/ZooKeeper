@@ -1,30 +1,3 @@
-/**
- * Ask tool — the pi-only multi-question form the agent can pose to the user.
- *
- * The tool is a thin host adapter over the framework-independent ask
- * protocol (`src/core/ask.ts`): it parses the model's questions through the
- * core normalizer, hands the whole form to the call's question channel
- * (`call.questionChannel`, built by the host adapter from its own execution
- * context) and maps the per-question results back onto the tool result —
- * `text` as one line per question (question text + the core's
- * `formatResultForModel` rendering) and `data` as the structured
- * `{question, result}` pairs.
- *
- * Result policy: all three outcome slots (answered / declined / unavailable)
- * are ordinary tool results — the tool never throws and never reports a user
- * decision or a host that cannot ask as a failure.  Only malformed arguments
- * raise (the loud Chinese guidance the other tools use).  Model-supplied
- * texts are stripped of terminal control sequences on the way in.  Two forms
- * can never overlap: the tool serialises its own calls through an internal
- * gate, because the dialog takes over the single terminal surface.
- *
- * The unit is pi-only: without the question-channel provider in deps
- * (`askQuestionChannel`) it contributes zero tools, so OpenCode never
- * registers `ask` (the agents deny it in `config.toml` anyway).
- *
- * @module
- */
-
 import {
   ASK_TOOL_NAME,
   type AskFormQuestion,
@@ -46,54 +19,31 @@ import {
 } from "../core/unit.js";
 import { log } from "../utils/logger.js";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/** One question's structured outcome, carried in the tool `data`. */
+/** One asked question paired with the answer it received. */
 export interface AskQuestionDetail {
-  /** The question text as asked. */
   question: string;
-  /** The slot the user (or the system) produced for it. */
   result: AskResult;
 }
 
-/** The ask tool's structured result payload. */
+/** Structured tool data: the questions that were asked and their results. */
 export interface AskToolData {
   questions: AskQuestionDetail[];
 }
 
-/** What the ask tool produces from a set of results: text + data. */
+/** Model-facing text plus structured data for one ask call. */
 export interface AskAssembly {
-  /** The model-facing text (one line per question). */
   text: string;
-  /** The structured payload carried in the tool result's `data`. */
   data: AskToolData;
 }
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
-/** Loud argument error, phrased as guidance for the model (repo idiom). */
 function argError(message: string): Error {
   return new Error(`ask 工具参数错误：${message}`);
 }
 
-/**
- * Drop terminal control sequences from a model-supplied string.
- *
- * Question texts and option labels are rendered verbatim by the dialog, so
- * an embedded escape sequence could repaint the form, move the hardware
- * cursor or spoof the terminal.  Argument parsing is the only place those
- * strings enter the tool, so stripping here covers every path; the dialog
- * itself and the user's own freeform input are left untouched.
- */
 function sanitizeModelText(text: string): string {
   return stripTerminalSequences(text);
 }
 
-/** Parse one option entry (`{label, description?}`) of a question. */
 function parseOption(
   raw: unknown,
   qIndex: number,
@@ -113,8 +63,6 @@ function parseOption(
       `第 ${qIndex + 1} 个问题的 options[${oIndex}].label 必须是非空字符串。`,
     );
   }
-  // Strip first, then validate: a control-sequence-only label is empty once
-  // sanitized and must not reach the dialog as a blank candidate.
   const label = sanitizeModelText(item.label);
   if (label.trim().length === 0) {
     throw argError(
@@ -133,16 +81,6 @@ function parseOption(
   };
 }
 
-/**
- * Parse one question entry into a dialog question.
- *
- * Boolean flags are coerced leniently (a non-boolean is treated as absent)
- * and `recommended` is kept only as a finite non-negative index — it is an
- * adapter-only UI hint, so a bad value degrades to "no recommendation"
- * rather than failing the call.  The core's `normalizeQuestion` applies the
- * defaults (empty options → freeform forced, `multiple` → false,
- * `allowFreeform` → true).
- */
 function parseQuestion(raw: unknown, index: number): AskFormQuestion {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw argError(`questions[${index}] 必须是问题对象。`);
@@ -184,14 +122,7 @@ function parseQuestion(raw: unknown, index: number): AskFormQuestion {
   };
 }
 
-/**
- * Validate the raw tool arguments into dialog questions.
- *
- * @param args - The raw tool arguments.
- * @returns One normalized question per entry, in order.
- * @throws A loud Chinese error when `questions` is missing / not a
- *   non-empty array, or an entry is malformed.
- */
+/** Parses the questions argument; malformed input throws a usage error. */
 export function parseAskArgs(args: unknown): AskFormQuestion[] {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     throw argError("请提供包含 questions 数组的对象。");
@@ -208,22 +139,7 @@ export function parseAskArgs(args: unknown): AskFormQuestion[] {
   return raw.map((item, index) => parseQuestion(item, index));
 }
 
-// ---------------------------------------------------------------------------
-// Result assembly
-// ---------------------------------------------------------------------------
-
-/**
- * Assemble the tool outcome from the per-question results.
- *
- * `text` is one line per question — `<question text> => <core rendering>`
- * — joined with newlines (the question text collapses onto one line so the
- * one-line-per-question shape survives an embedded newline); `data`
- * carries each question's text with its structured result.
- *
- * @param questions - The normalized questions, in ask order.
- * @param results - The results, index-aligned with `questions`.
- * @returns The assembled text and structured data.
- */
+/** Formats every question and answer into text plus structured data. */
 export function assembleAskResults(
   questions: NormalizedQuestion[],
   results: AskResult[],
@@ -246,18 +162,7 @@ export function assembleAskResults(
   return { text: lines.join("\n"), data };
 }
 
-/**
- * Replace structurally impossible `answered` slots with an abort.
- *
- * The dialog cannot produce an illegal answer by construction, so a
- * violation means the component (or a future host) misbehaved: the core
- * validator is the single source of that judgement, and a violating answer
- * is dropped rather than handed to the model.
- *
- * @param questions - The normalized questions.
- * @param results - The results to check, index-aligned.
- * @returns The results with any invalid answer replaced.
- */
+/** Downgrades an answer that fails validation to unavailable/aborted. */
 export function guardAnswers(
   questions: NormalizedQuestion[],
   results: AskResult[],
@@ -277,35 +182,12 @@ export function guardAnswers(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Tool result
-// ---------------------------------------------------------------------------
-
-/**
- * Turn an assembly into the tool's structured result.
- *
- * @param assembly - The assembled text and data.
- * @returns The tool result.
- */
 function toResult(assembly: AskAssembly): ToolResult {
   return { text: assembly.text, data: assembly.data };
 }
 
-// ---------------------------------------------------------------------------
-// Tool factory
-// ---------------------------------------------------------------------------
-
-/**
- * Create the ask tool contribution.
- *
- * @param timeoutSeconds - The `[zoo.ask].timeout` budget (undefined → the
- *   form waits for the user indefinitely).
- * @returns The tool definition (its calls are serialised — the dialog
- *   owns the terminal).
- */
+/** Builds the ask tool; calls run serialized so dialogs never overlap. */
 export function createAskTool(timeoutSeconds?: number): ToolDefinition {
-  // The resource this tool protects is one user-facing dialog, so the
-  // exclusion is kept per tool instance rather than declared to the host.
   const runSerialized = createSequencer();
 
   return {
@@ -364,28 +246,14 @@ export function createAskTool(timeoutSeconds?: number): ToolDefinition {
     },
     required: ["questions"],
     async execute(args, call: ToolCallContext): Promise<ToolResult> {
-      // Parsing is a pure function over the raw arguments — it touches no
-      // shared state — so it runs ahead of the gate: a malformed call gets
-      // its correction immediately instead of queueing behind a live dialog.
       const questions = parseAskArgs(args);
-      // One dialog at a time, guarded inside the tool: the resource is the
-      // terminal the form draws on, so a concurrent call waits its turn
-      // instead of the host being told to run this tool alone.
       return runSerialized(async () => {
         const channel = call.questionChannel;
-        // Defence path: the host publishes `ask` only while the call can
-        // reach the user, so a channel-less call is a race (or a host that
-        // handed out no provider).  It still returns a normal result: every
-        // question reports the system-side slot.
         if (channel === undefined) {
           return toResult(
             assembleAskResults(questions, fallbackResults(questions, "no-ui")),
           );
         }
-        // A call that waited in the queue behind another form and was then
-        // cancelled never steals the terminal: the channel checks the
-        // signal at its turn and reports every question as aborted without
-        // opening the UI.
         const results = await channel.ask({
           questions,
           signal: call.signal,
@@ -399,24 +267,12 @@ export function createAskTool(timeoutSeconds?: number): ToolDefinition {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Unit descriptor
-// ---------------------------------------------------------------------------
-
-/**
- * The ask tool unit descriptor.
- *
- * The unit contributes its tool ONLY on the pi host — `askQuestionChannel`
- * is present exactly when the extension runs inside pi, so on OpenCode the
- * create() returns no tool and `ask` never registers (fail-closed).
- */
+/** Registry unit of the ask tool and its host timeout budget. */
 export const unit = defineTool({
   name: ASK_TOOL_NAME,
   needs: ["askQuestionChannel"],
   wants: ["askTimeoutSeconds"],
   create(caps) {
-    // The per-call channel arrives through the call context; the port only
-    // decides whether this host can ask at all.
     return createAskTool(caps.askTimeoutSeconds);
   },
 });

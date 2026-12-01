@@ -1,14 +1,3 @@
-/**
- * Tests for the primary-switch command unit (`src/commands/switch/`).
- *
- * Covers the config-driven command set (one `/<agent>` command per
- * configured primary, empty set / missing pi switch host → zero
- * commands), and the new-session switch semantics (`applySwitch`:
- * `setPrimary(sessionID, target)` FIRST → `newSession` with the current
- * session id as parent → post-replacement tool trim + widget inside
- * `withSession`), including the same-agent no-op, cancelled-rollback,
- * missing-API fail-closed, and the round-trip non-accumulation property.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,8 +17,6 @@ import {
 import { unit } from "./index.js";
 import { applySwitch } from "./switch.js";
 
-// The switch handler logs with a session id.  Point the logger at a temp
-// dir so no test run ever writes into the real `~/.zoo/log/` directory.
 let _loggerDir: string;
 
 beforeEach(() => {
@@ -42,38 +29,9 @@ afterEach(() => {
   _resetLoggerForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 });
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/**
- * A recording pi switch host for asserting the new-session switch flow.
- *
- * Mirrors the production host: the untrimmed baseline is captured ONCE
- * at build time (before any switch can trim it) and held fixed; the live
- * `active` set is what the `withSession` FACADE's `setActiveTools`
- * writes (and `getActive` reads) so tests can observe the
- * non-accumulation property across switches.  `newSession` records its
- * options and invokes the `withSession` callback against a synthetic
- * per-fresh-session facade (`SwitchNewSessionOps`), so tests can
- * observe exactly what the switch does inside `withSession`.
- *
- * The session → primary surface is an explicit per-session map, mirroring
- * the production host: a switch reads and writes the primary of the session
- * that asked for it.  `order` records the call sequence, so a test can prove
- * the binding precedes the replacement.
- *
- * The host's OWN `setActiveTools` records into `hostCalls`
- * and is expected to stay EMPTY: switch.ts must touch only the facade
- * inside `withSession` — the process-level host API is stale (pi
- * invalidates it) after `newSession`, so calling it there is the crash
- * this design prevents.
- */
 function mockHost(
   initialTools: string[] = [],
   overrides: Partial<SwitchHost> = {},
@@ -81,11 +39,8 @@ function mockHost(
   host: SwitchHost;
   calls: {
     newSession: Array<{ parentSession?: string }>;
-    /** Facade ops.setWidget calls inside withSession. */
     withSessionWidget: Array<[string, string[] | undefined]>;
-    /** Facade ops.setActiveTools calls inside withSession. */
     setActiveTools: string[][];
-    /** Every primary write and replacement, in call order. */
     order: string[];
   };
   hostCalls: {
@@ -116,8 +71,6 @@ function mockHost(
   let active = [...initialTools];
   const host: SwitchHost = {
     getBaselineTools: () => [...baseline],
-    // The process-level host methods record separately: they must never
-    // run inside `withSession` (pi invalidates them on replacement).
     setActiveTools: (names) => {
       hostCalls.setActiveTools.push(names);
     },
@@ -130,10 +83,6 @@ function mockHost(
     newSession: async (options) => {
       calls.order.push(`newSession:${options.parentSession ?? "none"}`);
       calls.newSession.push({ parentSession: options.parentSession });
-      // Simulate pi running the withSession callback against a
-      // per-fresh-session facade.  The facade's setActiveTools applies
-      // the trim (mirrors the deferred application at the new session's
-      // first before_agent_start).
       await options.withSession?.({
         setWidget: (key, lines) => calls.withSessionWidget.push([key, lines]),
         setActiveTools: (names) => {
@@ -155,7 +104,6 @@ function mockHost(
   };
 }
 
-/** Build a `create`-compatible Capabilities/uses pair for the switch unit. */
 function makeDeps(
   overrides: Partial<Parameters<CommandUnitDescriptor["create"]>[0]> = {},
 ): Parameters<CommandUnitDescriptor["create"]>[0] {
@@ -168,16 +116,11 @@ function makeDeps(
   };
 }
 
-/** A selection projection carrying the given primaries. */
 function makeUses(
   primaries: string[],
 ): Parameters<CommandUnitDescriptor["create"]>[1] {
   return facts({ primaries });
 }
-
-// ---------------------------------------------------------------------------
-// Command-set follows config
-// ---------------------------------------------------------------------------
 
 describe("switch unit — command set follows the selection", () => {
   it("contributes one /<agent> command per selected primary", () => {
@@ -194,8 +137,6 @@ describe("switch unit — command set follows the selection", () => {
   });
 
   it("marks every /<agent> command as replacing the session", () => {
-    // A switch closes the session it runs in, so the host admits it as a
-    // control operation instead of ordinary session work.
     const { host } = mockHost();
     const contributions = unit.create(
       makeDeps({ switchHost: host }),
@@ -231,9 +172,6 @@ describe("switch unit — command set follows the selection", () => {
   });
 
   it("derives its commands from the selection, not the raw profile", () => {
-    // The profile lists three agents; the agent-modes map marks one of
-    // them primary, so the selection yields exactly that one — the unit
-    // reads the planned primaries and contributes a single command.
     const { host } = mockHost();
     const profile: ModeProfile = {
       name: "test",
@@ -258,7 +196,6 @@ describe("switch unit — command set follows the selection", () => {
   });
 
   it("is skipped by the composition when the pi switch host is absent (OpenCode)", () => {
-    // OpenCode never sets switchHost — no /<agent> command registers.
     const profile: ModeProfile = {
       name: "test",
       agents: [],
@@ -279,10 +216,6 @@ describe("switch unit — command set follows the selection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// New-session switch flow
-// ---------------------------------------------------------------------------
-
 describe("switch unit — new-session switch flow", () => {
   it("setPrimary runs BEFORE newSession; newSession parents to the current session id", async () => {
     const { host, calls, primary } = mockHost(["webfetch", "edit", "bash"]);
@@ -297,7 +230,6 @@ describe("switch unit — new-session switch flow", () => {
     const dolphin = contributions.commands.find((c) => c.name === "dolphin");
     assert.ok(dolphin, "dolphin switch command must exist");
 
-    // A switch from a DIFFERENT current primary (mola) to dolphin.
     host.setPrimary("sess-switch", "mola");
     calls.order.length = 0;
     await dolphin.handle({
@@ -306,14 +238,11 @@ describe("switch unit — new-session switch flow", () => {
       arguments: "",
     });
 
-    // The binding precedes the replacement: the new session's bind-time
-    // handlers already resolve dolphin.
     assert.deepEqual(calls.order, [
       "setPrimary:sess-switch:dolphin",
       "newSession:sess-switch",
     ]);
     assert.equal(primary("sess-switch"), "dolphin");
-    // The new session is parented to the current session id.
     assert.deepEqual(calls.newSession, [{ parentSession: "sess-switch" }]);
   });
 
@@ -337,11 +266,7 @@ describe("switch unit — new-session switch flow", () => {
       arguments: "",
     });
 
-    // Tool-level deny (webfetch) removed inside the new session; bash
-    // (fine-grained sub-table) kept.
     assert.deepEqual(calls.setActiveTools, [["edit", "bash"]]);
-    // Widget lands in the NEW session.  No confirmation card: the widget
-    // already shows the active primary immediately after the switch.
     assert.deepEqual(calls.withSessionWidget, [["zoo", ["dolphin"]]]);
   });
 
@@ -351,7 +276,6 @@ describe("switch unit — new-session switch flow", () => {
       makeDeps({
         switchHost: host,
         agentModes: { dolphin: "primary", mola: "primary" },
-        // mola has no tool-level denies (sub-table only).
         agentPermissions: { mola: [] },
       }),
       makeUses(["dolphin", "mola"]),
@@ -369,7 +293,6 @@ describe("switch unit — new-session switch flow", () => {
   });
 
   it("skips the tool trim when the baseline is unavailable", async () => {
-    // A host without a captured baseline returns undefined.
     const { host, calls } = mockHost([], { getBaselineTools: () => undefined });
     host.setPrimary("sess", "mola");
     await applySwitch("dolphin", ["webfetch"], host, "sess");
@@ -379,11 +302,6 @@ describe("switch unit — new-session switch flow", () => {
   });
 
   it("skips the tool trim when the baseline is an empty array (first-switch capture)", async () => {
-    // The baseline is captured on the first switch (pi forbids action
-    // methods at extension-load time), possibly before any session
-    // activates tools — pi may report `[]` rather than undefined.
-    // Filtering it would wipe every tool (fail-open), so the trim must
-    // be skipped and the active set must never become `[]`.
     const { host, calls } = mockHost([], { getBaselineTools: () => [] });
     host.setPrimary("sess", "mola");
     await applySwitch("dolphin", ["webfetch"], host, "sess");
@@ -404,11 +322,6 @@ describe("switch unit — new-session switch flow", () => {
   });
 
   it("withSession touches ONLY the facade ops, never the process-level host API", async () => {
-    // The crash this design fixes: pi invalidates the captured extension
-    // API after `newSession`, so calling the host's own
-    // `setActiveTools`/`setWidget` inside `withSession` would throw.
-    // switch.ts must route every post-replacement operation through the
-    // per-fresh-session facade instead.
     const { host, calls, hostCalls } = mockHost(["webfetch", "edit", "bash"]);
     const contributions = unit.create(
       makeDeps({
@@ -428,17 +341,12 @@ describe("switch unit — new-session switch flow", () => {
       arguments: "",
     });
 
-    // All post-replacement work went through the facade...
     assert.deepEqual(calls.setActiveTools, [["edit", "bash"]]);
     assert.deepEqual(calls.withSessionWidget, [["zoo", ["dolphin"]]]);
-    // ...and NONE of it touched the process-level host API (which pi
-    // invalidates on replacement).
     assert.deepEqual(hostCalls.setActiveTools, []);
   });
 
   it("cancelled replacement → rolls back the primary and throws", async () => {
-    // A host whose newSession reports cancelled: the session was never
-    // created, so the primary must return to the previous value.
     let withSessionRan = false;
     const { host, calls } = mockHost([], {
       newSession: async (options) => {
@@ -455,18 +363,12 @@ describe("switch unit — new-session switch flow", () => {
       () => applySwitch("dolphin", ["webfetch"], host, "sess"),
       /cancelled/,
     );
-    // Rollback: the session never changed, so the primary is restored.
     assert.equal(host.getPrimary("sess"), "mola");
     assert.equal(withSessionRan, true);
   });
 
   it("missing newSession API → error with no state change", async () => {
-    // A host without the replacement API must fail closed before any
-    // state change: the primary stays at its previous value and no
-    // post-replacement work runs.
     const { host, calls } = mockHost(["webfetch", "edit"]);
-    // The bare host intentionally omits `newSession` (the fail-closed
-    // path); the cast models a host that predates the capability.
     const { newSession: _omitted, ...bareHost } = host;
     host.setPrimary("sess", "mola");
     await assert.rejects(
@@ -484,10 +386,6 @@ describe("switch unit — new-session switch flow", () => {
     assert.deepEqual(calls.withSessionWidget, []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// applySwitch — shared switch (new-session flow)
-// ---------------------------------------------------------------------------
 
 describe("applySwitch — new-session flow", () => {
   it("removes only the denied tools and keeps the rest in the new session", async () => {
@@ -507,10 +405,6 @@ describe("applySwitch — new-session flow", () => {
   });
 
   it("round-trips A→B→A→B creating two new sessions without accumulating denies", async () => {
-    // dolphin denies webfetch+websearch; mola denies nothing.  Each
-    // switch replaces the session and recomputes `baseline minus
-    // deniedTools(target)`, so the active set must be identical every
-    // visit to the same agent and each switch creates a new session.
     const { host, active, newSessionCount } = mockHost([
       "webfetch",
       "websearch",
@@ -526,8 +420,6 @@ describe("applySwitch — new-session flow", () => {
   });
 
   it("restores a tool denied by A but not by B when switching back to B", async () => {
-    // A (dolphin) denies webfetch; B (mola) does not.  After the A→B
-    // switch, webfetch must be present again.
     const { host, active } = mockHost(["webfetch", "edit"]);
     host.setPrimary("sess", "dolphin");
     await applySwitch("mola", [], host, "sess");
@@ -542,7 +434,6 @@ describe("applySwitch — new-session flow", () => {
     await applySwitch("mola", [], host, "sess");
     assert.deepEqual(active(), ["edit"]);
     await applySwitch("dolphin", ["webfetch", "websearch"], host, "sess");
-    // webfetch/websearch were never in the baseline → stay absent.
     assert.deepEqual(active(), ["edit"]);
   });
 });

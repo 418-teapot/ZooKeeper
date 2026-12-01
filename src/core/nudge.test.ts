@@ -1,22 +1,9 @@
-/**
- * Tests for the shared nudge-injection helper (`applyNudge`).
- *
- * The helper owns the common skeleton every nudge shares: lowercase the
- * tool name, pick the first matching rule, run the ordered guard chain,
- * append the produced text after a blank line, and emit the injected /
- * skipped log entries.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { restoreEnv, saveEnv } from "../testkits/env.js";
 import { _getBufferForTesting, _resetForTesting } from "../utils/logger.js";
 import { applyNudge, type NudgeContext, type NudgeRule } from "./nudge.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Capture debug-level skip entries for the assertions below. */
 let origZooDebug: string | undefined;
 
 beforeEach(() => {
@@ -29,10 +16,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/**
- * Build a context with a single always-matching throwaway rule replaced by
- * the caller's rules.
- */
 function makeContext(
   output: { output?: string },
   rules: NudgeRule[],
@@ -49,14 +32,9 @@ function makeContext(
   };
 }
 
-/** Find the first buffered log entry with the given event. */
 function findLog(event: string): Record<string, unknown> | undefined {
   return _getBufferForTesting().find((e) => e.event === event);
 }
-
-// ---------------------------------------------------------------------------
-// Injection
-// ---------------------------------------------------------------------------
 
 describe("applyNudge — injection", () => {
   it("appends the text after a blank line", async () => {
@@ -132,10 +110,6 @@ describe("applyNudge — injection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Tool gate
-// ---------------------------------------------------------------------------
-
 describe("applyNudge — tool gate", () => {
   it("lowercases the tool name before matching", async () => {
     const output: { output?: string } = { output: "original" };
@@ -204,10 +178,6 @@ describe("applyNudge — tool gate", () => {
     assert.equal(output.output, "original\n\nFIRST");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Guard chain
-// ---------------------------------------------------------------------------
 
 describe("applyNudge — guards", () => {
   it("blocks injection and logs the guard skip", async () => {

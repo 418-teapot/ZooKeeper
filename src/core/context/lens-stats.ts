@@ -1,95 +1,32 @@
-/**
- * Lens-based cache and token statistics for the TUI sidebar.
- *
- * Aggregates the API-reported `usage` fields of the host-agnostic lens
- * transcript into the sidebar's cache/input/output breakdown, the cache
- * hit-rate trend between the last two completed assistants, and the
- * cumulative cache hit rate.  These are the lens replacements for the
- * v1 adapter's `computeTokenBreakdown` / `computeCacheTrend` /
- * `computeCumulativeCacheRate`, so the sidebar uses one measurement
- * pipeline and no host message structures are unpacked.
- *
- * All three read `HostMessage.usage` only: a message without usage
- * contributes nothing, and the cache-rate convention is
- * `cacheRead / (input + cacheRead + cacheWrite)` — the same denominator
- * the report's cache hit rate uses.
- *
- * @module
- */
-
 import type { HostMessage } from "./lens.js";
 
-// ---------------------------------------------------------------------------
-// Result types
-// ---------------------------------------------------------------------------
-
-/**
- * Token breakdown across assistant messages.
- *
- * Aggregates cache.read, uncached input, and output from every assistant
- * message with usage data.  `total` is the sum of the three components
- * and serves as the denominator for percentage display.
- */
+/** Assistant usage summed over a transcript. */
 export interface TokenBreakdownResult {
-  /** Total cache read tokens across all assistants. */
   cacheRead: number;
-  /** Total uncached input tokens across all assistants. */
   input: number;
-  /** Total output tokens across all assistants. */
   output: number;
-  /** Sum of cacheRead + input + output. */
   total: number;
 }
 
 /**
- * Result of comparing the last two assistant messages' cache hit rates.
+ * Last two measurable cache hit rates and their difference in
+ * percentage points.
  */
 export interface CacheTrendResult {
-  /** Cache hit rate of the last completed assistant (0–1), or null. */
   lastRate: number | null;
-  /** Cache hit rate of the previous completed assistant (0–1), or null. */
   previousRate: number | null;
-  /** Trend delta in percentage points (positive = up), or null. */
   trend: number | null;
-  /** Whether both last and previous rates are available for display. */
   hasTrendData: boolean;
-  /**
-   * Display label for the trend arrow.
-   *
-   * - `"↑X.X%"` when trend > 0
-   * - `"↓X.X%"` when trend < 0
-   * - `"-"` when trend is exactly 0
-   * - `null` when there is no previous assistant
-   */
   trendLabel: string | null;
 }
 
-/**
- * Cumulative cache hit rate derived from all assistant messages.
- */
+/** Aggregate cache hit rate together with the totals it derives from. */
 export interface CumulativeCacheResult {
-  /** Cumulative cache hit rate (0–1), or null when unavailable. */
   cumulativeRate: number | null;
-  /** Total cache read tokens across all assistants. */
   totalRead: number;
-  /** Total denominator (input + read + write) across all assistants. */
   totalDenominator: number;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Compute the cache hit rate of one message's usage.
- *
- * Callers are responsible for filtering by role.  Follows the ZooKeeper
- * convention `cacheRead / (input + cacheRead + cacheWrite)`; returns
- * null when the message carries no usage or the denominator is zero.
- *
- * @param message - The message whose usage is read.
- * @returns Cache hit rate (0–1), or null when not computable.
- */
 function cacheRateOf(message: HostMessage): number | null {
   const usage = message.usage;
   if (!usage) return null;
@@ -101,20 +38,7 @@ function cacheRateOf(message: HostMessage): number | null {
   return cacheRead / denominator;
 }
 
-// ---------------------------------------------------------------------------
-// Public statistics
-// ---------------------------------------------------------------------------
-
-/**
- * Compute a token breakdown across all assistant messages.
- *
- * Sums cache.read, input, and output from each assistant message that
- * carries usage data; non-assistant roles are ignored.  Missing fields
- * are treated as zero.
- *
- * @param messages - The lens transcript.
- * @returns The breakdown totals.
- */
+/** Sums cache-read, input, and output tokens of assistant messages. */
 export function computeTokenBreakdown(
   messages: HostMessage[],
 ): TokenBreakdownResult {
@@ -135,16 +59,9 @@ export function computeTokenBreakdown(
 }
 
 /**
- * Compare the last two assistant messages' cache hit rates.
+ * Compares the last two cache hit rates.
  *
- * Scans in reverse for the last two assistant messages with a valid
- * rate.  The trend is the difference in percentage points
- * (`(lastRate − previousRate) × 100`); the label is `"↑X.X%"` /
- * `"↓X.X%"` / `"-"` (for zero), or null when fewer than two assistants
- * have a valid rate.
- *
- * @param messages - The lens transcript.
- * @returns The trend result with last/previous rates and a display label.
+ * Reports no trend when fewer than two messages carry usage.
  */
 export function computeCacheTrend(messages: HostMessage[]): CacheTrendResult {
   let lastRate: number | null = null;
@@ -179,18 +96,7 @@ export function computeCacheTrend(messages: HostMessage[]): CacheTrendResult {
   return { lastRate, previousRate, trend, hasTrendData, trendLabel };
 }
 
-/**
- * Compute the cumulative cache hit rate across all assistant messages.
- *
- * This is the message-sum fallback — prefer session-level aggregates
- * (the host session's own token report) when available, since they
- * reflect the full session without truncation.  The rate follows the
- * ZooKeeper convention `totalRead / (totalInput + totalRead +
- * totalWrite)`.
- *
- * @param messages - The lens transcript.
- * @returns The cumulative cache result.
- */
+/** Divides total cache reads by total prompt-side tokens. */
 export function computeCumulativeCacheRate(
   messages: HostMessage[],
 ): CumulativeCacheResult {

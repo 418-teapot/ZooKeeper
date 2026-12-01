@@ -1,29 +1,3 @@
-/**
- * Tests for the v1 render entry points (`render.ts`).
- *
- * Three layers:
- * 1. **Round render** — for a given v1 fixture, fold state, and release
- *    options, one pruning round produces the exact v1 array the transform
- *    hands back: release placeholders written into the addressed v1
- *    parts, dense line-number prefixes on the injectable regions,
- *    synthetic summary messages for folded blocks, and hidden messages
- *    left raw.  Fixtures mirror the release and fold scenario space: tool
- *    parts, reasoning, hidden messages, folded summary blocks, error-input
- *    marks, and defensive anchors.
- * 2. **v1 message shape** — the synthetic summary entry the adapter
- *    constructs satisfies the v1 schema, and the output array keeps every
- *    message complete.
- * 3. **Injection provenance** — line-number prefixes land only on
- *    `isInjectableRegion`-true regions (text-derived content and
- *    tool-output), never on thinking / tool-input / estimation-only
- *    content; hidden messages stay raw and occupy no line; summary items
- *    occupy a line with the prefix on the synthetic first line; injection
- *    is a pure prepend.
- *
- * The plan itself (numbering, line placement, summary text) is covered by
- * the core tests (`core/context/render-plan.test.ts`); these tests pair it
- * with the v1 message shape and in-place delivery.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fold } from "../../core/context/fold.js";
@@ -56,14 +30,8 @@ import { history } from "./history.js";
 import { applyEdits, materialize } from "./render.js";
 import type { ContextMessageEntry } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// v1 fixture helpers
-// ---------------------------------------------------------------------------
-
-/** Output long enough to reclaim tokens against the output placeholder. */
 const LONG_OUTPUT = "x".repeat(500);
 
-/** Build a v1 message entry. */
 function entry(
   role: string,
   id: string,
@@ -80,23 +48,14 @@ function entry(
   };
 }
 
-/** Build a text part. */
 function text(text: string): Record<string, unknown> {
   return { type: "text", text };
 }
 
-/** Build a reasoning part. */
 function reasoning(text: string): Record<string, unknown> {
   return { type: "reasoning", text };
 }
 
-/**
- * Seed a lens mark for the given region.
- *
- * `regionIndex` is optional: pass undefined to seed a mark without a
- * region index.  The mark's content snapshot and fingerprint are the
- * ones the producers write for the region's text in `snapshot`.
- */
 function seedMark(
   state: SessionState,
   snapshot: Projection,
@@ -120,7 +79,6 @@ function seedMark(
   });
 }
 
-/** Seed an active compression block over `[start, end)`. */
 function seedBlock(
   state: SessionState,
   lens: Projection,
@@ -143,15 +101,6 @@ function seedBlock(
   });
 }
 
-/**
- * Run one publish phase over a v1 array: number the view the way the
- * pipeline does, plan it, and materialize the plan in place.
- *
- * @param entries - The v1 messages array.
- * @param items - The folded view items, in view order.
- * @param state - The session state.
- * @returns The materialized array (the same reference).
- */
 function materializeRound(
   entries: ContextMessageEntry[],
   items: ViewItem[],
@@ -165,17 +114,6 @@ function materializeRound(
   return materialize(entries, planViewRender(lens, items, numbered, state));
 }
 
-/**
- * Run one pruning round: fold the transcript, compute the release edits,
- * apply them, then materialize the view.
- *
- * @param buildEntries - Builds a fresh v1 fixture.
- * @param seed - Seeds blocks and marks on the state (projection for
- *   span hashes).
- * @param options - Release gate inputs.  Every round runs with an
- *   explicit protection map: the fixture default disables both windows.
- * @returns The rendered v1 messages array.
- */
 function runRound(
   buildEntries: () => ContextMessageEntry[],
   seed: (state: SessionState, snapshot: Projection) => void,
@@ -195,21 +133,15 @@ function runRound(
   return materializeRound(entries, items, state);
 }
 
-/** Read a v1 part's text field, or undefined. */
 function partText(entryToRead: ContextMessageEntry, index: number): unknown {
   return (entryToRead.parts?.[index] as { text?: string } | undefined)?.text;
 }
 
-/** Read a v1 tool part's state output, or undefined. */
 function toolOutput(entryToRead: ContextMessageEntry, index: number): unknown {
   return (
     entryToRead.parts?.[index] as { state?: { output?: unknown } } | undefined
   )?.state?.output;
 }
-
-// ===========================================================================
-// Round render output
-// ===========================================================================
 
 describe("round render", () => {
   it("plain transcript with tool parts, reasoning, and a hidden message", () => {
@@ -229,8 +161,6 @@ describe("round render", () => {
         entry("assistant", "m4", [text("回答完毕")]),
       ],
       (state, snapshot) => {
-        // m1 regions: thinking(0), tool-input(1), tool-output(2),
-        // tool-input(3), tool-output(4).
         seedMark(state, snapshot, 1, 2, true, 100);
         seedMark(state, snapshot, 1, 4, false, 200);
       },
@@ -238,19 +168,13 @@ describe("round render", () => {
     );
 
     assert.equal(partText(rendered[0], 0), "[m1] 开场问题");
-    // Marked first tool output: placeholder + dense line prefix (the
-    // tool-output region of m1 is the injection target).
     assert.equal(
       toolOutput(rendered[1], 1),
       `[m2] ${PRUNED_TOOL_OUTPUT_REPLACEMENT}`,
     );
-    // Gate-released second tool output: plain placeholder (line taken by
-    // the first output).
     assert.equal(toolOutput(rendered[1], 2), PRUNED_TOOL_OUTPUT_REPLACEMENT);
     assert.equal(partText(rendered[1], 0), "内心推理");
-    // Hidden message: raw text, no prefix.
     assert.equal(partText(rendered[2], 0), "隐藏注入报告");
-    // First m3 content region is step-start-derived (not injectable).
     assert.equal(partText(rendered[3], 0), "步骤开始");
     assert.equal(partText(rendered[3], 1), "[m3] 普通文本");
     assert.equal(partText(rendered[4], 0), "[m4] 回答完毕");
@@ -270,7 +194,6 @@ describe("round render", () => {
       ],
       (state, lens) => {
         seedBlock(state, lens, 1, 1, 3, "第一段", "摘要正文");
-        // a3 regions: tool-input(0), tool-output(1), content(2).
         seedMark(state, lens, 3, 1, true, 100);
       },
       { promptTokens: 100_000, releasedPercent: 5, pendingViewChange: false },
@@ -301,7 +224,6 @@ describe("round render", () => {
         ]),
       ],
       (state, snapshot) => {
-        // a1 regions: tool-input(0), tool-output(1), content(2).
         seedMark(state, snapshot, 1, 0, false, 3000);
       },
       { promptTokens: 100_000, releasedPercent: 0, pendingViewChange: false },
@@ -325,10 +247,10 @@ describe("round render", () => {
         ]),
       ],
       (state, snapshot) => {
-        seedMark(state, snapshot, 1, 2, true, 100); // valid
-        seedMark(state, snapshot, 9, 0, true, 100); // vanished message
-        seedMark(state, snapshot, 1, 9, false, 100); // out-of-range region
-        seedMark(state, snapshot, 0, undefined, false, 100); // no region index
+        seedMark(state, snapshot, 1, 2, true, 100);
+        seedMark(state, snapshot, 9, 0, true, 100);
+        seedMark(state, snapshot, 1, 9, false, 100);
+        seedMark(state, snapshot, 0, undefined, false, 100);
       },
       { promptTokens: 100_000, releasedPercent: 0, pendingViewChange: false },
     );
@@ -366,10 +288,6 @@ describe("round render", () => {
     assert.equal(toolOutput(rendered[2], 0), `[m3] ${LONG_OUTPUT}`);
   });
 });
-
-// ===========================================================================
-// v1 message shape
-// ===========================================================================
 
 describe("summary message shape", () => {
   it("every output message keeps the v1 schema complete", () => {
@@ -409,14 +327,9 @@ describe("summary message shape", () => {
         assert.equal(typeof part.type, "string");
       }
     }
-    // Ids stay distinct within the array (the synthetic summary carries
-    // a positional placeholder id).
     assert.equal(new Set(msgs.map((msg) => msg.info.id)).size, msgs.length);
-    // The block id is in the synthetic message id — the stable marker
-    // host-side tooling reads to tell synthetic messages apart.
     assert.equal(msgs[2].info.synthetic, true);
     assert.equal(msgs[2].info.id, "zoo-fold-b1");
-    // A single text part carries the whole planned summary text.
     assert.equal(msgs[2].parts?.length, 1);
     assert.deepEqual(msgs[2].parts?.[0], {
       type: "text",
@@ -425,12 +338,7 @@ describe("summary message shape", () => {
   });
 });
 
-// ===========================================================================
-// Injection: line-number prefixes land only on injectable regions
-// ===========================================================================
-
 describe("render injection", () => {
-  /** messages with no blocks — every item is an original. */
   function noBlockFixture(): ContextMessageEntry[] {
     return [
       entry("user", "m0", [text("开场问题")]),
@@ -454,12 +362,10 @@ describe("render injection", () => {
     const { items } = fold(lens, state);
     materializeRound(msgs, items, state);
 
-    // m0: text-derived content → line 1.
     assert.equal(
       (msgs[0].parts?.[0] as { text: string }).text,
       "[m1] 开场问题",
     );
-    // m1: tool-output gets line 2; thinking and tool-input untouched.
     assert.equal((msgs[1].parts?.[0] as { text: string }).text, "内心推理");
     const toolState = (
       msgs[1].parts?.[1] as {
@@ -468,16 +374,12 @@ describe("render injection", () => {
     ).state;
     assert.equal(toolState?.input, "ls");
     assert.equal(toolState?.output, "[m2] out1");
-    // m2: hidden → raw text, no prefix.
     assert.equal((msgs[2].parts?.[0] as { text: string }).text, "隐藏注入报告");
-    // m3: the first content region (step-start-derived, not injectable)
-    // stays raw; the text-derived content region receives line 3.
     assert.equal((msgs[3].parts?.[0] as { text: string }).text, "步骤开始");
     assert.equal(
       (msgs[3].parts?.[1] as { text: string }).text,
       "[m3] 普通文本",
     );
-    // m4: line 4.
     assert.equal(
       (msgs[4].parts?.[0] as { text: string }).text,
       "[m4] 回答完毕",
@@ -493,10 +395,9 @@ describe("render injection", () => {
     ];
     const snapshot = history(msgs);
     const lens = snapshot.messages;
-    // Prove the adapter's provenance agrees with the injection output.
-    assert.equal(isInjectableRegion(lens[0].regions[0]), false); // thinking
-    assert.equal(isInjectableRegion(lens[0].regions[1]), false); // tool-input
-    assert.equal(isInjectableRegion(lens[0].regions[2]), true); // tool-output
+    assert.equal(isInjectableRegion(lens[0].regions[0]), false);
+    assert.equal(isInjectableRegion(lens[0].regions[1]), false);
+    assert.equal(isInjectableRegion(lens[0].regions[2]), true);
 
     const state: SessionState = { blocks: new Map(), marks: new Map() };
     const { items } = fold(snapshot, state);
@@ -536,7 +437,6 @@ describe("render injection", () => {
     materializeRound(msgs, items, state);
 
     assert.equal(msgs.length, 4);
-    // Dense numbering: u0 → 1, summary → 2, a3 → 3, a4 → 4.
     assert.equal(
       (msgs[0].parts?.[0] as { text: string }).text,
       "[m1] 开场问题",
@@ -556,8 +456,6 @@ describe("render injection", () => {
     const state: SessionState = { blocks: new Map(), marks: new Map() };
     const { items } = fold(lens, state);
     materializeRound(msgs, items, state);
-    // No stripping: the region's own line-start marker stays verbatim
-    // and the current round's prefix is prepended in front of it.
     assert.equal(
       (msgs[0].parts?.[0] as { text: string }).text,
       "[m1] [m3] marked text",
@@ -575,18 +473,12 @@ describe("render injection", () => {
     const state: SessionState = { blocks: new Map(), marks: new Map() };
     const { items } = fold(lens, state);
     materializeRound(msgs, items, state);
-    // The line is allocated (the item is visible) but no region qualifies.
     assert.equal((msgs[0].parts?.[0] as { text: string }).text, "步骤开始");
     assert.equal((msgs[0].parts?.[1] as { text: string }).text, "think");
   });
 });
 
-// ===========================================================================
-// HostAdapter immutability
-// ===========================================================================
-
 describe("host adapter immutability", () => {
-  /** A two-message fixture with a text part and a tool part. */
   function fixture(): ContextMessageEntry[] {
     return [
       entry("user", "u0", [text("开场")]),
@@ -669,7 +561,6 @@ describe("host adapter immutability", () => {
       pendingViewChange: false,
     };
 
-    // Reference round: the in-place entry points on their own fixture.
     const reference = runRound(
       () => [
         entry("user", "u0", [text("开场")]),
@@ -684,7 +575,6 @@ describe("host adapter immutability", () => {
       options,
     );
 
-    // Adapter round: the same fixture through the HostAdapter contract.
     const state = makeState();
     const entries: ContextMessageEntry[] = [
       entry("user", "u0", [text("开场")]),
@@ -725,10 +615,6 @@ describe("host adapter immutability", () => {
   });
 });
 
-// ===========================================================================
-// Behavior: the render entry points
-// ===========================================================================
-
 describe("render behavior", () => {
   it("applies a direct edit to the addressed v1 part and returns the array in place", () => {
     const entries = [
@@ -744,8 +630,6 @@ describe("render behavior", () => {
     const out = materializeRound(entries, fold(snapshot, state).items, state);
     assert.equal(out, entries, "same array reference returned");
     assert.equal(partText(entries[0], 0), "[m1] 开场");
-    // The thinking region has no injection provenance — the edit text
-    // survives the view render untouched.
     assert.equal(partText(entries[1], 0), "新推理");
   });
 
@@ -768,7 +652,6 @@ describe("render behavior", () => {
     });
     const items = fold(snapshot, state).items;
 
-    // Split path: apply the edits first, then materialize the view.
     applyEdits(entries, edits);
     const out = materializeRound(entries, items, state);
     assert.equal(out, entries, "same array reference returned");
@@ -783,9 +666,9 @@ describe("render behavior", () => {
     const snapshot = history(entries);
     const state = makeState();
     const edits: RegionEdit[] = [
-      { messageOrdinal: 9, regionIndex: 0, text: "x" }, // vanished message
-      { messageOrdinal: 0, regionIndex: 5, text: "y" }, // out-of-range region
-      { messageOrdinal: 0, text: "z" }, // no region index
+      { messageOrdinal: 9, regionIndex: 0, text: "x" },
+      { messageOrdinal: 0, regionIndex: 5, text: "y" },
+      { messageOrdinal: 0, text: "z" },
     ];
     applyEdits(entries, edits);
     materializeRound(entries, fold(snapshot, state).items, state);

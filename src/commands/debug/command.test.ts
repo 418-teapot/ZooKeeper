@@ -1,13 +1,3 @@
-/**
- * Tests for the `/debug` command unit (src/commands/debug/).
- *
- * Covers the objective-passthrough contract (raw arguments verbatim into
- * `--objective`), the empty-arguments usage hint, the unavailable-binary
- * and CLI business-error paths, and the unit descriptor shape.  The
- * `zdebug` runner is a fake `ZdebugExec` that records every invocation —
- * no real binary runs — and the host is a `ToolHost` mock that records
- * notifications and toasts.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { ModeProfile } from "../../core/config-types.js";
@@ -30,32 +20,18 @@ import {
 } from "./command.js";
 import { unit } from "./index.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** The session workspace the descriptor tests inject. */
 const WORKSPACE = "/workspace/zoo";
 
-/** Case root the handler scans under {@link WORKSPACE}. */
 const DEBUG_ROOT = `${WORKSPACE}/.zoo/debug`;
 
-/** The signal a direct handler call runs under: nothing cancels it. */
 const SIGNAL = new AbortController().signal;
 
-/** The permit the contributed command is admitted under. */
 const PERMIT: WorkPermit = {
   sessionID: "sess-debug",
   signal: SIGNAL,
   isActive: () => true,
 };
 
-/**
- * Build a fake read-only filesystem listing `names` under the Case root.
- *
- * The returned `entries` array is the live backing store, so a test can
- * push a directory to simulate a concurrent `/debug` winning the id.
- */
 function makeFakeFs(names: string[] = []): {
   fs: AutoDebugFs;
   entries: AutoDebugDirEntry[];
@@ -72,22 +48,16 @@ function makeFakeFs(names: string[] = []): {
   };
 }
 
-/** Derive the expected title the handler should compute. */
 function expectedTitle(objective: string): string {
   return objective.replace(/\s+/gu, " ").trim();
 }
 
-/** One recorded fake invocation. */
 interface FakeCall {
   args: readonly string[];
   cwd: string;
   signal: AbortSignal;
 }
 
-/**
- * Build a fake `ZdebugExec` that records calls and resolves with `result`
- * (or rejects with `error`).
- */
 function makeFakeExec(options: { result?: ZdebugExecResult; error?: Error }): {
   exec: ZdebugExec;
   calls: FakeCall[];
@@ -101,11 +71,6 @@ function makeFakeExec(options: { result?: ZdebugExecResult; error?: Error }): {
   return { exec, calls };
 }
 
-/**
- * Build a mock tool host that records notifications and toasts.
- *
- * Pass `{ withToast: false }` to model a host that wires no toast port.
- */
 function makeToolHost(options: { withToast?: boolean } = {}): {
   toolHost: ToolHost;
   notifyCalls: Array<{ sessionID: string; text: string }>;
@@ -126,10 +91,6 @@ function makeToolHost(options: { withToast?: boolean } = {}): {
   return { toolHost, notifyCalls, toastCalls };
 }
 
-/**
- * Build a fake message injector that records injections and optionally
- * rejects with `error`.
- */
 function makeInjector(options: { error?: Error } = {}): {
   injector: MessageInjector;
   calls: Array<{ sessionID: string; text: string }>;
@@ -146,7 +107,6 @@ function makeInjector(options: { error?: Error } = {}): {
   };
 }
 
-/** Build a `create`-compatible Capabilities/uses pair for the debug unit. */
 function makeDeps(
   overrides: Partial<Parameters<CommandUnitDescriptor["create"]>[0]> = {},
 ): Parameters<CommandUnitDescriptor["create"]>[0] {
@@ -159,16 +119,10 @@ function makeDeps(
   };
 }
 
-/** A selection projection with nothing selected (the unit reads no facts). */
 function makeUses(): Parameters<CommandUnitDescriptor["create"]>[1] {
   return facts();
 }
 
-/**
- * Build the contributed `/debug` handler over the injected fakes.
- *
- * @returns The handler, called with or without a permit.
- */
 function makeHandler(
   exec: ZdebugExec,
   toolHost: ToolHost,
@@ -189,11 +143,6 @@ function makeHandler(
   return (input, permit) => contributions.commands[0].handle(input, permit);
 }
 
-/**
- * Run the contributed `/debug` command through the unit descriptor.
- *
- * @returns The mock host notifications recorded during the run.
- */
 async function runCommand(
   args: string,
   exec: ZdebugExec,
@@ -221,12 +170,7 @@ afterEach(() => {
   _resetForTesting();
 });
 
-// ---------------------------------------------------------------------------
-// Unit descriptor shape
-// ---------------------------------------------------------------------------
-
 describe("/debug unit — auto-debug config gate", () => {
-  /** A profile enabling exactly the `/debug` command. */
   const PROFILE: ModeProfile = {
     name: "test",
     agents: [],
@@ -237,8 +181,6 @@ describe("/debug unit — auto-debug config gate", () => {
   };
 
   it("registers no command while [zoo.autodebug] is absent", () => {
-    // The wake strategy closes without the section, so the entry that
-    // starts an investigation must close too.
     const result = composeForTest(PROFILE, [unit], makeDeps());
     assert.deepEqual(result.commands, {});
     assert.deepEqual(result.report.skipped, [
@@ -268,10 +210,6 @@ describe("/debug unit descriptor", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Objective passthrough
-// ---------------------------------------------------------------------------
-
 describe("/debug objective passthrough", () => {
   it("forwards the raw arguments verbatim as --objective", async () => {
     const objective =
@@ -285,8 +223,6 @@ describe("/debug objective passthrough", () => {
     const args = calls[0].args;
     const objectiveIndex = args.indexOf("--objective");
     assert.ok(objectiveIndex >= 0, "expected a --objective flag");
-    // Element-by-element: every argument matches the expected array, and
-    // the objective element is byte-identical to the raw input.
     assert.equal(args[objectiveIndex + 1], objective);
     const caseId = args[args.indexOf("case") + 2];
     assert.equal(caseId, "CASE-1");
@@ -334,8 +270,6 @@ describe("/debug objective passthrough", () => {
     assert.equal(notifyCalls.length, 1);
     assert.ok(notifyCalls[0].text.includes(caseId));
     assert.ok(notifyCalls[0].text.includes("已创建调试 Case"));
-    // The injector received the model-visible startup message: Case id,
-    // Case directory, objective verbatim, and the skill instruction.
     assert.equal(injectCalls.length, 1);
     assert.equal(injectCalls[0].sessionID, "sess-debug");
     assert.equal(injectCalls[0].text, buildStartupText(caseId, "调查登录失败"));
@@ -349,7 +283,6 @@ describe("/debug objective passthrough", () => {
     const { exec } = makeFakeExec({});
     const { toolHost, notifyCalls } = makeToolHost();
 
-    // Bare handler with no injector wired (a host that provides none).
     await handleDebugCommand(toolHost, "sess-debug", "调查目标", {
       zdebugExec: exec,
       fs: makeFakeFs().fs,
@@ -373,8 +306,6 @@ describe("/debug objective passthrough", () => {
     await runCommand("调查登录失败", exec, toolHost, undefined, injector);
 
     assert.equal(injectCalls.length, 1);
-    // The Case exists, so the failure notice names it and tells the user
-    // to load the skill manually; the handler does not rethrow.
     assert.equal(notifyCalls.length, 1);
     assert.ok(notifyCalls[0].text.includes("已创建调试 Case"));
     assert.ok(notifyCalls[0].text.includes("未能自动启动"));
@@ -392,8 +323,6 @@ describe("/debug objective passthrough", () => {
 
     await runCommand("调查登录失败", exec, toolHost, undefined, injector);
 
-    // The persisted notification is not enough on hosts that suppress
-    // it in this exact situation, so a toast carries the same message.
     assert.equal(notifyCalls.length, 1);
     assert.equal(toastCalls.length, 1);
     assert.equal(toastCalls[0].sessionID, "sess-debug");
@@ -440,23 +369,13 @@ describe("/debug objective passthrough", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Startup text display path
-// ---------------------------------------------------------------------------
-
 describe("/debug startup text path", () => {
   it("renders the Case directory with forward slashes", () => {
-    // The zdebug layout and its docs use `/`; the model must see the
-    // same on every platform (no `.zoo\\debug\\CASE-1`).
     const text = buildStartupText("CASE-7", "调查目标");
     assert.ok(text.includes(".zoo/debug/CASE-7/"));
     assert.ok(!text.includes("\\"));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Empty arguments
-// ---------------------------------------------------------------------------
 
 describe("/debug empty arguments", () => {
   it("shows a usage hint and creates no Case", async () => {
@@ -473,12 +392,7 @@ describe("/debug empty arguments", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sequential id allocation
-// ---------------------------------------------------------------------------
-
 describe("/debug sequential case ids", () => {
-  /** Read the Case id the handler placed on one invocation. */
   function caseIdOf(args: readonly string[]): string {
     return args[args.indexOf("case") + 2];
   }
@@ -494,7 +408,6 @@ describe("/debug sequential case ids", () => {
   });
 
   it("continues past the highest existing CASE-n", async () => {
-    // Non-Case entries are ignored and the gap at CASE-2 is not reused.
     const { fs } = makeFakeFs(["CASE-1", "CASE-3", "not-a-case", "CASE-x"]);
     const { exec, calls } = makeFakeExec({});
     const { toolHost } = makeToolHost();
@@ -513,7 +426,6 @@ describe("/debug sequential case ids", () => {
       calls.push({ args, cwd, signal });
       if (first) {
         first = false;
-        // The concurrent `/debug` that won CASE-4 leaves it on disk.
         entries.push({ name: "CASE-4", isDirectory: true });
         return {
           stdout: "",
@@ -553,10 +465,6 @@ describe("/debug sequential case ids", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Failure paths
-// ---------------------------------------------------------------------------
-
 describe("/debug failure paths", () => {
   it("reports a Chinese error when the binary is unavailable", async () => {
     const { exec, calls } = makeFakeExec({
@@ -564,7 +472,6 @@ describe("/debug failure paths", () => {
     });
     const { toolHost, notifyCalls } = makeToolHost();
 
-    // The unit handler swallows the failure (no unhandled rejection).
     await runCommand("调查登录失败", exec, toolHost);
 
     assert.equal(calls.length, 1);
@@ -587,7 +494,6 @@ describe("/debug failure paths", () => {
 
     await runCommand("调查登录失败", exec, toolHost);
 
-    // A non-CASE_EXISTS business error is surfaced as-is, without retry.
     assert.equal(calls.length, 1);
     assert.equal(notifyCalls.length, 1);
     assert.ok(notifyCalls[0].text.includes("创建调试 Case 失败"));
@@ -631,13 +537,8 @@ describe("/debug failure paths", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Permit handling
-// ---------------------------------------------------------------------------
 describe("/debug permit handling", () => {
   it("runs the command when the host admits no permit", async () => {
-    // A host that holds no session for the command still runs it: the
-    // command is the entry that creates a Case.
     const { exec, calls } = makeFakeExec({});
     const { toolHost, notifyCalls } = makeToolHost();
 

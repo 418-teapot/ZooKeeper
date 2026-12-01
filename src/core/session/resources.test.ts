@@ -1,19 +1,3 @@
-/**
- * Tests for the session records and their declarations (`resources.ts`).
- *
- * Three layers are covered here.  The catalog applies each record's own
- * declaration: a runtime release runs the `release` records and leaves the
- * `retain` records alone, a deletion runs every record, and a failing
- * record never blocks the others.  The context records of one runtime plus
- * the explicit agent record carry one entry per record, and the session
- * service applies them with the stop mode the kernel hands over.  The agent
- * binding is a retained record, so its registry operations are covered here
- * too.
- *
- * The expectations are what a later process would observe — the reloaded
- * state, the resolvable identity, the reported failures — never a replay of
- * the catalog's own loop or the record internals.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -35,18 +19,12 @@ import {
   type SessionResourceCatalog,
 } from "./resources.js";
 
-// ---------------------------------------------------------------------------
-// Test setup
-// ---------------------------------------------------------------------------
-
-/** The session → agent bindings of the instance under test. */
 let sessionAgents = new SessionAgentRegistry();
 
 beforeEach(() => {
   sessionAgents = new SessionAgentRegistry();
 });
 
-/** Scratch store directories the current test created. */
 const tmpDirs: string[] = [];
 
 afterEach(() => {
@@ -55,11 +33,6 @@ afterEach(() => {
   }
 });
 
-/**
- * Create a runtime over a fresh scratch store and its instance catalog.
- *
- * @returns The runtime, the store, and the catalog of this instance.
- */
 function sandboxRuntime() {
   const dir = makeTmpDir("zoo-session-records");
   tmpDirs.push(dir);
@@ -72,13 +45,6 @@ function sandboxRuntime() {
   return { runtime, store, catalog };
 }
 
-/**
- * Give one session every record this instance declares.
- *
- * @param runtime - The instance's context runtime.
- * @param sessionID - The session to stage.
- * @returns The permit the staging ran under.
- */
 async function stageSession(
   runtime: ReturnType<typeof createContextRuntime>,
   sessionID: string,
@@ -106,11 +72,6 @@ async function stageSession(
   return permit;
 }
 
-// ---------------------------------------------------------------------------
-// Catalog
-// ---------------------------------------------------------------------------
-
-/** A release record that logs every step it receives. */
 function releasedRecord(
   log: string[],
   name = "released",
@@ -128,7 +89,6 @@ function releasedRecord(
   };
 }
 
-/** A retain record that logs every step it receives. */
 function retainedRecord(
   log: string[],
   name = "retained",
@@ -218,10 +178,6 @@ describe("session resource catalog", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Declarations
-// ---------------------------------------------------------------------------
-
 describe("session record declarations", () => {
   it("declares each record once with its runtime class", () => {
     const { catalog } = sandboxRuntime();
@@ -237,10 +193,6 @@ describe("session record declarations", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Deletion
-// ---------------------------------------------------------------------------
 
 describe("session record deletion", () => {
   it("leaves no record and no persisted state behind", async () => {
@@ -271,10 +223,6 @@ describe("session record deletion", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Runtime release
-// ---------------------------------------------------------------------------
 
 describe("session record release", () => {
   it("keeps the persisted state and the agent binding", async () => {
@@ -310,16 +258,11 @@ describe("session record release", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// State write failures
-// ---------------------------------------------------------------------------
-
 describe("state write failure", () => {
   it("reports the failure of a release instead of dropping the state", async () => {
     const { runtime, store, catalog } = sandboxRuntime();
     const sessionID = "unwritable-session";
     await stageSession(runtime, sessionID);
-    // Block the atomic write: the temp path becomes a directory.
     const blocked = join(store.dir, `.${sessionID}.json.tmp`);
     mkdirSync(blocked);
 
@@ -338,10 +281,6 @@ describe("state write failure", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Session service
-// ---------------------------------------------------------------------------
 
 describe("session resources service", () => {
   it("releases the records of a stopping scope", async () => {
@@ -427,10 +366,6 @@ describe("session resources service", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Agent binding
-// ---------------------------------------------------------------------------
 
 describe("SessionAgentRegistry", () => {
   it("resolve returns undefined for an unbound session (fail-closed)", () => {

@@ -1,27 +1,3 @@
-/**
- * Fetch tool — pi-only URL fetching with HTML→Markdown conversion.
- *
- * A thin adapter over the framework-independent fetch pipeline
- * (`src/core/webfetch/pipeline.ts`): validates the arguments, injects the
- * native HTML→Markdown converter and the host head truncator, and
- * returns the pipeline's model-facing `output` (truncation notice
- * included).  The pipeline owns SSRF validation, redirect re-validation,
- * response size limits, and full-content persistence, so this adapter
- * stays policy-free.
- *
- * Host gating is fail-closed and expressed entirely through capability
- * declarations: the unit lists the loaded converter and the head
- * truncator in `needs`, so the planner skips it unless the host binds
- * BOTH (`htmlConverter` + `truncateHead`).  OpenCode binds neither, so
- * `fetch` is never selected there; the pi host probes its native addon
- * before selection and binds no `htmlConverter` when the addon is
- * unavailable, so the unit is skipped instead of registering a tool that
- * cannot run.  Availability is decided statically — a failing fetch at
- * runtime is not an availability signal.
- *
- * @module
- */
-
 import {
   defineTool,
   type ToolCallContext,
@@ -34,36 +10,17 @@ import {
   type TruncateHeadFn,
 } from "../core/webfetch/pipeline.js";
 
-/** Maximum accepted `timeout` argument, in seconds. */
 const MAX_TIMEOUT_SECONDS = 300;
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/** Validated fetch tool arguments. */
 interface FetchToolInput {
   url: string;
   timeout?: number;
 }
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
-/** Loud argument error, phrased as guidance for the model (repo idiom). */
 function argError(message: string): Error {
   return new Error(`fetch 工具参数错误：${message}`);
 }
 
-/**
- * Validate the tool arguments: a required string `url` and an optional
- * positive numeric `timeout` (seconds).
- *
- * @param args - The raw tool arguments.
- * @returns The validated input.
- * @throws A loud Chinese error when the arguments are malformed.
- */
 function validateFetchArgs(args: unknown): FetchToolInput {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     throw argError("请提供包含 url 字符串参数的对象后重试。");
@@ -89,21 +46,7 @@ function validateFetchArgs(args: unknown): FetchToolInput {
   return { url, ...(timeout !== undefined ? { timeout } : {}) };
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
-/**
- * Create the fetch tool bound to a converter and head truncator.
- *
- * The converter and the host head truncator are captured by the closure;
- * the adapter forwards the call's signal so a cancelled tool call aborts
- * the in-flight request.
- *
- * @param converter - The native HTML→Markdown converter.
- * @param truncate - The host head truncator.
- * @returns The fetch tool definition.
- */
+/** Builds the fetch tool from the host HTML converter and truncator. */
 export function createFetchTool(
   converter: HtmlConverter,
   truncate: TruncateHeadFn,
@@ -137,15 +80,7 @@ export function createFetchTool(
   };
 }
 
-/**
- * Fetch tool unit descriptor.
- *
- * Fail-closed host gating: `needs` lists BOTH `htmlConverter` and
- * `truncateHead`, so the planner skips the unit when the host binds
- * either of them absent (OpenCode never binds them; the pi host binds no
- * `htmlConverter` when its native addon is unavailable).  `name` doubles
- * as the registry key and the tool key.
- */
+/** Registry unit of the fetch tool and its host converters. */
 export const unit = defineTool({
   name: "fetch",
   needs: ["htmlConverter", "truncateHead"],

@@ -1,14 +1,3 @@
-/**
- * Tests for the pi process owner (`process.ts`).
- *
- * pi replays the extension factory on every reload and loads every
- * sub-session extension in the same process, so one owner must answer every
- * call until the process ends: the reload keeps the session identities, the
- * run records and the pending switch operations.  Two owners share nothing.
- *
- * Boundary: `piProcessState()` and `_resetPiProcessStateForTesting()`, the
- * single process-wide seam the tests and the entry go through.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
@@ -34,7 +23,6 @@ describe("pi process owner — one owner per process", () => {
     assert.equal(reloaded, first, "a reload keeps the process owner");
     assert.equal(reloaded.sessionAgents.resolve("s1"), "mola");
     assert.equal(reloaded.runs.get("r1")?.agent, "lynx");
-    // The replacement's own start claims the trim the old runtime queued.
     reloaded.switchOps.claim("s2", { reason: "new", parentSession: "s1" });
     assert.deepEqual(reloaded.switchOps.drain("s2"), ["edit"]);
   });

@@ -1,12 +1,3 @@
-/**
- * Tests for the pure v1 message helpers in `src/adapters/opencode/types.ts`.
- *
- * Covers the two helpers that survive the lens-pipeline migration:
- * `getCallId` (tool call identifier extraction) and `isMessageIgnored`
- * (ignored-message detection).  The v1 measurement functions and their
- * tests were removed when the sidebar switched to the core lens
- * pipeline.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -15,23 +6,12 @@ import {
   isMessageIgnored,
 } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a minimal message entry with a role and optional parts.
- */
 function entry(role: string, parts?: unknown[]): ContextMessageEntry {
   return {
     info: { role, id: "m1" },
     parts: (parts ?? []) as unknown as ContextMessageEntry["parts"],
   };
 }
-
-// ---------------------------------------------------------------------------
-// getCallId
-// ---------------------------------------------------------------------------
 
 describe("getCallId", () => {
   it("reads the callID field", () => {
@@ -50,10 +30,6 @@ describe("getCallId", () => {
     assert.equal(getCallId({ type: "text", text: "hi" }), undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// isMessageIgnored
-// ---------------------------------------------------------------------------
 
 describe("isMessageIgnored", () => {
   it("returns true when info.ignored is truthy", () => {

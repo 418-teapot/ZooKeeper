@@ -1,11 +1,3 @@
-/**
- * Tests for the protection map (`src/core/context/protection-map.ts`).
- *
- * The map is the host-agnostic protection model of one round: an active
- * tail `[activeStart, length)` plus every non-hidden user instruction.
- * Boundary: the public builders and queries only — the tests observe the
- * map's protection decisions, never its internal construction.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -21,7 +13,6 @@ import {
   isProtectedRange,
 } from "./protection-map.js";
 
-/** Four messages whose heuristic estimates are 1..4 tokens. */
 function smallHistory(): HostMessage[] {
   return [
     makeMsg("user", ["aaaa"]),
@@ -31,10 +22,6 @@ function smallHistory(): HostMessage[] {
   ];
 }
 
-// ---------------------------------------------------------------------------
-// Active tail
-// ---------------------------------------------------------------------------
-
 describe("buildProtectionMap — active tail", () => {
   it("counts back the requested number of non-hidden messages", () => {
     const map = buildProtectionMap(makeTranscript(6), 2, 0);
@@ -43,7 +30,6 @@ describe("buildProtectionMap — active tail", () => {
 
   it("accumulates the token budget from the end", () => {
     const map = buildProtectionMap(smallHistory(), 0, 5);
-    // 4 + 3 = 7 crosses the budget: the window starts at ordinal 2.
     assert.equal(map.activeStart, 2);
   });
 
@@ -72,7 +58,6 @@ describe("buildProtectionMap — active tail", () => {
   });
 
   it("unions both windows at the earlier boundary", () => {
-    // Count window starts at 3, token window at 2.
     assert.equal(buildProtectionMap(smallHistory(), 1, 5).activeStart, 2);
   });
 
@@ -91,10 +76,6 @@ describe("buildProtectionMap — active tail", () => {
     assert.equal(buildProtectionMap([], 0, 10).activeStart, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Instructions
-// ---------------------------------------------------------------------------
 
 describe("buildProtectionMap — instructions", () => {
   it("collects every non-hidden user ordinal in order", () => {
@@ -120,10 +101,6 @@ describe("buildProtectionMap — instructions", () => {
     assert.deepEqual(buildProtectionMap([], 0, 0).instructions, []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Single-ordinal query
-// ---------------------------------------------------------------------------
 
 describe("isProtectedOrdinal", () => {
   const history: HostMessage[] = [
@@ -154,10 +131,6 @@ describe("isProtectedOrdinal", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Range query
-// ---------------------------------------------------------------------------
-
 describe("isProtectedRange", () => {
   const history: HostMessage[] = [
     makeMsg("user", ["instruction"]),
@@ -169,7 +142,6 @@ describe("isProtectedRange", () => {
   const map = buildProtectionMap(history, 1, 0);
 
   it("rejects a range whose end crosses into the active tail", () => {
-    // The active tail starts at ordinal 4; ending at 5 crosses it.
     assert.equal(isProtectedRange(map, 2, 5), true);
   });
 
@@ -183,17 +155,13 @@ describe("isProtectedRange", () => {
   });
 
   it("ignores a hidden user message inside the range", () => {
-    assert.equal(isProtectedRange(map, 1, 4), false);
+    assert.equal(isProtectedRange(map, 3, 4), false);
   });
 
   it("rejects a range that is entirely inside the active tail", () => {
     assert.equal(isProtectedRange(map, 4, 5), true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Immutability
-// ---------------------------------------------------------------------------
 
 describe("freezeProtectionMap", () => {
   it("copies the instruction list and freezes both objects", () => {

@@ -1,13 +1,3 @@
-/**
- * Core scenario 1: extension loading, tool registration and the full todo
- * tool round trip.
- *
- * Highest-risk surface first: if the repository extension does not load or
- * registers no tools, every later scenario would be meaningless.  The
- * assertions use public evidence only (RPC records and the real tool
- * output), plus the trace for the registration inventory.
- */
-
 import { MODEL_REF } from "../harness/isolation.js";
 import {
   assertToolInventory,

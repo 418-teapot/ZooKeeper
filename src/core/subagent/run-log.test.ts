@@ -1,15 +1,3 @@
-/**
- * Tests for the run data stream (`src/core/subagent/run-log.ts`).
- *
- * The stream carries the run's immutable fact record (everything a host
- * driver observes first-hand: a user message arrived, a tool started, a tool
- * finished, an assistant message completed) plus its forming head — the
- * streamed partial of the message being written — over ONE totally-ordered
- * delivery.  This suite locks the storage contract (full untruncated
- * content, append order, the pi-shaped fact envelopes), the event order a
- * consumer sees, mechanical partial retirement, and the fact-only feed
- * that feeds the run-change machinery.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
@@ -28,8 +16,6 @@ import {
   type ThinkingPart,
 } from "./run-log.js";
 
-// Listener isolation reports through the shared logger; keep every test's
-// buffer to itself so report-count assertions stay deterministic.
 afterEach(() => {
   _resetLoggerForTesting();
 });
@@ -95,9 +81,6 @@ describe("run-log — append keeps facts verbatim", () => {
   });
 
   it("stores the delegation prompt verbatim as a user-message fact", () => {
-    // The fact that carries the instruction the run was started with: the
-    // transcript overlay is its only display surface, so nothing may shrink
-    // or reshape the text at collection time.
     const log = createRunLog();
     const prompt = `SUMMARY: ${"y".repeat(5000)}\n\nACCEPTANCE:\n1. works`;
     log.appendUserMessage(prompt, 5);
@@ -211,8 +194,6 @@ describe("run-log — append notification", () => {
   });
 
   it("isolates a throwing listener: the fact stays, the append does not throw", () => {
-    // The guarantee the run relies on: a driver appends synchronously from
-    // inside the host's event delivery, so no listener may unwind into it.
     const log = createRunLog();
     log.onFact(() => {
       throw new Error("listener boom");
@@ -230,8 +211,6 @@ describe("run-log — append notification", () => {
     log.onFact((fact) => seen.push(fact.type));
     log.appendToolStart("bash", {}, 1);
     log.appendMessage([{ type: "text", text: "x" }], undefined, 2);
-    // The throwing listener runs first (subscription order) and must not
-    // starve the listener behind it on either append.
     assert.deepEqual(seen, ["tool_start", "message_end"]);
   });
 
@@ -259,20 +238,16 @@ const thinkingPart = (thinking: string): ThinkingPart => ({
 });
 
 describe("run-log — the forming head (transient partials)", () => {
-  /** Subscribe to a log's stream, collecting the deliveries verbatim. */
   const collect = (log: RunLog): LogEvent[] => {
     const events: LogEvent[] = [];
     log.subscribe((event) => events.push(event));
     return events;
   };
 
-  /** The part lists delivered as partial events, in stream order. */
   const partialsOf = (events: readonly LogEvent[]) =>
     events.flatMap((event) => (event.kind === "partial" ? [event.parts] : []));
 
   it("holds the streamed content outside the fact record", () => {
-    // The contract: a partial is projection state, never a fact.  A log that
-    // only ever streamed must still read as an empty immutable record.
     const log = createRunLog();
     log.setPartial([textPart("hel")]);
     assert.deepEqual(log.partial(), [textPart("hel")]);
@@ -287,9 +262,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("carries thinking parts as content, in stream order", () => {
-    // The point of the parts-based contract: a reasoning stream is
-    // projection state just like text, so a surface can render thinking live
-    // instead of waiting for the message to finalize.
     const log = createRunLog();
     log.setPartial([thinkingPart("Let me think")]);
     assert.deepEqual(log.partial(), [thinkingPart("Let me think")]);
@@ -328,15 +300,11 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("stays silent for a repeat of the same partial", () => {
-    // pi can emit several update events per visible character; a surface
-    // must not re-render for a delta that added nothing.  Comparison is by
-    // content — every delta arrives as a freshly built array.
     const log = createRunLog();
     const events = collect(log);
     log.setPartial([textPart("same")]);
     log.setPartial([textPart("same")]);
     assert.equal(partialsOf(events).length, 1);
-    // Same parts in a different order is a change (the render would differ).
     log.setPartial([textPart("same"), thinkingPart("same")]);
     log.setPartial([thinkingPart("same"), textPart("same")]);
     assert.equal(
@@ -344,7 +312,6 @@ describe("run-log — the forming head (transient partials)", () => {
       3,
       "part order is part of the value",
     );
-    // Retiring when nothing streams is a no-op too.
     log.setPartial([]);
     log.setPartial([]);
     assert.equal(
@@ -355,9 +322,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("treats a partial with nothing streamable as none", () => {
-    // Whitespace-only bodies render nothing in pi's own assistant component,
-    // so a partial made only of them must not mount a live surface.  A part
-    // without a visible body is dropped, the rest survives.
     const log = createRunLog();
     log.setPartial([textPart("   ")]);
     assert.deepEqual(log.partial(), []);
@@ -373,9 +337,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("never delivers a partial to the fact-only listener", () => {
-    // The mechanism that keeps fleet-level churn off the streaming path:
-    // run-change wiring subscribes with `onFact`, so a token delta can never
-    // reach it.
     const log = createRunLog();
     let appends = 0;
     log.onFact(() => {
@@ -387,10 +348,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("retires the partial BEFORE the fact, in one dispatch", () => {
-    // The ordering contract the stream exists to provide: a streaming
-    // surface drops on the empty-partial event and projects the
-    // finalized message on the fact event that follows it immediately — the
-    // consumer never has to know the two came from one append.
     const log = createRunLog();
     const events = collect(log);
     const streamed = [thinkingPart("half a message")];
@@ -412,9 +369,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("emits no partial event for an append with nothing streaming", () => {
-    // A tool fact (and every append after a message finalized) must stay a
-    // single delivery, so a consumer's batched change never sees a spurious
-    // retirement.
     const log = createRunLog();
     const events = collect(log);
     log.appendToolStart("bash", { command: "ls" }, 1);
@@ -427,9 +381,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("keeps the whole stream totally ordered", () => {
-    // One interleaved run: the delivery order must equal the order the
-    // driver observed, with every retirement sitting between the last delta
-    // of its message and the fact that finalizes it.
     const log = createRunLog();
     const events = collect(log);
     log.appendUserMessage("the instruction", 1);
@@ -472,9 +423,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("isolates a throwing stream listener from the driver", () => {
-    // Throw isolation covers the unified dispatch: the same append delivers
-    // its retirement and its fact to the healthy listener even though the
-    // first subscriber throws on both.
     initLogger("pi");
     const log = createRunLog();
     const seen: string[] = [];
@@ -502,8 +450,6 @@ describe("run-log — the forming head (transient partials)", () => {
   });
 
   it("keeps facts() pure while a partial streams", () => {
-    // A surface may read `facts()` from inside a stream callback: it must see
-    // exactly the persisted record, never the forming head.
     const log = createRunLog();
     const shapes: string[] = [];
     log.subscribe((event) => {
@@ -518,9 +464,6 @@ describe("run-log — the forming head (transient partials)", () => {
     log.appendToolStart("bash", {}, 1);
     assert.deepEqual(shapes, [
       "partial[]",
-      // The retirement is delivered after the fact is stored (that is what
-      // makes it safe to read `facts()` from a stream callback), but strictly
-      // before the fact event itself.
       "partial[tool_start]",
       "fact[tool_start]",
     ]);
@@ -528,17 +471,12 @@ describe("run-log — the forming head (transient partials)", () => {
 });
 
 describe("run-log — dispatch is never reentrant", () => {
-  /** The delivery shape an event projects to (order-comparison helper). */
   const shape = (event: LogEvent): string =>
     event.kind === "fact"
       ? `fact:${event.fact.type}`
       : `partial[${event.parts.length}]`;
 
   it("delivers a fact appended by a listener after the fact in flight", () => {
-    // The order inversion the guard closes: without a queue, the nested
-    // append would run its OWN full delivery inside the outer loop, so the
-    // listener subscribed after the writer would see the nested fact BEFORE
-    // the outer one it is still mid-delivery of.
     const log = createRunLog();
     const writer: string[] = [];
     const later: string[] = [];
@@ -561,8 +499,6 @@ describe("run-log — dispatch is never reentrant", () => {
     const seen: string[][] = [[], [], []];
     log.subscribe((event, source) => {
       seen[0]?.push(shape(event));
-      // The middle listener writes twice from one delivery: a partial and a
-      // fact, both of which must land behind the event being delivered.
       if (event.kind === "fact" && event.fact.type === "tool_start") {
         source.setPartial([textPart("streaming")]);
         source.appendMessage([{ type: "text", text: "tail" }], undefined, 3);
@@ -573,8 +509,6 @@ describe("run-log — dispatch is never reentrant", () => {
     log.appendToolStart("bash", {}, 1);
     const expected = [
       "fact:tool_start",
-      // Flushed FIFO: the nested partial first (it was raised first), then
-      // the nested fact's own retirement, then the fact.
       "partial[1]",
       "partial[0]",
       "fact:message_end",
@@ -587,8 +521,6 @@ describe("run-log — dispatch is never reentrant", () => {
   });
 
   it("keeps flushing the queue after a listener throws mid-delivery", () => {
-    // Throw isolation and the queue share one loop: a nested event raised by
-    // a listener that then throws still has to reach the other surfaces.
     const log = createRunLog();
     const seen: string[] = [];
     log.onFact(() => {
@@ -606,15 +538,11 @@ describe("run-log — dispatch is never reentrant", () => {
       "message_end",
       "later:message_end",
     ]);
-    // The log is idle again: a plain append still delivers.
     assert.doesNotThrow(() => log.appendToolStart("read", {}, 3));
     assert.equal(seen.filter((s) => s === "tool_start").length, 2);
   });
 
   it("records the store-before-delivery order when a listener reads facts()", () => {
-    // A nested append is stored at call time but delivered later: a surface
-    // reading `facts()` from a callback sees the full record, so the ordering
-    // it derives from the stream must stay a subsequence of the record.
     const log = createRunLog();
     const observed: string[] = [];
     log.onFact((fact, source) => {
@@ -628,8 +556,6 @@ describe("run-log — dispatch is never reentrant", () => {
     });
     log.appendUserMessage("go", 1);
     assert.deepEqual(observed, [
-      // The first delivery sees only the stored fact; the nested append
-      // joins the record after it, and its own delivery sees both.
       "user_message|user_message",
       "tool_start|user_message,tool_start",
     ]);
@@ -658,11 +584,7 @@ describe("run-log — contextTokens", () => {
     assert.equal(contextTokens(undefined), undefined);
     assert.equal(contextTokens({}), undefined);
     assert.equal(contextTokens({ input: 0, cacheRead: 0 }), undefined);
-    // Generated-only usage describes no prompt, so it must not read as a
-    // context length.
     assert.equal(contextTokens({ output: 400, totalTokens: 400 }), undefined);
-    // A non-finite value never reaches the log through the driver's own
-    // reader, but the shared helper must not poison a displayed number.
     assert.equal(contextTokens({ input: Number.NaN }), undefined);
     assert.equal(contextTokens({ input: -5 }), undefined);
   });

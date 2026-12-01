@@ -1,35 +1,3 @@
-/**
- * Pipeline host, pi lane — the host seam the scenario runner drives.
- *
- * Encapsulates every host-dependent operation the host-neutral runner
- * drives: the transform invocation through the production pi `context`
- * entry (`buildPiContextHandler` + the composed pruning contribution),
- * tool execution through the real pi tool host, call-id → mark-target
- * resolution under the pi lens mapping, plan landing with span hashing
- * over the pi transcript, and the pi view projection.
- *
- * Session binding: pi `AgentMessage`s carry no session id and the pi
- * adapter names none, so every seam takes the scenario's session id
- * explicitly — `runTransform` and `runTool` receive it from the runner,
- * and the session contexts bind it per call.
- *
- * Purity: the pi adapter is strictly pure — the transform returns a
- * fresh replacement array and never mutates the input message objects.
- * The runner contract mutates the round's view in place, so the host
- * splices the replacement back into the input array after the handler
- * resolves; the original message objects stay untouched.
- *
- * Notifications: pi's production release notification goes through the
- * unified pi tool host's `notify` port, which posts a `zoo-notice`
- * custom entry via `appendEntry` (persistent, never part of the LLM
- * context).  The tool host also serves the tool units' runtime prompts,
- * so the runner's notification accumulator captures both the release
- * notices and the tool notifications for the pi lane — the same
- * behaviour the opencode lane exhibits.
- *
- * @module
- */
-
 import { createPiAdapter } from "../../../../src/adapters/pi/adapter.js";
 import { buildPiContextHandler } from "../../../../src/adapters/pi/handlers.js";
 import { history } from "../../../../src/adapters/pi/history.js";
@@ -66,24 +34,6 @@ import type {
 } from "../types.js";
 import { captureView } from "./capture.js";
 
-/**
- * Compose the real pruning transform contribution for one round.
- *
- * Runs the selection engine over the full registry with a minimal
- * profile that enables exactly the `context-pruning` hook (plus the
- * `compress` tool when the round advertises it, so the nudge gate sees
- * the selected `compress` in its `uses` projection — the same
- * derivation production pi uses).  The per-round
- * config is captured by the contribution closure, so config overrides
- * land on the right round.  The round's pi tool host is placed into
- * `deps.toolHost` so the release notification posts through the same
- * `zoo-notice` appendEntry port production pi uses.
- *
- * @param config - The merged (scenario + round) transform config.
- * @param hasCompressTool - Whether the compress tool is available.
- * @param toolHost - The round's pi tool host (release notification port).
- * @returns The composed transform contributions.
- */
 function composePruningTransform(
   sandbox: PipelineSandbox,
   config: ContextPruningConfig,
@@ -111,31 +61,6 @@ function composePruningTransform(
   return composed.transform;
 }
 
-/**
- * Run the pruning transform through the production pi `context` entry.
- *
- * Builds the handler from the composed transform, drives it with a
- * stubbed pi context (session id from the host's bound session; the
- * model context window re-exposed from the core model-limit registry so
- * the runner's `set-model-limit` action resolves percentage thresholds
- * through `capturePiModelLimit`), then writes the pruned replacement
- * back into the input array.  The pi adapter is pure, so the handler
- * returns a fresh array; the splice keeps the runner's in-place-view
- * contract while the original message objects stay untouched.
- *
- * The round's tool host is wired into the transform deps with an
- * `appendEntry` binding that forwards every `zoo-notice` entry's
- * `data.content` into the runner's notification accumulator — the
- * release notice is captured exactly like the pi tool units' runtime
- * prompts, symmetric with the opencode lane.
- *
- * @param sessionID - The scenario session id.
- * @param messages - The round's view (spliced with the replacement).
- * @param config - The merged (scenario + round) transform config.
- * @param hasCompressTool - Whether the compress tool is available.
- * @param notify - Notification-text accumulator callback (fed by the
- *   transform's release notification through the tool host).
- */
 async function runTransformFor(
   sandbox: PipelineSandbox,
   sessionID: string,
@@ -174,20 +99,6 @@ async function runTransformFor(
   }
 }
 
-/**
- * Build the session contexts of a stubbed pi session for the tool host.
- *
- * The scenario's session is bound under its own id, because every reader of
- * a context names its session.  `buildContextEntries` serves the round's
- * message array (the tool path fetches from "storage"); notifications flow
- * through the production `appendEntry` channel — the tool host posts
- * `zoo-notice` entries whose `data.content` text is captured into the list
- * (the same channel the TUI renders).
- *
- * @param sessionID - The scenario session id.
- * @param messages - The view the session serves.
- * @returns The contexts the pi tool host reads.
- */
 function makePiSession(
   sessionID: string,
   messages: PiAgentMessage[],
@@ -203,16 +114,6 @@ function makePiSession(
   return contexts;
 }
 
-/**
- * The pi `appendEntry` binding of this host.
- *
- * Forwards the `data.content` text of every appended `zoo-notice` entry
- * into a text sink, mirroring the production entry point's bound
- * `piApi.appendEntry` whose entries the TUI renders.
- *
- * @param sink - Receives the `content` text of each appended entry.
- * @returns A `PiAppendEntry`-shaped function.
- */
 function makeAppendEntry(
   sink: (text: string) => void,
 ): (customType: string, data?: unknown) => void {
@@ -222,21 +123,6 @@ function makeAppendEntry(
   };
 }
 
-/**
- * Execute one tool action through the real pi tool host.
- *
- * The tool host is constructed over a stubbed pi session whose
- * `buildContextEntries` serves the round's messages; tool execution
- * resolves the session id from the tool context's `sessionManager` — the
- * same surface pi passes at runtime.
- *
- * @param action - The tool action to run.
- * @param sessionID - The scenario session id.
- * @param config - The merged (scenario + round) transform config.
- * @param messages - The round's message view.
- * @param notifications - Notification accumulator (mutated).
- * @returns `{ result, error }` — at most one is non-null.
- */
 async function runTool(
   sandbox: PipelineSandbox,
   action: ToolRoundAction,
@@ -275,28 +161,6 @@ async function runTool(
   }
 }
 
-/**
- * Resolve the (ordinal, regionIndex) of a tool-call id under the pi lens
- * mapping.
- *
- * The core keys marks by `(anchorOrdinal, regionIndex)`; the runner
- * needs that key to seed callID-keyed `add-mark` actions.  The pi lens
- * (`adapters/pi/history.ts`) maps each content block to exactly one
- * region: a tool-result message contributes a single `tool-output`
- * region at index 0, an assistant `toolCall` block contributes a
- * `tool-input` region at the block's content index.  Text blocks are
- * `content` regions and thinking blocks are non-addressable
- * `thinking` regions.
- *
- * The linked tool-result is preferred (the add-mark action's `tool-output`
- * semantics); the bare tool-call block is the fallback (its `tool-input`
- * region).  Reasoning blocks are never returned.
- *
- * @param messages - The round's message view.
- * @param callID - The tool call identifier.
- * @returns The `(ordinal, regionIndex)` pair with the region's current
- *   text, or null when the lens has no such region.
- */
 function resolveMarkTarget(
   messages: PiAgentMessage[],
   callID: string,
@@ -311,14 +175,6 @@ function resolveMarkTarget(
   return { ...target, text };
 }
 
-/**
- * Locate the `(ordinal, regionIndex)` pair a tool call id addresses.
- *
- * @param messages - The round's message view.
- * @param callID - The tool call identifier.
- * @returns The `(ordinal, regionIndex)` pair, or null when no part
- *   carries the call id.
- */
 function locateTarget(
   messages: PiAgentMessage[],
   callID: string,
@@ -346,16 +202,6 @@ function locateTarget(
   return null;
 }
 
-/**
- * Resolve a synthetic fixture message id to its ordinal within a view.
- *
- * pi messages carry no native ids; the fixtures attach a synthetic `id`
- * field (see `messages.ts`), matched here.  First occurrence wins.
- *
- * @param messages - The pi conversation.
- * @param messageId - The id to look up.
- * @returns The ordinal index, or -1 when no match is found.
- */
 function ordinalOfMessageId(
   messages: PiAgentMessage[],
   messageId: string,
@@ -367,19 +213,6 @@ function ordinalOfMessageId(
   return -1;
 }
 
-/**
- * Land a `CompressionPlan` (id-keyed) on the core state as an
- * ordinal-keyed block.
- *
- * An id-keyed plan lands as an ordinal interval; the `spanHash` is
- * computed over the live pi transcript through the pi adapter's
- * `history()`.  A plan whose first id is absent
- * from the view, or whose interval cannot be hashed, is a silent no-op.
- *
- * @param state - The session state (mutated).
- * @param messages - The current transcript (for `computeSpanHash`).
- * @param plan - The id-shaped plan.
- */
 function landPlan(
   state: SessionState,
   messages: PiAgentMessage[],
@@ -414,15 +247,6 @@ function landPlan(
   state.blocks.set(id, block);
 }
 
-/**
- * Build the pi lane's host seam.
- *
- * The returned object is stateless — every seam receives the session id
- * from the runner — so one instance serves all scenarios.
- *
- * @param sandbox - The pipeline sandbox (runtime and its store).
- * @returns The pi host implementation.
- */
 export function createPiPipelineHost(
   sandbox: PipelineSandbox,
 ): PipelineHost<PiAgentMessage> {

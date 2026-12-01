@@ -1,12 +1,3 @@
-/**
- * Tests for the pi start publisher (`src/adapters/pi/publisher.ts`).
- *
- * The boundary is the start itself, not the individual registrations: the
- * suite pins that the runtime owner exists before the first fallible step,
- * that every fallible step runs before pi's first write, that a failure in
- * either phase closes the runtime it created, and that a successful start
- * hands the close handle to the caller instead of the publication.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -28,17 +19,8 @@ import { createPiRuntime } from "./publisher.js";
 
 afterEach(resetPiTestState);
 
-// The registered card renderers read the coding-agent theme singleton.
 initTheme();
 
-/**
- * Start one pi runtime through the production owner factory.
- *
- * @param origin - The origin of the runtime under test.
- * @param api - The recording pi API stand-in.
- * @param overrides - Optional host options and test seams.
- * @returns The runtime handle.
- */
 function start(
   origin: RuntimeOrigin,
   api: ReturnType<typeof mockApi>,
@@ -60,9 +42,6 @@ function start(
 
 describe("createPiRuntime — prepare", () => {
   it("makes no pi host call", async () => {
-    // The full poly profile registers two tools, three commands and the
-    // notice renderer, so an empty recording after prepare proves the
-    // preparation phase never wrote to pi.
     const api = mockApi();
     const owner = createPiRuntime({
       process: createPiProcessState(),
@@ -235,8 +214,6 @@ describe("createPiRuntime — the runtime owner", () => {
 
     assert.equal(api.tools.length, 0, "no tool is registered");
     assert.deepEqual(Object.keys(api.handlers), [], "no event key is bound");
-    // The failed start closed the runtime: its scope is terminal, so a
-    // second start on the same owner cannot resurrect it.
     await assert.rejects(
       owner.publisher.prepare(),
       /pi 扩展生命周期作用域已停止/,

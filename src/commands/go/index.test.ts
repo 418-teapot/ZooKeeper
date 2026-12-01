@@ -1,11 +1,3 @@
-/**
- * Tests for the `/go` command unit (`src/commands/go/index.ts`).
- *
- * The unit is exercised through its descriptor: a selection that resolved
- * no orchestrator role contributes zero commands, while one that did
- * contributes `/go` and hands that executor to `executeHandoff` — the
- * fake handoff target records the agent each step receives.
- */
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -17,14 +9,8 @@ import { makeTmpDir } from "../../testkits/tmp.js";
 import { _resetForTesting, initLogger } from "../../utils/logger.js";
 import { unit } from "./index.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** Fixture executor — a made-up name, never a real agent. */
 const EXECUTOR = "alpha";
 
-/** The executor this test asserts the handoff ran with. */
 const SESSION_ID = "sess-go";
 
 let _loggerDir: string;
@@ -39,12 +25,9 @@ afterEach(() => {
   _resetForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 });
 
-/** A handoff target that records the executor every step was given. */
 function recordingTarget(): {
   target: HandoffTarget;
   createAgents: string[];
@@ -74,17 +57,12 @@ function recordingTarget(): {
   return { target, createAgents, installAgents, deliverAgents };
 }
 
-/** Capability slice the unit declares as required. */
 function caps(
   target: HandoffTarget,
   directory: string,
 ): Parameters<CommandUnitDescriptor["create"]>[0] {
   return { handoffTarget: target, directory };
 }
-
-// ---------------------------------------------------------------------------
-// Zero-command selection
-// ---------------------------------------------------------------------------
 
 describe("/go unit — role-less selection", () => {
   it("contributes no command when the selection resolved no orchestrator", () => {
@@ -96,14 +74,8 @@ describe("/go unit — role-less selection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Executor passthrough
-// ---------------------------------------------------------------------------
-
 describe("/go unit — executor passthrough", () => {
   it("marks /go as replacing the session", () => {
-    // A control operation on the host, not ordinary session work: the
-    // handoff closes the session it runs in.
     const { target } = recordingTarget();
     const contributions = unit.create(
       caps(target, "/workspace"),
@@ -140,8 +112,6 @@ describe("/go unit — executor passthrough", () => {
 
   it("surfaces a handoff failure through the tool host instead of throwing", async () => {
     const notifications: string[] = [];
-    // A target whose create fails fail-closed: no session is created, so
-    // the plan stays planning-done and the handler reports the failure.
     const target: HandoffTarget = {
       create: async () => {
         throw new Error("session creation exploded");

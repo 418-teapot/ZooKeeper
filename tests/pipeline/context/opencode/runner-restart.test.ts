@@ -1,16 +1,3 @@
-/**
- * Regression test for the runner's `case "restart"` branch.
- *
- * The simulated restart stands for a process crash: in-memory state is
- * gone, on-disk state must survive and the next `.get(sid)` must reload
- * it.  The test drives a three-round scenario (create block → restart →
- * transform) through `runScenario` and asserts the persisted state still
- * carries the block.  The session id is isolated from the scenario corpus
- * so the test never contends for a snapshot session file.
- *
- * @module
- */
-
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,16 +8,12 @@ import { createV1PipelineHost } from "./host.js";
 import { msg, textPart, toolPart } from "./messages.js";
 import type { Scenario } from "./types.js";
 
-/** Session id isolated from the scenario corpus. */
 const TEST_SID = "zoo-test-restart-roundtrip";
 
-/** Test-owned storage root the restart round-trip writes into. */
 const SANDBOX = createPipelineSandbox("opencode-restart");
 
-/** Output long enough to clear the zero-benefit gate (~125 tokens). */
 const LONG = "x".repeat(500);
 
-/** Build a deterministic message view for the test scenario. */
 function view() {
   return [
     msg("user", "u0", [textPart("hello")], TEST_SID),
@@ -49,7 +32,6 @@ function view() {
   ];
 }
 
-/** A 3-round scenario mirroring G-PERSIST-01 with a unique session id. */
 const SCENARIO: Scenario = {
   id: "TEST-RESTART-ROUNDTRIP",
   sessionID: TEST_SID,
@@ -99,14 +81,9 @@ describe("runner restart round-trip", () => {
   test("a simulated crash preserves the on-disk state so the next round reloads it", async () => {
     await runScenario(SCENARIO, createV1PipelineHost(SANDBOX));
 
-    // The persisted file must live in the suite's own sandbox, never in a
-    // shared storage directory.
     expect(SANDBOX.runtime.store.dir).toBe(join(SANDBOX.root, "storage"));
     const filePath = join(SANDBOX.runtime.store.dir, `${TEST_SID}.json`);
 
-    // The transform in round 3 always persists the (post-transform)
-    // state to disk, so the file exists regardless of whether the
-    // restart branch preserved the round-1 save.
     expect(existsSync(filePath)).toBe(true);
 
     const persisted = JSON.parse(readFileSync(filePath, "utf8")) as {
@@ -116,9 +93,6 @@ describe("runner restart round-trip", () => {
     };
     expect(persisted.schema).toBe(2);
 
-    // The block written before the crash must survive it: a restart
-    // branch that also dropped the on-disk file would leave the
-    // persisted block map empty here.
     const blockEntries = Object.values(persisted.blocks);
     expect(blockEntries.length).toBeGreaterThan(0);
 

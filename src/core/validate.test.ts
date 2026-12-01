@@ -1,25 +1,7 @@
-/**
- * Direct unit tests for core/validate.ts.
- *
- * Tests `validateSubagentPrompt()` in isolation — focus on the return structure,
- * default vs custom limit behavior, boundary conditions, and warning patterns.
- *
- * These complement the existing hook-level tests in
- * `hooks/subagent-prompt/index.test.ts` which cover section extraction, plugin
- * integration, and tool.execute.before/after wiring.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { validateSubagentPrompt } from "./validate.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a minimal valid prompt that passes all checks.
- * Callers can override individual sections.
- */
 function validPrompt(overrides?: {
   summary?: string;
   context?: string;
@@ -33,10 +15,6 @@ function validPrompt(overrides?: {
     overrides?.acceptance ?? "All auth tests pass with no new flaky tests";
   return `SUMMARY: ${s}\nCONTEXT: ${c}\nACCEPTANCE: ${a}`;
 }
-
-// ---------------------------------------------------------------------------
-// Return structure
-// ---------------------------------------------------------------------------
 
 describe("validateSubagentPrompt return structure", () => {
   it("returns valid=true with empty errors/warnings for a well-formed prompt", () => {
@@ -55,10 +33,6 @@ describe("validateSubagentPrompt return structure", () => {
     assert.ok(result.errors.length > 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Missing sections
-// ---------------------------------------------------------------------------
 
 describe("missing sections", () => {
   it("reports missing SUMMARY only", () => {
@@ -91,10 +65,6 @@ describe("missing sections", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Word-count limits (explicit)
-// ---------------------------------------------------------------------------
-
 describe("word-count limits (explicit)", () => {
   it("contextWordLimit=100 warns at 101 words", () => {
     const words = Array.from({ length: 101 }, (_, i) => `w${i + 1}`);
@@ -119,18 +89,12 @@ describe("word-count limits (explicit)", () => {
   it("returns correct total_words count", () => {
     const prompt = "SUMMARY: Fix bug\nCONTEXT: Short context\nACCEPTANCE: Pass";
     const result = validateSubagentPrompt(prompt);
-    // "SUMMARY:", "Fix", "bug", "CONTEXT:", "Short", "context", "ACCEPTANCE:", "Pass" = 8
     assert.equal(result.total_words, 8);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Custom limits
-// ---------------------------------------------------------------------------
-
 describe("custom limits via Partial<ValidationLimits>", () => {
   it("uses custom contextWordLimit over default", () => {
-    // 60 words exceeds custom limit of 50
     const words = Array.from({ length: 60 }, (_, i) => `w${i + 1}`);
     const prompt = validPrompt({ context: words.join(" ") });
     const result = validateSubagentPrompt(prompt, { contextWordLimit: 50 });
@@ -138,7 +102,6 @@ describe("custom limits via Partial<ValidationLimits>", () => {
   });
 
   it("uses custom promptWordLimit over default", () => {
-    // Total ~160 words exceeds custom limit of 100
     const contextWords = Array.from({ length: 50 }, (_, i) => `w${i + 1}`);
     const extra = Array.from({ length: 60 }, (_, i) => `w${i + 1}`);
     const prompt = [
@@ -151,16 +114,13 @@ describe("custom limits via Partial<ValidationLimits>", () => {
   });
 
   it("skips total word check when promptWordLimit is omitted", () => {
-    // Only set contextWordLimit; promptWordLimit omitted → skip total check.
     const words = Array.from({ length: 101 }, (_, i) => `w${i + 1}`);
     const prompt = validPrompt({ context: words.join(" ") });
     const result = validateSubagentPrompt(prompt, { contextWordLimit: 200 });
-    // 101 < 200 → no context warning
     assert.equal(
       result.warnings.filter((w) => w.includes("CONTEXT is")).length,
       0,
     );
-    // total_words check skipped because promptWordLimit is undefined
     assert.equal(
       result.warnings.filter((w) => w.includes("concise")).length,
       0,
@@ -171,14 +131,9 @@ describe("custom limits via Partial<ValidationLimits>", () => {
     const words = Array.from({ length: 101 }, (_, i) => `w${i + 1}`);
     const prompt = validPrompt({ context: words.join(" ") });
     const result = validateSubagentPrompt(prompt, {});
-    // Both limits undefined → both soft checks skipped
     assert.equal(result.warnings.length, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// CONTEXT word count warnings
-// ---------------------------------------------------------------------------
 
 describe("CONTEXT word count warnings", () => {
   it("warns when CONTEXT equals limit + 1 (boundary)", () => {
@@ -206,13 +161,8 @@ describe("CONTEXT word count warnings", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Total prompt word count warnings
-// ---------------------------------------------------------------------------
-
 describe("total prompt word count warnings", () => {
   it("warns when total exceeds promptWordLimit=250", () => {
-    // Total = 3 header words + 250 summary + 2 context + 1 acceptance = 256 > 250
     const longSummary = Array.from({ length: 250 }, (_, i) => `w${i + 1}`);
     const prompt = [
       `SUMMARY: ${longSummary.join(" ")}`,
@@ -233,10 +183,6 @@ describe("total prompt word count warnings", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Skip behavior when limits are undefined
-// ---------------------------------------------------------------------------
-
 describe("skip behavior when limits are undefined", () => {
   it("skips CONTENT word count check when contextWordLimit is undefined", () => {
     const words = Array.from({ length: 999 }, (_, i) => `w${i + 1}`);
@@ -245,7 +191,6 @@ describe("skip behavior when limits are undefined", () => {
       contextWordLimit: undefined,
       promptWordLimit: 5000,
     });
-    // No CONTEXT word warning despite 999 words
     const ctxWarnings = result.warnings.filter((w) => w.includes("CONTEXT is"));
     assert.equal(ctxWarnings.length, 0);
   });
@@ -261,7 +206,6 @@ describe("skip behavior when limits are undefined", () => {
       contextWordLimit: 5000,
       promptWordLimit: undefined,
     });
-    // No total word warning despite ~1002 words
     const totalWarnings = result.warnings.filter((w) => w.includes("concise"));
     assert.equal(totalWarnings.length, 0);
   });
@@ -272,9 +216,7 @@ describe("skip behavior when limits are undefined", () => {
         "The bug is at src/db.py line 42. Code:\n```\ndef foo()\n```\nFix the issue.",
     });
     const result = validateSubagentPrompt(prompt, {});
-    // Hard checks still pass (sections present)
     assert.equal(result.valid, true);
-    // Pattern nudges still fire (code blocks + line refs)
     assert.ok(result.warnings.some((w) => w.includes("code blocks")));
     assert.ok(result.warnings.some((w) => w.includes("line references")));
   });
@@ -286,10 +228,6 @@ describe("skip behavior when limits are undefined", () => {
     assert.ok(result.errors.some((e) => e.includes("SUMMARY")));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Code block detection warnings
-// ---------------------------------------------------------------------------
 
 describe("code block detection in CONTEXT", () => {
   it("warns when CONTEXT contains triple backticks", () => {
@@ -310,10 +248,6 @@ describe("code block detection in CONTEXT", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Line reference detection warnings
-// ---------------------------------------------------------------------------
 
 describe("line reference detection in CONTEXT", () => {
   it('warns on English "line N" references', () => {
@@ -349,10 +283,6 @@ describe("line reference detection in CONTEXT", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Edge cases
-// ---------------------------------------------------------------------------
 
 describe("edge cases", () => {
   it("handles empty prompt string", () => {
@@ -394,8 +324,6 @@ describe("edge cases", () => {
   });
 
   it("rejects a hyphenated-compound bullet as a fake ACCEPTANCE header", () => {
-    // "- acceptance-criteria ..." must not parse as an ACCEPTANCE header:
-    // the dash separator requires whitespace on both sides.
     const prompt = [
       "SUMMARY: Fix the flaky auth test",
       "CONTEXT: The auth.login test fails intermittently on CI",
@@ -418,8 +346,6 @@ describe("edge cases", () => {
   });
 
   it("recognizes a lowercase 'acceptance:' content line as a header", () => {
-    // Section names are recognized in any letter case: recognition is about
-    // evidence of the three required elements, not exact typography.
     const prompt = [
       "SUMMARY: Fix the flaky auth test",
       "CONTEXT: The auth.login test fails intermittently on CI",
@@ -431,8 +357,6 @@ describe("edge cases", () => {
   });
 
   it("accepts a dangling dash header with content on the following lines", () => {
-    // Real-world rejection this form fixes: `**ACCEPTANCE** -` with the items
-    // starting below. A dangling dash is treated like a bare title.
     const prompt = [
       "**SUMMARY** - Fix the flaky auth test",
       "**CONTEXT** - The auth.login test fails intermittently on CI",
@@ -443,8 +367,6 @@ describe("edge cases", () => {
     const result = validateSubagentPrompt(prompt);
     assert.equal(result.valid, true);
     assert.deepEqual(result.errors, []);
-    // A dangling dash does not forge the sections below it into an unrelated
-    // name: with CONTEXT absent the hard gate still fires.
     const missing = validateSubagentPrompt(
       [
         "**SUMMARY** - fix the flaky auth test",
@@ -488,8 +410,6 @@ describe("edge cases", () => {
     ].join("\n");
     const result = validateSubagentPrompt(prompt);
     assert.equal(result.valid, true);
-    // Group 2 still holds the remainder after the separator, so the CONTEXT
-    // section is exactly the five words written on the header line.
     assert.equal(result.ctx_words, 5);
   });
 
@@ -506,8 +426,6 @@ describe("edge cases", () => {
   });
 
   it("rejects a name hyphenated into prose as a header", () => {
-    // Content glued directly to the dash is not a header: `CONTEXT-dependent`
-    // is a hyphenated compound, so CONTEXT stays missing.
     const prompt = [
       "SUMMARY: Fix the flaky auth test",
       "CONTEXT-dependent behavior is described in the design doc",
@@ -541,8 +459,6 @@ describe("edge cases", () => {
   });
 
   it("accepts a bare title on its own line with content below", () => {
-    // The formatting most LLMs write naturally: **ACCEPTANCE** alone on a
-    // line, the content starting on the next line.
     const prompt = [
       "**SUMMARY**",
       "Fix the flaky auth test",
@@ -568,8 +484,6 @@ describe("edge cases", () => {
     ].join("\n");
     const result = validateSubagentPrompt(prompt);
     assert.equal(result.valid, true);
-    // A decorated bare title must not swallow the following sections: a
-    // prompt missing CONTEXT fails the gate even when titles are bare.
     const missing = validateSubagentPrompt(
       "**SUMMARY**\nfirst summary line\nsecond summary line\n**ACCEPTANCE**\nbody",
     );
@@ -578,9 +492,6 @@ describe("edge cases", () => {
   });
 
   it("accepts undecorated bare titles as section headers", () => {
-    // The formatting LLMs write naturally: a lone `SUMMARY` line, content
-    // starting below. The possible forgery of a section boundary by a bare
-    // prose word is an accepted tradeoff.
     const prompt = [
       "SUMMARY",
       "first summary line",
@@ -595,9 +506,6 @@ describe("edge cases", () => {
   });
 
   it("accepts an undecorated bare 'acceptance' line as a section header", () => {
-    // A lone `acceptance` line opens a section and satisfies the hard gate.
-    // Known tradeoff: a prose word could forge the boundary; the alternative
-    // (requiring decoration) rejected real prompts.
     const prompt = [
       "**SUMMARY:** fix the flaky auth test",
       "**CONTEXT:** the auth.login test fails intermittently on CI",
@@ -619,14 +527,10 @@ describe("edge cases", () => {
     ].join("\n");
     const result = validateSubagentPrompt(prompt);
     assert.equal(result.valid, true);
-    // The bare `summary` line opens a new SUMMARY section, so the lines after
-    // it no longer belong to CONTEXT: "the auth.login test fails" is 4 words.
     assert.equal(result.ctx_words, 4);
   });
 
   it("captures no leaked asterisks for **SUMMARY:** style headers", () => {
-    // `**SUMMARY:**` wraps name + colon in bold; the closing `**` must not
-    // leak into the captured content (word counts are the observable).
     const prompt = [
       "**SUMMARY:** one two",
       "**CONTEXT：** three four five",
@@ -634,7 +538,6 @@ describe("edge cases", () => {
     ].join("\n");
     const result = validateSubagentPrompt(prompt);
     assert.equal(result.valid, true);
-    // CONTEXT content is "three four five" — 3 words, no leaked `**` token.
     assert.equal(result.ctx_words, 3);
   });
 
@@ -650,8 +553,6 @@ describe("edge cases", () => {
   });
 
   it("rejects a section name appearing mid-line", () => {
-    // Headers are anchored to line start: prose mentioning a section name in
-    // the middle of a sentence must not open a section.
     const prompt = [
       "please SUMMARY: fix it somehow",
       "CONTEXT: The auth.login test fails on CI",
@@ -697,8 +598,6 @@ describe("edge cases", () => {
   });
 
   it("rejects a section name followed by text without any separator", () => {
-    // "SUMMARY 随便文字" is prose, not a header: the name must be followed by
-    // a colon, a spaced dash, or end of line.
     const prompt = [
       "SUMMARY 随便文字",
       "CONTEXT: The auth.login test fails on CI",

@@ -1,12 +1,3 @@
-/**
- * Self-tests for the JSONL RPC client and its cleanup guarantees.
- *
- * The client drives a real pi process in the suite, so these tests exercise
- * the same code against a stub Node process: framing, id correlation,
- * request timeouts and the orderly/killed shutdown paths.  A stub keeps the
- * tests fast and independent from pi.
- */
-
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,10 +6,8 @@ import { HarnessError } from "./errors.js";
 import { isAlive } from "./process.js";
 import { RpcClient, splitRecords } from "./rpc-client.js";
 
-/** Node binary used for stub processes. */
 const NODE = process.execPath;
 
-/** Script that answers every command with a correlated response. */
 const ECHO_SCRIPT = `
 let buffer = "";
 process.stdin.on("data", (chunk) => {
@@ -43,10 +32,8 @@ process.stdin.on("data", (chunk) => {
 process.stdin.on("end", () => process.exit(0));
 `;
 
-/** Script that never answers and keeps the event loop alive. */
 const MUTE_SCRIPT = "process.stdin.resume(); setInterval(() => {}, 1000);";
 
-/** Create an isolated output directory for one test. */
 function workspace(): {
   dir: string;
   recordsPath: string;
@@ -62,7 +49,6 @@ function workspace(): {
   };
 }
 
-/** Start a stub RPC client. */
 function startStub(
   script: string,
   paths: { recordsPath: string; stderrPath: string },

@@ -1,23 +1,10 @@
-/**
- * Scenario — persistence round-trip.
- *
- * - G-PERSIST-01: state written to disk survives a simulated restart —
- *   blocks keep folding and effective marks keep pruning afterwards.
- *
- * @module
- */
-
 import { msg, textPart, toolPart } from "../messages.js";
 import type { Scenario } from "../types.js";
 
 const SID = "golden-g-persist-01";
 
-/** Output long enough to clear the zero-benefit gate (~125 tokens). */
 const LONG = "x".repeat(500);
 
-/**
- * G-PERSIST-01 — state write → restart → behaviour continuation.
- */
 export const G_PERSIST_01: Scenario = {
   id: "G-PERSIST-01",
   sessionID: SID,

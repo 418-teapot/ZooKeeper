@@ -1,11 +1,3 @@
-/**
- * Tests for the domain-neutral presentation primitives (`src/core/display.ts`).
- *
- * Locks the canonical status → presentation table: one entry per canonical
- * status, hues restricted to the `DisplayHue` vocabulary, the spinner
- * flag as the only animated/static separator, and the structural fold/tree
- * symbols with their unique meanings.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -94,7 +86,6 @@ describe("display — spinnerFrameIndex", () => {
     assert.equal(spinnerFrameIndex(0), 0);
     assert.equal(spinnerFrameIndex(9), 9);
     assert.equal(spinnerFrameIndex(10), 0);
-    // Negative counters clamp to the first frame, never wrap underflow.
     assert.equal(spinnerFrameIndex(-1), 0);
   });
 });
@@ -141,7 +132,6 @@ describe("display — fitToBudget", () => {
   });
 
   it("counts every dropped line in the overflow row", () => {
-    // 5 lines, budget 1: nothing but the summary row fits.
     assert.deepEqual(fitToBudget(lines, 1, overflow), ["+5 more"]);
   });
 

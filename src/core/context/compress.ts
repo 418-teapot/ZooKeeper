@@ -1,41 +1,3 @@
-/**
- * Ordinal-based compression core — model-driven folding of contiguous
- * transcript spans.
- *
- * A compression request describes one or more contiguous spans of the
- * current view; each span becomes a new block over its ordinal interval.
- * Endpoints are addressed by per-round line numbers and resolved
- * against the numbered view (`resolveSpan`): an original item maps to
- * its unit interval, a summary item to its block's whole interval, and a
- * reversed pair of refs is rejected with an order error.  Every gate
- * (`validateRange`) then runs against the same transcript and block
- * snapshot — the first gate that fails returns an actionable Chinese error
- * text naming the span in the model's own address space (the closed line
- * refs such as `m2` through `m9`, never the internal half-open ordinal interval), and a
- * failed range never mutates state.
- *
- * Batch semantics (`compressRanges`): all ranges resolve, validate, and
- * pass the apply-time gates against the SAME snapshot before anything is
- * applied — a block created by an earlier range of the call is invisible
- * to the later ranges' validation, and cross-range rules (no overlapping
- * spans, no consuming a sibling range's would-be block) reject the whole
- * call.  Only after every range passes is the whole batch applied in a
- * single mutation pass.  Persistence is the caller's responsibility: this
- * module only mutates the in-memory session state.
- *
- * Token accounting: a block's `compressedTokens` is the heuristic
- * estimate of its interval plus the pending-mark tokens swallowed by the
- * landed range (`clearConsumedBlockRange`), minus the compressed tokens
- * of the fully-covered active blocks it consumes and of the absorbed
- * inactive records whose content those blocks already fold away — so
- * previously compressed content is never counted twice, while content
- * that is visible in the view again counts as fresh compression
- * material.  The stored summary carries the model text plus one-line
- * index entries (`--- bN: title ---`) for every absorbed block.
- *
- * @module
- */
-
 import type { HostMessage, Projection } from "./lens.js";
 import { estimateMessageHeuristic, estimateTokenCount } from "./measure.js";
 import type { ProtectionMap } from "./protection-map.js";
@@ -50,153 +12,56 @@ import {
   resolveRange,
 } from "./view-refs.js";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/**
- * Fixed lead-in separating the model summary from the one-line index
- * entries of consumed blocks in the merged block summary.
- */
+/** Headline that separates a summary from its consumed-block index. */
 export const SUPERSEDED_BLOCKS_LEAD_IN = "=== Superseded Blocks ===";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * A single range requested in a batch compress call.
- *
- * `fromRef` / `toRef` are per-round view line numbers (`"m3"` or
- * `"[m3]"`); `title` becomes the new block's one-line topic label and
- * `summary` replaces the whole span.  A single-range call is simply a
- * length-1 array.
- */
+/** One requested compression: ref span, one-line title, and summary. */
 export interface CompressRangeInput {
-  /** Start endpoint line ref. */
   fromRef: string;
-  /** End endpoint line ref; its message is part of the compressed span. */
   toRef: string;
-  /** One-line topic label for the new block. */
   title: string;
-  /** Summary text replacing the whole span. */
   summary: string;
 }
 
-/**
- * Compression configuration for the gate layer.
- *
- * The phantom threshold and the optional per-call range upper bound
- * mirror the parsed `[zoo.context.compress]` configuration.  The
- * protection inputs travel separately as the round's `ProtectionMap`.
- */
+/** Limits checked against every range of one call. */
 export interface CompressOptions {
-  /** Minimum estimated tokens a range must carry to pass the phantom gate. */
+  /** Minimum estimated tokens a range must span to pay off. */
   thresholdTokens: number;
-  /** Upper bound on ranges per call; excess ranges fail the whole call. */
+  /** Maximum ranges per call; unset means no limit. */
   maxRanges?: number;
 }
 
-/**
- * Result of resolving two endpoint refs against the current view.
- */
+/** Inclusive span, or a user-facing reason why the refs failed. */
 export type SpanResolution = { start: number; end: number } | { error: string };
 
-/**
- * A block discovered by the swallow gate, paired with its persistent id.
- *
- * Block ids are the block-map keys (`bN`); the index lines and the token
- * netting need them, and the `Block` record itself does not carry one.
- */
+/** Active block and its id, reported before a range is committed. */
 export interface ConsumedBlockRef {
-  /** Persistent block id (the block-map key). */
   id: number;
-  /** The block record. */
   block: Block;
 }
 
-/**
- * Outcome of running every validation gate over one resolved range.
- *
- * Zero-mutation: the swallowed / covered-inactive collections describe
- * what an apply would do but change nothing themselves.
- */
+/** Gate outcome for one range; a null error means the range may proceed. */
 export interface RangeValidation {
-  /** Actionable Chinese error text, or null when every gate passed. */
   error: string | null;
-  /**
-   * Active blocks fully covered by the range — consumed (moved to
-   * `"consumed"`) when the range is applied.
-   */
   swallowed: ConsumedBlockRef[];
-  /**
-   * Terminal-status blocks (consumed or stale) fully covered by the
-   * range — absorbed records that get an index line.  Their tokens are
-   * netted out only when an active block consumed by the same range
-   * already folds their interval away (see
-   * `nettedCoveredInactiveTokens`).
-   */
   coveredInactive: ConsumedBlockRef[];
 }
 
-/**
- * One rejected range of a batch call, with its 1-based request index.
- *
- * The `error` text describes the failing range and may include its own
- * user-facing range label. The caller still prefixes each failure with its
- * request index so batch errors can be located unambiguously.
- */
+/** Rejected range with its one-based call index and reason. */
 export interface RangeFailure {
-  /** 1-based range index in the request order. */
   index: number;
-  /** The original range input as submitted. */
   range: CompressRangeInput;
-  /** Actionable Chinese error text (the failing gate's message). */
   error: string;
 }
 
-/**
- * Result of a batch compress call.
- *
- * Atomic by construction: when any range fails any gate, `created` is
- * empty and the state is untouched — the failures are reported
- * per-range.  On success `failed` is empty and `created` carries the new
- * blocks in request order.
- */
+/** Created blocks and swallowed mark count; a call error empties both. */
 export interface CompressResult {
-  /** The created blocks, in request order; empty when any range failed. */
   created: Block[];
-  /** Per-range failures; empty on success. */
   failed: RangeFailure[];
-  /** Count of pending marks swallowed by the created blocks. */
   swallowedMarks: number;
-  /**
-   * Whole-call failure (e.g. the range count exceeds `maxRanges`);
-   * absent otherwise.
-   */
   error?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Error-text labels — internal ordinals → the model's line refs
-// ---------------------------------------------------------------------------
-
-/**
- * Render a resolved ordinal interval in the address space the model holds.
- *
- * Gates reject a span the model addressed by two line refs, so the error
- * names it back the same way — a closed `[m2..m9]` (both endpoints
- * included, the spelling the tool contract documents).  When a boundary
- * ordinal occupies no visible line (folded into a block, or a hidden
- * message) the internal ordinals are quoted only as diagnosis, next to
- * the instruction to re-read the view, because no ref exists that the
- * model could act on.
- *
- * @param items - The numbered view items of the current round.
- * @param start - First ordinal of the interval (inclusive).
- * @param end - Last ordinal of the interval (exclusive).
- * @returns A user-facing range label, or guidance to reread the current view.
- */
 function spanLabel(items: NumberedItem[], start: number, end: number): string {
   const from = refAtOrdinal(items, start);
   const to = end > start ? refAtOrdinal(items, end - 1) : from;
@@ -204,21 +69,6 @@ function spanLabel(items: NumberedItem[], start: number, end: number): string {
   return "当前范围无法用本轮可见行号完整定位，请重新读取当前视图后选择范围";
 }
 
-/**
- * The summary line a folded block occupies in the current view.
- *
- * The partial-overlap gate can only point the model at a boundary it can
- * actually write: an active block whose interval the fold renders as one
- * summary line is addressable through that line's ref.  A block that is
- * not folded in this round's view (its span expired, so the fold expanded
- * it back into originals) has no line to name — the interval comparison
- * rejects a coincidental original item, and the caller then guides on the
- * block id alone.
- *
- * @param items - The numbered view items of the current round.
- * @param block - The block being discussed.
- * @returns The ref text (`"m4"`), or undefined when the block occupies no line.
- */
 function blockViewRef(items: NumberedItem[], block: Block): string | undefined {
   const entry = itemAtOrdinal(items, block.start);
   if (entry === undefined || entry.item.type !== "summary") return undefined;
@@ -226,21 +76,6 @@ function blockViewRef(items: NumberedItem[], block: Block): string | undefined {
   return start === block.start && end === block.end ? `m${entry.n}` : undefined;
 }
 
-/**
- * The last line whose whole unit interval ends at or before a boundary.
- *
- * The protection gate points the model at the last line it may still
- * compress.  A boundary ordinal that lands inside a fold unit (a tool
- * call/result pair) makes `boundary - 1` and `boundary` resolve to the
- * same unit line, so naming `boundary - 1` would tell the model to move
- * the end onto a line that line itself still rejects.  The crossing unit
- * is unreachable and belongs to the protected side, so the free line is
- * the last item whose interval is wholly before the boundary.
- *
- * @param items - The numbered view items of the current round.
- * @param boundary - First protected ordinal (exclusive end of the free zone).
- * @returns The ref text (`"m7"`), or undefined when no line is wholly free.
- */
 function lastFreeRef(
   items: NumberedItem[],
   boundary: number,
@@ -252,25 +87,6 @@ function lastFreeRef(
   return last;
 }
 
-// ---------------------------------------------------------------------------
-// resolveSpan — endpoint refs → ordinal interval
-// ---------------------------------------------------------------------------
-
-/**
- * Append a covered-content hint to an out-of-view resolution error.
- *
- * A line ref that fails because the line does not exist may address
- * content the model remembers from an earlier round but that a block now
- * folds away — covered ordinals occupy no line.  When active blocks
- * exist, the plain out-of-view error is enriched with their ids and the
- * decompress option so the model can recover the content before
- * retrying.  Non-out-of-view errors (bad ref format) pass through
- * unchanged.
- *
- * @param error - The plain resolution error text.
- * @param state - The session state (block collection).
- * @returns The enriched error text.
- */
 function enrichCoveredOrdinalHint(error: string, state: SessionState): string {
   if (!error.includes("不存在")) return error;
   const activeIds: number[] = [];
@@ -285,23 +101,7 @@ function enrichCoveredOrdinalHint(error: string, state: SessionState): string {
   );
 }
 
-/**
- * Resolve two endpoint refs into a contiguous ordinal interval.
- *
- * Both endpoints are resolved independently through the view layer
- * (`resolveRange`): an original item maps to its unit interval
- * `[start, end)`, a
- * summary item to its block's whole interval, and a reversed pair of
- * refs is rejected with an order error.  A failing ref returns the
- * actionable error (enriched with the covered-content hint when active
- * blocks exist).
- *
- * @param items - The numbered view items of the current round.
- * @param state - The session state (block collection for error hints).
- * @param fromRef - The start endpoint ref.
- * @param toRef - The end endpoint ref.
- * @returns The resolved interval, or an actionable error.
- */
+/** Resolves refs to an inclusive span and adds covered-ordinal hints. */
 export function resolveSpan(
   items: NumberedItem[],
   state: SessionState,
@@ -315,18 +115,6 @@ export function resolveSpan(
   return { start: resolved.start, end: resolved.end };
 }
 
-// ---------------------------------------------------------------------------
-// validateRange — per-range gates
-// ---------------------------------------------------------------------------
-
-/**
- * Sum the heuristic token estimate over an ordinal interval.
- *
- * @param history - The transcript.
- * @param start - First ordinal (inclusive).
- * @param end - Last ordinal (exclusive).
- * @returns The summed estimate.
- */
 function estimateIntervalTokens(
   history: HostMessage[],
   start: number,
@@ -340,43 +128,10 @@ function estimateIntervalTokens(
 }
 
 /**
- * Run every validation gate over a resolved ordinal interval.
+ * Applies the protection, overlap, and size gates to one span.
  *
- * Gates, in evaluation order:
- *
- * 1. **Active tail** — the range must end at or before the active tail's
- *    start ordinal.
- * 2. **User instructions** — the range must not contain any non-hidden
- *    user instruction; every instruction is permanently protected.
- * 3. **Overlap / swallow** — an active block intersecting the range must
- *    be fully covered (swallowed) or the range is rejected as a partial
- *    overlap; a fully-covered block in a terminal status is carried on
- *    `coveredInactive` as an absorbed record (index line, plus token
- *    netting where its content is still folded), a partially-covered one
- *    is ignored entirely.
- * 4. **Phantom** — the interval's heuristic estimate must reach
- *    `thresholdTokens`.
- *
- * Every rejection is worded in the model's address space: the rejected
- * span and the boundary it must move are named by current-round line refs
- * (`items`), so the model can fix the call without translating internal
- * ordinals.  An interval bound that occupies no line is reported as such
- * with a re-read instruction instead of a fabricated ref.
- *
- * Zero-mutation: the returned collections describe the apply, they do
- * not consume anything.  The apply-time gates (no-new-content,
- * negative-benefit) run later on the prepared payload.
- *
- * @param snapshot - The projection snapshot (region view the interval
- *   estimate and the resolved block spans are measured over).
- * @param items - The numbered view items of the current round (the
- *   address space the rejected range is reported back in).
- * @param state - The session state (block collection, read-only here).
- * @param protection - This round's protection map.
- * @param options - The phantom threshold.
- * @param start - First ordinal (inclusive).
- * @param end - Last ordinal (exclusive).
- * @returns The gate outcome.
+ * Returns the active blocks the span would consume and inactive blocks it
+ * would cover, so the caller can price the summary against them.
  */
 export function validateRange(
   snapshot: Projection,
@@ -395,12 +150,7 @@ export function validateRange(
   });
   const span = spanLabel(items, start, end);
 
-  // ── Active-tail gate ───────────────────────────────────────────────
   if (end > protection.activeStart) {
-    // `activeStart` is exclusive for the free zone: the last compressible
-    // line is the last unit ending at or before it (the unit crossing the
-    // boundary is protected), and the model needs that line (or the
-    // knowledge that no such line exists) rather than the raw ordinal.
     const lastFree = lastFreeRef(items, protection.activeStart);
     if (lastFree === undefined) {
       return failed(
@@ -416,7 +166,6 @@ export function validateRange(
     );
   }
 
-  // ── User-instruction gate ──────────────────────────────────────────
   const instructions = protection.instructions.filter(
     (ordinal) => start <= ordinal && ordinal < end,
   );
@@ -436,11 +185,9 @@ export function validateRange(
     );
   }
 
-  // ── Overlap / swallow discovery ────────────────────────────────────
   const swallowed: ConsumedBlockRef[] = [];
   const coveredInactive: ConsumedBlockRef[] = [];
   for (const [id, block] of state.blocks) {
-    // Non-empty intersection of two half-open intervals.
     const intersects = Math.max(block.start, start) < Math.min(block.end, end);
     if (!intersects) continue;
     const fullyCovered = start <= block.start && block.end <= end;
@@ -460,17 +207,10 @@ export function validateRange(
       }
       swallowed.push({ id, block });
     } else if (fullyCovered) {
-      // Terminal-status block fully re-covered: it folds nothing of its
-      // own, so it is never consumed again, but the record is absorbed —
-      // carried so it gets an index line, and so its tokens are netted
-      // when a swallowed active block already folds its interval away.
-      // Partially covered terminal blocks are ordinary content again and
-      // ignored entirely.
       coveredInactive.push({ id, block });
     }
   }
 
-  // ── Phantom gate ───────────────────────────────────────────────────
   const segTokens = estimateIntervalTokens(history, start, end);
   if (segTokens < options.thresholdTokens) {
     return failed(
@@ -483,44 +223,13 @@ export function validateRange(
   return { error: null, swallowed, coveredInactive };
 }
 
-// ---------------------------------------------------------------------------
-// Apply-time gates and payload preparation
-// ---------------------------------------------------------------------------
-
-/**
- * A gate-checked payload ready to be committed.
- *
- * The token account is computed exactly once, here at prepare time;
- * `commitPreparedRange` mutates from these figures without recomputing
- * them.
- */
 interface PreparedRange {
-  /** The merged summary text stored on the new block. */
   summary: string;
-  /** Heuristic estimate of the merged summary text. */
   summaryTokens: number;
-  /**
-   * The block's token account: interval estimate + swallowed
-   * pending-mark tokens − consumed active blocks − netted covered
-   * inactive records.
-   */
   compressedTokens: number;
-  /** Count of pending marks the landed range swallows. */
   markCount: number;
 }
 
-/**
- * Collect the pending marks anchored inside an interval.
- *
- * Read-only counterpart of the `clearConsumedBlockRange` accounting:
- * effective marks are never swallowed, so only non-effective marks whose
- * anchor ordinal falls in `[start, end)` count.
- *
- * @param state - The session state.
- * @param start - First ordinal (inclusive).
- * @param end - Last ordinal (exclusive).
- * @returns The summed content tokens and the count of the pending marks.
- */
 function pendingMarkStats(
   state: SessionState,
   start: number,
@@ -538,19 +247,6 @@ function pendingMarkStats(
   return { tokens, count };
 }
 
-/**
- * Merge the model summary with one-line index entries of absorbed blocks.
- *
- * Every record whose content the new block absorbs gets an index line —
- * both the consumed (swallowed) active blocks and the fully-covered
- * inactive ones — sorted by block id.  The consumed bodies are never
- * carried over, and a missing title renders as `（无标题）`.  A
- * whitespace-only model summary is dropped.
- *
- * @param modelSummary - The model-written summary for the range.
- * @param validation - The validated range (absorbed block collections).
- * @returns The merged summary text.
- */
 function mergeSummary(
   modelSummary: string,
   validation: RangeValidation,
@@ -571,28 +267,8 @@ function mergeSummary(
   return lines.join("\n");
 }
 
-/**
- * Sum the compressed tokens of the absorbed records the range nets out.
- *
- * A terminal-status block folds nothing of its own: its interval shows
- * in the view either as ordinary messages (restored, or invalidated by a
- * content change) or inside the summary of an active block that consumed
- * it.  Only the second case is netted.  A consuming block's own
- * `compressedTokens` was computed with the swallowed interval taken out,
- * so the range's raw interval estimate has to take those tokens out
- * through the absorbed record as well, otherwise the same content is
- * counted twice.  A record whose content is back in the view is fresh
- * compression material, and netting it would erase the very gain the
- * range is claiming.
- *
- * @param validation - The gate outcome for the range.
- * @returns The compressed tokens to subtract from the range estimate.
- */
 function nettedCoveredInactiveTokens(validation: RangeValidation): number {
   return validation.coveredInactive.reduce((sum, ref) => {
-    // Strict containment: an absorbed record sharing a consuming block's
-    // interval exactly describes the same content that block already
-    // counts in full, so only the block is netted.
     const nested = validation.swallowed.some(
       (parent) =>
         parent.block.start <= ref.block.start &&
@@ -604,23 +280,6 @@ function nettedCoveredInactiveTokens(validation: RangeValidation): number {
   }, 0);
 }
 
-/**
- * Prepare a validated range's payload and run the apply-time gates.
- *
- * Zero-mutation: builds the merged summary and the token arithmetic,
- * then fires the no-new-content gate (net compressible tokens <= 0) and
- * the negative-benefit gate (merged summary not smaller than the net
- * benefit) — both reject before any mutation.  The pending-mark tokens
- * swallowed by the landed range are included in the net figure.  The
- * computed account travels on the prepared payload so the commit phase
- * never recomputes it.
- *
- * @param history - The transcript.
- * @param state - The session state (read-only here).
- * @param range - The resolved range with its validated title and summary.
- * @param validation - The gate outcome (absorbed block collections).
- * @returns The prepared payload, or the failing gate's error.
- */
 function prepareRange(
   history: HostMessage[],
   state: SessionState,
@@ -641,7 +300,6 @@ function prepareRange(
   const compressedTokens =
     intervalTokens + markStats.tokens - consumedTokens - coveredInactiveTokens;
 
-  // ── No-new-content gate ────────────────────────────────────────────
   if (compressedTokens <= 0) {
     return {
       prepared: {
@@ -659,11 +317,8 @@ function prepareRange(
   const summary = mergeSummary(range.summary, validation);
   const summaryTokens = estimateTokenCount(summary);
 
-  // ── Negative-benefit gate on the merged summary ────────────────────
   if (summaryTokens >= compressedTokens) {
     return {
-      // Rejection payloads are inert: the caller aborts on `error`, so
-      // every field is zeroed like the no-new-content branch above.
       prepared: {
         summary: "",
         summaryTokens: 0,
@@ -687,26 +342,6 @@ function prepareRange(
   };
 }
 
-/**
- * Commit a prepared range: consume the swallowed blocks, swallow the
- * pending marks of the landed interval, and create the new block.
- *
- * Runs only after every gate passed, so it cannot fail.  The block's
- * `compressedTokens` comes verbatim from the prepared payload — the
- * single token account computed at prepare time — and its `spanHash`
- * is computed over the interval at creation so `validateBlock` can
- * self-verify the coverage later.  `clearConsumedBlockRange` still runs
- * for its deletion side effect (the swallowed pending marks leave the
- * collection); its return value is not read here.
- *
- * @param snapshot - The projection snapshot (span hash resolves tool
- *   names through the invocation table).
- * @param state - The session state (mutated).
- * @param range - The resolved range with its validated title.
- * @param validation - The gate outcome (swallowed blocks consumed).
- * @param prepared - The gate-checked payload (token account + summary).
- * @returns The newly created block.
- */
 function commitPreparedRange(
   snapshot: Projection,
   state: SessionState,
@@ -735,25 +370,6 @@ function commitPreparedRange(
   return block;
 }
 
-// ---------------------------------------------------------------------------
-// Batch compression
-// ---------------------------------------------------------------------------
-
-/**
- * Validate a single range's title (loud Chinese guidance).
- *
- * The title becomes the block's one-line index entry when a wider
- * recompression consumes this block, so it must be short and non-empty.
- * Control characters would split the single-line index lines, and runs
- * of 3+ hyphens would visually merge with the `--- b<N>: <title> ---`
- * separators — both rejected so the model retries.  The text names the
- * offending field only; the caller labels it with the failing range's
- * 1-based index.
- *
- * @param title - The raw title string.
- * @returns The trimmed, validated title.
- * @throws The guidance error (relative to the range) when the title is invalid.
- */
 function validateRangeTitle(title: string): string {
   const trimmed = title.trim();
   if (trimmed.length === 0) {
@@ -783,52 +399,15 @@ function validateRangeTitle(title: string): string {
   return trimmed;
 }
 
-/**
- * A range that passed resolution and gate validation.
- */
 interface ValidatedRange {
-  /** 1-based request index. */
   index: number;
-  /** The original range input. */
   range: CompressRangeInput;
-  /** The trimmed title. */
   title: string;
-  /** The resolved ordinal interval. */
   start: number;
-  /** The resolved ordinal interval (exclusive). */
   end: number;
 }
 
-/**
- * Batch-compress N ranges atomically against the same snapshot.
- *
- * Pipeline:
- * 1. Per-range input checks (maxRanges overflow, title rules) and
- *    endpoint resolution — failures are collected, not thrown.
- * 2. Per-range gate validation against the same transcript and block
- *    snapshot — a block created by an earlier range of the call is not
- *    yet registered, so it cannot influence a later range's gates.
- * 3. Cross-range rules: no overlapping spans; no range may consume the
- *    would-be block of an earlier range of the same call.
- * 4. Apply-time gates (no-new-content, negative-benefit) pre-flight for
- *    every range — again with zero mutation.
- * 5. Apply the whole batch in a single mutation pass, computing each
- *    block's span hash at creation and swallowing the pending marks the
- *    landed intervals cover.
- *
- * Any failure anywhere rejects the whole call: `created` is empty and
- * the state is untouched.  A single-range call is a length-1 array.
- *
- * @param snapshot - The projection snapshot (region view plus the
- *   invocation table feeding the span hashes).
- * @param items - The numbered view items of the current round.
- * @param state - The session state (mutated only on full-batch success).
- * @param protection - This round's protection map.
- * @param options - Phantom threshold and range bound.
- * @param ranges - The requested ranges, in order.
- * @returns The created blocks, the per-range failures, and the swallowed
- *   pending-mark count.
- */
+/** All-or-nothing: one failed range creates no blocks and changes nothing. */
 export function compressRanges(
   snapshot: Projection,
   items: NumberedItem[],
@@ -838,7 +417,6 @@ export function compressRanges(
   ranges: CompressRangeInput[],
 ): CompressResult {
   const history = snapshot.messages;
-  // ── Whole-call input gate ──────────────────────────────────────────
   if (options.maxRanges !== undefined && ranges.length > options.maxRanges) {
     return {
       created: [],
@@ -851,7 +429,6 @@ export function compressRanges(
     };
   }
 
-  // ── Phase 1: titles + endpoint resolution (zero mutation) ──────────
   const failures: RangeFailure[] = [];
   const validated: ValidatedRange[] = [];
   for (let i = 0; i < ranges.length; i++) {
@@ -883,7 +460,6 @@ export function compressRanges(
   if (failures.length > 0)
     return { created: [], failed: failures, swallowedMarks: 0 };
 
-  // ── Phase 2: per-range gates against the same snapshot ─────────────
   const gateResults: RangeValidation[] = [];
   for (const entry of validated) {
     const result = validateRange(
@@ -907,7 +483,6 @@ export function compressRanges(
   if (failures.length > 0)
     return { created: [], failed: failures, swallowedMarks: 0 };
 
-  // ── Phase 3: cross-range rules (zero mutation) ─────────────────────
   for (let i = 1; i < validated.length; i++) {
     const seg = validated[i];
     for (let j = 0; j < i; j++) {
@@ -947,7 +522,6 @@ export function compressRanges(
   if (failures.length > 0)
     return { created: [], failed: failures, swallowedMarks: 0 };
 
-  // ── Phase 4: apply-time gates pre-flight (zero mutation) ───────────
   const preparedList: Array<{
     entry: ValidatedRange;
     result: RangeValidation;
@@ -980,7 +554,6 @@ export function compressRanges(
   if (failures.length > 0)
     return { created: [], failed: failures, swallowedMarks: 0 };
 
-  // ── Phase 5: apply the whole batch (single mutation pass) ──────────
   const created: Block[] = [];
   let swallowedMarks = 0;
   for (const { entry, result, prepared } of preparedList) {

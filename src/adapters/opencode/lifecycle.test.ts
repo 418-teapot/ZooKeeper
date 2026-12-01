@@ -1,14 +1,3 @@
-/**
- * Tests for the OpenCode lifecycle mapping (`lifecycle.ts`).
- *
- * OpenCode announces session creation and deletion separately and disposes
- * the plugin as a whole, so a deletion stops one session with
- * `delete-session` while the plugin's own dispose releases the runtime of
- * every remaining session.  Neither session event carries a reason, so the
- * host event name is what the kernel records.  The expectations below are
- * the kernel's observable effects — factory, `start` and disposer calls
- * with their mode — plus the returned outcome.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -20,14 +9,6 @@ import { createSessionLifecycle } from "../../core/session/lifecycle.js";
 import { createSessionResourceCatalog } from "../../core/session/resources.js";
 import { createOpenCodeLifecycleMapping } from "./lifecycle.js";
 
-/**
- * Build the operations the mapping drives, over a kernel that records
- * every creation, start and disposal call.
- *
- * The mapping runs against the real coordinator, so the assertions read
- * the resource effects an OpenCode event produces rather than the calls
- * the mapping makes.
- */
 function buildLifecycle(log: string[], failSessionDispose = false) {
   const extension = defineExtensionService({
     name: "ext",
@@ -62,7 +43,6 @@ function buildLifecycle(log: string[], failSessionDispose = false) {
   return createSessionLifecycle(kernel, createSessionResourceCatalog([]));
 }
 
-/** An OpenCode session event as the `event` hook receives it. */
 function sessionEvent(type: string, id?: string) {
   return { type, properties: { info: id === undefined ? {} : { id } } };
 }
@@ -94,7 +74,6 @@ describe("OpenCode lifecycle mapping", () => {
       sessionEvent("session.deleted", "session-1"),
     );
 
-    // Two starts: `create:ext`, then each session's create and start.
     assert.deepEqual(log.slice(5), [
       "dispose:worker:session-1:session.deleted:delete-session",
     ]);
@@ -104,7 +83,6 @@ describe("OpenCode lifecycle mapping", () => {
       report: { errors: [] },
     });
 
-    // The surviving session keeps its resources until its own stop.
     await mapping.dispose();
     assert.deepEqual(log.slice(6), [
       "dispose:worker:session-2:dispose:release-runtime",
@@ -163,7 +141,6 @@ describe("OpenCode lifecycle mapping", () => {
       },
       { scope: "session", sessionID: "session-1", service: "worker" },
     );
-    // The extension disposer still ran after the failing session cleanup.
     assert.deepEqual(log.slice(3), [
       "dispose:worker:session-1:dispose:release-runtime",
       "dispose:ext:dispose",

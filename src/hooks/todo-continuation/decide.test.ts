@@ -1,19 +1,8 @@
-/**
- * Tests for the todo-continuation strategy (`decide.ts`).
- *
- * Locks the strategy's short-circuit gate order and each silence reason
- * (`empty` / `no-active`), the wake text format (fixed directive with the
- * blocked contract, status summary, remaining-task lines with block
- * reasons), and the purity contract.  The engine-level interlocks
- * (not-settled, budget-exhausted, awaiting-progress lock) are covered at
- * the core layer (`src/core/loop/engine.test.ts`).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TodoItemView, TodoStatus } from "../../core/todo/types.js";
 import { CONTINUATION_PROMPT, decide } from "./decide.js";
 
-/** Build a task view from a status, a content label, and an optional blocker. */
 function item(
   status: TodoStatus,
   content = `task-${status}`,
@@ -101,7 +90,6 @@ describe("decide — wake text", () => {
     assert.equal(decision.kind, "wake");
     if (decision.kind !== "wake") return;
 
-    // completed = 1, total = 5; remaining = in_progress + pending + blocked.
     assert.ok(
       decision.text.includes("[Status: 1/5 completed, 3 remaining]"),
       decision.text,
@@ -110,7 +98,6 @@ describe("decide — wake text", () => {
     assert.ok(decision.text.includes("- [in_progress] write decide"));
     assert.ok(decision.text.includes("- [pending] add tests"));
     assert.ok(decision.text.includes("- [blocked] wait on API"));
-    // Completed and abandoned tasks are not listed.
     assert.ok(!decision.text.includes("scaffold module"));
     assert.ok(!decision.text.includes("drop legacy path"));
   });

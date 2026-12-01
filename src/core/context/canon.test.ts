@@ -1,13 +1,3 @@
-/**
- * Tests for the mutation-invariant message projection (`canon.ts`).
- *
- * Covers the mutation-invariance guarantee: every text mutation the
- * core itself performs (tool-output / tool-input placeholder
- * replacement) must leave `canon` unchanged, while real content changes
- * must always change it.  Also covers concatenation boundary ambiguity
- * and hidden-message behavior.  All fixtures are built through the lens
- * testkit; `canon` observes each message through a projection of one.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -24,14 +14,9 @@ import {
   PRUNED_TOOL_OUTPUT_REPLACEMENT,
 } from "./message-parts.js";
 
-/** Canon of a single message via a one-message projection. */
 function canon1(msg: HostMessage): string {
   return canon(projectMessages([msg]), 0);
 }
-
-// ---------------------------------------------------------------------------
-// Mutation invariance — core-side rewrites must not change canon
-// ---------------------------------------------------------------------------
 
 describe("mutation invariance", () => {
   it("tool-output placeholder replacement leaves canon unchanged", () => {
@@ -60,10 +45,6 @@ describe("mutation invariance", () => {
     assert.equal(canon1(msg), before);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Real content change must change canon
-// ---------------------------------------------------------------------------
 
 describe("content change", () => {
   it("a one-character content change changes canon", () => {
@@ -123,9 +104,6 @@ describe("content change", () => {
   });
 
   it("an unpaired tool region contributes the empty name (fail-closed)", () => {
-    // A bare tool-output region with no invocation table entry (an
-    // orphan result message) hashes with the empty-string name — the
-    // pairing information simply is not there.
     const orphan: HostMessage = {
       role: "toolResult",
       hidden: false,
@@ -134,10 +112,6 @@ describe("content change", () => {
     assert.equal(canon1(orphan), JSON.stringify(["toolResult", [], [], [""]]));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Structural boundaries — no concatenation ambiguity
-// ---------------------------------------------------------------------------
 
 describe("structural boundary", () => {
   it("component concatenation is unambiguous (ab+c vs a+bc)", () => {
@@ -165,10 +139,6 @@ describe("structural boundary", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Hidden messages — canon ignores the flag, the caller decides
-// ---------------------------------------------------------------------------
 
 describe("hidden messages", () => {
   it("computes canon normally and ignores the hidden flag", () => {

@@ -1,16 +1,3 @@
-/**
- * Tests for the in-memory session state registry (`session-state.ts`).
- *
- * Covers the committed-state cache (one store load per session, one
- * object per session, no TTL and no background write), the permit-gated
- * `read`/`commit` protocol (draft isolation, per-session serialisation,
- * cancellation before or during the change), and the lifecycle cleanup
- * verbs (`release`, `evict`, `delete`).  One test locks the guarantee
- * that work on one session never writes another session's state.  All
- * tests run against a scratch store over a temporary directory; a
- * counting wrapper observes store load/save traffic and records which
- * sessions were saved.
- */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -26,11 +13,6 @@ import {
 import { type Block, markKey } from "./state.js";
 import { createStateStore, type StateStore } from "./store.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** A block fixture over `[0, 3)`. */
 function makeBlock(overrides: Partial<Block> = {}): Block {
   return {
     start: 0,
@@ -45,7 +27,6 @@ function makeBlock(overrides: Partial<Block> = {}): Block {
   };
 }
 
-/** Store call counters for the counting wrapper. */
 interface Counts {
   loads: number;
   saves: number;
@@ -53,7 +34,6 @@ interface Counts {
   savedSessions: string[];
 }
 
-/** Wrap a store and count its load/save/delete calls. */
 function countingStore(inner: StateStore): {
   store: StateStore;
   counts: Counts;
@@ -80,7 +60,6 @@ function countingStore(inner: StateStore): {
   return { store, counts };
 }
 
-/** A fresh manager over a fresh counting store on the given directory. */
 function makeManager(dir: string): {
   manager: SessionStateManager;
   counts: Counts;
@@ -89,7 +68,6 @@ function makeManager(dir: string): {
   return { manager: createSessionStateManager(store), counts };
 }
 
-/** Wrap a store whose next write fails, standing in for a full disk. */
 function failingStore(inner: StateStore): {
   store: StateStore;
   failNextWrite: () => void;
@@ -114,12 +92,10 @@ function failingStore(inner: StateStore): {
   };
 }
 
-/** Block every later atomic write of one session at the temp file. */
 function blockWrites(dir: string, sessionId: string): void {
   mkdirSync(join(dir, `.${sessionId}.json.tmp`));
 }
 
-/** Persist one block for `sessionId` outside the counted store. */
 function seedBlock(
   dir: string,
   sessionId: string,
@@ -132,12 +108,10 @@ function seedBlock(
   store.save(sessionId, state);
 }
 
-/** A permit the test itself revokes, standing in for the kernel's. */
 interface TestPermit extends WorkPermit {
   revoke(): void;
 }
 
-/** Create an active permit for `sessionID`. */
 function makePermit(sessionID: string): TestPermit {
   let active = true;
   return {
@@ -150,12 +124,10 @@ function makePermit(sessionID: string): TestPermit {
   };
 }
 
-/** Resolve after `ms` so a held commit stays in flight. */
 function tick(ms = 5): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** A gate the test opens to let a blocked change finish. */
 function makeGate(): { wait: Promise<void>; open: () => void } {
   let open = (): void => {};
   const wait = new Promise<void>((resolve) => {
@@ -163,10 +135,6 @@ function makeGate(): { wait: Promise<void>; open: () => void } {
   });
   return { wait, open };
 }
-
-// ---------------------------------------------------------------------------
-// 1. Public surface
-// ---------------------------------------------------------------------------
 
 describe("public surface", () => {
   const dir = makeTmpDir("zoo-session-state");
@@ -184,10 +152,6 @@ describe("public surface", () => {
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 2. Committed-state cache
-// ---------------------------------------------------------------------------
 
 describe("committed-state cache", () => {
   const dir = makeTmpDir("zoo-session-state");
@@ -228,10 +192,6 @@ describe("committed-state cache", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 3. Permit-gated read
-// ---------------------------------------------------------------------------
-
 describe("permit-gated read", () => {
   const dir = makeTmpDir("zoo-session-state");
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -261,10 +221,6 @@ describe("permit-gated read", () => {
     assert.equal(counts.loads, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 4. Permit-gated commit
-// ---------------------------------------------------------------------------
 
 describe("permit-gated commit", () => {
   const dir = makeTmpDir("zoo-session-state");
@@ -407,10 +363,6 @@ describe("permit-gated commit", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 4b. Persistence failure
-// ---------------------------------------------------------------------------
-
 describe("persistence failure", () => {
   const dir = makeTmpDir("zoo-session-state");
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -514,10 +466,6 @@ describe("persistence failure", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 5. Release
-// ---------------------------------------------------------------------------
-
 describe("release", () => {
   const dir = makeTmpDir("zoo-session-state");
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -544,7 +492,6 @@ describe("release", () => {
     assert.equal(stored.blocks.get(1)?.summary, "summary text");
     assert.equal(stored.marks.get(markKey(2))?.contentTokens, 7);
 
-    // The cache was dropped: the next read loads from the file again.
     assert.equal(
       manager.read(permit, (state) => state.blocks.size),
       1,
@@ -577,10 +524,6 @@ describe("release", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 6. Explicit evict (silent drop, no write-back)
-// ---------------------------------------------------------------------------
-
 describe("explicit evict", () => {
   const dir = makeTmpDir("zoo-session-state");
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -607,7 +550,6 @@ describe("explicit evict", () => {
     await manager.commit(permit, (state) => {
       state.blocks.set(1, makeBlock());
     });
-    // Simulate the session-deleted path: the file is gone from disk.
     manager.store.delete("sess-evict-2");
     const savesBefore = counts.saves;
     manager.evict("sess-evict-2");
@@ -646,10 +588,6 @@ describe("explicit evict", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. Delete
-// ---------------------------------------------------------------------------
-
 describe("delete", () => {
   const dir = makeTmpDir("zoo-session-state");
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -672,10 +610,6 @@ describe("delete", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 8. No cross-session write-back
-// ---------------------------------------------------------------------------
-
 describe("no cross-session write-back", () => {
   const dir = makeTmpDir("zoo-session-state");
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -685,7 +619,6 @@ describe("no cross-session write-back", () => {
     const a = makePermit("sess-iso-a");
     const b = makePermit("sess-iso-b");
 
-    // Both sessions are cached; B carries a committed block.
     await manager.commit(b, (state) => {
       state.blocks.set(2, makeBlock({ start: 4, end: 8 }));
     });
@@ -693,7 +626,6 @@ describe("no cross-session write-back", () => {
     const bState = manager.read(b, (state) => state);
     assert.equal(bState?.blocks.size, 1);
 
-    // From here on, only A's own work may reach the store.
     counts.saves = 0;
     counts.savedSessions.length = 0;
     await manager.commit(a, (state) => {
@@ -707,7 +639,6 @@ describe("no cross-session write-back", () => {
       "B's cache stays untouched",
     );
 
-    // Releasing B saves only its own committed state.
     manager.release("sess-iso-b");
     assert.deepEqual(counts.savedSessions, ["sess-iso-a", "sess-iso-b"]);
     const storedB = createStateStore(dir).load("sess-iso-b");
@@ -719,10 +650,6 @@ describe("no cross-session write-back", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// 9. Per-session serialisation scope
-// ---------------------------------------------------------------------------
 
 describe("per-session serialisation scope", () => {
   const dir = makeTmpDir("zoo-session-state");

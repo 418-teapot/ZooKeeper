@@ -1,20 +1,3 @@
-/**
- * Tests for the todo tool adapter.
- *
- * Covers: the nine-operation routing through one scripted session sequence
- * (each step asserting the echoed summary and the resulting store state), the
- * flat argument parsing (per-op field whitelist, missing/malformed payload,
- * empty contents, unknown fields), the
- * op-inference fallback for a missing `op`, the rule that every rejection
- * ends with a copy-ready example call, batch atomicity (a refused call leaves
- * the stored state untouched and writes no snapshot), the
- * transcript-truthfulness rule (every successful mutating call writes a fresh
- * `{ op, phases }` snapshot as the result's data, a refused call and a
- * `view` write nothing), the restore loop through an injected store, the
- * missing-session-ID error, the renderer attachment seam, the fail-closed
- * registration gate (no `todoStore` / no `toolHost` → zero tools), and the
- * store gate that keeps concurrently dispatched calls from losing updates.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { ModeProfile } from "../core/config-types.js";
@@ -27,13 +10,8 @@ import { composeForTest, facts } from "../testkits/compose.js";
 import { _resetForTesting } from "../utils/logger.js";
 import { parseTodoArgs, unit as todoUnit } from "./todo.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures & teardown
-// ---------------------------------------------------------------------------
-
 const TEST_SESSION_ID = "sess-todo-tool";
 
-/** A minimal mode profile enabling exactly the todo tool unit. */
 const TODO_TOOL_PROFILE: ModeProfile = {
   name: "test",
   agents: [],
@@ -43,32 +21,21 @@ const TODO_TOOL_PROFILE: ModeProfile = {
   commands: [],
 };
 
-/** The call context every test call uses. */
 const CALL: ToolCallContext = {
   sessionID: "sess-todo-tool",
   signal: new AbortController().signal,
 };
 
-/** The transcript, simulated as a newest-first list of written details. */
 let transcript: unknown[] = [];
 
-/** The store instance the last `makeTool()` wired, for state assertions. */
 let activeStore: ReturnType<typeof createTodoStore> | undefined;
 
-/** Reset the logger, the fake transcript, and the injected store handle. */
 afterEach(() => {
   _resetForTesting();
   transcript = [];
   activeStore = undefined;
 });
 
-/**
- * Instantiate the tool through the unit descriptor over a FRESH store built
- * on the fake transcript — mirroring the real host, where each extension
- * instance owns its store.
- *
- * @returns The single contributed tool.
- */
 function makeTool(): ToolContribution {
   const store = createTodoStore(async () => transcript);
   activeStore = store;
@@ -85,13 +52,6 @@ function makeTool(): ToolContribution {
   return tools[0];
 }
 
-/**
- * Run one call, capture any returned snapshot onto the fake transcript, and
- * return the echoed summary text.
- *
- * A returned snapshot is `unshift`ed so the transcript stays newest-first,
- * exactly as the host's scan of persisted tool results would.
- */
 async function run(
   tool: ToolContribution,
   args: Record<string, unknown>,
@@ -101,18 +61,15 @@ async function run(
   return result.text;
 }
 
-/** Read the live state from the store the last `makeTool()` injected. */
 async function state(): Promise<TodoPhase[]> {
   assert.ok(activeStore, "makeTool() must run before reading state");
   return activeStore.get(TEST_SESSION_ID);
 }
 
-/** All task contents currently held, in list order. */
 function contents(phases: TodoPhase[]): string[] {
   return phases.flatMap((phase) => phase.tasks.map((task) => task.content));
 }
 
-/** The status of one task by exact content, or `undefined` when absent. */
 function statusOf(phases: TodoPhase[], content: string): string | undefined {
   for (const phase of phases) {
     const task = phase.tasks.find((candidate) => candidate.content === content);
@@ -121,7 +78,6 @@ function statusOf(phases: TodoPhase[], content: string): string | undefined {
   return undefined;
 }
 
-/** Run the parser, requiring a copy-ready example in every rejection. */
 function expectRejection(args: unknown, fragment: string, label: string): void {
   assert.throws(
     () => parseTodoArgs(args),
@@ -149,15 +105,10 @@ function expectRejection(args: unknown, fragment: string, label: string): void {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Nine-operation routing (one scripted sequence)
-// ---------------------------------------------------------------------------
-
 describe("todo tool operations", () => {
   it("routes all nine ops through a scripted sequence", async () => {
     const tool = makeTool();
 
-    // 1. init — canonical phased list; the earliest task is auto-promoted.
     const initText = await run(tool, {
       op: "init",
       list: [
@@ -176,7 +127,6 @@ describe("todo tool operations", () => {
       "Write release notes",
     ]);
 
-    // 2. start — the pointer moves; the earlier in-progress task falls back.
     const startText = await run(tool, {
       op: "start",
       task: "Write release notes",
@@ -184,8 +134,6 @@ describe("todo tool operations", () => {
     assert.match(startText, /Write release notes \[in_progress] \(Ship\)/);
     assert.match(startText, /Install dependencies \[pending] \(Setup\)/);
 
-    // 3. done — completed work is counted, never echoed as remaining; the
-    // next pending task is auto-promoted by normalization.
     const doneText = await run(tool, {
       op: "done",
       task: "Write release notes",
@@ -193,7 +141,6 @@ describe("todo tool operations", () => {
     assert.match(doneText, /Overall: 1\/3 done/);
     assert.equal(statusOf(await state(), "Write release notes"), "completed");
 
-    // 4. append — a new task lands in the named phase as pending.
     const appendText = await run(tool, {
       op: "append",
       phase: "Ship",
@@ -201,7 +148,6 @@ describe("todo tool operations", () => {
     });
     assert.match(appendText, /Tag release \[pending] \(Ship\)/);
 
-    // 5. block — blocked work is counted separately and carries its reason.
     const blockText = await run(tool, {
       op: "block",
       task: "Tag release",
@@ -210,12 +156,10 @@ describe("todo tool operations", () => {
     assert.match(blockText, /1 blocked/);
     assert.equal(statusOf(await state(), "Tag release"), "blocked");
 
-    // 6. unblock — back to pending, blocker cleared.
     const unblockText = await run(tool, { op: "unblock", task: "Tag release" });
     assert.doesNotMatch(unblockText, /blocked/);
     assert.equal(statusOf(await state(), "Tag release"), "pending");
 
-    // 7. drop — abandoned work counts as closed.
     const dropText = await run(tool, {
       op: "drop",
       task: "Configure environment",
@@ -223,7 +167,6 @@ describe("todo tool operations", () => {
     assert.match(dropText, /Overall: 2\/4 done/);
     assert.equal(statusOf(await state(), "Configure environment"), "abandoned");
 
-    // 8. rm — the task disappears from the list entirely.
     const rmText = await run(tool, { op: "rm", task: "Configure environment" });
     assert.doesNotMatch(rmText, /Configure environment/);
     assert.deepEqual(contents(await state()), [
@@ -232,7 +175,6 @@ describe("todo tool operations", () => {
       "Tag release",
     ]);
 
-    // 9. view — read-only echo of the same state.
     const viewText = await run(tool, { op: "view" });
     assert.match(viewText, /Overall: 1\/3 done/);
     assert.match(viewText, /Install dependencies \[in_progress]/);
@@ -252,7 +194,6 @@ describe("todo tool operations", () => {
         `${op} without a task must leave the list intact`,
       );
     }
-    // Clearing the list still works — one explicit rm per task.
     await run(tool, { op: "rm", task: "One" });
     await run(tool, { op: "rm", task: "Two" });
     assert.equal(await run(tool, { op: "view" }), "Todo list is empty.");
@@ -267,13 +208,10 @@ describe("todo tool operations", () => {
         { phase: "P2", tasks: ["c"] },
       ],
     });
-    // init promotes the earliest pending: "a" is in_progress inside P1.
     const text = await run(tool, { op: "drop", phase: "P1" });
     const after = await state();
     assert.equal(statusOf(after, "a"), "abandoned");
     assert.equal(statusOf(after, "b"), "abandoned");
-    // Every task of the dropped phase is abandoned, so the promotion can
-    // only land on the next pending outside it.
     assert.equal(statusOf(after, "c"), "in_progress");
     assert.match(text, /Overall: 2\/3 done, 1 open/);
   });
@@ -295,10 +233,6 @@ describe("todo tool operations", () => {
     assert.match(text, /Fresh plan \[in_progress] \(Redo\)/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Loud Chinese argument validation (every rejection carries an example)
-// ---------------------------------------------------------------------------
 
 describe("todo tool argument validation", () => {
   it("rejects an unknown op, naming the vocabulary", () => {
@@ -407,8 +341,6 @@ describe("todo tool argument validation", () => {
   });
 
   it("refuses a stray items field as the unknown field it is", () => {
-    // `items` is not part of the argument vocabulary: it gets the generic
-    // unknown-field refusal, exactly like a field that never existed.
     expectRejection(
       { op: "init", items: ["a"] },
       '含未知字段 "items"：init 只接受 list/tasks/phase',
@@ -419,7 +351,6 @@ describe("todo tool argument validation", () => {
       '含未知字段 "items"：done 只接受 task',
       "done unknown items",
     );
-    // A never-existing field is refused the same way.
     expectRejection(
       { op: "init", todos: ["a"] },
       '含未知字段 "todos"',
@@ -433,7 +364,6 @@ describe("todo tool argument validation", () => {
       "init 带 list 时不能带 phase",
       "init list + phase",
     );
-    // The same refusal applies to the inferred (op-less) shape.
     expectRejection(
       { list: [{ phase: "P", tasks: ["a"] }], phase: "Q" },
       "init 带 list 时不能带 phase",
@@ -496,14 +426,9 @@ describe("todo tool argument validation", () => {
       "view 是只读操作，不带任何字段",
       "view tasks",
     );
-    // The bare call is the only legal one.
     assert.deepEqual(parseTodoArgs({ op: "view" }), [{ op: "view" }]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Op inference for a missing op
-// ---------------------------------------------------------------------------
 
 describe("todo tool op inference", () => {
   it("infers init from a list", () => {
@@ -529,16 +454,13 @@ describe("todo tool op inference", () => {
     expectRejection({ phase: "P" }, "缺少 op", "phase alone");
     expectRejection({}, "缺少 op", "empty args");
     expectRejection({ reason: "waiting" }, "缺少 op", "reason alone");
-    // A field outside the payload vocabulary infers nothing.
     expectRejection({ items: ["a"] }, "缺少 op", "unknown field alone");
   });
 
   it("never overrides an explicit op", () => {
-    // tasks + phase would infer append, but an explicit init wins.
     assert.deepEqual(parseTodoArgs({ op: "init", tasks: ["a"], phase: "P" }), [
       { op: "init", tasks: ["a"], phase: "P" },
     ]);
-    // An explicit append keeps its meaning even where init would also fit.
     assert.deepEqual(
       parseTodoArgs({ op: "append", phase: "P", tasks: ["a"] }),
       [{ op: "append", phase: "P", tasks: ["a"] }],
@@ -546,14 +468,7 @@ describe("todo tool op inference", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Per-op field whitelist
-// ---------------------------------------------------------------------------
-
 describe("todo tool per-op fields", () => {
-  /**
-   * Assert an op rejects an inapplicable field, naming op + field + example.
-   */
   function expectFieldRejected(
     op: string,
     field: string,
@@ -566,7 +481,6 @@ describe("todo tool per-op fields", () => {
     );
   }
 
-  /** A field value of the right shape for whichever field is being probed. */
   function sampleValue(field: string): unknown {
     switch (field) {
       case "list":
@@ -667,16 +581,11 @@ describe("todo tool per-op fields", () => {
         `a stray ${field} field must never reach the 'every task' default`,
       );
     }
-    // And the list is still fully intact for a correctly targeted rm later.
     await run(tool, { op: "rm", task: "Alpha" });
     const text = await run(tool, { op: "rm", task: "Beta" });
     assert.equal(text, "Todo list cleared.");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Atomicity
-// ---------------------------------------------------------------------------
 
 describe("todo tool atomicity", () => {
   it("leaves the stored state untouched when the core rejects the call", async () => {
@@ -711,7 +620,6 @@ describe("todo tool atomicity", () => {
     await run(tool, { op: "init", tasks: ["Alpha", "Beta"] });
     const before = await state();
 
-    // An append of an existing content is reported, not applied.
     const text = await run(tool, {
       op: "append",
       phase: "P",
@@ -731,10 +639,6 @@ describe("todo tool atomicity", () => {
     assert.match(text, /Beta/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Snapshot details (transcript as the single source of truth)
-// ---------------------------------------------------------------------------
 
 describe("todo tool snapshot details", () => {
   it("writes a fresh { op, phases } snapshot after every successful mutating call", async () => {
@@ -779,8 +683,6 @@ describe("todo tool snapshot details", () => {
     await run(first, { op: "done", task: "A" });
     await run(first, { op: "append", phase: "Todos", tasks: ["C"] });
 
-    // A fresh store instance has an empty cache, so its first read restores
-    // from the newest-first candidates the host's scan supplies.
     const second = makeTool();
     const text = await run(second, { op: "view" });
     assert.match(text, /Overall: 1\/3 done/);
@@ -797,12 +699,7 @@ describe("todo tool snapshot details", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Registration gate
-// ---------------------------------------------------------------------------
-
 describe("todo tool concurrency", () => {
-  /** Read a task status out of a snapshot written by a mutating call. */
   function snapshotStatus(
     details: unknown,
     content: string,
@@ -818,18 +715,12 @@ describe("todo tool concurrency", () => {
       tool.execute({ op: "done", task: "Alpha" }, CALL),
       tool.execute({ op: "done", task: "Beta" }, CALL),
     ]);
-    // No lost update, and a total order: the call submitted first saw the
-    // base state (one of two done), the second read the first one's write.
     assert.match(first.text, /Overall: 1\/2 done/);
     assert.match(second.text, /Overall: 2\/2 done/);
     const final = await state();
     assert.equal(statusOf(final, "Alpha"), "completed");
     assert.equal(statusOf(final, "Beta"), "completed");
 
-    // And the two snapshots are explainable as a total order: exactly one
-    // of them still saw the base state, the other read the first call's
-    // write. Two snapshots off the same base would mean an unlocked
-    // read-modify-write.
     const both = (details: unknown) =>
       snapshotStatus(details, "Alpha") === "completed" &&
       snapshotStatus(details, "Beta") === "completed";
@@ -880,8 +771,6 @@ describe("todo tool concurrency", () => {
       tool.execute({ op: "done", task: "Alpha" }, CALL),
     ]);
 
-    // A refused operation is a summary with errors, not a rejection; the
-    // point is that the following call still ran and still took effect.
     assert.equal(outcomes[0].status, "fulfilled");
     assert.equal(outcomes[1].status, "fulfilled");
     assert.match(
@@ -892,8 +781,6 @@ describe("todo tool concurrency", () => {
   });
 
   it("never queues behind another session's store", async () => {
-    // Two tools over two stores are independent gates: the sequencer is
-    // per store, matching the state it protects.
     const first = createTodoStore(async () => []);
     const second = createTodoStore(async () => []);
     const depsFor = (store: ReturnType<typeof createTodoStore>) =>
@@ -969,9 +856,6 @@ describe("todo tool unit descriptor", () => {
 
   it("exposes a flat argument schema with every field optional", () => {
     const tool = makeTool();
-    // All fields optional at schema level: the runtime parser owns the
-    // per-op requirements so its shape inference and example-carrying
-    // errors stay reachable.
     assert.deepEqual(tool.required, []);
     assert.deepEqual(Object.keys(tool.args ?? {}).sort(), [
       "list",
@@ -981,7 +865,6 @@ describe("todo tool unit descriptor", () => {
       "task",
       "tasks",
     ]);
-    // Fields outside the schema carry no entry of their own.
     assert.equal(tool.args?.items, undefined);
     assert.equal(tool.args?.entries, undefined);
   });
@@ -1009,7 +892,6 @@ describe("todo tool unit descriptor", () => {
       );
     }
     assert.doesNotMatch(tool.description, /entries/);
-    // The batch list field is spelled `tasks` everywhere the model can see.
     assert.doesNotMatch(tool.description, /items/);
   });
 });

@@ -1,14 +1,3 @@
-/**
- * Tests for the pi host adapter factory (`adapter.ts`).
- *
- * Coverage:
- * - `applyEdits` returns a new array and leaves the input untouched while
- *   writing edits through the lens.
- * - `materialize` returns a new array and leaves the input untouched while
- *   applying the plan's line refs and constructing summary messages.
- * - `applyEdits` followed by `materialize` composes without mutating input.
- * - `appendUserMessage` appends a synthetic user message to a new array.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { RegionEdit, ViewItem } from "../../core/context/lens.js";
@@ -33,10 +22,6 @@ import type {
   PiUserMessage,
 } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
 function seedBlock(
   state: SessionState,
   messages: PiAgentMessage[],
@@ -59,9 +44,6 @@ function seedBlock(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Adapter contract
-// ---------------------------------------------------------------------------
 describe("pi adapter applyEdits", () => {
   it("returns a new array and leaves the input untouched", () => {
     const adapter = createPiAdapter();
@@ -103,14 +85,6 @@ describe("pi adapter applyEdits", () => {
 describe("pi adapter materialize", () => {
   const adapter = createPiAdapter();
 
-  /**
-   * Plan the view the way the pipeline does and materialize it.
-   *
-   * @param messages - The pi conversation to render.
-   * @param items - The folded view items.
-   * @param state - The session state.
-   * @returns The materialized conversation.
-   */
   function materializeRound(
     messages: PiAgentMessage[],
     items: ViewItem[],

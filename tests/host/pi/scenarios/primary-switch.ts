@@ -1,14 +1,3 @@
-/**
- * Core scenario 9: primary switch through the real host.
- *
- * Typing a `/<agent>` command replaces the pi session: the fresh runtime's
- * bind-time events already resolve the target primary, and the previous
- * session shuts down.  The checks prove the replacement happened, the new
- * session's injected prompt belongs to the target, and switching back
- * restores the first primary — all resolved from explicit session state by
- * the real host.
- */
-
 import { SESSION_START_REASONS } from "../harness/constants.js";
 import {
   assertNoExternalProvider,
@@ -16,16 +5,8 @@ import {
   type TraceRecord,
 } from "../harness/scenario-runtime.js";
 
-/** Marker line of every composed agent prompt. */
 const ROLE_MARKER = "你是";
 
-/**
- * The `before_agent_start` record of one session.
- *
- * @param trace - Trace records of the run.
- * @param sessionID - Session id to read.
- * @returns The last record of that session, or undefined.
- */
 function promptRecord(
   trace: readonly TraceRecord[],
   sessionID: string | null,
@@ -53,8 +34,6 @@ export const primarySwitch: ScenarioDefinition = {
       );
     const firstRuntime = startup?.runtime;
 
-    // A plain turn on the starting session: the probe records the system
-    // prompt ZooKeeper injected for it.
     await ctx.pi.prompt("E2E-SWITCH: 记录切换前的身份");
     const before = promptRecord(ctx.pi.trace(), initialID);
     ctx.checks.add({
@@ -67,7 +46,6 @@ export const primarySwitch: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // `/mola` is pi's real command path: the handler replaces the session.
     const switched = await ctx.pi.prompt("/mola");
     const afterSwitch = await ctx.pi.state();
     ctx.checks.add({
@@ -99,9 +77,6 @@ export const primarySwitch: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // The start that carries the target is the replacement's own: pi
-    // reports reason "new" and records the replaced session on the new
-    // session's header, which is the evidence ZooKeeper claims it by.
     ctx.checks.add({
       id: "switch_replacement_evidence",
       title: "切换的 session_start 携带 reason=new 与旧会话 parentSession",
@@ -113,8 +88,6 @@ export const primarySwitch: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // The replacement session's own turn: its prompt must be mola's, which
-    // proves the switch target reached the new runtime's bind-time handlers.
     await ctx.pi.prompt("E2E-SWITCH: 记录切换后的身份");
     const after = promptRecord(ctx.pi.trace(), afterSwitch.sessionId);
     ctx.checks.add({
@@ -128,7 +101,6 @@ export const primarySwitch: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // Switching back restores the first primary in yet another session.
     await ctx.pi.prompt("/dolphin");
     const back = await ctx.pi.state();
     await ctx.pi.prompt("E2E-SWITCH: 记录切回后的身份");

@@ -1,33 +1,3 @@
-/**
- * Tests for the ask-form dialog (`ask-dialog.ts`), driven headless.
- *
- * The dialog is exercised through its public component contract only —
- * `handleInput` key sequences in, `render(width)` lines and the `done`
- * outcome out — with a fake TUI, an identity theme (so text assertions
- * match literally), and injectable timers that let a test drive the
- * countdown expiry deterministically.
- *
- * Covered:
- *  - single-select answering (Enter commits, a single-question form closes);
- *  - multi-select toggle (Space) + confirm (Enter), and Enter with nothing
- *    selected being a no-op;
- *  - freeform answering (the embedded Editor's submit) and Esc handing the
- *    keyboard back to the list without declining;
- *  - the multi-question Esc semantics: answered preserved, every question
- *    the user was shown declined, the never-reached ones
- *    `unavailable("aborted")`;
- *  - countdown expiry, reset-on-keypress, and the ticked title;
- *  - external `abort()` / `dispose()`;
- *  - tab navigation, the Submit summary page, and submitting with gaps;
- *  - the recommended badge and the pre-positioned cursor;
- *  - render geometry: box borders at a constant visible width, the chip
- *    strip, the once-measured fixed height, and overflow scrolling;
- *  - the pure helpers (`rowsOf`, `initialCursor`, `pendingAnswer`,
- *    `buildResults`).
- *
- * @module
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -45,10 +15,6 @@ import {
   rowsOf,
 } from "./ask-dialog.js";
 
-// ---------------------------------------------------------------------------
-// Key bytes (exactly the sequences pi-tui's matchesKey accepts)
-// ---------------------------------------------------------------------------
-
 const ESC = "\x1b";
 const ENTER = "\r";
 const SPACE = " ";
@@ -59,11 +25,6 @@ const LEFT = "\x1b[D";
 const TAB = "\t";
 const SHIFT_TAB = "\x1b[Z";
 
-// ---------------------------------------------------------------------------
-// Fakes
-// ---------------------------------------------------------------------------
-
-/** A TUI that counts render requests and reports a fixed geometry. */
 function fakeTui(rows = 24): AskDialogTuiLike {
   return {
     requestRender() {},
@@ -71,7 +32,6 @@ function fakeTui(rows = 24): AskDialogTuiLike {
   };
 }
 
-/** An identity theme — no ANSI, so assertions match literal text. */
 function fakeTheme(): AskDialogThemeLike {
   return {
     fg: (_color, text) => text,
@@ -79,22 +39,15 @@ function fakeTheme(): AskDialogThemeLike {
   };
 }
 
-/** The timer fake's inspection surface. */
 interface FakeTimers {
   timers: AskDialogTimers;
-  /** Live pending one-shots (the countdown expiry) — cleared ones are removed. */
   oneShots: { id: number; cb: () => void; at: number }[];
-  /** Live pending intervals (the countdown tick). */
   ticks: { id: number; cb: () => void; at: number }[];
-  /** Handles handed to clearTimeout / clearInterval. */
   cleared: unknown[];
-  /** Move the fake clock forward, firing whatever became due. */
   advance(ms: number): void;
-  /** Fire the earliest pending one-shot immediately. */
   fireTimeout(): void;
 }
 
-/** A virtual-clock timer surface (no wall time, no real scheduling). */
 function fakeTimers(): FakeTimers {
   const oneShots: { id: number; cb: () => void; at: number }[] = [];
   const ticks: { id: number; cb: () => void; at: number }[] = [];
@@ -152,11 +105,6 @@ function fakeTimers(): FakeTimers {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Harness
-// ---------------------------------------------------------------------------
-
-/** A question with the core's normalization already applied. */
 function q(
   question: string,
   options: string[],
@@ -178,22 +126,15 @@ function q(
 }
 
 interface Harness {
-  /** Send one raw input chunk. */
   key(data: string): void;
-  /** Send each character of `text` as its own input chunk. */
   type(text: string): void;
-  /** Render at a width and join the lines. */
   text(width?: number): string;
-  /** Render at a width and return the lines. */
   lines(width?: number): string[];
-  /** The outcome handed to `done` (undefined while the form is open). */
   outcome(): AskDialogOutcome | undefined;
-  /** Close the form from outside (the host's abort path). */
   abort(): void;
   timers: FakeTimers;
 }
 
-/** Mount a dialog headless with a fake TUI / theme / timers. */
 function mount(
   questions: AskDialogQuestion[],
   opts: { timeoutSeconds?: number; rows?: number } = {},
@@ -225,7 +166,6 @@ function mount(
   };
 }
 
-/** The answered result (a readable shorthand for the assertions). */
 function answered(answer: string[], wasCustom = false): AskResult {
   return { status: "answered", answer, wasCustom };
 }
@@ -234,12 +174,7 @@ const DECLINED: AskResult = { status: "declined" };
 const ABORTED: AskResult = { status: "unavailable", reason: "aborted" };
 const TIMED_OUT: AskResult = { status: "unavailable", reason: "timeout" };
 
-/** Smallest panel the dialog will ever build (chrome + minimum body). */
 const MIN_PANEL_ROWS_FOR_TEST = 8;
-
-// ---------------------------------------------------------------------------
-// Single-select
-// ---------------------------------------------------------------------------
 
 describe("ask dialog — single-select", () => {
   it("Enter on an option closes a single-question form with the answer", () => {
@@ -265,36 +200,30 @@ describe("ask dialog — single-select", () => {
     h.key(DOWN);
     h.key(DOWN);
     h.key(ENTER);
-    // The cursor sits on "Type something.": Enter opens the editor instead
-    // of answering, so the form is still open with no result.
     assert.equal(h.outcome(), undefined);
     assert.match(h.text(), /Your answer:/);
   });
 
   it("the answered option keeps the filled radio glyph when revisited", () => {
     const h = mount([q("Which?", ["A", "B"]), q("And?", ["C"])]);
-    h.key(ENTER); // answer Q1, advance to Q2
-    h.key(SHIFT_TAB); // revisit Q1
+    h.key(ENTER);
+    h.key(SHIFT_TAB);
     assert.match(h.text(), /◉ A/);
     assert.match(h.text(), /○ B/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Multi-select
-// ---------------------------------------------------------------------------
 
 describe("ask dialog — multi-select", () => {
   it("Space toggles rows, Enter confirms in option order", () => {
     const h = mount([
       q("Pick fruits", ["Apple", "Banana", "Cherry"], { multiple: true }),
     ]);
-    h.key(DOWN); // Banana
+    h.key(DOWN);
     h.key(SPACE);
-    h.key(DOWN); // Cherry
+    h.key(DOWN);
     h.key(SPACE);
     h.key(UP);
-    h.key(SPACE); // un-toggle Banana
+    h.key(SPACE);
     h.key(DOWN);
     h.key(ENTER);
     assert.deepEqual(h.outcome()?.results, [answered(["Cherry"])]);
@@ -323,10 +252,6 @@ describe("ask dialog — multi-select", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Freeform
-// ---------------------------------------------------------------------------
-
 describe("ask dialog — freeform", () => {
   it("the freeform row is last and opens the embedded editor", () => {
     const h = mount([q("Which?", ["A", "B"])]);
@@ -344,7 +269,7 @@ describe("ask dialog — freeform", () => {
       Array.from({ length: 30 }, (_unused, i) => `Option ${i}`),
     );
     const h = mount([many], { rows: 20 });
-    for (let i = 0; i < 30; i++) h.key(DOWN); // walk to the freeform row
+    for (let i = 0; i < 30; i++) h.key(DOWN);
     h.key(ENTER);
     h.type("typed answer");
     const view = h.text(60);
@@ -365,7 +290,7 @@ describe("ask dialog — freeform", () => {
 
   it("a question with no candidates goes straight to freeform", () => {
     const h = mount([q("What went wrong?", [])]);
-    h.key(ENTER); // the only row is the freeform row
+    h.key(ENTER);
     h.type("the tests failed");
     h.key(ENTER);
     assert.deepEqual(h.outcome()?.results, [
@@ -381,7 +306,6 @@ describe("ask dialog — freeform", () => {
     h.key(ESC);
     assert.equal(h.outcome(), undefined);
     assert.doesNotMatch(h.text(), /Your answer:/);
-    // Back on the list the draft is gone, and a real answer still works.
     h.key(UP);
     h.key(ENTER);
     assert.deepEqual(h.outcome()?.results, [answered(["A"])]);
@@ -406,10 +330,6 @@ describe("ask dialog — freeform", () => {
     assert.match(h.text(), /Your answer:/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Multi-question navigation
-// ---------------------------------------------------------------------------
 
 describe("ask dialog — multi-question form", () => {
   const three = (): AskDialogQuestion[] => [
@@ -455,9 +375,9 @@ describe("ask dialog — multi-question form", () => {
 
   it("the Submit summary lists answers and warns about the gaps", () => {
     const h = mount(three());
-    h.key(ENTER); // Q1 = A1
-    h.key(TAB); // skip Q2, land on Q3
-    h.key(ENTER); // Q3 = A3
+    h.key(ENTER);
+    h.key(TAB);
+    h.key(ENTER);
     assert.match(h.text(), /Review/);
     const view = h.text();
     assert.match(view, /Q1: A1/);
@@ -474,13 +394,13 @@ describe("ask dialog — multi-question form", () => {
 
   it("a committed answer survives revisiting the page and toggling", () => {
     const h = mount(three());
-    h.key(ENTER); // Q1 = A1
-    h.key(SHIFT_TAB); // back to Q1
-    h.key(DOWN); // cursor on B1
-    h.key(ENTER); // re-commit Q1 = B1
-    h.key(ENTER); // Q2 = A2
-    h.key(ENTER); // Q3 = A3
-    h.key(ENTER); // submit
+    h.key(ENTER);
+    h.key(SHIFT_TAB);
+    h.key(DOWN);
+    h.key(ENTER);
+    h.key(ENTER);
+    h.key(ENTER);
+    h.key(ENTER);
     assert.deepEqual(h.outcome()?.results, [
       answered(["B1"]),
       answered(["A2"]),
@@ -494,21 +414,17 @@ describe("ask dialog — multi-question form", () => {
       q("And?", ["C"]),
     ]);
     assert.match(h.text(), /Space toggle/);
-    h.key(TAB); // Q2 — single-select
+    h.key(TAB);
     assert.match(h.text(), /Enter select/);
-    h.key(TAB); // Submit page
+    h.key(TAB);
     assert.match(h.text(), /Enter submit/);
-    h.key(TAB); // wrap to Q1, then open the freeform editor
+    h.key(TAB);
     h.key(DOWN);
     h.key(DOWN);
     h.key(ENTER);
     assert.match(h.text(), /Esc back/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Closing slots: Esc / timeout / abort
-// ---------------------------------------------------------------------------
 
 describe("ask dialog — closing slots", () => {
   it("Esc keeps answers, declines the active question, aborts the rest", () => {
@@ -517,7 +433,7 @@ describe("ask dialog — closing slots", () => {
       q("Two?", ["A2"]),
       q("Three?", ["A3"]),
     ]);
-    h.key(ENTER); // Q1 answered, active = Q2
+    h.key(ENTER);
     h.key(ESC);
     assert.deepEqual(h.outcome()?.results, [
       answered(["A1"]),
@@ -533,7 +449,7 @@ describe("ask dialog — closing slots", () => {
       q("Two?", ["A2"]),
       q("Three?", ["A3"]),
     ]);
-    h.key(TAB); // Q2 is shown (unanswered), Q3 never is
+    h.key(TAB);
     h.key(ESC);
     assert.deepEqual(h.outcome()?.results, [DECLINED, DECLINED, ABORTED]);
     assert.equal(h.outcome()?.closure, "cancel");
@@ -551,8 +467,8 @@ describe("ask dialog — closing slots", () => {
 
   it("Esc from the Submit page declines every question the user saw", () => {
     const h = mount([q("One?", ["A1"]), q("Two?", ["A2"])]);
-    h.key(TAB); // Q2
-    h.key(TAB); // the Submit page — seeing it is not seeing a question
+    h.key(TAB);
+    h.key(TAB);
     h.key(ESC);
     assert.deepEqual(h.outcome()?.results, [DECLINED, DECLINED]);
     assert.equal(h.outcome()?.closure, "cancel");
@@ -562,7 +478,7 @@ describe("ask dialog — closing slots", () => {
     const h = mount([q("One?", ["A1"]), q("Two?", ["A2"])], {
       timeoutSeconds: 5,
     });
-    h.key(TAB); // Q2 shown, unanswered
+    h.key(TAB);
     h.timers.fireTimeout();
     assert.deepEqual(h.outcome()?.results, [TIMED_OUT, TIMED_OUT]);
     assert.equal(h.outcome()?.closure, "timeout");
@@ -572,7 +488,7 @@ describe("ask dialog — closing slots", () => {
     const h = mount([q("One?", ["A1"]), q("Two?", ["A2"])], {
       timeoutSeconds: 5,
     });
-    h.key(ENTER); // Q1 answered, active = Q2
+    h.key(ENTER);
     h.timers.fireTimeout();
     assert.deepEqual(h.outcome()?.results, [answered(["A1"]), TIMED_OUT]);
     assert.equal(h.outcome()?.closure, "timeout");
@@ -626,10 +542,6 @@ describe("ask dialog — closing slots", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Recommended option
-// ---------------------------------------------------------------------------
-
 describe("ask dialog — recommended option", () => {
   it("the cursor starts on the recommended option and it carries a badge", () => {
     const h = mount([q("Which?", ["A", "B", "C"], { recommended: 1 })]);
@@ -657,10 +569,6 @@ describe("ask dialog — recommended option", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Rendering / geometry
-// ---------------------------------------------------------------------------
-
 describe("ask dialog — rendering", () => {
   it("the panel draws a titled box with a footer hint", () => {
     const h = mount([q("Which?", ["A"])]);
@@ -685,8 +593,8 @@ describe("ask dialog — rendering", () => {
     assert.match(chips, /\[ Q1 ○ ]/);
     assert.match(chips, /Q2 ○/);
     assert.match(chips, /Submit \?/);
-    h.key(ENTER); // answer Q1 -> chip becomes filled
-    h.key(TAB); // back to Q1? no: forward to Q2
+    h.key(ENTER);
+    h.key(TAB);
     assert.match(h.lines(60)[1], /●/);
   });
 
@@ -718,7 +626,6 @@ describe("ask dialog — rendering", () => {
     h.key(DOWN);
     h.key(DOWN);
     assert.equal(h.lines(60).length, before);
-    // The box is never resized per tab, and it stays inside the clamp.
     assert.ok(before >= MIN_PANEL_ROWS_FOR_TEST, `before=${before}`);
     assert.ok(before <= Math.floor(24 * 0.7), `before=${before}`);
   });
@@ -733,7 +640,6 @@ describe("ask dialog — rendering", () => {
     assert.doesNotMatch(h.text(60), /Option 29/);
     for (let i = 0; i < 29; i++) h.key(DOWN);
     assert.match(h.text(60), /Option 29/);
-    // Content is clipped on both sides of the window now.
     assert.match(h.text(60), /↕\s*│$/m);
   });
 
@@ -751,10 +657,6 @@ describe("ask dialog — rendering", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Pure helpers
-// ---------------------------------------------------------------------------
 
 describe("ask dialog — pure helpers", () => {
   it("rowsOf appends the freeform row only when allowed", () => {
@@ -800,8 +702,6 @@ describe("ask dialog — pure helpers", () => {
       DECLINED,
       ABORTED,
     ]);
-    // A question the user was never shown is a system-side loss, not a
-    // refusal, even when the form closes on Esc.
     assert.deepEqual(buildResults(committed, new Set([0]), "cancel"), [
       answered(["A"]),
       ABORTED,

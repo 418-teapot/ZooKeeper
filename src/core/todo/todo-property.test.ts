@@ -1,28 +1,8 @@
-/**
- * Property-based invariant tests for the todo state machine (src/core/todo).
- *
- * Uses a fixed-seed PRNG (no external dependency) to fold hundreds of random
- * op batches into the state machine and assert that the invariants hold after
- * every step, for both valid and invalid (error-discarded) batches:
- * - at most one `in_progress` task;
- * - pending work always has exactly one `in_progress` task (normalization
- *   promotes the earliest pending task);
- * - completed/abandoned tasks never resurrect;
- * - task contents are globally unique;
- * - every `blocked` task carries a non-empty, whitespace-collapsed reason;
- * - a failed batch is atomic: the state is left exactly as it was.
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { applyEntries } from "./apply.js";
 import type { TodoEntry, TodoInitPhase, TodoPhase } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Deterministic PRNG and helpers
-// ---------------------------------------------------------------------------
-
-/** mulberry32: tiny fixed-seed PRNG producing [0, 1). */
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -34,10 +14,8 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Task content pool the generator draws from. */
 const POOL = Array.from({ length: 16 }, (_, i) => `t${i}`);
 
-/** Phase names the generator may create. */
 const PHASES = ["P1", "P2"];
 
 function pick<T>(rand: () => number, items: readonly T[]): T {
@@ -61,11 +39,6 @@ function hasTasks(state: readonly TodoPhase[]): boolean {
   return state.some((phase) => phase.tasks.length > 0);
 }
 
-// ---------------------------------------------------------------------------
-// Entry generation
-// ---------------------------------------------------------------------------
-
-/** Weighted op pick for targeting entries. */
 const OPS: ReadonlyArray<[TodoEntry["op"], number]> = [
   ["done", 0.22],
   ["start", 0.18],
@@ -94,7 +67,7 @@ function opEntry(
 
   if (op === "append") return appendEntry(rand, state, retired);
   if (op === "view") return { op: "view" };
-  if (op === "rm" && rand() < 0.15) return { op: "rm" }; // clear-all
+  if (op === "rm" && rand() < 0.15) return { op: "rm" };
 
   const content = targetContent(rand, state);
 
@@ -105,8 +78,6 @@ function opEntry(
         : pick(rand, ["waiting", "review", "  gate\n hold  "]);
     return { op, task: content, reason };
   }
-  // done/drop/rm also address a whole phase: the state machine keeps that
-  // target even though the tool boundary requires a single task.
   if (
     (op === "done" || op === "rm" || op === "drop") &&
     rand() < 0.25 &&
@@ -117,11 +88,6 @@ function opEntry(
   return { op, task: content };
 }
 
-/**
- * Pick a target content: usually an existing open task (progress), sometimes
- * an existing closed task, a random pool member that may not exist, or an
- * ID-shaped reference — the last three generate realistic error pressure.
- */
 function targetContent(rand: () => number, state: TodoPhase[]): string {
   const existing = state.flatMap((phase) => phase.tasks);
   const open = existing.filter(
@@ -143,15 +109,11 @@ function appendEntry(
   retired: ReadonlySet<string>,
 ): TodoEntry {
   const used = new Set(stateContents(state));
-  // Never re-add a content that was already closed in this epoch — that
-  // would resurrect finished work via rm + append.
   const candidates = POOL.filter(
     (content) => !used.has(content) && !retired.has(content),
   );
   if (candidates.length === 0) return initEntry(rand);
   if (rand() < 0.1) {
-    // Malformed append tasks exercise the structural guard; the batch is
-    // rejected atomically like any other error.
     const variant = rand();
     if (variant < 0.5) {
       return {
@@ -170,7 +132,6 @@ function appendEntry(
   return { op: "append", phase: pick(rand, PHASES), tasks };
 }
 
-/** Valid inits build distinct phases/contents; invalid ones add error pressure. */
 function initEntry(rand: () => number): TodoEntry {
   const roll = rand();
   if (roll < 0.7) {
@@ -202,8 +163,6 @@ function initEntry(rand: () => number): TodoEntry {
     };
   }
   if (variant < 0.5) return { op: "init" };
-  // Malformed init list entries exercise the structural guards; the batch is
-  // rejected atomically without throwing.
   if (variant < 0.6) {
     return { op: "init", list: [{ phase: "M" } as unknown as TodoInitPhase] };
   }
@@ -233,17 +192,12 @@ function generateBatch(
   state: TodoPhase[],
   retired: ReadonlySet<string>,
 ): TodoEntry[] {
-  // Bootstrap or rescue an empty list with a valid init/append.
   if (!hasTasks(state)) {
     return [rand() < 0.5 ? initEntry(rand) : appendEntry(rand, state, retired)];
   }
   const count = rand() < 0.5 ? 1 : 1 + Math.floor(rand() * 3);
   return Array.from({ length: count }, () => opEntry(rand, state, retired));
 }
-
-// ---------------------------------------------------------------------------
-// Invariants
-// ---------------------------------------------------------------------------
 
 function assertInvariants(
   state: readonly TodoPhase[],
@@ -292,15 +246,10 @@ function assertInvariants(
   }
 }
 
-// ---------------------------------------------------------------------------
-// The fold
-// ---------------------------------------------------------------------------
-
 describe("todo property-based invariants", () => {
   it("hold across 400 random batches (fixed seed 0xc0ffee)", () => {
     const rand = mulberry32(0xc0ffee);
     let state: TodoPhase[] = [];
-    // Contents that became closed in the current list epoch (reset on init).
     const retired = new Set<string>();
 
     for (let step = 0; step < 400; step++) {
@@ -310,7 +259,6 @@ describe("todo property-based invariants", () => {
       const result = applyEntries(state, batch);
 
       if (result.errors.length > 0) {
-        // Atomicity: a failed batch leaves the state exactly as it was.
         assert.equal(
           JSON.stringify(result.phases),
           preJson,
@@ -318,7 +266,6 @@ describe("todo property-based invariants", () => {
         );
       } else {
         if (hadInit) {
-          // A successful init is a whole-list restart: new epoch.
           retired.clear();
         }
         for (const task of result.phases.flatMap((phase) => phase.tasks)) {

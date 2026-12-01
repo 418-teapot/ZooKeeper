@@ -1,13 +1,3 @@
-/**
- * Pure check functions for plan progress and todo progress nudges.
- *
- * These functions extract the nudge decision logic from the direct-work-nudge
- * and post-subagent-nudge hooks into reusable, testable units. Each returns a
- * nudge string or `null` when no nudge is needed.
- *
- * @module
- */
-
 import { log } from "../utils/logger.js";
 import { allTodosDone, countOpenTodos, findPlanByStatus } from "./plan.js";
 import {
@@ -21,30 +11,9 @@ import {
 import { decideTodoNudge } from "./todo/nudge.js";
 import type { TodoSource } from "./todo/source.js";
 
-// ---------------------------------------------------------------------------
-// Plan progress check
-// ---------------------------------------------------------------------------
-
 /**
- * Check plan progress and return a nudge string if the orchestrator needs
- * a reminder about plan state.
- *
- * Logic:
- * 1. Look for an executing plan. If found with open TODOs, return a progress
- *    nudge showing completed/total counts.
- * 2. If the executing plan has all TODOs done, return a "plan done" nudge.
- * 3. If no executing plan, look for a done plan and return a "resume" nudge.
- * 4. If nothing is found, return `null`.
- *
- * Plans are discovered flat under `<planDir>/.zoo/plans/` by mtime-desc
- * order (newest file matching the target status wins).
- *
- * All filesystem errors are caught and logged at `"warn"` level. The function
- * never throws — it returns `null` on any failure.
- *
- * @param sessionID - The current session identifier (for logging).
- * @param planDir - Workspace base directory containing `.zoo/plans/`.
- * @returns A nudge string, or `null` if no nudge is needed.
+ * Returns a plan nudge for the session, or null when no plan needs work.
+ * Read failures log a warning and yield null.
  */
 export function checkPlanProgress(
   sessionID: string,
@@ -96,30 +65,9 @@ export function checkPlanProgress(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Todo progress check
-// ---------------------------------------------------------------------------
-
 /**
- * Check todo list progress and return a nudge string if the orchestrator
- * needs a reminder about todo state.
- *
- * The todo entries are read through the injected `TodoSource` port: the
- * host assembly decides once which backend serves the read, so this
- * function never inspects a host client.
- *
- * The reminder tier comes from `decideTodoNudge` and maps onto the prompt
- * constants: `"progress"` -> TODO_PROGRESS_NUDGE, `"done"` -> TODO_DONE_NUDGE,
- * `"resume"` -> TODO_RESUME_NUDGE.
- *
- * The function returns `null` — no reminder — when the decision is `null`
- * (an empty list makes every reminder premise false) and when the source
- * read fails: with nothing verifiable about the list, staying silent beats
- * asserting an unverified claim.
- *
- * @param source - Port that reads the session's todo entries as a flat view.
- * @param sessionID - The current session identifier (for logging).
- * @returns A nudge string, or `null` if no nudge is needed.
+ * Returns a todo nudge for the session, or null when the source reports none.
+ * Read failures log a warning and yield null.
  */
 export async function checkTodoProgress(
   source: TodoSource,

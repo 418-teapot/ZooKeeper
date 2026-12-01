@@ -1,11 +1,3 @@
-/**
- * Text-assertion tests for the prompt-text constants in `prompts.ts`.
- *
- * Covers the `compress-usage` skill pointer: both nudge levels
- * carry the EXACT pointer (an inline copy would fail the equality
- * assertion), and the nudge template still exposes the `{TEACHING}`
- * slot.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {

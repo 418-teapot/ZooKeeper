@@ -1,13 +1,3 @@
-/**
- * End-to-end tests for two plugin instances sharing one process.
- *
- * Boundary: the public entries a host drives — the context-pruning
- * transform, the compress tool, and the session record catalog — over
- * explicit `ContextRuntime` instances and `WorkPermit`s.  The
- * expectations are the observable records (state, files, runtime-only
- * maps) after overlapping or cancelled work, never the runtime's internal
- * sequencing.
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
@@ -32,7 +22,6 @@ import { contentFingerprint } from "./spanhash.js";
 import { markKey } from "./state.js";
 import { createStateStore, type StateStore } from "./store.js";
 
-/** Scratch store directories the current test created. */
 const tmpDirs: string[] = [];
 
 afterEach(() => {
@@ -41,7 +30,6 @@ afterEach(() => {
   }
 });
 
-/** A v1-shaped message entry the opencode adapter projects. */
 interface FixtureMessage {
   info: {
     role: string;
@@ -52,10 +40,8 @@ interface FixtureMessage {
   parts: unknown[];
 }
 
-/** The long assistant text the transcript carries at ordinal 1. */
 const TOOL_TEXT = "y".repeat(2000);
 
-/** A short transcript whose assistant carries a text part. */
 function transcript(sessionID: string): FixtureMessage[] {
   const text = TOOL_TEXT;
   return [
@@ -79,7 +65,6 @@ function transcript(sessionID: string): FixtureMessage[] {
   ];
 }
 
-/** The transform config of these tests: release everything pending. */
 const CONFIG: ContextPruningConfig = {
   activeMessages: 1,
   activeTokens: 0,
@@ -89,10 +74,8 @@ const CONFIG: ContextPruningConfig = {
   compress: { thresholdTokens: 0, maxRanges: 8 },
 };
 
-/** The adapter the transform and the tool share. */
 const adapter = createV1Adapter();
 
-/** Create a runtime over a fresh scratch store. */
 function sandboxRuntime(): { runtime: ContextRuntime; store: StateStore } {
   const dir = makeTmpDir("zoo-context-e2e");
   tmpDirs.push(dir);
@@ -100,7 +83,6 @@ function sandboxRuntime(): { runtime: ContextRuntime; store: StateStore } {
   return { runtime: createContextRuntime(store), store };
 }
 
-/** Seed a pending mark on the transcript's text region. */
 function seedPendingMark(
   runtime: ContextRuntime,
   sessionID: string,
@@ -120,7 +102,6 @@ function seedPendingMark(
   });
 }
 
-/** The committed state of a session. */
 function stateOf(runtime: ContextRuntime, sessionID: string) {
   const state = runtime.read(permitFor(sessionID), (draft) => draft);
   if (state === undefined) throw new Error(`no committed state: ${sessionID}`);
@@ -177,8 +158,6 @@ describe("one session, overlapping entries", () => {
     const sessionID = "overlap";
     const messages = transcript(sessionID);
     seedPendingMark(runtime, sessionID, 1, TOOL_TEXT);
-    // The published view is the address space the tool resolves its refs
-    // in; publish the same transcript both entries operate on.
     const published = adapter.history(messages);
     runtime.publishRoundView(sessionID, {
       projection: published,
@@ -232,7 +211,6 @@ describe("cancellation mid-round", () => {
     const sessionID = "cancelled";
     const messages = transcript(sessionID);
 
-    // Round 1: a healthy transform commits an effective release.
     seedPendingMark(runtime, sessionID, 1, TOOL_TEXT);
     await contextPruningTransformHandler(
       runtime,
@@ -247,8 +225,6 @@ describe("cancellation mid-round", () => {
       true,
     );
 
-    // Round 2: the host cancels the call while the adapter applies the
-    // release edits — the commitment point of the whole round.
     seedPendingMark(runtime, sessionID, 2, "continue");
     const controller = new AbortController();
     const cancelling = {
@@ -276,8 +252,6 @@ describe("cancellation mid-round", () => {
       "the cancelled round writes nothing",
     );
 
-    // The release path saves what was committed, never the cancelled
-    // round's draft: the second mark stays pending.
     runtime.release(sessionID);
     const reloaded = store.load(sessionID);
     assert.equal(reloaded.marks.get(markKey(1, 0))?.effective, true);
@@ -292,7 +266,6 @@ describe("cancellation after the commit", () => {
     const messages = transcript(sessionID);
     seedPendingMark(runtime, sessionID, 1, TOOL_TEXT);
 
-    // The session stops right after the commit succeeded.
     const controller = new AbortController();
     const stopping: ContextRuntime = {
       ...runtime,
@@ -316,9 +289,6 @@ describe("cancellation after the commit", () => {
       (payload) => toasts.push(payload),
     );
 
-    // The round committed, so the commit's results belong to it: the tools
-    // receive its address space, the caller its rendered conversation, and
-    // the user the queued notice.
     assert.equal(
       store.load(sessionID).marks.get(markKey(1, 0))?.effective,
       true,

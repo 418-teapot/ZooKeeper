@@ -1,17 +1,3 @@
-/**
- * Tests for the subagent run registry (`registry.ts`).
- *
- * A registry instance is the single source of truth for subagent run state
- * across every session of one process.  It owns the run lifecycle
- * (`start` → `update` → `finish`), the terminal-immutability rule (a
- * finished run is never overwritten), the parent/child association via
- * session ids, the per-main-session queries (`topLevel` / `childrenOf` /
- * `summary`), and the stateless scrolling-window slice (`windowRuns`) that
- * feeds the expanded fleet widget.
- *
- * This suite locks those behaviours with independent literal expectations,
- * each test starting from its own registry instance.
- */
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import {
@@ -23,17 +9,11 @@ import {
 } from "./registry.js";
 import { createRunLog } from "./run-log.js";
 
-// Every test owns its registry instance, so no test depends on what an
-// earlier one wrote.
 let runs: RunRegistry = createRunRegistry();
 
 beforeEach(() => {
   runs = createRunRegistry();
 });
-
-// ---------------------------------------------------------------------------
-// start / update / finish basics
-// ---------------------------------------------------------------------------
 
 describe("registry — run lifecycle", () => {
   it("start creates a running entry scoped to its parent session", () => {
@@ -79,10 +59,8 @@ describe("registry — run lifecycle", () => {
     });
     runs.update("r1", { currentTool: "bash" });
     assert.equal(runs.get("r1")?.currentTool, "bash");
-    // An absent field means "unchanged" — it must never clear the tool.
     runs.update("r1", { tokens: 10 });
     assert.equal(runs.get("r1")?.currentTool, "bash");
-    // Null is the explicit clear, distinguishable from the absent field.
     runs.update("r1", { currentTool: null });
     assert.equal(runs.get("r1")?.currentTool, undefined);
     assert.equal(
@@ -90,7 +68,6 @@ describe("registry — run lifecycle", () => {
       false,
       "a cleared tool must leave no stale key on the run",
     );
-    // The other fields of the same patch still apply.
     assert.equal(runs.get("r1")?.tokens, 10);
   });
 
@@ -221,8 +198,6 @@ describe("registry — run lifecycle", () => {
       finished.log !== liveLog,
       "the terminal run must hold a fresh empty log, not the released one",
     );
-    // The released log object stays a valid frozen stream for any holder
-    // (an open transcript overlay keeps what it already projected).
     assert.equal(
       liveLog.size,
       2,
@@ -233,7 +208,6 @@ describe("registry — run lifecycle", () => {
       "message_end",
       "the released log's facts stay readable",
     );
-    // Metadata survives on the terminal run.
     assert.equal(finished.status, "done");
     assert.equal(finished.agent, "lynx");
     assert.equal(finished.startedAt, 100);
@@ -288,10 +262,6 @@ describe("registry — run lifecycle", () => {
     assert.equal(run?.parentSession, "main");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Terminal immutability
-// ---------------------------------------------------------------------------
 
 describe("registry — terminal immutability", () => {
   it("update is ignored after the run finishes", () => {
@@ -516,10 +486,6 @@ describe("registry — restoreRun", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Parent / child association via session ids
-// ---------------------------------------------------------------------------
-
 describe("registry — parent/child association", () => {
   it("childrenOf returns the runs whose parentSession is the parent's child session", () => {
     runs.start({
@@ -541,7 +507,6 @@ describe("registry — parent/child association", () => {
       parentSession: "child-ses-1",
       startedAt: 300,
     });
-    // A sibling top-level run under the same main session is NOT a child.
     runs.start({
       id: "s1",
       agent: "spider",
@@ -674,7 +639,6 @@ describe("registry — parent/child association", () => {
       startedAt: 100,
     });
     runs.update("p1", { childSession: "child-ses-1" });
-    // The parent session itself is never a child session of this run.
     assert.equal(runs.findByChildSession("main"), undefined);
     assert.equal(runs.findByChildSession("never-delegated"), undefined);
   });
@@ -692,11 +656,6 @@ describe("registry — parent/child association", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// childrenIndex
-// ---------------------------------------------------------------------------
-
-/** Every child id the index lists, across all parent entries. */
 function indexedChildIds(
   index: ReadonlyMap<string, readonly RunSnapshot[]>,
 ): string[] {
@@ -791,8 +750,6 @@ describe("registry — childrenIndex", () => {
   });
 
   it("drops the self edge of a run whose child session is its own parent", () => {
-    // A corrupted history writes the run's own parent session as its child
-    // session, so `childrenOf` matches the run itself.
     runs.start({
       id: "top",
       agent: "beaver",
@@ -822,9 +779,6 @@ describe("registry — childrenIndex", () => {
   });
 
   it("drops the back edge of a two-run cycle", () => {
-    // `a` delegates into ses-a, `b` reports ses-a as its parent and points
-    // its own child session back at the main session, so `runs.childrenOf(b)`
-    // matches `a`.  Without cycle handling the walk never terminates.
     runs.start({
       id: "top",
       agent: "beaver",
@@ -863,9 +817,6 @@ describe("registry — childrenIndex", () => {
   });
 
   it("returns a finite DAG for a scanned three-run cycle with a back edge", () => {
-    // The history scanner can restore a loop from persisted parent/child
-    // links (t → a → b → c → a) plus a second parent session that points at
-    // an already indexed run.
     runs.start({
       id: "t",
       agent: "beaver",
@@ -930,10 +881,6 @@ describe("registry — childrenIndex", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// summary
-// ---------------------------------------------------------------------------
 
 describe("registry — summary counts", () => {
   it("counts running / done / failed / aborted, keeping aborted separate", () => {
@@ -1011,7 +958,6 @@ describe("registry — summary counts", () => {
   });
 
   it("counts nested runs across the whole session tree", () => {
-    // main → p (done) → { n1 (error) → g (running), n2 (done) }.
     runs.start({
       id: "p",
       agent: "beaver",
@@ -1043,7 +989,6 @@ describe("registry — summary counts", () => {
       parentSession: "child-n1",
       startedAt: 3,
     });
-    // A run under another main session must stay out of the tally.
     runs.start({
       id: "other",
       agent: "lynx",
@@ -1061,18 +1006,11 @@ describe("registry — summary counts", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// windowRuns
-// ---------------------------------------------------------------------------
-
-/** A minimal run fixture with a deterministic id / startedAt / status. */
 function run(
   id: string,
   startedAt: number,
   status: RunStatus = "done",
 ): RunSnapshot {
-  // The fact log is part of a run's shape (each registry run owns one); the
-  // fixture starts it empty since these tests only sort and window runs.
   return {
     id,
     agent: "lynx",
@@ -1083,7 +1021,6 @@ function run(
   };
 }
 
-/** A dense list of n runs with ids r0..r(n-1) and startedAt 0..n-1. */
 function denseList(n: number): RunSnapshot[] {
   return Array.from({ length: n }, (_v, i) => run(`r${i}`, i));
 }
@@ -1185,7 +1122,6 @@ describe("registry — windowRuns", () => {
     const entries = denseList(5);
     const rowsOf = (run: RunSnapshot): number => (run.id === "r0" ? 4 : 1);
 
-    // Bottom-aligned: r0 renders 4 rows, so only r1..r4 fit the 5-row cap.
     const slice = windowRuns(entries, undefined, 5, rowsOf);
     assert.deepEqual(
       slice.rows.map((r) => r.id),
@@ -1194,8 +1130,6 @@ describe("registry — windowRuns", () => {
     assert.equal(slice.hiddenAbove, 1);
     assert.equal(slice.hiddenBelow, 0);
 
-    // Selecting the tall run keeps it whole (r0's 4 rows) and spends the
-    // remaining row on r1, hiding the rest.
     const selected = windowRuns(entries, "r0", 5, rowsOf);
     assert.deepEqual(
       selected.rows.map((r) => r.id),
@@ -1330,9 +1264,6 @@ describe("registry — run-change notification", () => {
   });
 
   it("surfaces a fact append but never a streaming partial", () => {
-    // The fleet widget refreshes on this one notification, so the streaming
-    // path must not reach it: a token-by-token partial would repaint the
-    // whole widget list per delta.
     let changes = 0;
     const off = runs.subscribe(() => {
       changes += 1;
@@ -1346,8 +1277,6 @@ describe("registry — run-change notification", () => {
     assert.equal(changes, afterStart, "partials must not churn the fleet");
     run.log.appendMessage([{ type: "text", text: "finalized" }]);
     assert.equal(changes, afterStart + 1, "appends still surface");
-    // An append that retires a partial delivers two stream events; the
-    // fact-only feed must still report exactly one change.
     run.log.setPartial([{ type: "text", text: "streaming again" }]);
     run.log.appendMessage([{ type: "text", text: "finalized again" }]);
     assert.equal(
@@ -1358,10 +1287,6 @@ describe("registry — run-change notification", () => {
     off();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Read-only snapshots and active handles
-// ---------------------------------------------------------------------------
 
 describe("registry — read-only run snapshots", () => {
   it("freezes the snapshot every query hands out", () => {
@@ -1376,7 +1301,7 @@ describe("registry — read-only run snapshots", () => {
     assert.equal(Object.isFrozen(snap), true, "a snapshot is frozen");
     assert.throws(
       () => {
-        // @ts-expect-error — a snapshot must reject writes at runtime.
+        // @ts-expect-error
         snap.status = "done";
       },
       TypeError,

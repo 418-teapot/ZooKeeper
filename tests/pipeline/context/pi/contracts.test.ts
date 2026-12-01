@@ -1,15 +1,3 @@
-/**
- * Semantic contracts, pi lane — the behaviours the scenario corpus proves
- * through its visible projection.
- *
- * Each test states one rule and names the scenario it drives; the
- * assertions themselves live in `../semantic-contracts.ts`.  This entry
- * only supplies the lane's scenarios, its session-bound host seam and the
- * mark-restart fixture.
- *
- * @module
- */
-
 import { afterAll, beforeEach, describe, test } from "bun:test";
 import type { PiAgentMessage } from "../../../../src/adapters/pi/types.js";
 import { createPipelineSandbox } from "../sandbox.js";
@@ -44,10 +32,8 @@ import { G_NUDGE_01 } from "./scenarios/nudgeRefs.js";
 import { G_PERSIST_01 } from "./scenarios/persistReport.js";
 import { G_TOOL_01 } from "./scenarios/tools.js";
 
-/** Session id of the mark-restart fixture. */
 const MARK_RESTART_SID = "zoo-contract-pi-mark-restart";
 
-/** Test-owned storage and log root for this suite. */
 const SANDBOX = createPipelineSandbox("pi-contracts");
 
 beforeEach(() => {
@@ -141,15 +127,8 @@ describe("mark persistence across a restart (pi)", () => {
   });
 });
 
-/** Output long enough to clear the zero-benefit gate (~125 tokens). */
 const LONG = "x".repeat(500);
 
-/**
- * One tool pair whose assistant reports usage, so `promptTokens` opens the
- * release gate while the 200-token mark stays under the threshold.
- *
- * @returns A fresh pi message view.
- */
 function markRestartView(): PiAgentMessage[] {
   return [
     userMsg("hello", { id: "u0" }),

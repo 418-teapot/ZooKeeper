@@ -1,11 +1,3 @@
-/**
- * Tests for the OpenCode start publisher (`./publisher.ts`).
- *
- * The boundary is the start itself: the runtime owner exists before the
- * first fallible step, `prepare` computes the whole publication without
- * touching the host, the published hooks are the ones the plugin delivers,
- * and a failing preparation closes the runtime it created.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { createConfigScope } from "../../core/config-snapshot.js";
@@ -25,19 +17,16 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** The plugin input of one test instance. */
 function hostInput(): { client: Record<string, any>; directory: string } {
   return { client: withHostConfig({}), directory: "/workspace" };
 }
 
-/** The `plugin_init` entries of the log buffer. */
 function initEntries(): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter(
     (entry) => entry.event === "plugin_init",
   );
 }
 
-/** The runtime owner of the poly fixture profile. */
 function polyRuntime(
   overrides?: Parameters<typeof createOpenCodeRuntime>[0]["overrides"],
 ) {
@@ -50,7 +39,6 @@ function polyRuntime(
 }
 
 describe("createOpenCodeRuntime — prepare", () => {
-  /** The complete publication keys of the tool-only fixture profile. */
   const PUBLICATION_KEYS = [
     "config",
     "dispose",
@@ -66,9 +54,6 @@ describe("createOpenCodeRuntime — prepare", () => {
       await owner.publisher.prepare(),
     );
 
-    // The tool-only profile contributes the profile tools plus the
-    // always-on infrastructure hooks and the teardown.  The host entry
-    // delivers exactly this publication.
     assert.deepEqual(Object.keys(publication).sort(), PUBLICATION_KEYS);
     assert.deepEqual(
       Object.keys(await buildPlugin(hostInput(), POLY_ZOO, POLY_RAW)).sort(),
@@ -82,7 +67,6 @@ describe("createOpenCodeRuntime — prepare", () => {
       "the config hook must not run before the host calls it",
     );
 
-    // The host's config stage is still the one that writes.
     await publication.config(polyHostConfig());
     assert.equal(initEntries().length, 1, "the config hook writes once");
   });
@@ -158,8 +142,6 @@ describe("createOpenCodeRuntime — the runtime owner", () => {
       0,
       "no config stage may run when the scan fails",
     );
-    // The failed start closed the runtime: its scope is terminal, so a
-    // second start on the same owner cannot resurrect it.
     await assert.rejects(owner.publisher.prepare(), /已停止/);
   });
 });

@@ -1,11 +1,3 @@
-/**
- * Tests for the post-subagent-nudge hook.
- *
- * Covers all scenarios: subagent tool injection with various todo states,
- * non-subagent tools skipped, null/undefined output skipped, source read
- * failure, empty list, case-insensitive tool names, stateless consecutive
- * calls, and the todo source selected by the unit at composition time.
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
@@ -24,33 +16,18 @@ import { makeTmpDir } from "../../testkits/tmp.js";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
 import { nudgePostSubagent, unit } from "./index.js";
 
-// Keep the logger buffer isolated between tests.
 afterEach(() => {
   _resetForTesting();
 });
 
-// The todo nudge text produced for the "progress" tier.
 const PROGRESS_MARKER = "TODO UPDATE REQUIRED";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a todo source that always rejects.
- *
- * @returns A `TodoSource` that throws on every read.
- */
 function failingSource(): TodoSource {
   return async () => {
     throw new Error("API failure");
   };
 }
 
-/**
- * Helper: invoke nudgePostSubagent with the given parameters and return
- * the mutated output.
- */
 async function applyNudge(
   source: TodoSource | null,
   tool: string,
@@ -63,9 +40,6 @@ async function applyNudge(
   return result;
 }
 
-/**
- * Assert that the output contains VERIFY_REMINDER.
- */
 function assertHasVerify(obj: { output?: string }, msg?: string): void {
   assert.ok(
     obj.output?.includes("子 agent 声称完成了工作"),
@@ -73,9 +47,6 @@ function assertHasVerify(obj: { output?: string }, msg?: string): void {
   );
 }
 
-/**
- * Assert that the output contains TODO_PROGRESS_NUDGE.
- */
 function assertHasGeneral(obj: { output?: string }, msg?: string): void {
   assert.ok(
     obj.output?.includes(PROGRESS_MARKER),
@@ -83,9 +54,6 @@ function assertHasGeneral(obj: { output?: string }, msg?: string): void {
   );
 }
 
-/**
- * Assert that the output contains no todo nudge at all.
- */
 function assertNoTodoNudge(obj: { output?: string }, msg?: string): void {
   assert.equal(
     obj.output?.includes(PROGRESS_MARKER),
@@ -104,9 +72,6 @@ function assertNoTodoNudge(obj: { output?: string }, msg?: string): void {
   );
 }
 
-/**
- * Assert that the output contains TODO_DONE_NUDGE.
- */
 function assertHasFinalActive(obj: { output?: string }, msg?: string): void {
   assert.ok(
     obj.output?.includes("last task still in_progress"),
@@ -114,19 +79,12 @@ function assertHasFinalActive(obj: { output?: string }, msg?: string): void {
   );
 }
 
-/**
- * Assert that the output contains TODO_RESUME_NUDGE.
- */
 function assertHasResumeNudge(obj: { output?: string }, msg?: string): void {
   assert.ok(
     obj.output?.includes("TODO LIST DONE"),
     msg ?? "expected output to contain TODO_RESUME_NUDGE",
   );
 }
-
-// ---------------------------------------------------------------------------
-// Task + multiple in_progress → VERIFY + GENERAL
-// ---------------------------------------------------------------------------
 
 describe("task + multiple in_progress → VERIFY + GENERAL", () => {
   it("appends VERIFY reminder and GENERAL nudge when 2 in_progress, 1 pending", async () => {
@@ -167,10 +125,6 @@ describe("task + multiple in_progress → VERIFY + GENERAL", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task + 1 in_progress, 0 pending → VERIFY + FINAL_ACTIVE
-// ---------------------------------------------------------------------------
-
 describe("task + 1 in_progress 0 pending → VERIFY + FINAL_ACTIVE", () => {
   it("appends VERIFY reminder and FINAL_ACTIVE nudge", async () => {
     const source = sourceOf([
@@ -209,10 +163,6 @@ describe("task + 1 in_progress 0 pending → VERIFY + FINAL_ACTIVE", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task + all completed → VERIFY + RESUME
-// ---------------------------------------------------------------------------
-
 describe("task + all completed → VERIFY + RESUME", () => {
   it("appends VERIFY reminder and TODO_RESUME_NUDGE when all items are completed", async () => {
     const source = sourceOf([
@@ -245,10 +195,6 @@ describe("task + all completed → VERIFY + RESUME", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task + a source that rejects → VERIFY only, no todo nudge
-// ---------------------------------------------------------------------------
-
 describe("task + source read failure → VERIFY only", () => {
   it("appends VERIFY but no todo nudge when the source rejects", async () => {
     const result = await applyNudge(failingSource(), "subagent", "s1", "Done");
@@ -257,10 +203,6 @@ describe("task + source read failure → VERIFY only", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Empty todo list → VERIFY only, no todo nudge
-// ---------------------------------------------------------------------------
-
 describe("empty todo list → VERIFY only", () => {
   it("appends VERIFY reminder and no todo nudge when the list is empty", async () => {
     const result = await applyNudge(sourceOf([]), "subagent", "s1", "Done");
@@ -268,10 +210,6 @@ describe("empty todo list → VERIFY only", () => {
     assertNoTodoNudge(result);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Null source → VERIFY + plan nudge, no todo nudge
-// ---------------------------------------------------------------------------
 
 describe("null todo source", () => {
   it("still appends VERIFY reminder and skips the todo nudge", async () => {
@@ -310,10 +248,6 @@ describe("null todo source", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Non-task tools → skip
-// ---------------------------------------------------------------------------
-
 describe("non-task tools are skipped", () => {
   const nonTaskTools = [
     "bash",
@@ -338,10 +272,6 @@ describe("non-task tools are skipped", () => {
     });
   }
 });
-
-// ---------------------------------------------------------------------------
-// Null / undefined output → skip
-// ---------------------------------------------------------------------------
 
 describe("null / undefined output is skipped", () => {
   it("skips when output is undefined", async () => {
@@ -387,15 +317,10 @@ describe("null / undefined output is skipped", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Stateless consecutive calls
-// ---------------------------------------------------------------------------
-
 describe("stateless consecutive calls", () => {
   it("first call with active todos injects VERIFY+GENERAL, second call with completed injects VERIFY + TODO_RESUME_NUDGE", async () => {
     const sessionID = "s1";
 
-    // First call: active todos
     const state1 = [
       { content: "Task 1", status: "in_progress", priority: "high", id: "1" },
       { content: "Task 2", status: "pending", priority: "medium", id: "2" },
@@ -409,7 +334,6 @@ describe("stateless consecutive calls", () => {
     assertHasVerify(result1);
     assertHasGeneral(result1);
 
-    // Second call: all completed (no shared state)
     const state2 = [
       { content: "Task 1", status: "completed", priority: "high", id: "1" },
       { content: "Task 2", status: "completed", priority: "medium", id: "2" },
@@ -424,10 +348,6 @@ describe("stateless consecutive calls", () => {
     assertHasResumeNudge(result2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Case-insensitive tool name
-// ---------------------------------------------------------------------------
 
 describe("case-insensitive tool name matching", () => {
   it('handles "Subagent" (capitalized)', async () => {
@@ -449,10 +369,6 @@ describe("case-insensitive tool name matching", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Original output preserved
-// ---------------------------------------------------------------------------
-
 describe("original output is preserved", () => {
   it("prepends original output before all nudges", async () => {
     const source = sourceOf([
@@ -469,10 +385,6 @@ describe("original output is preserved", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Constants match expected values
-// ---------------------------------------------------------------------------
-
 describe("constants", () => {
   it("TODO_PROGRESS_NUDGE starts with <internal-reminder> tag", () => {
     assert.ok(TODO_PROGRESS_NUDGE.startsWith("<internal-reminder>"));
@@ -486,12 +398,6 @@ describe("constants", () => {
     assert.ok(TODO_RESUME_NUDGE.includes("TODO LIST DONE"));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Integration: tool.execute.after mapping (direct adapter)
-// The unit's composed after-exec handler receives the same arguments the
-// host adapter unwraps. Here the handler is invoked directly.
-// ---------------------------------------------------------------------------
 
 describe("integration: tool.execute.after → nudgePostSubagent", () => {
   it("appends VERIFY + GENERAL for task tool", async () => {
@@ -594,19 +500,12 @@ describe("integration: tool.execute.after → nudgePostSubagent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Composition: unit.create(deps) reads the assembly-bound todo source
-// ---------------------------------------------------------------------------
-
-/** Assemble a partial deps object for unit-level tests. */
 function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
   return partial as unknown as Partial<Capabilities>;
 }
 
-/** An empty activation set — this unit's create() does not consult it. */
 const EMPTY_SETS = facts();
 
-/** Invoke the unit's composed nudgePostSubagent after-exec handler. */
 async function runComposed(
   deps: Partial<Capabilities>,
   output: { output?: string },
@@ -669,16 +568,6 @@ describe("unit.create(deps) todo source wiring", () => {
     assertNoTodoNudge(output);
   });
 });
-
-/*
- * The backend choice itself is covered where it is made: OpenCode's
- * client adapter (`adapters/opencode/todo-source.test.ts`) and the store
- * adapter (`core/todo/source.test.ts`).
- */
-
-// ---------------------------------------------------------------------------
-// Plan nudge scenarios
-// ---------------------------------------------------------------------------
 
 let _planNudgeCounter = 0;
 
@@ -829,10 +718,6 @@ describe("plan nudge scenarios", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Logger fields
-// ---------------------------------------------------------------------------
 
 describe("logger fields", () => {
   it("logs nudge_injected with the todo/plan facts", async () => {

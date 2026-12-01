@@ -1,11 +1,3 @@
-/**
- * Tests for src/core/skills.ts — the shared profile skill-directory scan.
- *
- * A temporary directory stands in for the real `skills/` folder, so the
- * filtering (profile-listed and directory) and the error paths (ENOENT is
- * silent, other errors log a warning without throwing) are exercised
- * without touching the repository's actual skills.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +7,6 @@ import { makeTmpDir } from "../testkits/tmp.js";
 import { _getBufferForTesting, _resetForTesting } from "../utils/logger.js";
 import { scanSkillDirectories } from "./skills.js";
 
-/** Capture debug-level entries (the `skill_registered` hit) in the buffer. */
 let origZooDebug: string | undefined;
 
 beforeEach(() => {
@@ -29,7 +20,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** Buffered entries matching the given event name. */
 function events(name: string): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter((entry) => entry.event === name);
 }
@@ -39,7 +29,6 @@ describe("scanSkillDirectories", () => {
     const dir = makeTmpDir("zoo-skills");
     mkdirSync(join(dir, "alpha"));
     mkdirSync(join(dir, "beta"));
-    // Not a directory — a listed file must still be skipped.
     writeFileSync(join(dir, "gamma"), "");
 
     const result = scanSkillDirectories(dir, ["alpha", "beta", "gamma"]);
@@ -90,7 +79,6 @@ describe("scanSkillDirectories", () => {
   });
 
   it("logs a warning and returns empty on a non-ENOENT error", () => {
-    // A regular file triggers ENOTDIR from readdirSync — not ENOENT.
     const dir = makeTmpDir("zoo-skills");
     const file = join(dir, "not-a-dir");
     writeFileSync(file, "");

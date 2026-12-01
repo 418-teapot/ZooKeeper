@@ -1,29 +1,3 @@
-/**
- * Tests for the context-pruning transform handler.
- *
- * Focused suite covering the handler contracts and the pipeline phase
- * wiring (state → history → release → fold + block maintenance →
- * two producers → view render → nudge → save):
- *
- * - Release notification fires only for a written edit, text carries the
- *   "上下文清理" / "约回收" wording.
- * - Log field sets: `prune_completed` counts effective marks
- *   only, `marks_released` carries the forced field and reports the
- *   released marks apart from the written edits, `nudge_injected`
- *   carries its payload.
- * - Robust no-ops for null / undefined / empty inputs and for a lapsed
- *   permit.
- * - The unit registration contributes the transform handler
- *   unconditionally.
- * - Persistence round-trip through the shared store (restart keeps
- *   blocks folding and marks pruning), nudge injection + anchor
- *   persistence, config gating combinations, and the session-cleanup
- *   contract for the pending-view-change bypass.
- *
- * Fixtures are v1-shaped message arrays driven through the real
- * handler; state and persistence go through one explicit
- * `ContextRuntime` per test, with session files cleaned up in teardown.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -73,14 +47,6 @@ import { makeTmpDir } from "../../testkits/tmp.js";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
 import { unit } from "./index.js";
 
-// ---------------------------------------------------------------------------
-// Local v1-shaped fixture types
-//
-// The handler is driven through the real v1 adapter, but the test fixtures
-// only need a structural subset of the full TestMessageEntry type.
-// ---------------------------------------------------------------------------
-
-/** Minimal v1-shaped message entry used by fixtures. */
 interface TestMessageEntry {
   info: {
     role: string;
@@ -93,7 +59,6 @@ interface TestMessageEntry {
   parts: unknown[];
 }
 
-/** Minimal v1-shaped token report used by fixtures. */
 interface TestTokenInfo {
   input?: number;
   output?: number;
@@ -101,17 +66,10 @@ interface TestTokenInfo {
   cache?: { read?: number; write?: number };
 }
 
-/** Shared v1 adapter instance for the fixture-driven tests. */
 const adapter = createV1Adapter();
 
-// ---------------------------------------------------------------------------
-// Context runtime under test
-// ---------------------------------------------------------------------------
-
-/** Sandbox store directory of this suite. */
 const storeDir = makeTmpDir("zoo-context-hook");
 const store = createStateStore(storeDir);
-/** The plugin instance under test; recreated to simulate a restart. */
 let runtime: ContextRuntime = createContextRuntime(store);
 
 beforeEach(() => {
@@ -122,26 +80,22 @@ after(() => {
   rmSync(storeDir, { recursive: true, force: true });
 });
 
-/** The committed state of a session. */
 function stateOf(sessionID: string): RuntimeFlaggedState {
   const state = runtime.read(permitFor(sessionID), (draft) => draft);
   if (state === undefined) throw new Error(`no committed state: ${sessionID}`);
   return state;
 }
 
-/** Capture a model limit for a session. */
 function setLimit(sessionID: string, context: number, modelId: string): void {
   runtime.setModelLimit(permitFor(sessionID), context, modelId);
 }
 
-/** Arm a session's pending-view-change flag through a committed state. */
 async function armViewChange(sessionID: string): Promise<void> {
   await runtime.commit(permitFor(sessionID), (state) => {
     state.pendingViewChange = true;
   });
 }
 
-/** Whether the committed state carries the pending-view-change flag. */
 function viewChangePending(sessionID: string): boolean {
   return (
     runtime.read(permitFor(sessionID), (state) => state.pendingViewChange) ===
@@ -149,7 +103,6 @@ function viewChangePending(sessionID: string): boolean {
   );
 }
 
-/** Delete a session's records through this instance's catalog. */
 function deleteSession(sessionID: string) {
   return createSessionResourceCatalog([
     ...contextSessionResources(runtime),
@@ -157,20 +110,12 @@ function deleteSession(sessionID: string) {
   ]).delete(sessionID);
 }
 
-/** The session a fixture names. */
 function fixtureSessionID(messages: unknown): string {
   const first = Array.isArray(messages) ? (messages[0] as any) : undefined;
   const id = first?.info?.sessionID;
   return typeof id === "string" && id !== "" ? id : "sess-unattributed";
 }
 
-/**
- * Drive the transform handler under a permit for the fixture session.
- *
- * The v1 adapter delivers into a private copy, so the committed view is
- * spliced back into the fixture array; tests then observe the round's view
- * the way the host does.
- */
 async function transform(
   handlerAdapter: HostAdapter<unknown>,
   messages: unknown,
@@ -196,7 +141,6 @@ async function transform(
   return result;
 }
 
-/** Drive the transform wrapper under a permit for the fixture session. */
 function transformOutput(
   output: { messages: unknown },
   config: ContextPruningConfig,
@@ -215,11 +159,6 @@ function transformOutput(
   );
 }
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
-/** Session IDs used by tests in this file (for persisted-file cleanup). */
 const TEST_SESSION_IDS = [
   "sess-persist-roundtrip",
   "sess-release-notify",
@@ -262,7 +201,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** Build a text part. */
 function textPart(
   text: string,
   ignored = false,
@@ -270,9 +208,6 @@ function textPart(
   return { type: "text", text, ...(ignored ? { ignored: true } : {}) };
 }
 
-/**
- * Build a tool part with a callID, optional input, output, and status.
- */
 function toolPart(
   output: string,
   input?: unknown,
@@ -295,10 +230,6 @@ function toolPart(
   };
 }
 
-/**
- * Build a message entry with the given role, id, parts, optional session
- * ID and token report.
- */
 function msg(
   role: string,
   id: string,
@@ -317,41 +248,25 @@ function msg(
   };
 }
 
-/** Long output so tool-output replacement reclaims tokens. */
 const LONG_OUTPUT = "x".repeat(2000);
 
-/** Long failed-call input so purge-errors reclaims tokens. */
 const FAILED_INPUT = "very long command ".repeat(50);
 
-/** Model limit used to open the producer context gates in flow runs. */
 const MODEL_LIMIT = 1_000_000;
 
-/**
- * Protection inputs with both windows empty.
- *
- * The release phase fails closed without the round's protection map, so
- * every fixture that expects marks to be applied supplies these keys; the
- * user instructions stay protected through the map.
- */
 const NO_PROTECTION = {
   activeMessages: 0,
   activeTokens: 0,
   compress: {},
 };
 
-// ---------------------------------------------------------------------------
-// Block staleness — span-hash invalidation keeps the record
-// ---------------------------------------------------------------------------
-
 describe("block staleness (span-hash invalidation)", () => {
-  /** A three-message transcript whose first text is caller-chosen. */
   const turn = (sessionID: string, firstText: string): TestMessageEntry[] => [
     msg("user", "u1", [textPart(firstText)], sessionID),
     msg("assistant", "a1", [toolPart("first call output")]),
     msg("user", "u2", [textPart("again")], sessionID),
   ];
 
-  /** Seed an active block over [0, 2) hashing the given transcript. */
   function seedBlock(sessionID: string, hashing: TestMessageEntry[]): void {
     const state = stateOf(sessionID);
     state.blocks.set(1, {
@@ -378,8 +293,6 @@ describe("block staleness (span-hash invalidation)", () => {
     assert.equal(roundOne[0].info.synthetic, true, "block folds while valid");
     assert.equal(stateOf(sessionID).blocks.get(1)?.status, "active");
 
-    // The covered content changed under the block: it can no longer
-    // vouch for its interval.
     const roundTwo = turn(sessionID, "rewritten opening");
     await transform(adapter, roundTwo, NO_PRODUCERS);
 
@@ -445,7 +358,6 @@ describe("block staleness (span-hash invalidation)", () => {
     seedBlock(sessionID, turn(sessionID, "hello"));
     const before = _getBufferForTesting().length;
 
-    // The transcript shrank under the block's interval (a revert cut).
     const truncated = [msg("user", "u1", [textPart("hello")], sessionID)];
     await transform(adapter, truncated, NO_PRODUCERS);
 
@@ -504,25 +416,15 @@ describe("block staleness (span-hash invalidation)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Retained terminal blocks and the release bypass
-//
-// Terminal records stay in the state map, so a fold round over them is
-// steady state: only a block that drops out of the view in THIS round
-// arms the pending-view-change bypass.
-// ---------------------------------------------------------------------------
-
 describe("retained terminal blocks do not force every release", () => {
   const sessionID = "sess-terminal-view-change";
 
-  /** A three-message transcript whose first text is caller-chosen. */
   const turn = (firstText: string): TestMessageEntry[] => [
     msg("user", "u1", [textPart(firstText)], sessionID),
     msg("assistant", "a1", [toolPart("first call output")]),
     msg("user", "u2", [textPart("again")], sessionID),
   ];
 
-  /** Seed a pending mark over a1's tool-output region. */
   function seedPendingMark(): void {
     stateOf(sessionID).marks.set(markKey(1, 1), {
       anchorOrdinal: 1,
@@ -535,7 +437,6 @@ describe("retained terminal blocks do not force every release", () => {
     });
   }
 
-  /** marks_released entries recorded after the buffer watermark. */
   function releasedLog(since: number): Record<string, unknown>[] {
     return _getBufferForTesting()
       .slice(since)
@@ -543,8 +444,6 @@ describe("retained terminal blocks do not force every release", () => {
   }
 
   it("arms the bypass for the expiry round only", async () => {
-    // releasedPercent is unset, so the percentage gate stays closed and a
-    // release can only come from the view-change bypass.
     const config = { ...NO_PROTECTION, dedup: {}, purgeErrors: {} };
     const state = stateOf(sessionID);
     state.blocks.set(1, {
@@ -558,28 +457,22 @@ describe("retained terminal blocks do not force every release", () => {
       createdAt: 1000,
     });
 
-    // Round 1: the span still validates; the pending mark stays pending.
     seedPendingMark();
     let watermark = _getBufferForTesting().length;
     await transform(adapter, turn("hello"), config);
     assert.equal(releasedLog(watermark).length, 0, "gate closed, no bypass");
 
-    // Round 2: the content changes, the block goes stale and arms the
-    // bypass for the NEXT round.
     watermark = _getBufferForTesting().length;
     await transform(adapter, turn("rewritten opening"), config);
     assert.equal(stateOf(sessionID).blocks.get(1)?.status, "stale");
     assert.equal(releasedLog(watermark).length, 0, "the flag lands next turn");
 
-    // Round 3: the bypass fires — the mark flushes even with the gate shut.
     watermark = _getBufferForTesting().length;
     await transform(adapter, turn("rewritten opening"), config);
     const forced = releasedLog(watermark);
     assert.equal(forced.length, 1, "the armed bypass flushed the mark");
     assert.equal(forced[0].forced, "view_change");
 
-    // Round 4: the stale record is still in the map, yet the steady-state
-    // fold over it must not arm the bypass again.
     seedPendingMark();
     watermark = _getBufferForTesting().length;
     await transform(adapter, turn("rewritten opening"), config);
@@ -595,9 +488,6 @@ describe("retained terminal blocks do not force every release", () => {
   it("treats a terminal record in the map as steady state every round", async () => {
     const config = { ...NO_PROTECTION, dedup: {}, purgeErrors: {} };
     const state = stateOf(sessionID);
-    // A block that stopped folding but stayed in the map (restored or
-    // swallowed by a wider block) — exactly what retention now leaves
-    // behind round after round.
     state.blocks.set(1, {
       start: 0,
       end: 2,
@@ -624,16 +514,7 @@ describe("retained terminal blocks do not force every release", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Session cleanup and the fold-armed bypass
-//
-// A fold view change arms the bypass after the release phase has already
-// consumed it, so the flag survives the final round of a session. The
-// session deletion must drop it with the session's other records.
-// ---------------------------------------------------------------------------
-
 describe("a session deletion drops a bypass armed by the fold", () => {
-  /** A three-message transcript addressed to the given session. */
   const turnFor = (
     sessionID: string,
     firstText: string,
@@ -643,10 +524,6 @@ describe("a session deletion drops a bypass armed by the fold", () => {
     msg("user", "u2", [textPart("again")], sessionID),
   ];
 
-  /**
-   * Run one round whose opening text changes, staling the active block
-   * and arming the bypass for the NEXT round.
-   */
   async function armBypass(sessionID: string): Promise<void> {
     const state = stateOf(sessionID);
     state.blocks.set(1, {
@@ -675,8 +552,6 @@ describe("a session deletion drops a bypass armed by the fold", () => {
   }
 
   it("leaves no armed flag behind once the session is deleted", async () => {
-    // Control: without cleanup the armed flag is pending for the next
-    // round, so the assertion below is not vacuously true.
     await armBypass("sess-cleanup-control");
     assert.equal(
       viewChangePending("sess-cleanup-control"),
@@ -693,10 +568,6 @@ describe("a session deletion drops a bypass armed by the fold", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Robust no-ops
-// ---------------------------------------------------------------------------
 
 describe("robustness", () => {
   it("is a no-op for null messages", async () => {
@@ -762,7 +633,6 @@ describe("robustness", () => {
       } as unknown as TestMessageEntry,
       msg("user", "u2", [null, textPart("again")], sessionID),
     ];
-    // The pipeline must never throw on degenerate part shapes.
     const result = await transform(adapter, messages, {
       dedup: { minMessages: 20, thresholdContext: 100000 },
       purgeErrors: {},
@@ -770,10 +640,6 @@ describe("robustness", () => {
     assert.equal((result as TestMessageEntry[]).length, 3);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Persistence round-trip
-// ---------------------------------------------------------------------------
 
 describe("persistence round-trip via the shared store", () => {
   it("restart keeps blocks folding and effective marks pruning", async () => {
@@ -789,8 +655,6 @@ describe("persistence round-trip via the shared store", () => {
       msg("assistant", "a2", [toolPart(LONG_OUTPUT)]),
     ];
 
-    // Seed a persistent block over [0,2) and one effective mark on a2's
-    // tool-output region (ordinal 3, region index 1).
     const state = stateOf(sessionID);
     const turnOne = buildTurn();
     state.blocks.set(1, {
@@ -813,7 +677,6 @@ describe("persistence round-trip via the shared store", () => {
       markedAt: 1000,
     });
 
-    // Turn 1: effective mark applied + block folded + state saved.
     const turnOneMessages = buildTurn();
     await transform(adapter, turnOneMessages, {
       ...NO_PROTECTION,
@@ -828,12 +691,8 @@ describe("persistence round-trip via the shared store", () => {
       "summary message rendered with line ref",
     );
 
-    // Simulate a restart: drop the in-memory cache (state reloads from
-    // the store on the next get).
     runtime = createContextRuntime(store);
 
-    // Turn 2: fresh transcript from the host — the reloaded state must
-    // still fold the block and apply the effective mark.
     const turnTwoMessages = buildTurn();
     await transform(adapter, turnTwoMessages, {
       ...NO_PROTECTION,
@@ -850,17 +709,12 @@ describe("persistence round-trip via the shared store", () => {
       "effective mark still prunes the tool output after restart",
     );
 
-    // The reloaded state itself carries the block and the mark.
     const reloaded = stateOf(sessionID);
     assert.equal(reloaded.blocks.size, 1, "block persisted");
     assert.equal(reloaded.marks.size, 1, "mark persisted");
     assert.equal(reloaded.marks.get(markKey(3, 1))?.effective, true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Release notification contract
-// ---------------------------------------------------------------------------
 
 describe("release notification", () => {
   it("notifies exactly once with the cleanup wording on a batch release", async () => {
@@ -881,8 +735,6 @@ describe("release notification", () => {
     };
     const config = { ...NO_PROTECTION, releasedPercent: 0 };
 
-    // Seed one pending mark; the release phase of the first turn flips
-    // it under the open percentage gate and notifies exactly once.
     const state = stateOf(sessionID);
     state.marks.set(markKey(1, 1), {
       anchorOrdinal: 1,
@@ -897,8 +749,6 @@ describe("release notification", () => {
     await transform(adapter, buildTurn(), config, notify);
     assert.equal(notifyCalls.length, 1, "notify called exactly once");
 
-    // The notification text carries the required wording and the mark
-    // count.
     const text = notifyCalls[0];
     assert.ok(
       text.includes("上下文清理"),
@@ -912,11 +762,8 @@ describe("release notification", () => {
     ) as Record<string, unknown> | undefined;
     assert.ok(releaseLog, "marks_released log event");
     assert.equal(releaseLog.releasedCount, 1);
-    // Every flipped mark wrote its placeholder, so the written stats match
-    // the released stats.
     assert.equal(releaseLog.editCount, 1);
     assert.equal(releaseLog.editTokens, 400);
-    // Prompt-side total = input + cache read + cache write (output excluded).
     assert.equal(releaseLog.promptTokens, 800000);
     assert.ok(
       !("forced" in releaseLog),
@@ -925,9 +772,6 @@ describe("release notification", () => {
   });
 
   it("reports no write and no notice when a flipped mark writes nothing", async () => {
-    // The mark's anchor content drifted, so the release flips it but the
-    // placeholder never lands: the notice must not claim a fold that did
-    // not happen, and the log must show both stats apart.
     const sessionID = "sess-release-editless";
     setLimit(sessionID, MODEL_LIMIT, "test-model");
 
@@ -984,10 +828,6 @@ describe("release notification", () => {
   });
 
   it("reports no write and no notice when the placeholder is already on the transcript", async () => {
-    // The previous round wrote the placeholder into the host transcript but
-    // its flip did not persist, so the mark is pending while the region
-    // already holds the placeholder.  Writing it again reclaims nothing:
-    // the stats and the notice must not claim a fold that happened earlier.
     const sessionID = "sess-release-placeholder-replay";
     setLimit(sessionID, MODEL_LIMIT, "test-model");
 
@@ -1046,8 +886,6 @@ describe("release notification", () => {
       }),
     ];
 
-    // Seed a pending mark; releasedPercent undefined keeps the gate
-    // closed regardless of pending tokens, so it never flips.
     const state = stateOf(sessionID);
     state.marks.set(markKey(1, 1), {
       anchorOrdinal: 1,
@@ -1070,12 +908,7 @@ describe("release notification", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Protection at effect time
-// ---------------------------------------------------------------------------
-
 describe("protection at effect time", () => {
-  /** One user turn plus one tool call; the mark anchors on the output. */
   function buildTurn(sessionID: string): TestMessageEntry[] {
     return [
       msg("user", "u1", [textPart("do it")], sessionID),
@@ -1086,7 +919,6 @@ describe("protection at effect time", () => {
     ];
   }
 
-  /** Seed one pending output mark on the tool call's output region. */
   function seedPendingMark(sessionID: string): void {
     stateOf(sessionID).marks.set(markKey(1, 1), {
       anchorOrdinal: 1,
@@ -1099,7 +931,6 @@ describe("protection at effect time", () => {
     });
   }
 
-  /** The tool-output text the host sees in a rendered turn. */
   function toolOutput(messages: TestMessageEntry[]): unknown {
     return (messages[1].parts?.[0] as { state?: { output?: unknown } })?.state
       ?.output;
@@ -1110,8 +941,6 @@ describe("protection at effect time", () => {
     setLimit(sessionID, MODEL_LIMIT, "test-model");
     seedPendingMark(sessionID);
     const notifyCalls: string[] = [];
-    // Two protected messages cover the whole view, so the mark is inside
-    // the active tail: no flip, no placeholder, no notice.
     const config = {
       activeMessages: 2,
       releasedPercent: 0,
@@ -1147,8 +976,6 @@ describe("protection at effect time", () => {
       markedAt: 1000,
     });
 
-    // Round 1: the tail covers the mark — the record is retained, the
-    // output keeps its text.
     const activeMessages = buildTurn(sessionID);
     await transform(adapter, activeMessages, {
       activeMessages: 2,
@@ -1167,8 +994,6 @@ describe("protection at effect time", () => {
       "the record is retained",
     );
 
-    // Round 2: an empty window leaves the mark unprotected — the
-    // placeholder lands.
     const unprotected = buildTurn(sessionID);
     await transform(adapter, unprotected, {
       activeMessages: 0,
@@ -1182,16 +1007,11 @@ describe("protection at effect time", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Log field sets
-// ---------------------------------------------------------------------------
-
 describe("log field sets", () => {
   it("prune_completed counts effective marks only", async () => {
     const sessionID = "sess-log-effective";
     const state = stateOf(sessionID);
 
-    // 2 effective marks + 1 pending mark.
     state.marks.set(markKey(1, 1), {
       anchorOrdinal: 1,
       regionIndex: 1,
@@ -1255,8 +1075,6 @@ describe("log field sets", () => {
       effective: false,
       markedAt: 1000,
     });
-    // A sibling unit (compress / decompress tool) armed the view change
-    // on the shared session state.
     await armViewChange(sessionID);
 
     const messages = [
@@ -1283,8 +1101,6 @@ describe("log field sets", () => {
     assert.equal(entry.editCount, 1, "the forced release wrote its edit");
     assert.equal(notifyCalls.length, 1, "forced release still notifies");
 
-    // The flag is consumed — cleared by the release phase on the draft
-    // that committed this round.
     assert.equal(
       viewChangePending(sessionID),
       false,
@@ -1292,10 +1108,6 @@ describe("log field sets", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Nudge injection + anchor persistence
-// ---------------------------------------------------------------------------
 
 describe("context-nudge injection", () => {
   const NUDGE_LIMIT = 200000;
@@ -1308,7 +1120,6 @@ describe("context-nudge injection", () => {
     growthContextCap: 10000,
   };
 
-  /** Token/threshold protections disabled; only message count protects. */
   function nudgeTransformConfig(activeMessages: number) {
     return {
       activeMessages,
@@ -1320,7 +1131,6 @@ describe("context-nudge injection", () => {
     };
   }
 
-  /** Two-turn view: only a1 carries tokens (output > 0). */
   function nudgeMessages(
     sessionID: string,
     inputTokens: number,
@@ -1340,7 +1150,6 @@ describe("context-nudge injection", () => {
     const sessionID = "sess-nudge-basic";
     setLimit(sessionID, NUDGE_LIMIT, "test-model");
 
-    // Baseline eval at 140K — establishes the anchor silently.
     let messages = nudgeMessages(sessionID, 140000);
     await transform(
       adapter,
@@ -1353,7 +1162,6 @@ describe("context-nudge injection", () => {
     let state = stateOf(sessionID);
     assert.equal(state.nudges?.lastNudgeTokens, 140000, "anchor persisted");
 
-    // Growth past the gentle interval: 150K (delta 10K >= 10K).
     messages = nudgeMessages(sessionID, 150000);
     await transform(
       adapter,
@@ -1363,8 +1171,6 @@ describe("context-nudge injection", () => {
       true,
     );
 
-    // The synthetic nudge is appended at the very END carrying the
-    // message shape the adapter emits (info marker + single text part).
     assert.equal(messages.length, 5, "nudge message appended");
     const last = messages[messages.length - 1];
     assert.equal(last.info.id, "zoo-nudge");
@@ -1377,19 +1183,15 @@ describe("context-nudge injection", () => {
       text.includes("**CONTEXT GROWING — 150000 (75% of 200000 window)**"),
       "header filled from the gentle slots",
     );
-    // activeMessages=2 + the instruction before it → the window is
-    // a1 only, whose per-round line ref is m2 (dense line numbering).
     assert.ok(
       text.includes("Compressible window: m2–m2"),
       "window refs placed in text",
     );
     assert.ok(/\(~\d+ tokens\)/.test(text), "reclaim estimate present");
 
-    // Anchor ratcheted up to the fired level's tokens.
     state = stateOf(sessionID);
     assert.equal(state.nudges?.lastNudgeTokens, 150000);
 
-    // nudge_injected log carries the evaluation payload.
     const entry = _getBufferForTesting().find(
       (e) => e.event === "nudge_injected",
     ) as Record<string, unknown> | undefined;
@@ -1409,7 +1211,6 @@ describe("context-nudge injection", () => {
       toasts.push(t);
     };
 
-    // Baseline eval at 140K — nothing fires, so nothing toasts.
     let messages = nudgeMessages(sessionID, 140000);
     await transform(
       adapter,
@@ -1421,7 +1222,6 @@ describe("context-nudge injection", () => {
     );
     assert.equal(toasts.length, 0, "baseline eval toasts nothing");
 
-    // Growth past the gentle interval: 150K → the nudge injects.
     messages = nudgeMessages(sessionID, 150000);
     await transform(
       adapter,
@@ -1434,10 +1234,7 @@ describe("context-nudge injection", () => {
     assert.equal(messages[messages.length - 1].info.id, "zoo-nudge");
     assert.equal(toasts.length, 1, "toast fires exactly once per injection");
     assert.equal(toasts[0].source, "context-pruning");
-    // Gentle band maps onto the transient-UI info level (one decision,
-    // two audiences: the model nudge text stays separate).
     assert.equal(toasts[0].level, "info");
-    // 150000 / 200000 → 75%.
     assert.match(toasts[0].text, /75%/);
   });
 
@@ -1449,7 +1246,6 @@ describe("context-nudge injection", () => {
       toasts.push(t);
     };
 
-    // Baseline at 170K (already past the 80% max threshold) is silent.
     let messages = nudgeMessages(sessionID, 170000);
     await transform(
       adapter,
@@ -1461,7 +1257,6 @@ describe("context-nudge injection", () => {
     );
     assert.equal(toasts.length, 0);
 
-    // 180K: delta 10K >= the urgent interval (5K) → urgent fires.
     messages = nudgeMessages(sessionID, 180000);
     await transform(
       adapter,
@@ -1478,7 +1273,6 @@ describe("context-nudge injection", () => {
     assert.equal(toasts.length, 1);
     assert.equal(toasts[0].source, "context-pruning");
     assert.equal(toasts[0].level, "warning");
-    // 180000 / 200000 → 90%.
     assert.match(toasts[0].text, /90%/);
   });
 
@@ -1504,7 +1298,6 @@ describe("context-nudge injection", () => {
     );
     assert.equal(messages[messages.length - 1].info.id, "zoo-nudge");
 
-    // Same tokens again — delta 0 → the anchor already moved → silent.
     const messages2 = nudgeMessages(sessionID, 150000);
     await transform(
       adapter,
@@ -1518,10 +1311,6 @@ describe("context-nudge injection", () => {
   });
 
   it("advertises the window in the folded view's coordinates", async () => {
-    // Two sessions over the same transcript; one carries an active block
-    // folding ordinals 1-2.  The window the nudge advertises must be
-    // measured over the view the model sees: the folded interval holds no
-    // reclaim and the dense renumbering pulls the end ref back.
     const plain = "sess-nudge-window-plain";
     const folded = "sess-nudge-window-folded";
     setLimit(plain, NUDGE_LIMIT, "test-model");
@@ -1540,7 +1329,6 @@ describe("context-nudge injection", () => {
       }),
     ];
 
-    // Seed the block over [1, 3) on the transcript as the fold sees it.
     const seed = viewMessages(folded, 140000);
     const snapshot = adapter.history(seed);
     stateOf(folded).blocks.set(1, {
@@ -1568,19 +1356,14 @@ describe("context-nudge injection", () => {
         | undefined;
     };
 
-    // Baseline round establishes the anchor; the growth round fires.
     await run(plain, 140000);
     await run(folded, 140000);
     const plainEntry = await run(plain, 150000);
     const foldedEntry = await run(folded, 150000);
     assert.ok(plainEntry && foldedEntry, "both rounds fire the nudge");
 
-    // Unfolded: the window is ordinals 1-3, i.e. lines m2-m4, and all
-    // three messages are billed as reclaim.
     assert.equal(plainEntry.startRef, "m2");
     assert.equal(plainEntry.endRef, "m4");
-    // Folded: the same content is lines m2-m3 (one summary plus one
-    // original) and only the unfolded line still carries reclaim.
     assert.equal(foldedEntry.startRef, "m2");
     assert.equal(foldedEntry.endRef, "m3");
     assert.equal(
@@ -1594,7 +1377,6 @@ describe("context-nudge injection", () => {
     const sessionID = "sess-nudge-reclaim-credit";
     setLimit(sessionID, NUDGE_LIMIT, "test-model");
 
-    // Anchor at 140K.
     await transform(
       adapter,
       nudgeMessages(sessionID, 140000),
@@ -1604,8 +1386,6 @@ describe("context-nudge injection", () => {
     );
     assert.equal(stateOf(sessionID).nudges?.lastNudgeTokens, 140000);
 
-    // A compression frees 30K mid-round; the usage figure still reads
-    // 150K because it was written by the call that preceded the compress.
     creditReclaim(stateOf(sessionID), 30000);
     const stale = nudgeMessages(sessionID, 150000);
     await transform(adapter, stale, nudgeTransformConfig(2), undefined, true);
@@ -1626,9 +1406,6 @@ describe("context-nudge injection", () => {
       "anchored to it",
     );
 
-    // A newer measurement already includes the reclaim, so the credit is
-    // consumed rather than subtracted again: the level is the measured
-    // 152K, and that is 32K above the anchor → the nudge fires.
     const fresh = nudgeMessages(sessionID, 152000);
     await transform(adapter, fresh, nudgeTransformConfig(2), undefined, true);
     assert.equal(
@@ -1642,8 +1419,6 @@ describe("context-nudge injection", () => {
   });
 
   it("stays silent without the nudge section or the compress tool", async () => {
-    // Gate 1: the compress tool registered but NO nudge section — the
-    // evaluation would fire at 150K if the section existed.
     const sessionID = "sess-nudge-no-section";
     setLimit(sessionID, NUDGE_LIMIT, "test-model");
     const noNudgeConfig = {
@@ -1659,7 +1434,6 @@ describe("context-nudge injection", () => {
     await transform(adapter, messages, noNudgeConfig, undefined, true);
     assert.equal(messages.length, 4, "absent nudge section → silent");
 
-    // Gate 2: nudge section present but the compress tool NOT registered.
     const sessionID2 = "sess-nudge-no-tool";
     setLimit(sessionID2, NUDGE_LIMIT, "test-model");
     messages = nudgeMessages(sessionID2, 140000);
@@ -1680,8 +1454,6 @@ describe("context-nudge injection", () => {
     );
     assert.equal(messages.length, 4, "no compress tool → no nudge");
 
-    // Gate 3: the nudge section and the compress tool are present, but
-    // no `[zoo.context.compress]` window is configured.
     const sessionID3 = "sess-nudge-no-window";
     setLimit(sessionID3, NUDGE_LIMIT, "test-model");
     const noWindowConfig = {
@@ -1725,7 +1497,6 @@ describe("context-nudge injection", () => {
       },
     };
 
-    // Baseline turn — nothing injects, so the port stays untouched.
     await transformOutput(
       { messages: nudgeMessages(sessionID, 140000) },
       nudgeTransformConfig(2),
@@ -1735,9 +1506,6 @@ describe("context-nudge injection", () => {
     );
     assert.equal(calls.length, 0, "no toast on the baseline turn");
 
-    // Growth turn — the nudge injects and the toast port receives it
-    // synchronously (fire-and-forget — no await between handle returning
-    // and the call landing).
     await transformOutput(
       { messages: nudgeMessages(sessionID, 150000) },
       nudgeTransformConfig(2),
@@ -1755,7 +1523,6 @@ describe("context-nudge injection", () => {
   it("never throws when the tool host wires no toast port", async () => {
     const sessionID = "sess-toast-wire-noui";
     setLimit(sessionID, NUDGE_LIMIT, "test-model");
-    // A host that implements notify but not the optional toast port.
     const toolHost: ToolHost = {
       fetchHistory: async () => project([], []),
       notify: async () => {},
@@ -1774,8 +1541,6 @@ describe("context-nudge injection", () => {
       true,
       adapter,
     );
-    // The nudge itself still injected — a missing UI channel never
-    // affects the model-facing reminder.
     assert.ok(
       _getBufferForTesting().some((e) => e.event === "nudge_injected"),
       "nudge injection still happens without a toast port",
@@ -1783,16 +1548,7 @@ describe("context-nudge injection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Config gating combinations
-// ---------------------------------------------------------------------------
-
 describe("config gating combinations", () => {
-  /**
-   * A 22-message transcript (over the dedup 20-message floor) whose last
-   * assistant carries two identical tool calls plus a completed token
-   * report (input 100000 + output 200 = 100200 exact).
-   */
   function dedupTranscript(sessionID: string): TestMessageEntry[] {
     const messages: TestMessageEntry[] = [];
     for (let i = 0; i < 22; i++) {
@@ -1821,11 +1577,6 @@ describe("config gating combinations", () => {
     return messages;
   }
 
-  /**
-   * A 22-message transcript (over the 20-message floor) with one failed
-   * tool call at ordinal 20 whose long input reclaims tokens, plus a
-   * completed token report on the last assistant (100000 + 200 exact).
-   */
   function purgeErrorsTranscript(sessionID: string): TestMessageEntry[] {
     const messages: TestMessageEntry[] = [];
     for (let i = 0; i < 22; i++) {
@@ -1856,8 +1607,6 @@ describe("config gating combinations", () => {
   it("skips dedup entirely when thresholdContext is not configured", async () => {
     const sessionID = "sess-dedup-gated";
     setLimit(sessionID, MODEL_LIMIT, "test-model");
-    // Both active keys keep the round's protection map, so the producer
-    // gate is reached; only `threshold_context` is missing.
     await transform(adapter, dedupTranscript(sessionID), {
       activeMessages: 0,
       activeTokens: 0,
@@ -1910,7 +1659,6 @@ describe("config gating combinations", () => {
     const sessionID = "sess-dedup-marked";
     setLimit(sessionID, MODEL_LIMIT, "test-model");
 
-    // The compress section supplies the token-protection layer.
     const config = {
       activeMessages: 0,
       activeTokens: 0,
@@ -1919,15 +1667,11 @@ describe("config gating combinations", () => {
       purgeErrors: {},
     };
 
-    // Turn N: dedup writes one pending mark; release gate is closed.
     await transform(adapter, dedupTranscript(sessionID), config);
     const state = stateOf(sessionID);
     assert.equal(state.marks.size, 1, "one pending dedup mark");
     assert.equal(state.marks.get(markKey(21, 1))?.effective, false);
 
-    // Turn N+1: the release gate is still closed and the position is
-    // already claimed (first-write-wins), so the mark stays pending —
-    // it never flips and is never re-marked.
     await transform(adapter, dedupTranscript(sessionID), config);
     assert.equal(
       state.marks.get(markKey(21, 1))?.effective,
@@ -1963,8 +1707,6 @@ describe("config gating combinations", () => {
   });
 
   it("skips purge-errors when minMessages is not configured", async () => {
-    // Positive control: both gate keys plus a captured model limit over
-    // the failed-call transcript do mark, so the skip below is meaningful.
     const control = "sess-purge-control";
     setLimit(control, MODEL_LIMIT, "test-model");
     await transform(adapter, purgeErrorsTranscript(control), {
@@ -2000,8 +1742,6 @@ describe("config gating combinations", () => {
   });
 
   it("skips dedup when the model limit is unknown", async () => {
-    // Positive control: the same transcript with a captured model limit
-    // does mark, so the fail-closed skip below is meaningful.
     const control = "sess-dedup-model-control";
     setLimit(control, MODEL_LIMIT, "test-model");
     await transform(adapter, dedupTranscript(control), {
@@ -2036,10 +1776,6 @@ describe("config gating combinations", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Round-view publication — the single snapshot the tools read
-// ---------------------------------------------------------------------------
-
 describe("round-view publication", () => {
   it("publishes the round's frozen snapshot and numbering before rendering", async () => {
     const sessionID = "sess-round-view";
@@ -2057,7 +1793,6 @@ describe("round-view publication", () => {
     const view = runtime.roundView(sessionID);
     assert.ok(view, "the transform publishes the round view");
 
-    // Numbering is the address space the model was shown this round.
     assert.deepEqual(
       view.numbered.map(({ n, item }) => [n, item.type]),
       [
@@ -2067,22 +1802,17 @@ describe("round-view publication", () => {
       ],
     );
 
-    // The published transcript is the text the fold hashed: the rendered
-    // host view carries per-round `[mN] ` prefixes, the snapshot must not.
     assert.equal(
       String((rendered[0].parts[0] as { text: string }).text),
       "[m1] 开场问题",
     );
     assert.equal(view.projection.messages[0].regions[0].get(), "开场问题");
 
-    // Frozen: the snapshot is copied text, so a later in-place rewrite of
-    // the host message (mid-turn, by any host) cannot reach the tools.
     (rendered[0].parts[0] as { text: string }).text = "当轮被改写的文本";
     assert.equal(view.projection.messages[0].regions[0].get(), "开场问题");
   });
 
   it("publishes nothing when the permit already lapsed", async () => {
-    // A lapsed permit returns before any fold, so no view is published.
     const sessionID = "sess-round-view-lapsed";
     const orphan = [msg("user", "u1", [textPart("无主消息")], sessionID)];
     const controller = new AbortController();
@@ -2098,25 +1828,13 @@ describe("round-view publication", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Commit boundary — an uncommitted round leaves nothing behind
-//
-// Every phase runs on the state draft, so a round that never commits must
-// leave the caller's conversation, the session state, the pending view
-// change, the published view and every user-visible effect untouched.  The
-// fixtures stop the round after the render phase, which is the last phase
-// that rewrites the host messages.
-// ---------------------------------------------------------------------------
-
 describe("an uncommitted round leaves nothing behind", () => {
-  /** Session ids of this section (for persisted-file cleanup). */
   const COMMIT_SESSION_IDS = [
     "sess-uncommitted-throw",
     "sess-uncommitted-cancel",
     "sess-uncommitted-write",
   ];
 
-  /** The success events a committed round would report. */
   const SUCCESS_EVENTS = [
     "marks_released",
     "dedup_marked",
@@ -2130,10 +1848,6 @@ describe("an uncommitted round leaves nothing behind", () => {
     for (const sid of COMMIT_SESSION_IDS) store.delete(sid);
   });
 
-  /**
-   * A two-message turn with a pending mark on the tool output and enough
-   * prompt tokens to open the release gate.
-   */
   function turn(sessionID: string): TestMessageEntry[] {
     return [
       msg("user", "u1", [textPart("do it")], sessionID),
@@ -2144,7 +1858,6 @@ describe("an uncommitted round leaves nothing behind", () => {
     ];
   }
 
-  /** Seed the pending mark the release phase would flip. */
   function seedPendingMark(sessionID: string): void {
     const state = stateOf(sessionID);
     state.marks.set(markKey(1, 1), {
@@ -2159,17 +1872,8 @@ describe("an uncommitted round leaves nothing behind", () => {
     state.pendingViewChange = true;
   }
 
-  /** The config that opens the release gate for the fixture turn. */
   const CONFIG = { activeMessages: 0, releasedPercent: 0 };
 
-  /**
-   * Assert the round left no trace.
-   *
-   * @param sessionID - The session the round ran for.
-   * @param messages - The caller's conversation.
-   * @param before - The caller's conversation before the round.
-   * @param watermark - Log buffer length before the round.
-   */
   function assertNothingCommitted(
     sessionID: string,
     messages: TestMessageEntry[],
@@ -2273,8 +1977,6 @@ describe("an uncommitted round leaves nothing behind", () => {
     const messages = turn(sessionID);
     const before = structuredClone(messages);
     seedPendingMark(sessionID);
-    // Block the atomic write at the temp file: the real store reports the
-    // failure through the commit.
     mkdirSync(join(storeDir, `.${sessionID}.json.tmp`));
     const watermark = _getBufferForTesting().length;
     const output = { messages };
@@ -2301,30 +2003,18 @@ describe("an uncommitted round leaves nothing behind", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Mutation-agnostic pipeline with a strictly-pure mock adapter
-// ---------------------------------------------------------------------------
-
 describe("pure adapter pipeline support", () => {
-  /** Minimal message shape used only by the mock adapter. */
   interface MockMessage {
     id: string;
     sessionId: string;
     text: string;
   }
 
-  /**
-   * Strictly pure mock adapter: every method returns a new array and never
-   * mutates its input.  The handler must produce output from these returned
-   * arrays rather than relying on in-place mutation.
-   */
   const mockAdapter: HostAdapter<MockMessage[]> = {
     history(messages) {
       return project(
         messages.map(
           (m, ordinal): HostMessage => ({
-            // Alternating roles: the first message is the user instruction
-            // (protected), the assistant work after it is not.
             role: ordinal % 2 === 0 ? "user" : "assistant",
             hidden: false,
             regions: [
@@ -2415,10 +2105,6 @@ describe("pure adapter pipeline support", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Unit registration behavior
-// ---------------------------------------------------------------------------
-
 describe("unit.create enablement", () => {
   const activeSet = facts({ tools: ["compress"] });
 
@@ -2443,10 +2129,6 @@ describe("unit.create enablement", () => {
   });
 
   it("reads the selected compress tool although it is built after the hook", async () => {
-    // The registry declares the pruning hook before the compress tool, so
-    // the hook's factory runs first.  The fact it reads is the selection,
-    // not a registration side effect, so it already knows the tool was
-    // selected.
     const profile: ModeProfile = {
       name: "test",
       agents: [],

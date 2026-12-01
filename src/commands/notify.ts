@@ -1,38 +1,10 @@
-/**
- * Shared slash-command failure notification.
- *
- * Injects a failed slash-command error into the session chat (silently)
- * for the command units (`/go`, `/switch`, `/debug`).  Kept as a neutral
- * helper module under `src/commands/` so no command unit owns the
- * others.
- *
- * @module
- */
-
 import { log } from "../utils/logger.js";
 
-/**
- * Minimal host surface a command failure notification needs.
- *
- * The host-agnostic `ToolHost` shape carrying a best-effort `notify`.
- */
 type NotifyTarget = {
   notify?: (sessionId: string, text: string) => Promise<void>;
 };
 
-/**
- * Inject a failed slash-command error into the session chat (silently).
- *
- * Logs the failure at warn level, then sends a `noReply` + `ignored` text
- * part so the user sees the error without triggering LLM processing.
- * Notification is best-effort — a failed notify is swallowed.
- *
- * @param target - The host surface (`ToolHost.notify`).
- * @param sessionID - The session receiving the error message.
- * @param error - The thrown error (message text is extracted).
- * @param logHook - Logger hook module name (e.g. `"go-command"`).
- * @param logEvent - Logger event name (e.g. `"go_command_failed"`).
- */
+/** Logs the failure and reports it to the session; notify errors are muted. */
 export async function notifySessionError(
   target: NotifyTarget | null | undefined,
   sessionID: string,
@@ -49,7 +21,5 @@ export async function notifySessionError(
   });
   try {
     await target?.notify?.(sessionID, msg);
-  } catch {
-    // Best-effort notification
-  }
+  } catch {}
 }

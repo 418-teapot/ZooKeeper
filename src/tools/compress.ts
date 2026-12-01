@@ -1,56 +1,3 @@
-/**
- * Batch range-mode compress tool adapter.
- *
- * Exposes the ordinal-based batch compression core
- * (`compressRanges` in `src/core/context/compress.ts`) as a host tool so
- * the model can compress N contiguous visible-history spans into N
- * model-written summaries in ONE call (zero extra API calls).
- *
- * The host tool services and the parsed context-pruning config are
- * captured by the factory closure.  Each execution:
- *
- * 1. Reads the session ID from the host-neutral call context.
- * 2. Validates the `ranges` argument (array of `{fromRef, toRef, title,
- *    summary}`); per-range title rules and the `max_ranges` upper bound
- *    are enforced by the core with loud batch guidance BEFORE any range
- *    is applied.
- * 3. Reads the round view published by the context transform — the
- *    frozen transcript snapshot plus the numbered fold the model was
- *    shown this round — so the refs it accepts address exactly the view
- *    the model sees, with the same protection map the reminder used.
- *    Only when no round view exists yet (a call made before any
- *    transform ran) does it fall back to a host that guarantees a
- *    same-source history read, folding that snapshot and building the
- *    protection map once from it; a host without that guarantee leaves
- *    the fallback unwired and the call fails as a tool error
- *    (unself-healable within the round, so it is never reported as a
- *    success-shaped string).
- * 4. Drives the core batch pipeline (resolve → validate → apply).  Every
- *    range is validated against the same snapshot; any invalid range
- *    rejects the whole call, leaving the state untouched.
- * 5. Books the reclaimed tokens as the nudge's reclaim credit and flags the
- *    pending view change inside one `runtime.commit(permit, ...)`, which
- *    persists the session state once and only while the call's permit stays
- *    active.  The flag and the blocks are therefore one committed result.
- * 6. Posts a single ignored chat notification through the host, after the
- *    commit succeeded.  A missing or lapsed permit changes nothing and
- *    reports the call as not applied.
- *
- * The successful result is the summary line in `text`; the call carries no
- * structured `data`.
- *
- * Every rejection is thrown as a tool error whose text is written in the
- * model's address space: per-range failures are aggregated (all of them,
- * each labelled with its 1-based range index and submitted refs) behind a
- * "本次压缩未生效" header, so the model re-picks refs and retries with the
- * whole picture instead of one failure at a time.  Config and wiring
- * errors say so explicitly — repeating the call cannot fix them.
- * The successful ToolResult is a single-line short summary (block ids /
- * message count / reclaimed-token estimate), never the summary bodies.
- *
- * @module
- */
-
 import type { ContextPruningConfig } from "../core/config-types.js";
 import {
   type CompressOptions,
@@ -82,28 +29,11 @@ type CompressToolInput = {
   ranges: CompressRangeInput[];
 };
 
-/** The compress tool's host-independent metadata. */
 type CompressToolMetadata = Pick<
   ToolContribution,
   "description" | "args" | "required"
 >;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Validate one raw range item into a `CompressRangeInput`.
- *
- * Collects every field that is missing or not a string so one message
- * names them all, and always leads with the 1-based range position — in a
- * batch call the model has no other way to tell which item to fix.
- *
- * @param item - The raw range object.
- * @param position - The 1-based index of this range in `ranges`.
- * @returns The validated range input.
- * @throws A Chinese guidance error naming the position and the bad fields.
- */
 function requireRangeFields(
   item: Record<string, unknown>,
   position: number,
@@ -132,16 +62,7 @@ function requireRangeFields(
   return values as CompressRangeInput;
 }
 
-/**
- * Validate the raw tool arguments into a `ranges` array of items.
- *
- * Rejects missing / non-array / empty `ranges` and non-object items with
- * loud Chinese guidance.  Field type checks live here so malformed items
- * never reach the core.
- *
- * @param args - The raw tool arguments.
- * @returns The validated ranges.
- */
+/** Parses the ranges argument; malformed input throws a usage error. */
 export function validateCompressArgs(args: unknown): CompressToolInput {
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     throw new Error(
@@ -172,18 +93,6 @@ export function validateCompressArgs(args: unknown): CompressToolInput {
   return { ranges };
 }
 
-/**
- * Map the created blocks to their persistent block ids.
- *
- * The core's `Block` records carry no id — the id is the block-map key
- * (`bN`).  The created objects are the same references inserted into
- * `state.blocks`, so identity matching recovers each id in request
- * order.
- *
- * @param state - The session state (block map).
- * @param created - The blocks created by the call, in request order.
- * @returns The persistent block ids in the same order.
- */
 function createdBlockIds(state: SessionState, created: Block[]): number[] {
   const idByBlock = new Map<Block, number>();
   for (const [id, block] of state.blocks) {
@@ -197,19 +106,6 @@ function createdBlockIds(state: SessionState, created: Block[]): number[] {
   return ids;
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
-/**
- * Build the host-independent compress tool metadata.
- *
- * The description and JSON-schema args depend only on the parsed context
- * config, not on host services.
- *
- * @param _contextConfig - The parsed context-pruning config.
- * @returns The tool description and args schema.
- */
 function buildCompressToolMetadata(
   _contextConfig: ContextPruningConfig,
 ): CompressToolMetadata {
@@ -251,18 +147,7 @@ function buildCompressToolMetadata(
   };
 }
 
-/**
- * Create the batch range-mode compress tool.
- *
- * The host and the parsed context config are captured by the closure so
- * each `execute` call is self-contained.
- *
- * @param host - The host tool services (session resolution, history,
- *   best-effort notification).
- * @param contextConfig - The parsed context-pruning config (compress gate
- *   + protection defaults + max_ranges).
- * @returns The compress tool definition.
- */
+/** Builds the compress tool; each call needs an active context permit. */
 export function createCompressTool(
   host: ToolHost,
   contextConfig: ContextPruningConfig,
@@ -280,14 +165,6 @@ export function createCompressTool(
       }
       const { ranges } = validateCompressArgs(args);
 
-      // ── Build the compression options from the parsed context config
-      // with NO fallbacks — config.toml is the single source of truth.
-      // The registration gate only registers the tool when the profile's
-      // tools list names it, so reaching execute means the tool is
-      // enabled by the profile; `threshold_tokens` and `max_ranges` are
-      // guaranteed present by the strict compress parse, and the shared
-      // active keys are lenient top-level keys → loud config guidance
-      // error when either is missing.
       const compressCfg = contextConfig.compress;
       if (
         !compressCfg ||
@@ -301,8 +178,6 @@ export function createCompressTool(
         );
       }
 
-      // Captured protection inputs for the history fallback.  The
-      // round view carries them packaged as a map.
       const { activeMessages, activeTokens } = contextConfig;
       if (activeMessages === undefined || activeTokens === undefined) {
         throw new Error(
@@ -312,25 +187,12 @@ export function createCompressTool(
         );
       }
 
-      // Compression options straight from the parsed config — no
-      // fallbacks, config.toml is the single source of truth.
       const options: CompressOptions = {
         thresholdTokens: compressCfg.thresholdTokens,
         maxRanges: compressCfg.maxRanges,
       };
 
-      // The whole read-modify-write is one commit: the blocks, the reclaim
-      // credit and the pending-view-change flag become committed only while
-      // this call's permit stays active and the write succeeds.
       const outcome = await runtime.commit(permit, async (state) => {
-        // The history the model addressed is the round view published by
-        // the last transform (frozen snapshot + numbered fold) — read it
-        // back verbatim, never refolded.  Only a call made before any
-        // transform ran (no round view) may fall back to a host history
-        // read, and only for hosts that wire one (a host whose read path
-        // is not provably the same source as the transform's projection
-        // must leave `fetchHistory` unwired — then the call fails closed
-        // with guidance instead of addressing a foreign ordinal space).
         const cached = runtime.roundView(sessionID);
         let snapshot: Projection;
         let numbered: NumberedItem[];
@@ -353,7 +215,6 @@ export function createCompressTool(
             items,
             (ordinal) => snapshot.messages[ordinal].hidden,
           );
-          // A legal fallback builds the map once from the same snapshot.
           protection = buildProtectionMap(
             snapshot.messages,
             activeMessages,
@@ -366,11 +227,6 @@ export function createCompressTool(
             sessionId: sessionID,
             reason: "no published round view and no host history fallback",
           });
-          // Not a retryable model error: the line numbers the model holds
-          // cannot be resolved at all this round, and the same call made
-          // again in this round fails identically.  Reported as a tool
-          // failure so the host surfaces it as such — never a
-          // success-shaped string that reads like a completed compression.
           throw new Error(
             "无法压缩：尚未取得当轮上下文视图（上下文变换本轮还未运行），" +
               "当前宿主也不提供同源的历史回退——行号无法定位到模型看到的视图。" +
@@ -379,11 +235,6 @@ export function createCompressTool(
           );
         }
 
-        // Core batch pipeline: the whole-call error (max_ranges overflow)
-        // and the per-range failures both mean NOTHING was applied — the
-        // core's per-range texts are written relative to the failing
-        // range, so the range index is labelled exactly once here and
-        // every failure of the call is reported together.
         const result = compressRanges(
           snapshot,
           numbered,
@@ -421,16 +272,9 @@ export function createCompressTool(
           0,
         );
 
-        // The same figure is booked as the nudge's reclaim credit: the API
-        // measurement the pressure level is read from comes from the call
-        // that preceded this compression, so without the booking the water
-        // level keeps counting tokens the compressed view has dropped.
         creditReclaim(state, reclaimed);
 
-        // The view differs next round (new fold blocks) — flag the view
-        // change so the next transform folds the new blocks and its release
-        // phase flushes pending marks.  The flag rides on this draft, so it
-        // commits and fails with the blocks it belongs to.
+        // Forces released-region rewrites; the pipeline consumes and clears it.
         state.pendingViewChange = true;
 
         return {
@@ -459,7 +303,6 @@ export function createCompressTool(
         titles: outcome.created.map((b) => b.title),
       });
 
-      // Ignored chat notification (best-effort — compression already done).
       const notifyMsg =
         outcome.created.length === 1
           ? `上下文压缩：已压缩 ${outcome.msgCount} 条消息为压缩块 ${outcome.blockIds}：${outcome.created[0].title}，约回收 ${formatTokens(outcome.reclaimed)} tokens`
@@ -475,18 +318,12 @@ export function createCompressTool(
         });
       }
 
-      // Single-line short text — never the summary bodies.
       return { text: notifyMsg };
     },
   };
 }
 
-/**
- * Compress tool unit descriptor.
- *
- * The tool contribution carries the batch range-mode compress adapter;
- * `name` doubles as the registry key and the tool key.
- */
+/** Registry unit of the compress tool; host, context config, and runtime. */
 export const unit = defineTool({
   name: "compress",
   needs: ["toolHost", "contextConfig", "contextRuntime"],

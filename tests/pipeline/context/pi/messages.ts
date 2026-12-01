@@ -1,23 +1,3 @@
-/**
- * Message / part builders for the pi scenarios.
- *
- * Emits pi `AgentMessage` shapes (the duck types in
- * `src/adapters/pi/types.ts`): user messages with string or part-array
- * content, assistant messages with text / thinking / toolCall blocks and
- * usage, and tool-result messages with a toolCallId.  Real pi messages
- * carry extra wire fields (`timestamp`, `api`, `provider`, `model`,
- * `stopReason`) that the adapter ignores; the builders accept them as
- * optional options so fixtures stay faithful to the wire shape.
- *
- * Fixtures may attach a synthetic `id` field to a message.  pi messages
- * have no native ids, but the `create-block` plan action addresses
- * messages by id, so the fixtures use `id` the way the opencode fixtures
- * use `info.id`.  The pi adapter reads only `role` / `content` / `usage`,
- * so the extra field is structurally harmless.
- *
- * @module
- */
-
 import type {
   PiAgentMessage,
   PiAssistantMessage,
@@ -30,14 +10,11 @@ import type {
   PiUserMessage,
 } from "../../../../src/adapters/pi/types.js";
 
-/** A pi user message carrying the fixture extras. */
 export interface FixtureUserMessage extends PiUserMessage {
-  /** Synthetic id for plan landing (pi messages carry none natively). */
   id?: string;
   timestamp?: number;
 }
 
-/** A pi assistant message carrying the fixture extras. */
 export interface FixtureAssistantMessage extends PiAssistantMessage {
   id?: string;
   api?: string;
@@ -45,28 +22,23 @@ export interface FixtureAssistantMessage extends PiAssistantMessage {
   model?: string;
 }
 
-/** A pi tool-result message carrying the fixture extras. */
 export interface FixtureToolResultMessage extends PiToolResultMessage {
   id?: string;
 }
 
-/** Union of the fixture message kinds. */
 export type FixtureAgentMessage =
   | FixtureUserMessage
   | FixtureAssistantMessage
   | FixtureToolResultMessage;
 
-/** Build a text content block. */
 export function textPart(text: string): PiTextPart {
   return { type: "text", text };
 }
 
-/** Build a reasoning (thinking) block. */
 export function thinkingPart(thinking: string): PiThinkingPart {
   return { type: "thinking", thinking };
 }
 
-/** Build a tool-call block. */
 export function toolCallPart(
   id: string,
   name: string,
@@ -75,23 +47,11 @@ export function toolCallPart(
   return { type: "toolCall", id, name, arguments: args };
 }
 
-/** Optional fields for `userMsg`. */
 export interface UserMessageOptions {
   id?: string;
   timestamp?: number;
 }
 
-/**
- * Build a pi user message.
- *
- * String content is kept as a string (the wire format pi emits for plain
- * text); part-array content is shallow-copied so later mutation of a
- * shared parts array cannot leak between fixtures.
- *
- * @param content - String or content-part array.
- * @param opts - Optional fixture extras.
- * @returns The user message.
- */
 export function userMsg(
   content: string | PiContentPart[],
   opts: UserMessageOptions = {},
@@ -105,11 +65,8 @@ export function userMsg(
   return message;
 }
 
-/** Optional fields for `assistantMsg`. */
 export interface AssistantMessageOptions {
-  /** API-reported token usage (needed for the release / nudge gates). */
   usage?: PiUsage;
-  /** Defaults to `"stop"` (the common wire value). */
   stopReason?: string;
   timestamp?: number;
   id?: string;
@@ -118,15 +75,6 @@ export interface AssistantMessageOptions {
   model?: string;
 }
 
-/**
- * Build a pi assistant message.
- *
- * Content blocks are shallow-copied; the default `stopReason` is `"stop"`.
- *
- * @param content - The assistant content blocks.
- * @param opts - Optional wire fields / usage.
- * @returns The assistant message.
- */
 export function assistantMsg(
   content: PiAssistantMessage["content"],
   opts: AssistantMessageOptions = {},
@@ -147,25 +95,12 @@ export function assistantMsg(
   return message;
 }
 
-/** Optional fields for `toolResultMsg`. */
 export interface ToolResultMessageOptions {
-  /** Whether the tool call failed (default false). */
   isError?: boolean;
   timestamp?: number;
   id?: string;
 }
 
-/**
- * Build a pi tool-result message.
- *
- * Content parts are shallow-copied.
- *
- * @param toolCallId - The id of the tool call this result answers.
- * @param toolName - The tool that produced the result.
- * @param content - The result content parts.
- * @param opts - Optional wire fields.
- * @returns The tool-result message.
- */
 export function toolResultMsg(
   toolCallId: string,
   toolName: string,
@@ -184,18 +119,10 @@ export function toolResultMsg(
   return message;
 }
 
-/**
- * Deep-clone a message array (used when a later round must replay an
- * earlier view with fresh object identity).
- *
- * @param messages - The messages to clone.
- * @returns A deep clone.
- */
 export function cloneMessages(
   messages: FixtureAgentMessage[],
 ): FixtureAgentMessage[] {
   return JSON.parse(JSON.stringify(messages)) as FixtureAgentMessage[];
 }
 
-/** Re-export the pi message union as the lane's default message type. */
 export type { PiAgentMessage };

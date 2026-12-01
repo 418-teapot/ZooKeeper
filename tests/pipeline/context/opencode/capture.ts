@@ -1,30 +1,10 @@
-/**
- * Snapshot capture — v1 message projection.
- *
- * Turns live v1 messages into the semantic view captures that get
- * persisted as snapshots.  The host-agnostic helpers
- * (`captureToolOutput` / `captureToolInput` in `../capture-core.ts`) do
- * the placeholder classification; this module reads the v1 wire shape
- * (`entry.info`, `parts`, `part.state`), applies the host's ignore /
- * sentinel-id rules, and composes the helpers into ordered view captures.
- *
- * @module
- */
-
 import type { ContextMessageEntry } from "../../../../src/adapters/opencode/types.js";
 import { isMessageIgnored } from "../../../../src/adapters/opencode/types.js";
 import { captureToolInput, captureToolOutput } from "../capture-core.js";
 import type { ViewMessageCapture } from "../types.js";
 
-/** Sentinel synthetic message id prefixes kept in the snapshot. */
 const SENTINEL_PREFIXES = ["zoo-fold-b", "zoo-nudge"];
 
-/**
- * Capture one message's observable view shape.
- *
- * @param entry - The (possibly mutated) message entry.
- * @returns The view capture.
- */
 export function captureMessage(entry: ContextMessageEntry): ViewMessageCapture {
   const info = entry.info as unknown as Record<string, unknown>;
   const capture: ViewMessageCapture = {
@@ -39,9 +19,6 @@ export function captureMessage(entry: ContextMessageEntry): ViewMessageCapture {
     String(entry.info.id).startsWith(p),
   );
   if (sentinel) {
-    // Keep the sentinel identity (the numeric suffix is the stable
-    // block id / a fixed marker) so the snapshot reader can tell
-    // synthetic messages apart from ordinary user text.
     (capture as unknown as Record<string, unknown>).sentinelId = String(
       entry.info.id,
     );
@@ -67,12 +44,6 @@ export function captureMessage(entry: ContextMessageEntry): ViewMessageCapture {
   return capture;
 }
 
-/**
- * Capture the final view structure of a (mutated) message array.
- *
- * @param messages - The messages after the transform ran.
- * @returns Ordered view captures.
- */
 export function captureView(
   messages: ContextMessageEntry[],
 ): ViewMessageCapture[] {

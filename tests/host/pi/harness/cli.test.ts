@@ -1,19 +1,9 @@
-/**
- * Self-tests for the suite command line.
- *
- * Single-scenario reruns are part of the contract, so argument parsing must
- * select exactly what was asked for and must reject unknown ids instead of
- * silently skipping them.
- */
-
 import { describe, expect, test } from "bun:test";
 import { parseArgs, renderUsage } from "./cli.js";
 import { HarnessError } from "./errors.js";
 
-/** Scenario ids of the core suite, in registration order. */
 const IDS = ["startup-todo", "session-isolation", "reload-idempotency"];
 
-/** Capture the harness error thrown by a parse. */
 function parseError(
   argv: string[],
   ids: readonly string[] = IDS,

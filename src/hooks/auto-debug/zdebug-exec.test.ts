@@ -1,18 +1,3 @@
-/**
- * Tests for the default `zdebug` subprocess port (`zdebug-exec.ts`).
- *
- * The port is the strategy's only door to the CLI, so a settle's
- * cancellation must reach it: a cancelled settle starts no probe, and a
- * stop that lands mid-run kills the probe together with the experiment it
- * runs.  These tests drive the real release binary through the production
- * spawn wrapper and observe the real processes — the experiment writes its
- * own pid, and its disappearance is the cleanup evidence.  The suite fails
- * loudly when the release binary is missing (see the auto-debug testkit)
- * and never skips.
- *
- * State is synchronized by watching for the experiment's pid file and for
- * the process to disappear; nothing here waits a fixed time for a state.
- */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -26,15 +11,12 @@ import {
 } from "../../testkits/auto-debug.js";
 import { defaultZdebugExec } from "./zdebug-exec.js";
 
-/** Directory of the release binary: the `PATH` entry the wrapper resolves. */
 const BINARY_DIR = dirname(requireZdebugBinary());
 
 let origPath: string | undefined;
 
 beforeEach(() => {
   origPath = process.env.PATH;
-  // The default wrapper resolves `zdebug` through `PATH`, so the run below
-  // exercises the production spawn against the release build.
   process.env.PATH = `${BINARY_DIR}:${origPath ?? ""}`;
 });
 
@@ -43,7 +25,6 @@ afterEach(() => {
   else process.env.PATH = origPath;
 });
 
-/** Poll `condition` until it holds, or fail after `timeoutMs`. */
 async function waitFor(
   condition: () => boolean,
   timeoutMs: number,
@@ -57,7 +38,6 @@ async function waitFor(
   }
 }
 
-/** Whether `pid` still names a live process. */
 function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -67,7 +47,6 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** The pids of the processes whose command line carries `pattern`. */
 function matchingPids(pattern: string): number[] {
   try {
     const out = execFileSync("pgrep", ["-f", pattern], { encoding: "utf8" });
@@ -76,12 +55,10 @@ function matchingPids(pattern: string): number[] {
       .map((line) => Number.parseInt(line.trim(), 10))
       .filter((pid) => Number.isInteger(pid) && pid > 0);
   } catch {
-    // pgrep exits non-zero when nothing matches.
     return [];
   }
 }
 
-/** The experiment id the Case's verify pointer names. */
 async function verifyExperiment(
   caseDir: string,
   workspace: string,
@@ -100,8 +77,6 @@ async function verifyExperiment(
 
 describe("defaultZdebugExec — cancellation", () => {
   it("starts no probe for an already cancelled settle", async () => {
-    // A spawn would resolve with a non-zero report for the missing Case
-    // instead of rejecting, so the rejection itself proves no probe ran.
     const controller = new AbortController();
     controller.abort();
 
@@ -118,8 +93,6 @@ describe("defaultZdebugExec — cancellation", () => {
   it("kills the probe and the experiment when the settle is cancelled", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "zoo-cancel-"));
     const pidFile = join(scratch, "experiment.pid");
-    // The experiment writes its own pid, then becomes the long-running
-    // process itself, so the pid names the process the stop must kill.
     const fixture = await createCaseFixture({
       verifyCommand: `echo $$ > "${pidFile}"; exec sleep 300`,
       timeoutMs: 300_000,
@@ -153,8 +126,6 @@ describe("defaultZdebugExec — cancellation", () => {
       assert.equal(isRunning(experimentPid), true, "the experiment runs");
 
       controller.abort();
-      // The cancelled probe settles; whether it resolves with the killed
-      // exit or rejects with the abort is the wrapper's business.
       await running.then(
         () => undefined,
         () => undefined,

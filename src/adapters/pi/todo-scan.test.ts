@@ -1,23 +1,8 @@
-/**
- * Tests for the pi todo-history scanner (`src/adapters/pi/todo-scan.ts`).
- *
- * The scanner collects the `details` payloads of todo toolResult messages
- * from the pi session history, newest first, so a restart / fork /
- * compaction can rebuild the todo state from the latest snapshot.
- *
- * Covered here:
- * - newest-first ordering when multiple snapshots exist
- * - non-todo toolResults ignored
- * - todo toolResults without an object `details` skipped
- * - empty history yields an empty list
- * - non-message / malformed entries do not crash the scan
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PiHistoryEntry } from "./subagent-scan.js";
 import { scanTodoSnapshots } from "./todo-scan.js";
 
-/** Build a todo toolResult message entry with the given details. */
 function todoResult(details: unknown, callId = "t1"): PiHistoryEntry {
   return {
     type: "message",
@@ -32,7 +17,6 @@ function todoResult(details: unknown, callId = "t1"): PiHistoryEntry {
   };
 }
 
-/** Build another tool's toolResult message entry. */
 function otherResult(toolName: string, details: unknown): PiHistoryEntry {
   return {
     type: "message",

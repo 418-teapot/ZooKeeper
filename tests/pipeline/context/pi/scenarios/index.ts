@@ -1,14 +1,3 @@
-/**
- * Scenario registry, pi lane — the ordered list of every pi scenario.
- *
- * The list mirrors the opencode corpus in pi-native message shapes and
- * pi numbering, plus the smoke scenario and the two pi-specific
- * scenarios (PI-PAIR-01 pair folding, PI-SUMMARY-01 summary
- * materialization).
- *
- * @module
- */
-
 import type { Scenario } from "../types.js";
 import { G_COMP_01, G_COMP_02, G_COMP_03, G_COMP_04 } from "./compress.js";
 import { G_DEC_01, G_DEC_02 } from "./decompress.js";
@@ -21,7 +10,6 @@ import { PI_SMOKE_01 } from "./smoke.js";
 import { PI_SUMMARY_01 } from "./summary.js";
 import { G_TOOL_01 } from "./tools.js";
 
-/** All pi-lane scenarios, in registry order. */
 export const ALL_SCENARIOS: Scenario[] = [
   G_FOLD_01,
   G_FOLD_02,
@@ -45,12 +33,6 @@ export const ALL_SCENARIOS: Scenario[] = [
   PI_SUMMARY_01,
 ];
 
-/**
- * Look up a scenario by id.
- *
- * @param id - Scenario id (e.g. `"G-FOLD-01"`).
- * @returns The scenario, or undefined.
- */
 export function findScenario(id: string): Scenario | undefined {
   return ALL_SCENARIOS.find((s) => s.id === id);
 }

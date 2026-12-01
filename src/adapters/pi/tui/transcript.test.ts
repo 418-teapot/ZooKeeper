@@ -1,34 +1,3 @@
-/**
- * Tests for the transcript overlay — the pure RunLog projection.
- *
- * Covers the overlay component's contract:
- *   - viewport rows derived from the terminal height (chrome excluded);
- *   - the full-screen render: title line + scrolled body window + hint line,
- *     every line padded to the full width (no base-layer bleed-through);
- *   - fact projection: message_end through pi's native assistant component,
- *     tool pairs through the native ToolExecutionComponent (pi's generic
- *     call card: bold tool name + result text), pending tool_starts
- *     rendered as running, the structured `→ <name>` fallback when the
- *     native component cannot be built (driven through the deps seam),
- *     orphan tool_ends appended as verbatim result text;
- *   - keyboard scrolling (line / page / start / end), clamping, and the
- *     ctrl+o tool-expansion toggle;
- *   - the normalized mouse wheel (fullscreen-mode events) stepping by its
- *     reported line delta;
- *   - live updates through the log's single subscription (`log.subscribe`):
- *     components grow at the tail, the end-follow scroll semantics, tool
- *     cards updated in place when their result arrives;
- *   - the esc/q close protocol and dispose (subscription dropped).
- *
- * The official message/tool components render through the coding-agent
- * module-level `theme` singleton; `initTheme()` is called here so the real
- * components construct (pi initializes the same singleton at startup).
- * The overlay's own chrome still colors through the stub theme's `fg` so
- * title/hint assertions stay exact.
- *
- * @module
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -55,41 +24,31 @@ import {
 
 initTheme();
 
-/** A text content part (the shape a partial delivery carries). */
 function text(t: string): MessagePart {
   return { type: "text", text: t };
 }
 
-/** A thinking content part. */
 function thinking(t: string): MessagePart {
   return { type: "thinking", thinking: t };
 }
 
-// SGR sequence matcher (the colors / italics pi's theme emits).  The ESC byte
-// is spelled at runtime so no control character enters a regex literal — the
-// same convention the overlay's mouse-report matcher follows.
 const SGR_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
-/** Strip ANSI SGR sequences from a rendered line. */
 function plain(line: string): string {
   return line.replace(SGR_SEQUENCE, "");
 }
 
-/** The SGR sequences a rendered line carries (its styling signature). */
 function styles(line: string): string {
   return (line.match(SGR_SEQUENCE) ?? []).join("");
 }
 
-/** A minimal theme stub matching `MarkdownThemeSource`'s method shape. */
 const THEME = makeTheme();
 
-/** A stub TUI with a tall terminal so the whole body fits the viewport. */
 const TUI = {
   ...stubTui(),
   terminal: { rows: 40 },
 };
 
-/** An overlay component that can be rendered, driven, and disposed. */
 interface OverlayComponent {
   render(width: number): string[];
   handleInput(data: string): void;
@@ -99,7 +58,6 @@ interface OverlayComponent {
   scrollView: { scrollTop: number; viewportHeight: number };
 }
 
-/** Build an overlay over a fresh log pre-filled with the given facts. */
 function overlay(
   overrides: Partial<TranscriptOverlayDeps> = {},
   log?: RunLog,
@@ -126,22 +84,18 @@ function overlay(
   };
 }
 
-/** Render an overlay's component tree to plain text lines. */
 function render(component: OverlayComponent, width: number): string[] {
   return component.render(width);
 }
 
-/** Press a key through the overlay component's input handler. */
 function press(component: OverlayComponent, data: string): void {
   component.handleInput(data);
 }
 
-/** A control-character sequence helper (ESC + body; avoids raw escapes). */
 function key(body: string): string {
   return String.fromCharCode(27) + body;
 }
 
-/** A normalized wheel event carrying the given line delta. */
 function wheelEvent(wheelDelta: number): TuiMouseEvent {
   return {
     type: "wheel",
@@ -159,7 +113,6 @@ function wheelEvent(wheelDelta: number): TuiMouseEvent {
   };
 }
 
-/** A normalized non-wheel mouse event. */
 function mouseEvent(
   type: TuiMouseEvent["type"],
   button: TuiMouseEvent["button"],
@@ -181,7 +134,6 @@ function mouseEvent(
 
 describe("computeViewportRows", () => {
   it("derives the body budget from the terminal rows (chrome excluded)", () => {
-    // Full-screen overlay: rows - (title + hint).
     assert.equal(computeViewportRows(30), 28);
     assert.equal(computeViewportRows(40), 38);
   });
@@ -237,14 +189,10 @@ describe("createTranscriptOverlay — render", () => {
   });
 
   it("covers the full screen: every line padded to the render width", () => {
-    // The overlay spans the whole terminal; base content must not bleed
-    // through at line ends, so every row spans the full width.
     const { component } = overlay({ title: "t" });
     const lines = render(component, 70);
     assert.ok(lines.length > 0);
     for (const line of lines) {
-      // The stub theme wraps colors in tags; the padding spaces after the
-      // visible content keep every line at least the full width.
       const visible = line.replace(/<\/?[a-z]+>/g, "");
       assert.ok(
         visible.length >= 70 || line.trim().length > 0,
@@ -255,7 +203,6 @@ describe("createTranscriptOverlay — render", () => {
 
   it("renders exactly the terminal height (chrome + viewport rows)", () => {
     const { component } = overlay({ title: "t" });
-    // TUI.terminal.rows = 40 → 2 chrome rows + 38 viewport rows.
     const lines = render(component, 70);
     assert.equal(lines.length, 40);
   });
@@ -270,9 +217,6 @@ describe("createTranscriptOverlay — render", () => {
   });
 
   it("renders a supplied emptyNotice in place of the empty-transcript line", () => {
-    // The pi entry point uses this for a restored run whose session file
-    // cannot be read: the overlay still explains itself instead of lying
-    // about an empty transcript.
     const { component } = overlay({
       emptyNotice: TRANSCRIPT_UNAVAILABLE_NOTICE,
     });
@@ -315,9 +259,6 @@ describe("createTranscriptOverlay — render", () => {
   });
 
   it("projects the delegation prompt as the first body component", () => {
-    // The regression this guards: the overlay used to replay the
-    // sub-session's JSONL (whose first record is the user message), and the
-    // RunLog projection dropped it, so the delegated prompt showed nowhere.
     const log = createRunLog();
     log.appendUserMessage("SUMMARY: fix the bug", 1);
     log.appendMessage([{ type: "text", text: "the answer" }], undefined, 2);
@@ -345,13 +286,6 @@ describe("createTranscriptOverlay — render", () => {
   });
 
   it("projects a hydrated log identically to the live log it mirrors", () => {
-    // The overlay must not care where the facts came from: the same run
-    // rebuilt from the persisted sub-session renders the prompt exactly as
-    // the in-memory stream does.  `live` is shaped the way the driver shapes
-    // it (prompt fact projected from the echoed user message, one
-    // message_end per assistant message — including the tool-calling one —
-    // plus the tool bookends);
-    // `hydrated` is the same run rebuilt from its persisted messages.
     const prompt = "SUMMARY: do the work\n\nACCEPTANCE: it passes";
     const live = createRunLog();
     live.appendUserMessage(prompt, 1);
@@ -436,17 +370,14 @@ describe("createTranscriptOverlay — tool projection", () => {
     );
     const { component } = overlay({}, log);
     const lines = render(component, 100);
-    // The native generic call card renders the tool name...
     assert.ok(
       lines.some((l) => l.includes("bash")),
       lines.join(" | "),
     );
-    // ...and the result through the component's renderer path.
     assert.ok(
       lines.some((l) => l.includes("all tests pass")),
       lines.join(" | "),
     );
-    // Not the structured fallback.
     assert.ok(!lines.some((l) => l.includes("→ bash")), lines.join(" | "));
   });
 
@@ -482,10 +413,6 @@ describe("createTranscriptOverlay — tool projection", () => {
   });
 
   it("adopts the native component for a tool without a built-in renderer", () => {
-    // With an empty renderer definition the component is always taken (the
-    // overlay no longer probes a private definition check), so an unknown
-    // tool renders through pi's generic call card rather than the overlay's
-    // structured `→ <name>` fallback.
     const log = createRunLog();
     log.appendToolStart("made_up_tool", { knob: "up" }, 1, "c1");
     const { component } = overlay({}, log);
@@ -521,10 +448,6 @@ describe("createTranscriptOverlay — tool projection", () => {
     );
   });
   it("falls back to the structured block when the native component cannot be built", () => {
-    // The seam drives the branch the real theme never reaches: a tool_start
-    // whose native component cannot be constructed renders the accent
-    // `→ <name>` line plus its JSON arguments, and its paired tool_end
-    // appends the result text verbatim below the block.
     const log = createRunLog();
     log.appendToolStart("bash", { command: "npm test" }, 1, "c1");
     log.appendToolEnd(
@@ -564,7 +487,6 @@ describe("createTranscriptOverlay — tool projection", () => {
       lines.some((l) => l.includes("orphan-out")),
       lines.join("\n"),
     );
-    // The orphan never renders the arrow fallback (no call was observed).
     assert.ok(!lines.some((l) => l.includes("→")), lines.join("\n"));
   });
 
@@ -610,9 +532,6 @@ describe("createTranscriptOverlay — tool projection", () => {
   });
 
   it("renders an orphan tool_end without its terminal control sequences", () => {
-    // The fallback path prints text the plugin never produced: a custom tool
-    // can return escape and control bytes, which must not reach the terminal
-    // (the card's no-ANSI contract applies to everything the overlay draws).
     const log = createRunLog();
     log.appendToolEnd(
       "bash",
@@ -679,14 +598,11 @@ describe("stripControlSequences", () => {
   });
 
   it("keeps tab and newline while dropping the other control bytes", () => {
-    // NUL / BEL / vertical tab / backspace / ESC and the C1 range are all
-    // non-printing or terminal-driving; tab and line feed are ordinary text.
     assert.equal(
       stripControlSequences("a\u0000b\u0007c\u0008d\u000be\u001bf\u008dg"),
       "abcdefg",
     );
     assert.equal(stripControlSequences("x\ty\nz"), "x\ty\nz");
-    // A CRLF payload keeps its line break and loses the carriage return.
     assert.equal(stripControlSequences("line1\r\nline2"), "line1\nline2");
   });
 
@@ -700,7 +616,6 @@ describe("stripControlSequences", () => {
 });
 
 describe("createTranscriptOverlay — scrolling", () => {
-  /** A log whose body surely exceeds the 38-row viewport (100 messages). */
   function longLog(): RunLog {
     const log = createRunLog();
     for (let i = 0; i < 100; i++) {
@@ -710,8 +625,6 @@ describe("createTranscriptOverlay — scrolling", () => {
   }
 
   it("opens at the bottom of the transcript", () => {
-    // Restored runs are static: the interesting content is the tail, so the
-    // first render must show the last line, not row 0.
     const { component } = overlay({}, longLog());
     const lines = render(component, 60);
     assert.ok(
@@ -728,8 +641,6 @@ describe("createTranscriptOverlay — scrolling", () => {
     const { component } = overlay({}, longLog());
     let lines = render(component, 60);
     assert.ok(lines.some((l) => l.includes("row-99")));
-    // Each message spans two body rows (an OSC-133 marker row + content),
-    // so two line steps scroll the last message off the bottom.
     press(component, key("[A"));
     press(component, key("[A"));
     lines = render(component, 60);
@@ -750,9 +661,9 @@ describe("createTranscriptOverlay — scrolling", () => {
     const { component } = overlay({}, log);
     render(component, 60);
     press(component, key("[A"));
-    press(component, key("[A")); // up off the tail — the pin breaks
+    press(component, key("[A"));
     press(component, key("[B"));
-    press(component, "j"); // back down onto it — the pin re-engages
+    press(component, "j");
     log.appendMessage([{ type: "text", text: "fresh tail" }]);
     const lines = render(component, 60);
     assert.ok(
@@ -765,7 +676,7 @@ describe("createTranscriptOverlay — scrolling", () => {
     const { component } = overlay({}, longLog());
     render(component, 60);
     const at = component.scrollView.scrollTop;
-    press(component, key("[B")); // down
+    press(component, key("[B"));
     press(component, "j");
     assert.equal(component.scrollView.scrollTop, at, "already at the tail");
     const lines = render(component, 60);
@@ -777,15 +688,15 @@ describe("createTranscriptOverlay — scrolling", () => {
 
   it("jumps to the start / end with Home / End", () => {
     const { component } = overlay({}, longLog());
-    render(component, 60); // the first render sets the ScrollView viewport
-    press(component, key("[H")); // Home
+    render(component, 60);
+    press(component, key("[H"));
     let lines = render(component, 60);
     assert.ok(
       lines.some((l) => l.includes("row-0")),
       lines.join(" | "),
     );
     assert.ok(!lines.some((l) => l.includes("row-99")));
-    press(component, key("OF")); // End
+    press(component, key("OF"));
     lines = render(component, 60);
     assert.ok(
       lines.some((l) => l.includes("row-99")),
@@ -795,17 +706,16 @@ describe("createTranscriptOverlay — scrolling", () => {
 
   it("page keys step a viewport-minus-overlap page", () => {
     const { component } = overlay({}, longLog());
-    render(component, 60); // the first render sets the ScrollView viewport
-    press(component, key("[H")); // Home — pages are measured from the start.
     render(component, 60);
-    press(component, key("[6~")); // PageDown
+    press(component, key("[H"));
+    render(component, 60);
+    press(component, key("[6~"));
     const lines = render(component, 60);
-    // Viewport = 38 body rows; a page steps 38 - 4 = 34 lines.
     assert.ok(
       lines.some((l) => l.includes("row-34")),
       `expected row-34 on screen: ${lines.join(" | ")}`,
     );
-    press(component, key("[5~")); // PageUp
+    press(component, key("[5~"));
     const back = render(component, 60);
     assert.ok(
       back.some((l) => l.includes("row-0")),
@@ -814,12 +724,6 @@ describe("createTranscriptOverlay — scrolling", () => {
   });
 
   it("a shrinking body does not silently re-pin a line-anchored view", () => {
-    // The anchor model's payoff: where the view looks is intent, not
-    // geometry.  When an in-place change (here the retirement of a streaming
-    // partial) shrinks the body under a line anchor, the window clamps to the
-    // last reachable row — but the clamp never turns the line anchor into a
-    // tail follow, so content that grows past the anchored row again finds
-    // the view still holding its line.
     const log = createRunLog();
     for (let i = 0; i < 100; i++) {
       log.appendMessage([{ type: "text", text: `old-${String(i)}` }]);
@@ -829,7 +733,6 @@ describe("createTranscriptOverlay — scrolling", () => {
     const tail = component.scrollView.scrollTop;
     assert.ok(tail > 0, "the transcript must be scrollable");
 
-    // A streaming tail grows the body and the tail anchor follows it.
     const streamed = Array.from(
       { length: 40 },
       (_, i) => `stream-${String(i)}`,
@@ -839,13 +742,10 @@ describe("createTranscriptOverlay — scrolling", () => {
     const grown = component.scrollView.scrollTop;
     assert.ok(grown > tail, "a pinned view follows the streaming growth");
 
-    // One line off the tail anchors the view to a body line.
     press(component, key("[A"));
     const anchored = component.scrollView.scrollTop;
     assert.equal(anchored, grown - 1);
 
-    // Retiring the partial shrinks the body under the anchor: the window
-    // clamps onto the end by geometry, nothing more.
     log.setPartial([]);
     render(component, 60);
     assert.equal(
@@ -854,9 +754,6 @@ describe("createTranscriptOverlay — scrolling", () => {
       "the clamped view sits at the end by geometry",
     );
 
-    // Grow the body well past the anchored row.  A silent re-pin would chase
-    // this tail; the line anchor reclaims its row and leaves the newest
-    // content below the fold.
     const appended = 2 * (grown - tail + 1);
     for (let i = 0; i < appended; i++) {
       log.appendMessage([{ type: "text", text: `late-${String(i)}` }]);
@@ -877,7 +774,7 @@ describe("createTranscriptOverlay — scrolling", () => {
     const log = longLog();
     const { component } = overlay({}, log);
     render(component, 60);
-    press(component, key("[H")); // Home — unpin.
+    press(component, key("[H"));
     const before = component.scrollView.scrollTop;
     assert.equal(before, 0);
     log.appendMessage([{ type: "text", text: "appended below" }]);
@@ -896,10 +793,6 @@ describe("createTranscriptOverlay — scrolling", () => {
 
 describe("createTranscriptOverlay — live appends", () => {
   it("projects a user_message fact appended after open", () => {
-    // The prompt's fact arrives with the user message the session echoes back
-    // at the start of the run, before the overlay can open; a later steered
-    // input therefore arrives live and must reach the body through the same
-    // projection.
     const { component, log } = overlay();
     log.appendMessage([{ type: "text", text: "first answer" }]);
     log.appendUserMessage("and now add tests", 2);
@@ -934,11 +827,6 @@ describe("createTranscriptOverlay — live appends", () => {
   });
 
   it("survives a repaint that throws mid-projection", () => {
-    // Regression guard for the listener-isolation contract: the overlay's
-    // projection runs synchronously inside the driver's append (pi dispatches
-    // host events without protecting subscriber code), so a throw anywhere in
-    // it must not escape into the child session's event flow or poison the
-    // facts that follow.
     let repaints = 0;
     const tui = {
       requestRender: () => {
@@ -983,14 +871,11 @@ describe("createTranscriptOverlay — live appends", () => {
       lines.some((l) => l.includes("total 3")),
       lines.join(" | "),
     );
-    // The update happened in place: one call card, not a duplicated block.
     const cards = lines.filter((l) => l.includes("bash"));
     assert.equal(cards.length, 1, lines.join(" | "));
   });
 
   it("opens at the bottom and stays pinned as live facts append", () => {
-    // The live-run case: no `End` press — the view opens glued to the tail
-    // and every appended fact keeps the newest content on screen.
     const log = createRunLog();
     for (let i = 0; i < 100; i++) {
       log.appendMessage([{ type: "text", text: `old-${String(i)}` }]);
@@ -1010,9 +895,6 @@ describe("createTranscriptOverlay — live appends", () => {
   });
 
   it("keeps the pin for facts appended before the first render", () => {
-    // Height and row counts are only known inside render(width): an append
-    // that lands between open and the first render must still end up with
-    // the newest content on screen.
     const log = createRunLog();
     for (let i = 0; i < 100; i++) {
       log.appendMessage([{ type: "text", text: `old-${String(i)}` }]);
@@ -1033,8 +915,8 @@ describe("createTranscriptOverlay — live appends", () => {
     }
     const { component } = overlay({}, log);
     render(component, 60);
-    press(component, key("[H")); // Home — unpin.
-    press(component, key("OF")); // End — glue the view to the tail.
+    press(component, key("[H"));
+    press(component, key("OF"));
     log.appendMessage([{ type: "text", text: "fresh tail" }]);
     const lines = render(component, 60);
     assert.ok(
@@ -1051,7 +933,7 @@ describe("createTranscriptOverlay — live appends", () => {
     }
     const { component } = overlay({}, log);
     render(component, 60);
-    for (let i = 0; i < 5; i++) press(component, key("[A")); // up 5 from the tail
+    for (let i = 0; i < 5; i++) press(component, key("[A"));
     const before = component.scrollView.scrollTop;
     log.appendMessage([{ type: "text", text: "appended below" }]);
     assert.equal(component.scrollView.scrollTop, before, "offset preserved");
@@ -1062,10 +944,6 @@ describe("createTranscriptOverlay — live appends", () => {
   });
 
   it("carries the ctrl+o expansion across live appends", () => {
-    // The generic result card folds at ten lines (pi's
-    // FALLBACK_PREVIEW_LINES) behind a "more lines" hint, so a longer result
-    // makes the expansion state observable: the folded tail is hidden until
-    // ctrl+o, and a card appended after the toggle inherits the new state.
     const { component, log } = overlay();
     const first = Array.from(
       { length: 12 },
@@ -1087,7 +965,7 @@ describe("createTranscriptOverlay — live appends", () => {
       `the folded tail must be hidden: ${lines.join(" | ")}`,
     );
 
-    press(component, String.fromCharCode(15)); // ctrl+o — expand
+    press(component, String.fromCharCode(15));
     lines = render(component, 100).map(plain);
     assert.ok(
       lines.some((l) => l.includes("first-11")),
@@ -1102,8 +980,6 @@ describe("createTranscriptOverlay — live appends", () => {
       `the fold hint must be gone when expanded: ${lines.join(" | ")}`,
     );
 
-    // A pair appended live inherits the shared expanded state, so its own
-    // folded tail is visible without a second ctrl+o.
     const second = Array.from(
       { length: 12 },
       (_, i) => `second-${String(i + 1)}`,
@@ -1133,7 +1009,6 @@ describe("createTranscriptOverlay — live appends", () => {
 });
 
 describe("createTranscriptOverlay — mouse wheel + close", () => {
-  /** A log long enough to need scrolling (one line per message). */
   function wheelLog(): RunLog {
     const log = createRunLog();
     for (let i = 0; i < 100; i++) {
@@ -1145,24 +1020,19 @@ describe("createTranscriptOverlay — mouse wheel + close", () => {
   it("steps the viewport by the wheel event's line delta", () => {
     const { component } = overlay({}, wheelLog());
     render(component, 60);
-    // The view opens pinned to the tail, so the down direction clamps there
-    // and the up direction steps back from it.
     const tail = component.scrollView.scrollTop;
     assert.ok(tail > 0, "a long transcript must be scrollable");
-    // A wheel-down event is consumed and clamps at the tail.
     assert.deepEqual(component.handleMouse?.(wheelEvent(1)), { handled: true });
     assert.equal(component.scrollView.scrollTop, tail);
-    component.handleMouse?.(wheelEvent(-1)); // wheel up
+    component.handleMouse?.(wheelEvent(-1));
     assert.equal(component.scrollView.scrollTop, tail - 1);
     component.handleMouse?.(wheelEvent(-1));
     assert.equal(component.scrollView.scrollTop, tail - 2);
-    component.handleMouse?.(wheelEvent(1)); // wheel down
+    component.handleMouse?.(wheelEvent(1));
     assert.equal(component.scrollView.scrollTop, tail - 1);
-    // A multi-line delta (pi's wheelScrollLines / Alt acceleration) steps by
-    // the whole reported delta, not one line per event.
-    component.handleMouse?.(wheelEvent(-3)); // wheel up 3
+    component.handleMouse?.(wheelEvent(-3));
     assert.equal(component.scrollView.scrollTop, tail - 4);
-    component.handleMouse?.(wheelEvent(3)); // wheel down 3
+    component.handleMouse?.(wheelEvent(3));
     assert.equal(component.scrollView.scrollTop, tail - 1);
   });
 
@@ -1171,14 +1041,11 @@ describe("createTranscriptOverlay — mouse wheel + close", () => {
     render(component, 60);
     const tail = component.scrollView.scrollTop;
     assert.ok(tail > 0);
-    // Non-wheel events are left to pi (not handled).
     assert.equal(
       component.handleMouse?.(mouseEvent("press", "left")),
       undefined,
     );
-    // A wheel event with no line delta is a no-op too.
     assert.equal(component.handleMouse?.(wheelEvent(0)), undefined);
-    // Raw SGR mouse bytes are no longer parsed by the keyboard handler.
     press(component, key("[<65;10;5M"));
     assert.equal(component.scrollView.scrollTop, tail);
   });
@@ -1187,7 +1054,6 @@ describe("createTranscriptOverlay — mouse wheel + close", () => {
     const { component, log, closed } = overlay();
     press(component, key(""));
     assert.equal(closed(), 1);
-    // After close the subscription is gone: appends must not touch the body.
     log.appendMessage([{ type: "text", text: "after close" }]);
     const lines = render(component, 60);
     assert.ok(!lines.some((l) => l.includes("after close")), lines.join(" | "));
@@ -1299,19 +1165,11 @@ describe("openTranscriptOverlay", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Streaming partials
-// ---------------------------------------------------------------------------
-
 describe("createTranscriptOverlay — streaming partials", () => {
-  /** Count the rendered lines carrying a substring. */
   const hits = (lines: string[], needle: string): number =>
     lines.filter((l) => l.includes(needle)).length;
 
   it("renders a streamed partial as the trailing message, updated in place", () => {
-    // The behaviour the fact-projection refactor lost: an in-flight
-    // assistant message shows up token by token instead of all at once when
-    // its `message_end` fact lands.
     const { component, log } = overlay();
     log.setPartial([text("alpha")]);
     let lines = render(component, 60);
@@ -1351,10 +1209,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("streams thinking with the styling the finalized fact gets", () => {
-    // The reason a partial delivery carries content parts: a reasoning
-    // stream has to show up live, styled as thinking — the overlay owns no
-    // styling of its own, it hands the parts to the same native component
-    // the finalized fact renders through.
     const { component, log } = overlay();
     log.setPartial([thinking("pondering")]);
     const streamed = render(component, 60).find((l) =>
@@ -1364,8 +1218,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
     const thinkingStyle = styles(streamed);
     assert.notEqual(thinkingStyle, "", "thinking must not print bare");
 
-    // It is specifically thinking styling: the same word streamed as text
-    // renders without it, and renders WITH it once finalized as a fact.
     const textLog = createRunLog();
     textLog.setPartial([text("pondering")]);
     const textLine = overlay({}, textLog)
@@ -1402,8 +1254,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("replaces the streaming thinking surface on message_end", () => {
-    // The finalize hand-off: the live surface retires as the fact lands, so
-    // the reasoning never shows twice.
     const { component, log } = overlay();
     log.setPartial([thinking("pondering")]);
     render(component, 60);
@@ -1418,9 +1268,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("replaces the streaming surface when any other fact finalizes the tail", () => {
-    // A streamed message that turns into a tool call appends a tool_start
-    // without a message_end of its own; the append still retires the
-    // partial, so no half-message lingers above the tool block.
     const { component, log } = overlay();
     log.setPartial([text("let me run")]);
     render(component, 60);
@@ -1434,8 +1281,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("mounts a partial that is already streaming when the overlay opens", () => {
-    // Enter-inspect during a run: the log carries the accumulated text, so
-    // the overlay must show it without waiting for the next delta.
     const log = createRunLog();
     log.appendMessage([{ type: "text", text: "earlier answer" }], undefined, 1);
     log.setPartial([text("working on it")]);
@@ -1452,8 +1297,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("drops the streaming surface when the partial is retired", () => {
-    // The abort path: the driver sends its end-of-stream marker, and the
-    // live surface has to go with it.
     const { component, log } = overlay();
     log.setPartial([text("half a thought")]);
     render(component, 60);
@@ -1467,10 +1310,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("takes exactly one subscription and no fact-only shortcut", () => {
-    // The subscription shape, locked: the overlay wires itself to the run's
-    // data stream once and derives both the streaming surface and the fact
-    // projections from that one ordered feed — it must never reach for the
-    // `onFact` convenience and re-add the streaming surface somewhere else.
     const log = createRunLog();
     const called: string[] = [];
     let subscriptions = 0;
@@ -1512,10 +1351,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("keeps the view pinned across the retire-and-fact events", () => {
-    // The append delivers two events (retire, then fact) and changes the
-    // body twice.  What a render must never show is the state in between:
-    // the finalized message present exactly once, at the tail the pinned
-    // view follows.
     const log = createRunLog();
     for (let i = 0; i < 40; i++) {
       log.appendMessage(
@@ -1542,8 +1377,6 @@ describe("createTranscriptOverlay — streaming partials", () => {
   });
 
   it("keeps the tail pinned while the partial grows", () => {
-    // Row-windowing interaction: the streaming surface changes the body
-    // height, so a following view must re-pin to the new tail every delta.
     const log = createRunLog();
     for (let i = 0; i < 100; i++) {
       log.appendMessage(
@@ -1585,7 +1418,7 @@ describe("createTranscriptOverlay — streaming partials", () => {
     }
     const { component } = overlay({}, log);
     render(component, 60);
-    press(component, key("[H")); // Home — unpin.
+    press(component, key("[H"));
     const before = component.scrollView.scrollTop;
     assert.equal(before, 0);
     log.setPartial([text("streaming below")]);

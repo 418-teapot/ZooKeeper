@@ -1,19 +1,3 @@
-/**
- * Core scenario: the real `context` event runs through the production
- * pruning pipeline and its folded view is what the model request carries.
- *
- * The observable boundary is the request the deterministic provider
- * receives: the pipeline's `[mN] ` line refs, the `[Block bN · K 条]` label
- * and the model-written summary body are read back from it, and the covered
- * originals must be gone from the same request.  No probe-only marker can
- * satisfy these checks — the tags are assistant work text that the pipeline
- * either folds away or keeps repeating.
- *
- * The fold itself is created by the real `compress` tool, so the block the
- * assertions see was written by the shipped tool through the round view the
- * transform published.
- */
-
 import {
   CONTEXT_BLOCK_ID,
   CONTEXT_BLOCK_LABEL,
@@ -109,8 +93,6 @@ export const contextPipeline: ScenarioDefinition = {
         : foldRequest.view.filter(
             (message) => message.header === CONTEXT_BLOCK_LABEL,
           );
-    // The compress call itself adds the assistant tool call and its result;
-    // the covered messages then collapse into one summary message.
     const expectedMessages =
       baseline === undefined
         ? -1

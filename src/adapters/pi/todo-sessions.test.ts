@@ -1,18 +1,8 @@
-/**
- * Tests for the pi todo session catalog (`todo-sessions.ts`).
- *
- * The catalog is what the product composition receives: a
- * `TodoStateStore`-shaped port that routes every call to the store of the
- * session it names.  The assertions drive that port the way the todo tool
- * and the progress hooks do, so the test reads which session's state a call
- * reached rather than how the catalog keeps it.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TodoPhase } from "../../core/todo/types.js";
 import { createPiTodoSessions } from "./todo-sessions.js";
 
-/** A one-phase state with the given task contents. */
 function phase(name: string, contents: string[]): TodoPhase {
   return {
     name,
@@ -20,7 +10,6 @@ function phase(name: string, contents: string[]): TodoPhase {
   };
 }
 
-/** Collect the session ids whose transcript the candidate source scanned. */
 function recordingSource() {
   const scans: string[] = [];
   return {
@@ -57,8 +46,6 @@ describe("pi todo sessions", () => {
 
     todo.invalidate("s1");
 
-    // The invalidated session restores from its transcript again; its
-    // sibling keeps the state it had.
     assert.deepEqual(await todo.get("s1"), []);
     assert.deepEqual(source.scans, ["s1"]);
     assert.deepEqual(await todo.get("s2"), [phase("Second", ["b"])]);
@@ -68,9 +55,6 @@ describe("pi todo sessions", () => {
     const source = recordingSource();
     const todo = createPiTodoSessions(source.fetch);
 
-    // The read contract still restores from the transcript, but nothing is
-    // cached for a session no scope owns: a write cannot pin state and the
-    // next read scans again.
     assert.deepEqual(await todo.get("ghost"), []);
     todo.set("ghost", [phase("Ghost", ["x"])]);
     todo.invalidate("ghost");
@@ -88,8 +72,6 @@ describe("pi todo sessions", () => {
 
     handle.dispose();
 
-    // The scope is gone, so its state is too: the next read restores from
-    // the transcript again (uncached) and a write no longer sticks.
     assert.deepEqual(await todo.get("s1"), [], "the cached state is gone");
     todo.set("s1", [phase("Ghost", ["x"])]);
     assert.deepEqual(await todo.get("s1"), []);
@@ -117,8 +99,6 @@ describe("pi todo sessions", () => {
 
     await Promise.all([slow, fast]);
 
-    // The queued change read the state the first one wrote: two concurrent
-    // todo calls can never lose an update.
     assert.deepEqual(order, ["slow:1", "fast:2"]);
   });
 

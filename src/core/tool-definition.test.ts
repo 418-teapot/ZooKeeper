@@ -1,11 +1,3 @@
-/**
- * Tests for the host-neutral tool-definition enhancement helpers in
- * `src/core/tool-definition.ts`.
- *
- * Covers the deep-copy view builder, the sequential await loop over
- * contributions, and the view-vs-original change detection shared by the
- * pi registration boundary and the OpenCode `tool.definition` event.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -19,7 +11,6 @@ import type {
   ToolDefinitionView,
 } from "./unit.js";
 
-/** The view's argument map, asserted present. */
 function argsOf(view: ToolDefinitionView): Record<string, ToolArgDefinition> {
   assert.ok(view.args);
   return view.args;
@@ -49,8 +40,6 @@ describe("createToolDefinitionView", () => {
     const originalArgs = { questions: nativeArg };
     const view = createToolDefinitionView("ask", "tool", originalArgs);
     const copied = argsOf(view).questions as typeof nativeArg;
-
-    // Mutate nested structures through the view.
     copied.items.properties.label.type = "number";
     copied.items.required.push("extra");
     copied.enum.push("c");

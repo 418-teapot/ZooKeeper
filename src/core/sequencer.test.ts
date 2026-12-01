@@ -1,18 +1,7 @@
-/**
- * Unit tests for the state-change gate (src/core/sequencer).
- *
- * Locks the properties the tools rely on when they move their state
- * protection inside themselves: an uncontended call starts immediately,
- * concurrent entrants run one at a time in arrival order, a rejected
- * entrant never blocks the queue, and every caller receives the outcome of
- * its own function.
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createSequencer } from "./sequencer.js";
 
-/** Resolve after the given number of microtask turns. */
 function tick(n: number): Promise<void> {
   let p = Promise.resolve();
   for (let i = 0; i < n; i += 1) p = p.then(() => undefined);
@@ -32,7 +21,6 @@ describe("sequencer ordering", () => {
         return name;
       });
 
-    // Submitted concurrently: the slow first job must still delay the rest.
     const results = await Promise.all([job("a", 5), job("b", 1), job("c", 2)]);
 
     assert.deepEqual(results, ["a", "b", "c"]);
@@ -55,8 +43,6 @@ describe("sequencer ordering", () => {
       return "now";
     });
 
-    // No microtask boundary: a tool that draws a dialog synchronously as
-    // soon as the host calls it still does so behind the gate.
     assert.ok(started, "a free gate must run the call immediately");
     assert.equal(await running, "now");
   });
@@ -161,7 +147,6 @@ describe("sequencer failure isolation", () => {
       }),
       /early/,
     );
-    // The chain survives it.
     assert.equal(await serialize(async () => "still working"), "still working");
   });
 });
@@ -184,7 +169,6 @@ describe("sequencer independence", () => {
     });
 
     await Promise.all([slow, fast]);
-    // Different locks protect different resources: no cross-queue waiting.
     assert.deepEqual(events, ["one:start", "two:start", "two:end", "one:end"]);
   });
 });

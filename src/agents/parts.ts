@@ -1,27 +1,4 @@
-/**
- * Shared prompt fragments for ZooKeeper agents.
- *
- * DELEGATION_FORMAT_TEXT — the canonical delegation-format block used by
- *   orchestrator and subagents.
- * SUBAGENT_PROMPT_HINT — format guidance injected into the `task` tool's
- *   parameter description.
- *
- * Scope: fragments composing agent prompts only. Hook/tool-injected nudge
- * texts live in `src/core/prompts.ts`.
- *
- * @module
- */
-
-// ---------------------------------------------------------------------------
-// Delegation format — single source of truth
-// ---------------------------------------------------------------------------
-
-/**
- * Canonical delegation-format block.
- *
- * Three required sections (SUMMARY / CONTEXT / ACCEPTANCE) with concise
- * structural guidance. Used by all agents that can delegate.
- */
+/** Brief format for delegation: SUMMARY, CONTEXT, and ACCEPTANCE. */
 export const DELEGATION_FORMAT_TEXT = `**SUMMARY:** 用一句话说明这次委派要得到什么结果；一次只委派一个明确目标。
 
 **CONTEXT:** 交代接收者无法从任务本身获知、但会影响判断的事实，包括用户意图、已知发现、失败现象、范围与排除条件，以及相关约束。假设接收者看不到此前的对话：必要信息要写全，无关历史和重复内容要删掉。说明要查明什么，不要预先指定该如何实现。写到接收者能够独立执行为止，不设长度限制，不要为了简短省略关键事实；同时避免加入与当前结果无关的背景。
@@ -29,60 +6,34 @@ export const DELEGATION_FORMAT_TEXT = `**SUMMARY:** 用一句话说明这次委�
 **ACCEPTANCE:** 列出 1–2 项具体、可验证的结果，以及用什么证据核验，例如文件位置、引用的代码或测试结果。标准应与 SUMMARY 对应；多处证据可以服务于同一结果；如果需要更多互不相关的结果，就拆成多次委派。
 `;
 
-// ---------------------------------------------------------------------------
-// Subagent prompt hint
-// ---------------------------------------------------------------------------
-
+/** Leading line plus the brief format, used in subagent tool text. */
 export const SUBAGENT_PROMPT_HINT = `所有委派目标都必须遵循此格式：
 
 ${DELEGATION_FORMAT_TEXT}`;
 
-/**
- * Format guidance shown in the `task` tool's `prompt` parameter description.
- * The LLM sees this in the schema on every call.
- */
-// ---------------------------------------------------------------------------
-// Agent role descriptions — shared across all agents that reference them
-// ---------------------------------------------------------------------------
-
+/** Prompt bullet that introduces the read-only lynx subagent. */
 export const LYNX_AGENT_LINE = `- **lynx** — 只读代码库探索：查找实现、调用关系和结构，并提供可定位的代码依据。`;
 
+/** Prompt bullet that introduces the read-only spider subagent. */
 export const SPIDER_AGENT_LINE = `- **spider** — 只读网页调研：查找外部资料和 API 文档，并提供带 URL 的可核查依据。`;
 
+/** Prompt bullet that introduces the beaver implementation subagent. */
 export const BEAVER_AGENT_LINE = `- **beaver** — 代码实现：编写或修改代码、补充测试，并验证变更结果。`;
 
+/** Prompt bullet that introduces the read-only eagle reviewer subagent. */
 export const EAGLE_AGENT_LINE = `- **eagle** — 只读代码审查：识别有具体证据、足以影响合并决策的问题；**必须**通过加载 \`code-review\` skill 调用。`;
 
+/** Prompt bullet that introduces the read-only kiwi analyst subagent. */
 export const KIWI_AGENT_LINE = `- **kiwi** — 只读知识分析：整理和核验外部 URL、文档或 wiki 内容；**必须**通过加载相应的 wiki skill 调用。`;
 
-// ---------------------------------------------------------------------------
-// Leaf subagent listing — shared across beaver + mola
-// ---------------------------------------------------------------------------
-
-/**
- * Shared introduction listing available leaf subagents.
- *
- * Both beaver and mola delegate to lynx (codebase) and spider (web)
- * for information gathering.  This header introduces them with their
- * one-line roles.
- */
+/** Header and bullets that list the read-only leaf subagents. */
 export const DELEGATION_LEAF_AGENTS_HEADER = `通过委派工具可以调用以下两个子 agent 收集信息：
 
 ${LYNX_AGENT_LINE}
 ${SPIDER_AGENT_LINE}
 `;
 
-// ---------------------------------------------------------------------------
-// Delegation discipline — shared across beaver + mola
-// ---------------------------------------------------------------------------
-
-/**
- * Common delegation discipline rules.
- *
- * Three rules that apply identically to agents that delegate to leaf
- * subagents (lynx/spider) for information gathering.  Consumed by
- * beaver and mola with their own identity closing lines.
- */
+/** Delegation rules: ask for findings only, then integrate them yourself. */
 export const DELEGATION_DISCIPLINE_TEXT = `委派时遵守以下原则：
 
 - 委派应**只**把可以从代码库或资料中查明的具体问题交给 lynx 或 spider，**不得**让它们评估最佳方案、调查整体策略，或替你做设计判断
@@ -90,17 +41,7 @@ export const DELEGATION_DISCIPLINE_TEXT = `委派时遵守以下原则：
 - 彼此独立且都确实需要的搜索可以并行；依赖前一项结果的搜索**必须**等前一项完成后再进行
 `;
 
-// ---------------------------------------------------------------------------
-// Leaf delegation example — shared across beaver + mola
-// ---------------------------------------------------------------------------
-
-/**
- * Filled three-section example for leaf-subagent delegation.
- *
- * Shows a concrete SUMMARY / CONTEXT / ACCEPTANCE block for a lynx
- * codebase-search task. Uses a generic scenario (error-handling audit)
- * so agents pattern-match the structure, not project-specific symbols.
- */
+/** Worked delegation example plus counterexamples, for leaf subagents. */
 export const DELEGATION_LEAF_EXAMPLE = `代码库搜索示例：
 
 **SUMMARY:** 找出 \`src/\` 下捕获异常后静默返回默认值的所有 catch 块。
@@ -141,23 +82,6 @@ export const DELEGATION_LEAF_EXAMPLE = `代码库搜索示例：
 > **ACCEPTANCE:** ...
 > 说明：这已经要求 agent 做方案设计，而不是收集事实。`;
 
-// ---------------------------------------------------------------------------
-// Message ref no-echo instruction
-// ---------------------------------------------------------------------------
-
-/**
- * Instructs the model never to reproduce line-start `[mN] ` ref prefixes
- * in its output.
- *
- * These refs are line-number addresses injected by the render layer at
- * line start of every visible view item; the model sees them in its
- * input and could echo them back.  Reproducing them in free text is
- * never useful — they are an addressing convention, not content — so
- * "never reproduce" is safe across the whole prompt surface today.
- *
- * When a model-driven compress tool lands that accepts refs in tool
- * calls, this wording must change to allow referencing refs inside tool
- * arguments while still suppressing verbatim echo in free text.
- */
+/** Contract line that forbids echoing the injected message references. */
 export const MSG_REF_NO_ECHO =
   "**不要在输出中复述消息引用（例如 `[m3]`）**——它们是运行时注入、用于上下文管理的行号前缀。";

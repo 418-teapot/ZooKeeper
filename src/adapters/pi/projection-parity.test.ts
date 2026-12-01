@@ -1,18 +1,3 @@
-/**
- * Equivalence test: one activity, two observation paths, one fact log.
- *
- * The run log is fed by two projections of the same subagent run — live
- * session events (`src/adapters/pi/subagent.ts`) and the persisted messages a
- * restart replays (`src/adapters/pi/hydrate.ts`).  This test defines one
- * activity once and derives BOTH inputs from it, then asserts the two fact
- * logs are item-wise identical (`at` normalized, since the live side stamps
- * the observation time and the replay side the message's own timestamp).
- *
- * Boundary: the two public entry points, driven end to end — the driver over
- * a scripted session event stream, and `factsFromContextMessages` over the
- * matching persisted messages.  Anything the two paths disagree about shows
- * up as a fact-level difference, which is exactly what must not happen.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { RunFact } from "../../core/subagent/run-log.js";
@@ -24,25 +9,14 @@ import {
   type PiSessionEvent,
 } from "./subagent.js";
 
-/** One text block of a pi message. */
 function text(value: string): { type: "text"; text: string } {
   return { type: "text", text: value };
 }
 
-/** One thinking block of a pi message. */
 function thinking(value: string): { type: "thinking"; thinking: string } {
   return { type: "thinking", thinking: value };
 }
 
-/**
- * One synthetic subagent run.
- *
- * The activity is the single source both input streams are derived from: the
- * live events of a session executing it, and the messages pi persists for it.
- * Tool calls are scripted one per assistant turn, so the observed order of
- * their facts is the same on both sides (a host may interleave parallel calls
- * differently; this test pins the sequential case the subagent runs).
- */
 const ACTIVITY = {
   prompt: "SUMMARY: fix the flaky test\n\nCONTEXT: it fails intermittently",
   first: {
@@ -71,7 +45,6 @@ const ACTIVITY = {
   },
 } as const;
 
-/** The assistant content block of the scripted tool call. */
 function callBlocks(): unknown[] {
   return [
     text(ACTIVITY.call.text),
@@ -84,12 +57,6 @@ function callBlocks(): unknown[] {
   ];
 }
 
-/**
- * The session events of the activity, as pi emits them.
- *
- * The prompt echo is NOT scripted here: the driver's session (see `driveLive`)
- * emits it for the prompt it is handed, exactly as pi's agent loop does.
- */
 function liveEvents(): PiSessionEvent[] {
   return [
     {
@@ -140,7 +107,6 @@ function liveEvents(): PiSessionEvent[] {
   ];
 }
 
-/** The messages pi persists for the activity, as a restart replays them. */
 function persistedMessages(): unknown[] {
   return [
     { role: "user", content: [text(ACTIVITY.prompt)], timestamp: 0 },
@@ -178,14 +144,6 @@ function persistedMessages(): unknown[] {
   ];
 }
 
-/**
- * Run the driver over the activity's session events, returning its fact log.
- *
- * The scripted session echoes the prompt back as a user `message_end` before
- * delivering the scripted events — pi's agent loop emits the message it was
- * handed before streaming — so the live path observes the prompt the way a
- * real session reports it.
- */
 async function driveLive(): Promise<readonly RunFact[]> {
   let listener: ((event: PiSessionEvent) => void) | undefined;
   const session: PiAgentSession = {
@@ -221,7 +179,6 @@ async function driveLive(): Promise<readonly RunFact[]> {
   return log.facts();
 }
 
-/** The same log with the observation timestamps normalized away. */
 function normalized(facts: readonly RunFact[]): Array<Record<string, unknown>> {
   return facts.map((fact) => ({ ...fact, at: 0 }));
 }
@@ -233,13 +190,11 @@ describe("run fact projection — live and replayed observation agree", () => {
     assert.deepEqual(
       live.map((fact) => fact.type),
       [
-        // The instruction the session was handed, once.
         "user_message",
         "message_end",
         "message_end",
         "tool_start",
         "tool_end",
-        // The steered input arrives as its own user message.
         "user_message",
         "message_end",
       ],
@@ -261,8 +216,6 @@ describe("run fact projection — live and replayed observation agree", () => {
       facts.flatMap((fact) => (fact.type === "tool_start" ? [fact.args] : []));
     const resultOf = (facts: readonly RunFact[]) =>
       facts.flatMap((fact) => (fact.type === "tool_end" ? [fact.content] : []));
-    // The provider's cache-write figure is not part of the run-log usage
-    // shape, so both paths drop it identically.
     assert.deepEqual(usageOf(live), [
       { input: 100, output: 20, cacheRead: 900 },
       { input: 40, output: 8, totalTokens: 48 },

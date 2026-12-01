@@ -1,25 +1,7 @@
-/**
- * Snapshot comparator — deep structural diff over normalised snapshots.
- *
- * Compares two JSON values (already run through `normalizeSnapshotValue`)
- * and returns a list of human-readable difference lines, one per
- * diverging leaf path.  An empty list means the snapshots are
- * semantically identical.
- *
- * @module
- */
-
 import { normalizeSnapshotValue } from "./normalize.js";
 
-/** Truncation length for values quoted inside a diff line. */
 const QUOTE_LIMIT = 120;
 
-/**
- * Quote a primitive value for a diff line.
- *
- * @param value - The primitive.
- * @returns A short quoted representation.
- */
 function quote(value: unknown): string {
   const text =
     typeof value === "string"
@@ -29,14 +11,6 @@ function quote(value: unknown): string {
   return `${text.slice(0, QUOTE_LIMIT)}…`;
 }
 
-/**
- * Recursively diff two JSON values, appending difference lines.
- *
- * @param actual - The actual (normalised) snapshot.
- * @param expected - The expected (normalised) snapshot.
- * @param path - Current JSON path for diff lines.
- * @param out - Accumulated difference lines.
- */
 function diffValues(
   actual: unknown,
   expected: unknown,
@@ -45,7 +19,6 @@ function diffValues(
 ): void {
   if (actual === expected) return;
 
-  // Type mismatch — report and stop.
   if (typeof actual !== typeof expected) {
     out.push(`${path}: expected ${quote(expected)} but got ${quote(actual)}`);
     return;
@@ -92,17 +65,9 @@ function diffValues(
     return;
   }
 
-  // Primitive mismatch (numbers / booleans).
   out.push(`${path}: expected ${quote(expected)} but got ${quote(actual)}`);
 }
 
-/**
- * Compare two raw snapshots after normalisation.
- *
- * @param actual - The freshly captured snapshot.
- * @param expected - The persisted snapshot.
- * @returns Difference lines; empty when identical.
- */
 export function compareSnapshots(actual: unknown, expected: unknown): string[] {
   const out: string[] = [];
   diffValues(

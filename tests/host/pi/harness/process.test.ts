@@ -1,16 +1,7 @@
-/**
- * Self-tests for process liveness and descendant discovery.
- *
- * Leftover processes are a real failure mode for a suite that spawns pi per
- * scenario, so the helper the shutdown checks rely on is verified here
- * against a stub child.
- */
-
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { descendantPids, isAlive, waitForGone } from "./process.js";
 
-/** Whether `/proc` based discovery works on this host. */
 const procAvailable = descendantPids(process.pid) !== null;
 
 describe("isAlive", () => {

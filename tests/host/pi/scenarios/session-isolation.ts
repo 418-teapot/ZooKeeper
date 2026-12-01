@@ -1,12 +1,3 @@
-/**
- * Core scenario 2: A/B session isolation and resume.
- *
- * A plan created in session A must be invisible in a new session B and
- * fully readable again after switching back to A's file.  The transcript
- * snapshots prove the isolation, so a todo tool that shares state across
- * sessions cannot pass by echoing the same text everywhere.
- */
-
 import {
   ALPHA_TASKS,
   MARKERS,
@@ -59,7 +50,6 @@ export const sessionIsolation: ScenarioDefinition = {
       evidence: "rpc.jsonl",
     });
 
-    // ── New session B: independent id, file and plan ───────────────────
     const created = await ctx.pi.newSession();
     const stateB = await ctx.pi.state();
     ctx.checks.add({
@@ -98,7 +88,6 @@ export const sessionIsolation: ScenarioDefinition = {
       evidence: "rpc.jsonl",
     });
 
-    // ── Resume A from its file ─────────────────────────────────────────
     const resumed = await ctx.pi.switchSession(stateA.sessionFile ?? "");
     const stateResumed = await ctx.pi.state();
     ctx.checks.add({
@@ -127,10 +116,6 @@ export const sessionIsolation: ScenarioDefinition = {
       evidence: "rpc.jsonl",
     });
 
-    // Both replacements re-run the extension runtime; the inventory must
-    // stay deduplicated, which is the idempotency claim (pi may emit
-    // session_start more than once, and that is recorded as information
-    // rather than asserted).
     await assertToolInventory(ctx, "new");
     await assertToolInventory(ctx, "resume");
     const startReasons = ctx.pi

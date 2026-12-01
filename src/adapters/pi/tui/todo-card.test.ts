@@ -1,18 +1,3 @@
-/**
- * Tests for the pi todo transcript card (`todo-card.ts`).
- *
- * Boundary: the card's two pi-facing entry points (`renderCall` /
- * `renderResult`) observed at their rendered component output
- * (`component.render(width)` strings), plus the deps-shaped wrapper
- * (`buildTodoCardRenderer`).  The snapshot payload is handed in exactly
- * the shape `serializeSnapshot` persists (`{ op, phases }`), and the
- * expected lines are independent literals of the documented view-model
- * formats (glyphs from `STATUS_PRESENTATION`, the `▾ A  1/2` header, the
- * `+N more` overflow row), asserted against the projection the card
- * delegates to.  The fake theme wraps colors as `<style>…</style>` and
- * strikethrough as `~…~` so per-row hues and the completed-row crossing
- * are observable; `stripTags` normalizes for layout-only assertions.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TodoPhase } from "../../../core/todo/types.js";
@@ -23,23 +8,17 @@ import {
   renderResult,
 } from "./todo-card.js";
 
-/**
- * A `Component`-shaped object: anything with `render(width): string[]`.
- */
 interface Renderable {
   render(width: number): string[];
 }
 
-/** Fake theme: fg wraps with the color name, strikethrough with `~`. */
 const THEME = makeTheme({ strikethrough: (text) => `~${text}~` });
 
-/** Render a component tree at width 80, keeping the fake-theme tags. */
 function renderRaw(component: unknown, width = 80): string[] {
   const c = component as Renderable;
   return c.render(width).filter((l) => l.trim().length > 0);
 }
 
-/** Render a component tree at width 80 and strip the test theme tags. */
 function renderComponent(component: unknown, width = 80): string[] {
   return renderRaw(component, width).map(stripTags);
 }
@@ -51,12 +30,10 @@ function stripTags(s: string): string {
     .replace(/~/g, "");
 }
 
-/** The persisted snapshot shape, exactly as `serializeSnapshot` writes. */
 function snapshot(op: string, phases: TodoPhase[]): unknown {
   return { op, phases };
 }
 
-/** A plain-text pi result (the shape the bridge returns). */
 function textResult(
   text: string,
   details?: unknown,
@@ -307,7 +284,6 @@ describe("pi todo card renderResult — snapshot rows", () => {
     const lines = renderComponent(
       renderResult(textResult("x", snapshot("init", phases)), {}, THEME),
     );
-    // summary + header + 3 rows + overflow = 6 lines, budget never blown.
     assert.equal(lines.length, 6, lines.join(" | "));
     assert.ok(
       lines.some((l) => l.includes("+7 more")),
@@ -328,7 +304,6 @@ describe("pi todo card renderResult — snapshot rows", () => {
         THEME,
       ),
     );
-    // header + 14 rows + overflow = 16 lines (the expanded budget).
     assert.equal(lines.length, 16, lines.join(" | "));
     assert.ok(
       lines.some((l) => l.includes("+6 more")),
@@ -349,8 +324,6 @@ describe("pi todo card renderResult — snapshot rows", () => {
     const collapsed = renderComponent(
       renderResult(textResult("x", snapshot("done", phases)), {}, THEME),
     );
-    // Summary + the settled phase header; the tasks stay hidden (the card is
-    // non-interactive), and the summary prints exactly once.
     assert.equal(collapsed.length, 2, collapsed.join(" | "));
     assert.equal(
       collapsed.filter((l) => l.includes("2/2 done")).length,
@@ -363,7 +336,6 @@ describe("pi todo card renderResult — snapshot rows", () => {
     );
     assert.ok(!collapsed.some((l) => l.includes("t1")), collapsed.join(" | "));
 
-    // Expanded drops the summary and keeps the header-only settled phase.
     const expanded = renderComponent(
       renderResult(
         textResult("x", snapshot("done", phases)),
@@ -408,7 +380,6 @@ describe("pi todo card renderResult — snapshot rows", () => {
     const collapsed = renderComponent(
       renderResult(textResult("x", snapshot("done", phases)), {}, THEME),
     );
-    // Summary + the settled header; the 20 rows never enumerate.
     assert.equal(collapsed.length, 2, collapsed.join(" | "));
     assert.ok(collapsed[0].includes("20/20 done"), collapsed.join(" | "));
     assert.ok(collapsed[1].includes("A  20/20"), collapsed.join(" | "));
@@ -548,7 +519,6 @@ describe("pi buildTodoCardRenderer (deps port shape)", () => {
   });
 });
 
-/** Join rendered lines for assertion messages. */
 function l0(lines: string[]): string {
   return lines.join(" | ");
 }

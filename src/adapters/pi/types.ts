@@ -1,26 +1,3 @@
-/**
- * Pi host types consumed by the pi adapter.
- *
- * The pi extension surfaces ZooKeeper binds to — `ExtensionAPI`, the event
- * payloads and their results, and the boundary drafts — are imported
- * type-only from the installed `@earendil-works/pi-coding-agent` package
- * and re-exported under the adapter's `Pi*` names, so the adapter compiles
- * against the host's published contract instead of a local copy.  This
- * module emits no runtime import.
- *
- * The transcript shapes stay locally declared.  pi does not re-export its
- * `AgentMessage` / content / usage union from the package root, and the
- * adapter's message duck types are deliberately narrower than pi's (no
- * `timestamp`, provider metadata or required usage) because ZooKeeper both
- * reads and constructs them.  The event payloads that embed that union
- * (`context` and `message_end`) stay local for the same reason, and the
- * handler contexts are narrowed too: the adapter reads only the session id
- * (and, for `context`, the model) off the real `ExtensionContext` /
- * `ExtensionCommandContext`, so a duck shape keeps test fixtures honest.
- *
- * @module
- */
-
 import type {
   BoundaryResult,
   CustomMessageEntryDraft,
@@ -29,26 +6,25 @@ import type {
   ToolResultEventResult,
 } from "@earendil-works/pi-coding-agent";
 
-/** pi's `ExtensionAPI`, re-exported under the name the adapter uses. */
 export type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-/** Text content part of pi messages and tool results. */
+/** Text content part of a pi message. */
 export interface PiTextPart {
   type: "text";
   text: string;
 }
 
-/** Image content part of pi messages and tool results. */
+/** Image part; `data` holds base64 bytes, not a file path. */
 export interface PiImagePart {
   type: "image";
   data: string;
   mimeType: string;
 }
 
-/** Union of the content parts pi attaches to messages and tool results. */
+/** Content part a message body can carry. */
 export type PiContentPart = PiTextPart | PiImagePart;
 
-/** Usage report attached to pi assistant messages. */
+/** Token counts of one assistant message; `reasoning` is inside `output`. */
 export interface PiUsage {
   input?: number;
   output?: number;
@@ -57,13 +33,13 @@ export interface PiUsage {
   reasoning?: number;
 }
 
-/** Thinking block inside a pi assistant message. */
+/** Reasoning part; pi keeps it inside the assistant content. */
 export interface PiThinkingPart {
   type: "thinking";
   thinking: string;
 }
 
-/** Tool-call block inside a pi assistant message. */
+/** Tool call part; `arguments` are already parsed. */
 export interface PiToolCallPart {
   type: "toolCall";
   id: string;
@@ -71,13 +47,13 @@ export interface PiToolCallPart {
   arguments: Record<string, unknown>;
 }
 
-/** Pi user message. */
+/** User turn; `content` is text or image parts. */
 export interface PiUserMessage {
   role: "user";
   content: string | PiContentPart[];
 }
 
-/** Pi assistant message (usage omitted when the provider reports none). */
+/** Assistant turn; pi streams it with a pending stop reason. */
 export interface PiAssistantMessage {
   role: "assistant";
   content: (PiTextPart | PiThinkingPart | PiToolCallPart)[];
@@ -86,7 +62,7 @@ export interface PiAssistantMessage {
   timestamp?: number;
 }
 
-/** Pi tool-result message. */
+/** Tool result turn; it answers the `toolCallId` it names. */
 export interface PiToolResultMessage {
   role: "toolResult";
   toolCallId: string;
@@ -96,14 +72,7 @@ export interface PiToolResultMessage {
   timestamp?: number;
 }
 
-/**
- * Pi bash-execution message.
- *
- * Produced by the built-in `bash` tool's interactive escape hatch.  It has
- * no `content` field: pi derives the model-visible text from `command`,
- * `output`, `exitCode`, `cancelled` and `truncated` at request-build time,
- * so no single field round-trips an edit.
- */
+/** Shell run pi recorded; it is not a tool result. */
 export interface PiBashExecutionMessage {
   role: "bashExecution";
   command: string;
@@ -116,12 +85,7 @@ export interface PiBashExecutionMessage {
   excludeFromContext?: boolean;
 }
 
-/**
- * Pi extension-contributed message.
- *
- * `content` is user-shaped (a string or text/image parts), which is what
- * pi converts into a user message when building the request.
- */
+/** Extension turn; `display` only affects terminal rendering. */
 export interface PiCustomMessage {
   role: "custom";
   customType: string;
@@ -131,13 +95,7 @@ export interface PiCustomMessage {
   timestamp: number;
 }
 
-/**
- * Pi branch-summary message.
- *
- * Injected when the conversation returns from a branched session.  Carries
- * a `summary` string and no `content` field; unlike a compaction summary it
- * does not delimit the historical part of the transcript.
- */
+/** Context turn pi builds from a branch summary entry. */
 export interface PiBranchSummaryMessage {
   role: "branchSummary";
   summary: string;
@@ -145,14 +103,7 @@ export interface PiBranchSummaryMessage {
   timestamp: number;
 }
 
-/**
- * Pi compaction-summary message.
- *
- * Injected by pi's own compaction (`/compact`, auto-compaction).  Carries a
- * `summary` string and no `content` field; every transcript message before
- * it is historical, which is the semantics the core lens `compaction` flag
- * expresses.
- */
+/** Context turn pi builds from a compaction entry. */
 export interface PiCompactionSummaryMessage {
   role: "compactionSummary";
   summary: string;
@@ -160,17 +111,7 @@ export interface PiCompactionSummaryMessage {
   timestamp: number;
 }
 
-/**
- * Union of every pi `AgentMessage` role.
- *
- * Mirrors pi's `AgentMessage` union: the three LLM-shaped kinds plus the
- * coding-agent extensions (bash execution, extension-contributed messages,
- * branch and compaction summaries).  Declared locally because pi exports
- * `AgentMessage` from `@earendil-works/pi-agent-core`, not from its own
- * package root.  Keep it exhaustive — the projection in `history.ts`
- * relies on it to type-check its role dispatch, and the `context` /
- * `message_end` events deliver exactly this union.
- */
+/** Every turn a pi session history holds. */
 export type PiAgentMessage =
   | PiUserMessage
   | PiAssistantMessage
@@ -180,235 +121,116 @@ export type PiAgentMessage =
   | PiBranchSummaryMessage
   | PiCompactionSummaryMessage;
 
-/**
- * The pi `tool_result` event payload.
- *
- * Declared locally rather than aliased to pi's `ToolResultEvent`: the
- * official union requires `details` and `input` on every variant, while a
- * structurally older pi event may omit `input`, which the after-exec
- * contributions tolerate (see `AfterExecInput.args`).
- */
+/** `tool_result` event pi sends after a tool ran. */
 export interface PiToolResultEvent {
   type: "tool_result";
   toolName: string;
   toolCallId: string;
-  /**
-   * The tool arguments from the original tool call.
-   *
-   * Optional because structurally older pi events may omit it; after-exec
-   * contributions then receive no args (see `AfterExecInput.args`).
-   */
   input?: Record<string, unknown>;
   content: PiContentPart[];
   isError: boolean;
 }
 
-/** Context pi passes to `tool_result` handlers. */
+/** Context of `tool_result`; the host reads only the session id. */
 export interface PiToolResultContext {
   sessionManager?: { getSessionId(): string };
 }
 
-/** Result shape a `tool_result` handler may return. */
+/** Fields a `tool_result` handler replaces; omitted fields stay. */
 export type PiToolResultResult = ToolResultEventResult;
 
-/**
- * The pi `tool_call` event payload (pi's `CustomToolCallEvent`).
- *
- * Declared as the generic custom-tool event: pi assigns a built-in shape to
- * its own tools, so the extension-registered `subagent` tool arrives with a
- * plain `toolName` string and the raw `input` arguments.  A handler may
- * mutate `input` in place, but this extension only reads it.
- */
+/** `tool_call` event pi sends before a tool runs. */
 export type PiToolCallEvent = CustomToolCallEvent;
 
-/** Context pi passes to `tool_call` handlers. */
+/** Context of `tool_call`; the host reads only the session id. */
 export interface PiToolCallContext {
   sessionManager?: { getSessionId(): string };
 }
 
-/**
- * Result shape a `tool_call` handler may return (pi's
- * `ToolCallEventResult`).
- *
- * `block: true` prevents the tool from executing and turns `reason` into
- * the text of an error tool result (`isError: true`); `terminate` is
- * deliberately not used.
- */
+/** Verdict on one call; `block` skips it, `terminate` stops after it. */
 export type PiToolCallResult = ToolCallEventResult;
 
-/**
- * The pi `context` event payload (fired before every LLM request).
- *
- * `messages` is the full `AgentMessage` union, not just the three
- * LLM-shaped kinds: after a compaction the list also carries
- * `compactionSummary`, and branch returns / bash escapes / extension
- * messages add `branchSummary`, `bashExecution` and `custom`.
- *
- * Declared locally rather than aliased to pi's `ContextEvent`: the payload
- * carries the local `PiAgentMessage` duck union (see its note), which is
- * narrower than pi's `AgentMessage`.
- */
+/** `context` event carrying the turn list pi is about to send. */
 export interface PiContextEvent {
   type: "context";
   messages: PiAgentMessage[];
 }
 
-/** Context pi passes to `context` handlers. */
+/** Context of `context`; it also exposes the active model. */
 export interface PiContextHandlerContext {
   sessionManager?: { getSessionId(): string };
   model?: { id?: string; contextWindow?: number };
 }
 
-/** Result shape a `context` handler may return. */
+/** Turn list that replaces the request; omit it to send the original. */
 export interface PiContextResult {
   messages?: PiAgentMessage[];
 }
 
-/** The pi `message_end` event payload (fired when a message is finalized). */
+/** `message_end` event pi sends when a turn finished. */
 export interface PiMessageEndEvent {
   type: "message_end";
   message: PiAgentMessage;
 }
 
-/** Result shape a `message_end` handler may return. */
+/** Replacement turn; it must keep the role of the original. */
 export interface PiMessageEndResult {
   message?: PiAgentMessage;
 }
 
-/** Context pi passes to `message_end` handlers. */
+/** Context of `message_end`; the host reads only the session id. */
 export interface PiMessageEndContext {
   sessionManager?: { getSessionId(): string };
 }
 
-/**
- * Minimal duck-type shape of the pi command-handler context.
- *
- * pi passes its `ExtensionCommandContext` (see `createCommandContext` in
- * the pi runner) to a registered command handler; ZooKeeper reads the
- * session id off it and, when the host exposes one, the session's current
- * model-visible message projection.
- */
+/** Context of one command run; it can read the live projection. */
 export interface PiCommandContext {
   sessionManager?: {
     getSessionId(): string;
-    /**
-     * The current leaf's compaction-aware projection of the session.
-     *
-     * Absent on a host that does not expose it, and the command then
-     * presents no page.
-     */
     buildSessionProjection?(): { messages: unknown[] };
   };
 }
 
-/**
- * A `zoo-loop-wake` custom-message entry draft for the boundary result.
- *
- * pi's `CustomMessageEntryDraft`: pi commits the draft as a persistent
- * custom message that the model reads as a user-role message and the TUI
- * renders when `display` is set.
- */
+/** Entry pi appends for a custom context message. */
 export type PiCustomMessageEntryDraft = CustomMessageEntryDraft;
 
-/**
- * The pre-settle boundary result this extension returns (pi's
- * `BoundaryResult`).
- *
- * pi's `emitBoundary` hands each handler the drafts accumulated so far via
- * the event's `entries` and adopts the handler's returned array wholesale —
- * there is no runner-side merge — so a handler that appends a draft must
- * re-emit the drafts it received, or it silently drops earlier extensions'
- * boundary contributions.  The last non-undefined `continue` wins, and pi
- * runs the continuation before the enclosing `prompt()` returns.
- */
+/** Result of `beforeSettle`; the entries extend the settled turn. */
 export type PiBoundaryResult = BoundaryResult;
 
-/**
- * The event handlers this extension registers with pi.
- *
- * Built by `createPiEventHandlers` in `handlers.ts`; the `registration`
- * layer maps each member onto its pi event key (`registerPiHandlers`).
- * `hasSettledHandlers` does not map to an event: it gates whether the
- * settle keys are registered at all.
- */
+/** Handlers the extension registers with pi at load time. */
 export interface PiEventHandlers {
-  /**
-   * `before_agent_start`: inject the resolved identity's agent prompt.
-   *
-   * pi fires it for a submitted prompt (`"user"`) and for a run started by
-   * `sendMessage({ triggerTurn: true })` while idle (`"custom"`), so work
-   * that belongs to a real user turn must check `messageType`.
-   */
   beforeAgentStart(
     evt: { systemPrompt: string; messageType: "user" | "custom" },
     ctx?: unknown,
   ): Promise<{ systemPrompt: string } | undefined>;
-  /** `resources_discover`: contribute the profile's skill directories. */
   resourcesDiscover(
     evt?: unknown,
     ctx?: unknown,
   ): Promise<{ skillPaths: string[] } | undefined>;
-  /** `tool_result`: run the composed after-exec contributions. */
   toolResult(
     event: PiToolResultEvent,
     ctx: PiToolResultContext,
   ): Promise<PiToolResultResult | undefined>;
-  /** `context`: run the composed transform contributions. */
   contextHandler(
     event: PiContextEvent,
     ctx: PiContextHandlerContext,
   ): Promise<PiContextResult | undefined>;
-  /** `message_end`: run the composed text-finalization contributions. */
   messageEnd(
     event: PiMessageEndEvent,
     ctx: PiMessageEndContext,
   ): Promise<PiMessageEndResult | undefined>;
-  /**
-   * `tool_call`: enforce the composed delegation gate on `subagent` calls.
-   * A refusal blocks the call and surfaces the reason as an error tool
-   * result; every other tool call passes through untouched.  Asynchronous
-   * because the caller identity comes from the host's session → agent
-   * capability (pi awaits handler results).
-   */
   toolCall(
     event: PiToolCallEvent,
     ctx?: PiToolCallContext,
   ): Promise<PiToolCallResult | undefined>;
-  /** `session_start`: seed the `zoo` widget at startup / resume. */
   sessionStart(evt?: unknown, ctx?: unknown): Promise<void>;
-  /**
-   * `session_shutdown`: stop the extension's lifecycle scope (nested
-   * sessions first) because pi replaces its extension runtime.
-   */
   sessionShutdown(evt?: unknown, ctx?: unknown): Promise<void>;
-  /** `session_tree`: drop the todo cache after a tree navigation. */
   sessionTree(evt?: unknown, ctx?: unknown): Promise<void>;
-  /**
-   * Whether the composition contributes any settle handlers.  The entry
-   * point registers the loop settle events only when this is true, so a
-   * profile without a settle-contributing hook stays fully inert.
-   */
   hasSettledHandlers: boolean;
-  /**
-   * Whether the composition contributes a delegation gate.  The entry
-   * point registers the `tool_call` event only when this is true, so a
-   * profile without a delegation judge stays fully inert.
-   */
   hasGateHandlers: boolean;
-  /**
-   * `agent_end`: record a finished run's terminal messages for the
-   * boundary judge (the boundary event carries no transcript).
-   */
   agentEnd(evt?: unknown, ctx?: unknown): Promise<void>;
-  /**
-   * `agent_before_settle`: judge a settled run, returning a
-   * `zoo-loop-wake` entry when the composed strategy wakes.
-   */
   beforeSettle(evt?: unknown, ctx?: unknown): Promise<PiBoundaryResult>;
-  /** `agent_settled`: flush the log once a run has fully settled. */
   agentSettled(evt?: unknown, ctx?: unknown): Promise<void>;
-  /** `ui_prompt_start`: track a blocking user-facing UI prompt span. */
   uiPromptStart(evt?: unknown, ctx?: unknown): Promise<void>;
-  /** `ui_prompt_end`: close a blocking user-facing UI prompt span. */
   uiPromptEnd(evt?: unknown, ctx?: unknown): Promise<void>;
 }

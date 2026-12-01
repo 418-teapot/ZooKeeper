@@ -1,23 +1,3 @@
-/**
- * Terminal control-sequence stripping.
- *
- * A framework-independent port of pi-tui's `stripTerminalSequences`, kept
- * in core so the ask tool can sanitize model-supplied text without
- * importing a host package.  Only ESC-initiated sequences are recognized —
- * CSI (`ESC [` … final), OSC (`ESC ]` … BEL/ST), and APC (`ESC _` … BEL/ST);
- * bare C0 controls and every other byte pass through unchanged.
- *
- * @module
- */
-
-/**
- * The ANSI sequence starting at `pos`, or `null` when none begins there.
- *
- * CSI sequences run to the first `m`/`G`/`K`/`H`/`J` final (cursor-motion
- * finals `A`/`B`/`C`/`D` are intentionally not matched, mirroring pi-tui);
- * OSC and APC sequences run to BEL (`\x07`) or ST (`ESC \`).  An
- * unterminated sequence yields `null`, so its bytes are preserved.
- */
 function extractAnsiCode(
   str: string,
   pos: number,
@@ -51,12 +31,7 @@ function extractAnsiCode(
   return null;
 }
 
-/**
- * Remove ANSI, OSC, and APC control sequences while preserving visible text.
- *
- * @param text - The text to sanitize.
- * @returns The text with recognized escape sequences removed.
- */
+/** Drops ANSI CSI, OSC and APC codes; text without ESC returns unchanged. */
 export function stripTerminalSequences(text: string): string {
   if (!text.includes("\x1b")) return text;
   let result = "";

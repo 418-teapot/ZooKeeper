@@ -1,14 +1,3 @@
-/**
- * Tests for the subagent delegation judge (`src/hooks/subagent-delegation`).
- *
- * Tests `judgeDelegationTarget()` as a pure judge, covering the fail-closed
- * caller semantics (an unresolvable caller refuses rather than skipping the
- * allowlist), the allow boundary for a missing target (the `subagent_type`
- * argument was not a string), the allowlist decision for both mola and
- * beaver, and the assembly-time capability gate on the unit descriptor.
- * The tool-name filtering (only `subagent` calls are judged) is the gate
- * consumer's responsibility, not the judge's.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ModeProfile } from "../../core/config-types.js";
@@ -16,10 +5,6 @@ import type { Capabilities } from "../../core/ports/index.js";
 import { definePromptAgent } from "../../core/unit.js";
 import { composeForTest } from "../../testkits/compose.js";
 import { judgeDelegationTarget, unit } from "./index.js";
-
-// ---------------------------------------------------------------------------
-// Missing caller — fail-closed (refuse)
-// ---------------------------------------------------------------------------
 
 describe("judgeDelegationTarget — missing caller", () => {
   it("refuses when the caller cannot be resolved", () => {
@@ -36,18 +21,7 @@ describe("judgeDelegationTarget — missing caller", () => {
     assert.ok(refusal !== null, "an empty caller must be refused");
     assert.ok(refusal.reason.includes("无法确定调用者身份"));
   });
-
-  it("still allows a resolvable caller to an allowlisted target", () => {
-    assert.equal(
-      judgeDelegationTarget({ caller: "beaver", target: "lynx" }),
-      null,
-    );
-  });
 });
-
-// ---------------------------------------------------------------------------
-// Missing target — skipped (allow), the format layer owns it
-// ---------------------------------------------------------------------------
 
 describe("judgeDelegationTarget — missing target", () => {
   it("allows when the target is missing from the request", () => {
@@ -62,11 +36,6 @@ describe("judgeDelegationTarget — missing target", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Assembly-time capability gate
-// ---------------------------------------------------------------------------
-
-/** Minimal capability bag without the caller-resolution port. */
 const BASE_CAPS: Partial<Capabilities> = {
   limits: {},
   contextConfig: {},
@@ -74,7 +43,6 @@ const BASE_CAPS: Partial<Capabilities> = {
   resolveAgent: () => undefined,
 };
 
-/** A profile enabling only the subagent-delegation hook unit. */
 const HOOK_PROFILE: ModeProfile = {
   name: "test",
   agents: [],
@@ -121,11 +89,6 @@ describe("subagent-delegation unit — capability gate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Selection-aware target gate
-// ---------------------------------------------------------------------------
-
-/** Roles covering two primaries and three configured subagents. */
 const GATE_MODES = {
   dolphin: "primary",
   mola: "primary",
@@ -134,18 +97,15 @@ const GATE_MODES = {
   spider: "subagent",
 } as const;
 
-/** A profile selecting dolphin, mola, beaver and lynx — spider stays out. */
 const SELECTED_PROFILE: ModeProfile = {
   ...HOOK_PROFILE,
   agents: ["dolphin", "mola", "beaver", "lynx"],
 };
 
-/** The declared agent units, so the selection can derive its agent facts. */
 const AGENT_UNITS = ["dolphin", "mola", "beaver", "lynx", "spider"].map(
   (name) => definePromptAgent(name, "prompt"),
 );
 
-/** Compose the judge over {@link SELECTED_PROFILE} and return its gate. */
 function selectedGate() {
   const result = composeForTest(
     SELECTED_PROFILE,
@@ -201,10 +161,6 @@ describe("composed gate — selected targets", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Structured refusal cause
-// ---------------------------------------------------------------------------
-
 describe("composed gate — structured refusal cause", () => {
   it("carries the target-role cause for a configured primary", () => {
     const refusal = selectedGate()({ caller: "dolphin", target: "mola" });
@@ -223,10 +179,6 @@ describe("composed gate — structured refusal cause", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Mola — allowlisted targets
-// ---------------------------------------------------------------------------
-
 describe("judgeDelegationTarget — mola allowlisted", () => {
   it("allows mola to delegate to lynx", () => {
     assert.equal(
@@ -242,10 +194,6 @@ describe("judgeDelegationTarget — mola allowlisted", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Mola — blocked targets
-// ---------------------------------------------------------------------------
 
 describe("judgeDelegationTarget — mola blocked", () => {
   it("blocks mola delegating to beaver", () => {
@@ -284,10 +232,6 @@ describe("judgeDelegationTarget — mola blocked", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Beaver — allowlisted targets
-// ---------------------------------------------------------------------------
-
 describe("judgeDelegationTarget — beaver allowlisted", () => {
   it("allows beaver to delegate to lynx", () => {
     assert.equal(
@@ -303,10 +247,6 @@ describe("judgeDelegationTarget — beaver allowlisted", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Beaver — blocked targets
-// ---------------------------------------------------------------------------
 
 describe("judgeDelegationTarget — beaver blocked", () => {
   it("blocks beaver delegating to dolphin", () => {
@@ -340,10 +280,6 @@ describe("judgeDelegationTarget — beaver blocked", () => {
     assert.ok(refusal.reason.includes("kiwi"));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Unrestricted callers
-// ---------------------------------------------------------------------------
 
 describe("judgeDelegationTarget — dolphin unrestricted", () => {
   it("allows dolphin to delegate to beaver", () => {

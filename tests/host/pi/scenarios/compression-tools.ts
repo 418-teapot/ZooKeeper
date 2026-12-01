@@ -1,16 +1,3 @@
-/**
- * Core scenario: the real `compress` and `decompress` tools round trip
- * through one live session on an assistant work reply, and the restore is
- * visible in the next model request.
- *
- * The model decides both calls itself (the deterministic provider reads the
- * block label out of the request it receives), so the tool arguments are the
- * ones a real model would produce.  The checks read the RPC tool execution
- * stream and the request the provider received — the block label before the
- * restore, the two original messages after it — and never the pipeline's
- * internal state.
- */
-
 import {
   CONTEXT_BLOCK_ID,
   CONTEXT_BLOCK_LABEL,
@@ -30,13 +17,6 @@ import {
 } from "../harness/scenario-runtime.js";
 import { primeContextHistory } from "./context-history.js";
 
-/**
- * Collect one tool's executions in a step.
- *
- * @param step - Prompt step to inspect.
- * @param tool - Tool name.
- * @returns The starts, the results, and whether exactly one call ran cleanly.
- */
 function toolExecutions(
   step: { toolStarts: ToolExecution[]; toolResults: ToolExecution[] },
   tool: string,

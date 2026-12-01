@@ -1,40 +1,3 @@
-/**
- * Host-agnostic lifecycle kernel.
- *
- * A kernel instance owns exactly two kinds of scope: one extension scope
- * created once on first use, and lazily created session scopes nested
- * inside it.  Services are declarative — each declaration names the
- * services it needs at construction, and its factory receives only that
- * slice plus the scope's `AbortSignal`.  There is no service locator, no
- * process dispose, and no host event handling here.
- *
- * Creation and stopping are serialised per scope.  Concurrent `ensure`
- * calls share one creation, a session stopped while its factory is still
- * running is never handed out, and a stopped ID is tombstoned so a late
- * event cannot recreate it.  Extension stop drains sessions first, then
- * disposes extension services in reverse dependency order; every
- * disposal is attempted and failures are returned in the cleanup report.
- *
- * Real session starts are a separate entry point
- * ({@link LifecycleKernel.notifySessionStart}) so a first-use ensure can
- * never fabricate a start reason.  A session stop carries its reason for
- * diagnostics and an explicit mode that reaches the session disposers;
- * the instance's session records are deleted outside the kernel, by the
- * session lifecycle coordinator, once the scope stopped.
- *
- * `runSession` admits one unit of call-scoped work.  It lazily creates
- * the session, issues one `WorkPermit`, and releases it when the work
- * returns.  A stop revokes every permit synchronously, so admitted work
- * learns at once that it may no longer run, and the stop waits for those
- * calls to return before disposing the scope.  `runControl` admits the
- * same way but is never waited on: it is the call that stops the session
- * it belongs to, so waiting would deadlock the stop it performs.  Only a
- * replacement control operation (an agent switch, a plan handoff) may use
- * it; ordinary business work goes through `runSession`.
- *
- * @module
- */
-
 import {
   type AnyExtensionServiceDefinition,
   type AnySessionServiceDefinition,
@@ -53,10 +16,8 @@ import {
   type WorkPermit,
 } from "./types.js";
 
-/** Context a disposer receives: session stops add the explicit mode. */
 type DisposableContext = DisposeContext | SessionDisposeContext;
 
-/** Structural definition view used by ordering, creation, and cleanup. */
 interface ErasedDefinition {
   readonly name: string;
   readonly deps: readonly ErasedDefinition[];
@@ -69,18 +30,15 @@ interface ErasedDefinition {
   start?(service: unknown, context: SessionStartContext): void | Promise<void>;
 }
 
-/** One created service plus the definition that owns its disposer. */
 interface CreatedService {
   readonly definition: ErasedDefinition;
   readonly service: unknown;
 }
 
-/** One admitted unit of session work. */
 interface WorkSlot {
   active: boolean;
 }
 
-/** Per-session internal state. */
 interface SessionRecord {
   readonly sessionID: string;
   readonly controller: AbortController;
@@ -98,14 +56,11 @@ interface SessionRecord {
   error: unknown;
 }
 
-/** Extension lifecycle state. */
 type ExtensionState = "idle" | "creating" | "ready" | "stopping" | "stopped";
 
-/** Erased scope shapes used by the implementation. */
 type ErasedServices = Record<string, unknown>;
 type ErasedSessionScope = SessionScope<ErasedServices>;
 
-/** A blank ID and an absent ID both mean "no session". */
 function normalizeSessionID(
   sessionID: string | null | undefined,
 ): string | null {
@@ -113,18 +68,10 @@ function normalizeSessionID(
   return sessionID.trim() === "" ? null : sessionID;
 }
 
-/** An already cancelled call never reaches the callback. */
 function isCancelled(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-/**
- * Order definitions so every dependency is created first.
- *
- * `external` names (the extension services, when ordering session
- * services) are assumed to exist already; any other dependency must be
- * in `definitions`.  Duplicate names are checked by the caller.
- */
 function orderDefinitions<
   Definition extends {
     readonly name: string;
@@ -174,7 +121,6 @@ function orderDefinitions<
   return ordered;
 }
 
-/** Build the narrow dependency slice a factory declared. */
 function pickDeps(
   names: readonly string[],
   ...sources: ReadonlyMap<string, unknown>[]
@@ -196,10 +142,6 @@ function pickDeps(
   return deps;
 }
 
-/**
- * Dispose created services in reverse creation order, collecting every
- * failure and continuing with the remaining services.
- */
 async function disposeCreated(
   created: readonly CreatedService[],
   scope: "extension" | "session",
@@ -225,7 +167,6 @@ async function disposeCreated(
   }
 }
 
-/** Keep an unexpected create failure primary while surfacing cleanup errors. */
 function combineCreateError(
   error: unknown,
   errors: readonly CleanupFailure[],
@@ -238,16 +179,7 @@ function combineCreateError(
   );
 }
 
-/**
- * Create a lifecycle kernel from declarative service definitions.
- *
- * Declarations are validated synchronously: duplicate names (including a
- * session service shadowing an extension service), missing dependencies,
- * and dependency cycles raise {@link LifecycleDefinitionError}.
- *
- * @param declarations - Extension and session service declarations.
- * @returns The kernel handle.
- */
+/** Builds the kernel; invalid declarations throw before any creation. */
 export function createLifecycleKernel<
   const Extension extends readonly AnyExtensionServiceDefinition[],
   const Session extends readonly AnySessionServiceDefinition[],
@@ -309,7 +241,6 @@ export function createLifecycleKernel<
   const sessions = new Map<string, SessionRecord>();
   const stoppedSessions = new Set<string>();
 
-  /** A new scope can start only while the extension is alive. */
   function extensionAcceptsNewWork(): boolean {
     return (
       !extensionStopRequested &&
@@ -318,12 +249,10 @@ export function createLifecycleKernel<
     );
   }
 
-  /** Empty report helper. */
   function emptyReport(): CleanupReport {
     return { errors: [] };
   }
 
-  /** Create extension services in dependency order. */
   async function startExtension(): Promise<ExtensionScope<ErasedServices> | null> {
     const controller = new AbortController();
     extensionController = controller;
@@ -354,9 +283,6 @@ export function createLifecycleKernel<
       return extensionState === "ready" ? extensionHandle : null;
     } catch (error) {
       const errors: CleanupFailure[] = [];
-      // Abort before the first await: every service the failed scope built
-      // observes the stop at once, so no reader holds a live signal of a
-      // scope that never became ready.
       controller.abort();
       await disposeCreated(
         extensionCreated,
@@ -374,7 +300,6 @@ export function createLifecycleKernel<
     }
   }
 
-  /** Ensure the extension scope, sharing one creation among callers. */
   function ensureExtension(): Promise<ExtensionScope<ErasedServices> | null> {
     if (extensionState === "ready") {
       return Promise.resolve(extensionHandle);
@@ -391,7 +316,6 @@ export function createLifecycleKernel<
     return extensionPromise;
   }
 
-  /** Create one session's services; resolves with the failure stored. */
   async function startSession(record: SessionRecord): Promise<void> {
     try {
       const extension = await ensureExtension();
@@ -407,8 +331,6 @@ export function createLifecycleKernel<
       for (const definition of sessionOrder) {
         if (record.stopRequested || !extensionAcceptsNewWork()) break;
 
-        // Session services shadow nothing (names are globally unique), so
-        // the extension map is a valid second source for extension deps.
         const deps = pickDeps(
           definition.deps.map((dependency) => dependency.name),
           record.byName,
@@ -447,7 +369,6 @@ export function createLifecycleKernel<
     }
   }
 
-  /** Wait for creation and report the session only when it is usable. */
   async function settleSession(
     record: SessionRecord,
   ): Promise<ErasedSessionScope | null> {
@@ -465,7 +386,6 @@ export function createLifecycleKernel<
     return record.state === "ready" ? record.handle : null;
   }
 
-  /** Ensure one session scope, sharing creation among concurrent callers. */
   async function ensureSession(
     rawSessionID: string | null | undefined,
   ): Promise<ErasedSessionScope | null> {
@@ -502,14 +422,6 @@ export function createLifecycleKernel<
     return settleSession(record);
   }
 
-  /**
-   * Admit one call, issuing a permit only while the session still accepts
-   * work.
-   *
-   * `waitsForStop` decides whether a session or extension stop waits for
-   * the call to return: session work is waited on, a control operation
-   * (the call that stops the session it belongs to) is not.
-   */
   async function admitCall<T>(
     rawSessionID: string | null | undefined,
     work: (
@@ -527,8 +439,6 @@ export function createLifecycleKernel<
 
     const record = sessions.get(sessionID);
     if (record === undefined) return undefined;
-    // Issue the permit in the same synchronous segment as the final
-    // checks: a stop cannot slip between the check and the registration.
     if (
       record.stopRequested ||
       record.state !== "ready" ||
@@ -541,8 +451,6 @@ export function createLifecycleKernel<
 
     const slot: WorkSlot = { active: true };
     if (waitsForStop) record.work.add(slot);
-    // The permit follows the session, the extension and the caller: its
-    // signal aborts when any of them stops.
     const sources: AbortSignal[] = [record.controller.signal];
     if (extensionController !== null) sources.push(extensionController.signal);
     if (callerSignal !== undefined) sources.push(callerSignal);
@@ -565,10 +473,6 @@ export function createLifecycleKernel<
     }
   }
 
-  /**
-   * Run one unit of session work, issuing a permit only while the session
-   * still accepts work.
-   */
   function runSession<T>(
     rawSessionID: string | null | undefined,
     work: (
@@ -580,10 +484,7 @@ export function createLifecycleKernel<
     return admitCall(rawSessionID, work, callerSignal, true);
   }
 
-  /**
-   * Run one control operation for a session, issuing the same permit as
-   * session work without letting a stop wait for it.
-   */
+  // Dispose does not wait for control work; keep it short and abortable.
   function runControl<T>(
     rawSessionID: string | null | undefined,
     work: (
@@ -595,7 +496,6 @@ export function createLifecycleKernel<
     return admitCall(rawSessionID, work, callerSignal, false);
   }
 
-  /** Resolve a stop that is waiting for admitted work to finish. */
   function notifyWorkIdle(record: SessionRecord): void {
     if (record.work.size > 0) return;
     const release = record.releaseWorkIdle;
@@ -604,7 +504,6 @@ export function createLifecycleKernel<
     release?.();
   }
 
-  /** Wait for the work admitted before a stop to release its permits. */
   function waitForWork(record: SessionRecord): Promise<void> {
     if (record.work.size === 0) return Promise.resolve();
     if (record.workIdle === null) {
@@ -615,10 +514,6 @@ export function createLifecycleKernel<
     return record.workIdle;
   }
 
-  /**
-   * Run one real-start notice: every hook in creation order, unless the
-   * session stopped or never became ready.
-   */
   async function runStartHooks(
     record: SessionRecord,
     reason: string,
@@ -633,8 +528,6 @@ export function createLifecycleKernel<
 
     for (const entry of record.created) {
       if (entry.definition.start === undefined) continue;
-      // A notice that has begun runs to completion; a stop waits for the
-      // tail below, so no hook can outlive the disposal.
       await entry.definition.start(entry.service, {
         sessionID: record.sessionID,
         reason,
@@ -644,7 +537,6 @@ export function createLifecycleKernel<
     return true;
   }
 
-  /** Serialise notices per session so hooks never interleave. */
   function enqueueStartNotice(
     record: SessionRecord,
     reason: string,
@@ -653,7 +545,6 @@ export function createLifecycleKernel<
       () => runStartHooks(record, reason),
       () => runStartHooks(record, reason),
     );
-    // The tail never rejects: a failing hook rejects its own notice only.
     record.startTail = run.then(
       () => undefined,
       () => undefined,
@@ -661,7 +552,6 @@ export function createLifecycleKernel<
     return run;
   }
 
-  /** Handle a real host start: ensure, then queue the notice. */
   async function notifySessionStart(
     rawSessionID: string | null | undefined,
     reason: string,
@@ -689,7 +579,6 @@ export function createLifecycleKernel<
     return enqueueStartNotice(record, reason);
   }
 
-  /** Stop one session, tombstoning the ID first. */
   function stopSession(
     rawSessionID: string | null | undefined,
     reason: string,
@@ -704,12 +593,9 @@ export function createLifecycleKernel<
     if (record.stopPromise !== null) return record.stopPromise;
 
     record.stopRequested = true;
-    // Abort before the first await: every permit derived from the scope
-    // signal turns inactive at once and no new work can be admitted.
     record.controller.abort();
     record.stopPromise = (async () => {
       await record.pending;
-      // Wait for a notice that had already begun before disposing.
       await record.startTail;
       await waitForWork(record);
       const errors: CleanupFailure[] = [];
@@ -733,7 +619,6 @@ export function createLifecycleKernel<
     return record.stopPromise;
   }
 
-  /** Stop the extension: sessions first, then services in reverse order. */
   function stopExtension(reason: string): Promise<CleanupReport> {
     if (extensionFinalReport !== null) {
       return Promise.resolve(extensionFinalReport);
@@ -748,11 +633,7 @@ export function createLifecycleKernel<
     }
 
     extensionState = "stopping";
-    // Start every session stop before the first await so each permit is
-    // revoked at once, then collect the reports in stop order.
     const sessionStops = [...sessions.keys()].map((sessionID) =>
-      // An extension stop never ends a session: its resources are
-      // released, not deleted.
       stopSession(sessionID, reason, "release-runtime"),
     );
     extensionStopPromise = (async () => {
@@ -766,9 +647,7 @@ export function createLifecycleKernel<
       if (extensionPromise !== null) {
         try {
           await extensionPromise;
-        } catch {
-          // Already surfaced to the ensure callers; stop stays report-based.
-        }
+        } catch {}
       }
 
       extensionController?.abort();

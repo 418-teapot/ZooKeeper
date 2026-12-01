@@ -1,16 +1,3 @@
-/**
- * End-to-end session lifetime through `buildPlugin`.
- *
- * The always-on event hook is the only place OpenCode reports session
- * lifetime and per-session state, so this suite drives the assembled
- * plugin the way the host does: an abort, a wake echo, a deletion, the
- * plugin's own dispose — in the orders that used to leak one session's
- * state into another.  The expectations are the host-visible effects: the
- * `promptAsync` wakes delivered to the orchestrator, the agent registry,
- * and the captured model limit.  A deletion ends a session, a dispose only
- * stops this instance's scopes: the registry and the persisted context
- * survive the latter.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
@@ -25,10 +12,8 @@ import {
   openCodeProcessState,
 } from "./process.js";
 
-/** The agent-role table config.toml declares: dolphin is the orchestrator. */
 const RAW_AGENTS = { agent: { dolphin: { mode: "primary" } } };
 
-/** The profile that enables the todo-continuation settle judge. */
 const PROFILE = {
   agents: ["dolphin"],
   skills: [],
@@ -37,12 +22,10 @@ const PROFILE = {
   commands: [],
 };
 
-/** An active todo item: the settle judge wakes on it. */
 const ACTIVE_TODOS = [
   { content: "Wire source", status: "in_progress", priority: "high", id: "1" },
 ];
 
-/** A settled turn that made progress, so nothing else silences it. */
 const WORKED_TURN = [
   {
     info: { role: "user" },
@@ -57,18 +40,11 @@ const WORKED_TURN = [
   },
 ];
 
-/** A recorded `promptAsync` call. */
 type PromptCall = {
   path: { id: string };
   body: { agent?: string; messageID?: string };
 };
 
-/**
- * Build a stub OpenCode client answering the loop path and the pre-read.
- *
- * @param maxWakes - The `[zoo.continuation].max_wakes` allowance.
- * @returns The plugin, the recorded wakes, and the plugin input.
- */
 async function buildTestPlugin(maxWakes = 3): Promise<{
   plugin: Record<string, any>;
   calls: PromptCall[];
@@ -99,7 +75,6 @@ async function buildTestPlugin(maxWakes = 3): Promise<{
   return { plugin, calls, runtime };
 }
 
-/** Bind one session to the orchestrator, as `message.updated` does. */
 async function bindAgent(
   plugin: Record<string, any>,
   sessionID: string,
@@ -112,7 +87,6 @@ async function bindAgent(
   });
 }
 
-/** Send one `session.idle` event for a session. */
 async function idle(
   plugin: Record<string, any>,
   sessionID: string,
@@ -122,7 +96,6 @@ async function idle(
   });
 }
 
-/** Delete one session. */
 async function deleted(
   plugin: Record<string, any>,
   sessionID: string,
@@ -134,7 +107,6 @@ async function deleted(
 
 afterEach(() => {
   _resetForTesting();
-  // A stale binding would let a release assertion pass for the wrong reason.
   _resetOpenCodeProcessStateForTesting();
 });
 
@@ -142,8 +114,6 @@ describe("session lifetime — first observation", () => {
   it("wakes a session whose first event was not session.created", async () => {
     const { plugin, calls } = await buildTestPlugin();
 
-    // No `session.created` ever reaches the plugin: the message binding and
-    // the settle are the first words about this session.
     await bindAgent(plugin, "s1");
     await idle(plugin, "s1");
 
@@ -224,8 +194,6 @@ describe("session lifetime — deletion", () => {
     await bindAgent(plugin, "s1");
     await deleted(plugin, "s1");
 
-    // A late message update must not restore the binding the deletion
-    // released, nor wake the deleted session.
     await plugin.event({
       event: {
         type: "message.updated",
@@ -240,7 +208,6 @@ describe("session lifetime — deletion", () => {
 
   it("cleans the process-level records of a session it never observed", async () => {
     const { plugin, runtime } = await buildTestPlugin();
-    // Records written by an earlier plugin instance in this process.
     openCodeProcessState().sessionAgents.bind("ghost", "dolphin");
     runtime.setModelLimit(permitFor("ghost"), 1000, "model");
 
@@ -269,8 +236,6 @@ describe("session lifetime — plugin dispose", () => {
 
     await plugin.dispose();
 
-    // A dispose stops the scopes but does not end the sessions: the agent
-    // identity the host reported stays available for the next instance.
     assert.equal(openCodeProcessState().sessionAgents.resolve("s1"), "dolphin");
     assert.equal(openCodeProcessState().sessionAgents.resolve("s2"), "dolphin");
     await idle(plugin, "s1");
@@ -287,8 +252,6 @@ describe("session lifetime — plugin dispose", () => {
   it("keeps the persisted context of a disposed session", async () => {
     const { plugin, runtime } = await buildTestPlugin();
     await bindAgent(plugin, "s1");
-    // The plugin's own instance captured the model limit; a dispose drops
-    // that runtime record while the session itself lives on.
     runtime.setModelLimit(permitFor("s1"), 1000, "model");
 
     await plugin.dispose();

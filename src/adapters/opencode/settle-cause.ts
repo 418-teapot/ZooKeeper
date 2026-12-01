@@ -1,20 +1,3 @@
-/**
- * OpenCode host adapter — settled-turn cause classification.
- *
- * Classifies why a session's turn ended for the loop engine's settle
- * strategies, and reports whether the settled turn made any tool call.
- * The abort this host observed on `session.error` is checked first (cheap
- * and explicit) through the session's own record, which is consumed once so
- * it cannot linger; otherwise the transcript is inspected for an aborted
- * last assistant turn or an unanswered question tool call.  The same
- * transcript fetch yields the turn's tool calls, reduced to the plain
- * activity fact the engine uses for its awaiting-progress lock.  When the
- * transcript cannot be read the signal is unobservable, so the caller must
- * fail closed and skip — the classifier returns `null`.
- *
- * @module
- */
-
 import type { StopCause } from "../../core/loop/index.js";
 import { log } from "../../utils/logger.js";
 import {
@@ -24,42 +7,24 @@ import {
   lastAssistantAborted,
 } from "./message-shape.js";
 
-/** The minimal client surface read while classifying a settle cause. */
 interface MessagesClient {
   session?: {
     messages?: (input: { path: { id: string } }) => Promise<unknown>;
   };
 }
 
-/** The classified settle outcome plus the turn's activity fact. */
+/** Stop cause and activity flag the loop reads after a session turns idle. */
 export interface IdleOutcome {
   cause: StopCause;
   hadActivity: boolean;
 }
 
-/**
- * The abort record of one session, as the classifier consumes it.
- *
- * It is owned by the session scope (see `services.ts`), so classifying one
- * session's settle can never consume another session's abort.
- */
+/** Source of the abort flag the classifier consumes once per idle event. */
 export interface AbortRecord {
-  /**
-   * Claim the abort observed for this session.
-   *
-   * @returns Whether an abort was recorded since the last claim.
-   */
   takeAborted(): boolean;
 }
 
-/**
- * Classify why a settled session's turn ended, and whether it had activity.
- *
- * @param client - The host client (may lack `session.messages`).
- * @param abortRecord - The settled session's abort record; consumed once.
- * @param sessionID - The settled session.
- * @returns The cause and activity fact, or `null` when unobservable.
- */
+/** Classifies an idle stop from host messages; unknown causes yield null. */
 export async function classifyStopCause(
   client: MessagesClient | undefined,
   abortRecord: AbortRecord,

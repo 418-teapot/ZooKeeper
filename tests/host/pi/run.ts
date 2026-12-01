@@ -1,27 +1,3 @@
-/**
- * Entry point of the ZooKeeper × pi end-to-end suite.
- *
- * Runs the core scenarios against real `pi --mode rpc` processes: every
- * scenario gets a fresh process and a fresh temporary root, every model
- * response comes from the in-process deterministic provider, and the exit
- * code is non-zero as soon as one check fails.  No pi version is preset: the
- * host under test is the `pi` resolved from PATH, and the scenario assertions
- * decide whether that host behaves as required.
- *
- * Usage:
- *   bun tests/host/pi/run.ts                  # all core scenarios
- *   bun tests/host/pi/run.ts --list           # ids, titles and risks
- *   bun tests/host/pi/run.ts --help           # every flag
- *   bun tests/host/pi/run.ts --scenario fork-inheritance
- *   bun tests/host/pi/run.ts --keep           # keep temp roots on success
- *   bun tests/host/pi/run.ts --verbose        # full per-scenario report
- *
- * A green run prints one line per scenario and the totals; a failing run
- * adds only the failed checks — each attributed to its scenario — and names
- * the summary file and the retained scenario roots.  `--verbose` restores
- * the full diagnostics.
- */
-
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,12 +17,8 @@ import { resolvePiBinary } from "./harness/host.js";
 import { runScenario } from "./harness/scenario-runtime.js";
 import { SCENARIOS } from "./scenarios/index.js";
 
-/** Repository root, resolved from this file (no hardcoded path). */
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-/**
- * Entry point.
- */
 async function main(): Promise<number> {
   const options = parseArgs(
     process.argv.slice(2),
@@ -63,10 +35,6 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  // Host: the same `pi` the developer runs, resolved from PATH.  The child
-  // inherits that PATH, so the resolved path and the spawned one agree; the
-  // repository shim is skipped because it ships the package under test.
-  // The path is only printed by the verbose report, not on a quiet run.
   const piBinary = resolvePiBinary({ repoRoot: REPO_ROOT });
 
   const baseDir = mkdtempSync(join(tmpdir(), "zookeeper-pi-e2e-suite-"));
@@ -78,9 +46,6 @@ async function main(): Promise<number> {
   let exitCode = 1;
   try {
     for (const [index, scenario] of selected.entries()) {
-      // The verdict line doubles as the progress cue: the scenario line is
-      // written before the run and completed in place, so a green suite keeps
-      // exactly one line per scenario.
       process.stdout.write(
         `[${index + 1}/${selected.length}] ${scenario.id} — ${scenario.title}`,
       );

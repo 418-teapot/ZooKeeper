@@ -1,25 +1,3 @@
-/**
- * pi lifecycle mapping.
- *
- * This mapping consumes exactly two event types: `session_start`
- * (startup / reload / new / resume / fork) is a real start notice, and
- * `session_shutdown` (quit / reload / new / resume / fork) means pi is
- * tearing the extension runtime down — including the sessions nested in
- * it.  Any other event the caller forwards is reported as `none`.
- * `session_start` carries no session identifier, so the mapping reads
- * it off the event context's session manager; an absent or blank id is
- * handed to the coordinator unchanged, which declines without creating
- * anything rather than having this layer guess.
- *
- * This module is the pi side of the adapter boundary: pi's reason
- * strings cross to the coordinator unmodified, cleanup failures come back
- * in the stop report, and nothing is caught and dropped here.  It
- * registers no handlers of its own — the entry point decides when to call
- * it.
- *
- * @module
- */
-
 import type {
   SessionShutdownEvent,
   SessionStartEvent,
@@ -27,53 +5,31 @@ import type {
 import type { CleanupReport } from "../../core/lifecycle/index.js";
 import type { SessionLifecycle } from "../../core/session/lifecycle.js";
 
-/** The session lifecycle operations this mapping drives. */
+/** Session lifecycle operations driven by pi events. */
 export type PiLifecycleOperations = Pick<
   SessionLifecycle,
   "startSession" | "releaseRuntime"
 >;
 
-/**
- * The slice of pi's event context this mapping reads.
- *
- * pi's `session_start` event carries no session identifier; the live one
- * is on the context's session manager, so that is the only context member
- * the mapping needs.
- */
+/** pi event context carrying the session manager. */
 export interface PiLifecycleContext {
   readonly sessionManager?: {
     getSessionId?: () => string | undefined;
   };
 }
 
-/**
- * What one mapped pi event did.
- *
- * `none` is the explicit no-op for an unmapped or malformed event, so the
- * caller never has to guess whether something happened.
- */
+/** Effect a pi lifecycle event produces for the caller. */
 export type PiLifecycleOutcome =
   | { readonly action: "none" }
   | { readonly action: "start"; readonly started: boolean }
   | { readonly action: "stop-extension"; readonly report: CleanupReport };
 
-/**
- * Build the pi lifecycle mapping over the session lifecycle coordinator.
- *
- * `sessionStart` / `sessionShutdown` are the per-event entry points (pi
- * registers handlers per event key); `handleEvent` dispatches an already
- * received event and reports every other event as `none`.
- *
- * @param lifecycle - The session lifecycle operations to drive.
- * @returns The mapping functions.
- */
+/** Maps pi lifecycle events onto session start and runtime release. */
 export function createPiLifecycleMapping(lifecycle: PiLifecycleOperations) {
-  /** Read the session id pi keeps on the event context. */
   function readSessionID(ctx: PiLifecycleContext | undefined): string | null {
     return ctx?.sessionManager?.getSessionId?.() ?? null;
   }
 
-  /** `session_start`: a real start notice for the context's session. */
   async function sessionStart(
     event: SessionStartEvent,
     ctx?: PiLifecycleContext,
@@ -85,7 +41,6 @@ export function createPiLifecycleMapping(lifecycle: PiLifecycleOperations) {
     return { action: "start", started };
   }
 
-  /** `session_shutdown`: pi replaces its runtime, so the extension stops. */
   async function sessionShutdown(
     event: SessionShutdownEvent,
   ): Promise<Extract<PiLifecycleOutcome, { action: "stop-extension" }>> {
@@ -93,13 +48,6 @@ export function createPiLifecycleMapping(lifecycle: PiLifecycleOperations) {
     return { action: "stop-extension", report };
   }
 
-  /**
-   * Map one received pi event.
-   *
-   * A start without pi's reason string cannot be reported to the services,
-   * so it is treated as a malformed payload and skipped instead of
-   * inventing a reason.
-   */
   async function handleEvent(
     event: unknown,
     ctx?: unknown,

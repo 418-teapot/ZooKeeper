@@ -1,15 +1,6 @@
-/**
- * Tests for `src/core/context/context-report.ts` -- pure format helpers.
- *
- * Covers: formatTokens, formatPercent, progressBar.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { formatPercent, formatTokens, progressBar } from "./context-report.js";
-
-// ---------------------------------------------------------------------------
-// formatTokens helper
-// ---------------------------------------------------------------------------
 
 describe("formatTokens", () => {
   it("returns 0 for zero", () => {
@@ -33,10 +24,6 @@ describe("formatTokens", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// formatPercent helper
-// ---------------------------------------------------------------------------
-
 describe("formatPercent", () => {
   it("returns 0% for zero", () => {
     assert.equal(formatPercent(0), "0%");
@@ -51,10 +38,6 @@ describe("formatPercent", () => {
     assert.equal(formatPercent(0.5), "50.0%");
   });
 });
-
-// ---------------------------------------------------------------------------
-// progressBar helper
-// ---------------------------------------------------------------------------
 
 describe("progressBar", () => {
   it("returns all filled for ratio 1", () => {
@@ -83,23 +66,5 @@ describe("progressBar", () => {
   it("defaults to width 10 when omitted", () => {
     assert.equal(progressBar(1), "██████████");
     assert.equal(progressBar(0), "░░░░░░░░░░");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// barrel export
-// ---------------------------------------------------------------------------
-
-describe("barrel export", () => {
-  it("exports formatTokens as a function", () => {
-    assert.equal(typeof formatTokens, "function");
-  });
-
-  it("exports progressBar as a function", () => {
-    assert.equal(typeof progressBar, "function");
-  });
-
-  it("exports formatPercent as a function", () => {
-    assert.equal(typeof formatPercent, "function");
   });
 });

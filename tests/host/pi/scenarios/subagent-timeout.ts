@@ -1,18 +1,3 @@
-/**
- * Core scenario: the subagent run timeout cancels a real sub-session.
- *
- * One real pi process delegates to a sub-session that calls a tool holding
- * the run open.  The run budget of the scenario's isolated config copy
- * elapses first, the abort reaches the tool, the child settles, and the
- * parent's tool result reports the timeout while the parent session keeps
- * working.
- *
- * The hanging tool releases itself far later than the budget, so a run that
- * ends at that deadline (or never reports the timeout text) proves the
- * budget did not take effect.  Only the cooperative cancellation path is
- * claimed: the tool honors the abort signal, which every pi tool shares.
- */
-
 import {
   HANG_ESCAPE_MS,
   MARKERS,
@@ -24,10 +9,8 @@ import {
   type ScenarioDefinition,
 } from "../harness/scenario-runtime.js";
 
-/** Upper bound of the run, below the hanging tool's own release deadline. */
 const ELAPSED_UPPER_MS = HANG_ESCAPE_MS - 3_000;
 
-/** Deadline of one prompt RPC, above the configured budget and the abort. */
 const PROMPT_TIMEOUT_MS = 30_000;
 
 export const subagentTimeout: ScenarioDefinition = {
@@ -97,8 +80,6 @@ export const subagentTimeout: ScenarioDefinition = {
         record.runtime === childRuntime &&
         record.aborted === true,
     );
-    // Trace sequence numbers are the ordering evidence: they are written by
-    // one process, in emission order.
     const seq = (record: { seq?: number } | undefined): number =>
       typeof record?.seq === "number" ? record.seq : Number.NaN;
     ctx.checks.add({
@@ -114,8 +95,6 @@ export const subagentTimeout: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // The parent's tool result is produced by the delegation, so the child's
-    // final settle must precede it.
     const parentResult = trace.find(
       (record) => record.event === "tool_result" && record.tool === "subagent",
     );
@@ -140,7 +119,6 @@ export const subagentTimeout: ScenarioDefinition = {
       evidence: "rpc.jsonl",
     });
 
-    // The child's messages never reach the parent's RPC stream.
     assertNoExternalProvider(ctx, { oneToOne: false });
   },
 };

@@ -1,12 +1,3 @@
-/**
- * Tests for the pi host's ask-tool visibility rule.
- *
- * Boundary: `withAskVisibility` in `./tool-availability.ts` — the pure rule
- * every active-tool writer of the pi adapter shares.  The rule is pinned
- * without any host state: given a deny-filtered candidate set and the three
- * facts about the ask tool (registered, channel available, primary denies
- * it), it returns the set to activate.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ASK_TOOL_NAME } from "../../core/ask.js";

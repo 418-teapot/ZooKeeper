@@ -1,13 +1,3 @@
-/**
- * Tests for the core terminal control-sequence stripper
- * (`terminal-sequences.ts`).
- *
- * Locks the faithful pi-tui semantics the ask tool relies on: the
- * no-escape fast path, removal of ESC-initiated CSI / OSC / APC sequences,
- * and preservation of visible text plus bare C0 controls.  The expected
- * values are literals derived from the sequence grammar, independent of the
- * implementation.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { stripTerminalSequences } from "./terminal-sequences.js";

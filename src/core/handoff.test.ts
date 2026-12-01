@@ -1,11 +1,3 @@
-/**
- * Tests for the host-agnostic handoff protocol (`src/core/handoff.ts`).
- *
- * Covers the exact six-step call order on success and the
- * deliver-failure atomicity guarantee: a throwing handoff target
- * `deliver` must NOT mark the plan `executing` (the plan file stays
- * untouched), and the handoff must be re-runnable afterwards.
- */
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -13,10 +5,6 @@ import { cleanupPlan, createPlanFile } from "../testkits/plans.js";
 import { makeTmpDir } from "../testkits/tmp.js";
 import { _resetForTesting, initLogger } from "../utils/logger.js";
 import { executeHandoff, type HandoffTarget } from "./handoff.js";
-
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
 
 function tmpDir(): string {
   return makeTmpDir("zoo-handoff-test");
@@ -34,15 +22,11 @@ afterEach(() => {
   _resetForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 });
 
-/** Fixture executor — a made-up name, never a real agent. */
 const EXECUTOR = "alpha";
 
-/** A fake handoff target recording the exact order of its method calls. */
 function fakeHandoffTarget(overrides?: {
   deliverError?: Error;
   onDeliver?: (planReference: string) => void;
@@ -72,7 +56,6 @@ function fakeHandoffTarget(overrides?: {
     create: async (ctx) => {
       calls.push("create");
       createArgs.push(ctx);
-      // Echo the context's executor, as a host target must.
       return {
         id: "new-session-1",
         agent: ctx.agent,
@@ -110,10 +93,6 @@ function fakeHandoffTarget(overrides?: {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Success path — exact step order
-// ---------------------------------------------------------------------------
-
 describe("executeHandoff — success path step order", () => {
   it("runs resolve → create → install → deliver → markExecuting → focus in order", async () => {
     const sessionID = `test-order-${Date.now()}`;
@@ -128,9 +107,6 @@ describe("executeHandoff — success path step order", () => {
     });
 
     assert.deepEqual(fake.calls, ["create", "install", "deliver", "focus"]);
-    // The plan file is marked executing AFTER deliver (the mark is not a
-    // handoff target call, but it must happen before focus — verified by
-    // the plan file content being "executing" when the handoff completes).
     assert.deepEqual(fake.createArgs, [
       { parentage: sessionID, title: "Execute: test-plan", agent: EXECUTOR },
     ]);
@@ -170,10 +146,6 @@ describe("executeHandoff — success path step order", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Deliver-failure atomicity
-// ---------------------------------------------------------------------------
-
 describe("executeHandoff — deliver-failure atomicity", () => {
   it("deliver throws → markExecuting is NOT reached, plan file untouched", async () => {
     const sessionID = `test-deliver-fail-${Date.now()}`;
@@ -194,10 +166,8 @@ describe("executeHandoff — deliver-failure atomicity", () => {
       /network down/,
     );
 
-    // The plan file is byte-identical: still "planning-done".
     assert.equal(readFileSync(planPath, "utf-8"), before);
     assert.ok(!before.includes("status: executing"));
-    // focus must never run after a deliver failure.
     assert.deepEqual(fake.calls, ["create", "install", "deliver"]);
 
     cleanupPlan(planPath);
@@ -207,7 +177,6 @@ describe("executeHandoff — deliver-failure atomicity", () => {
     const sessionID = `test-rerun-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
 
-    // First run: deliver fails.
     const failFake = fakeHandoffTarget({ deliverError: new Error("boom") });
     await assert.rejects(
       () =>
@@ -223,7 +192,6 @@ describe("executeHandoff — deliver-failure atomicity", () => {
       readFileSync(planPath, "utf-8").includes("status: planning-done"),
     );
 
-    // Second run (same plan still planning-done): succeeds and marks it.
     const okFake = fakeHandoffTarget();
     await executeHandoff({
       handoffTarget: okFake.handoffTarget,
@@ -237,10 +205,6 @@ describe("executeHandoff — deliver-failure atomicity", () => {
     cleanupPlan(planPath);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Resolution
-// ---------------------------------------------------------------------------
 
 describe("executeHandoff — plan resolution", () => {
   it("throws the user-facing message when no planning-done plan exists", async () => {
@@ -259,12 +223,9 @@ describe("executeHandoff — plan resolution", () => {
       /No plan with status "planning-done"/,
     );
 
-    // No handoff target step runs without a resolved plan.
     assert.deepEqual(fake.calls, []);
     try {
       rmSync(emptyDir, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
+    } catch {}
   });
 });

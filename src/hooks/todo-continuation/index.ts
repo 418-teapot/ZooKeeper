@@ -1,42 +1,7 @@
-/**
- * Todo-continuation hook unit — auto-continuation after a settled turn.
- *
- * When an agent's turn settles while work remains in its todo list, the
- * orchestrator should be woken to finish.  This unit is the todo
- * strategy: it reads the session's todos fresh through the shared
- * `TodoSource` port at settle time and delegates the judgment to the pure
- * {@link decide} control law, contributing the resulting verdict on the
- * `onSettled` slot.  The engine has already filtered non-settled turns
- * and released its awaiting-progress lock, so the handler judges the
- * task list alone.
- *
- * The unit owns its own budget: it reads the parsed `[zoo.continuation]`
- * config through `deps` and declares the reminder allowance as its
- * contribution's `maxWakes`.  With no valid config it contributes NO
- * settle handler at all (fail-closed at the contribution level), so the
- * engine never consults it and the host registers no settle events.
- *
- * The unit consumes the assembly-bound `todoSource` port (a `wants`
- * capability): the host owns which backend serves the read.  With no
- * bound source the read is an empty list, so `decide` silences through
- * its `"empty"` gate — the unit stays inert rather than inventing work.
- * The unit is enabled purely by the profile hooks list (fail-closed when
- * absent).
- *
- * @module
- */
-
 import { defineHook } from "../../core/unit.js";
 import { decide } from "./decide.js";
 
-/**
- * Todo-continuation hook unit descriptor.
- *
- * Contributes one `onSettled` handler that reads the session's tasks at
- * settle time through the bound `todoSource` and returns the todo
- * strategy's verdict.  All other slots stay empty.  Without a valid
- * `[zoo.continuation].max_wakes` the `onSettled` slot stays empty too.
- */
+/** Registry unit of the todo continuation loop and its wake cap. */
 export const unit = defineHook({
   name: "todo-continuation",
   needs: ["continuationConfig"],

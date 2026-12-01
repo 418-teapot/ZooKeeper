@@ -1,22 +1,3 @@
-/**
- * Cross-host lifecycle contract test.
- *
- * pi and OpenCode name their events differently and stop different scopes,
- * but the same service declarations must produce the same resource
- * semantics through either mapping: one real start creates the extension
- * and session services once, a stop disposes them in reverse creation
- * order, a session without a usable id creates nothing, an unrelated event
- * does nothing, and a failing disposer is reported rather than swallowed.
- * The reasons, stop scopes and stop modes stay host-specific and are
- * asserted as literals, so flattening them would fail here: OpenCode
- * deletes a session, while pi only ever releases runtimes.
- *
- * The same holds for the per-instance session records both hosts declare:
- * the catalog's declarations reach the stop path through each host's own
- * session scope, so a pi shutdown releases their runtime state while an
- * OpenCode deletion removes every record.  The last block asserts that from
- * the host entry points, including a deletion of a session no scope owned.
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -52,12 +33,6 @@ import { createPiProcessState, type PiProcessState } from "./pi/process.js";
 import { createPiHostServices, type PiServiceHost } from "./pi/services.js";
 import { buildPiCapabilities } from "./pi/wire.js";
 
-/**
- * Build a kernel that records every creation, start and disposal call.
- *
- * Both mappings run against this same declaration set, so the logs
- * compare the resource effects the two hosts produce.
- */
 function buildKernel(log: string[], failSessionDispose = false) {
   const extension = defineExtensionService({
     name: "ext",
@@ -88,7 +63,6 @@ function buildKernel(log: string[], failSessionDispose = false) {
   return createLifecycleKernel({ extension: [extension], session: [session] });
 }
 
-/** Session operations over a recording kernel, shared by both hosts. */
 function operations(log: string[], failSessionDispose = false) {
   return createSessionLifecycle(
     buildKernel(log, failSessionDispose),
@@ -96,12 +70,6 @@ function operations(log: string[], failSessionDispose = false) {
   );
 }
 
-/**
- * Creation and disposal steps of a log, without the host-specific reasons.
- *
- * `start` entries are excluded because the reason vocabulary differs by
- * host by design.
- */
 function traversal(log: readonly string[]): string[] {
   return log.flatMap((entry) => {
     const [step, service] = entry.split(":");
@@ -111,17 +79,14 @@ function traversal(log: readonly string[]): string[] {
   });
 }
 
-/** pi keeps the session id on the event context, never on the event. */
 function piContext(sessionID: string) {
   return { sessionManager: { getSessionId: () => sessionID } };
 }
 
-/** An OpenCode `session.created` payload. */
 function openCodeCreated(sessionID: string) {
   return { type: "session.created", properties: { info: { id: sessionID } } };
 }
 
-/** An OpenCode `session.deleted` payload. */
 function openCodeDeleted(sessionID: string) {
   return { type: "session.deleted", properties: { info: { id: sessionID } } };
 }
@@ -151,7 +116,6 @@ describe("host lifecycle mapping contract", () => {
     assert.deepEqual(traversal(piLog), expected);
     assert.deepEqual(traversal(openCodeLog), expected);
 
-    // Reasons and stop scopes stay host-specific instead of being smoothed.
     assert.deepEqual(piLog, [
       "create:ext",
       "create:worker:session-1",
@@ -215,8 +179,6 @@ describe("host lifecycle mapping contract", () => {
   });
 
   it("stops one session on OpenCode while pi stops nested sessions", async () => {
-    // pi replaces its extension runtime, so the nested session stops too.
-    // A pi stop never deletes a session: both disposals release the runtime.
     const piLog: string[] = [];
     const pi = createPiLifecycleMapping(operations(piLog));
     await pi.handleEvent(
@@ -235,8 +197,6 @@ describe("host lifecycle mapping contract", () => {
       "dispose:ext:fork",
     ]);
 
-    // OpenCode sessions are independent: deleting one leaves the other, and
-    // a deletion is the only stop that carries the `delete-session` mode.
     const openCodeLog: string[] = [];
     const openCode = createOpenCodeLifecycleMapping(operations(openCodeLog));
     await openCode.handleEvent(openCodeCreated("outer"));
@@ -298,26 +258,17 @@ describe("host lifecycle mapping contract", () => {
       [firstError(piOutcome.report), firstError(openCodeReport)],
       [failure, failure],
     );
-    // Neither host skips the extension disposer after a failing session one.
     assert.ok(piLog.includes("dispose:ext:quit"));
     assert.ok(openCodeLog.includes("dispose:ext:dispose"));
   });
 });
 
-// ---------------------------------------------------------------------------
-// Process-level session records
-// ---------------------------------------------------------------------------
-
-/** The agent the two hosts bind a session to in these tests. */
 const AGENT = "dolphin";
 
-/** Scratch store directories the current test created. */
 const recordDirs: string[] = [];
 
-/** The process state every instance under test runs over (one per test). */
 let piProcess: PiProcessState;
 
-/** The plugin instance under test. */
 let runtime: ContextRuntime;
 let sessionCatalog: SessionResourceCatalog;
 
@@ -331,11 +282,6 @@ afterEach(() => {
   }
 });
 
-/**
- * Bind the context runtime to a scratch store.
- *
- * @returns The sandbox store.
- */
 function sandboxStore(): StateStore {
   const dir = makeTmpDir("zoo-lifecycle-contract");
   recordDirs.push(dir);
@@ -348,12 +294,6 @@ function sandboxStore(): StateStore {
   return store;
 }
 
-/**
- * Give one session every record the catalog declares.
- *
- * @param sessionID - The session to stage.
- * @returns Resolves once the state commit landed.
- */
 async function stageRecords(sessionID: string): Promise<void> {
   const permit = permitFor(sessionID);
   await runtime.commit(permit, (state) => {
@@ -377,12 +317,6 @@ async function stageRecords(sessionID: string): Promise<void> {
   });
 }
 
-/**
- * Assert the runtime records are gone and the persisted ones survive.
- *
- * @param store - The sandbox store of the test.
- * @param sessionID - The session to inspect.
- */
 function assertReleased(store: StateStore, sessionID: string): void {
   assert.equal(
     store.load(sessionID).blocks.get(1)?.summary,
@@ -403,12 +337,6 @@ function assertReleased(store: StateStore, sessionID: string): void {
   );
 }
 
-/**
- * Assert the session holds no record at all.
- *
- * @param store - The sandbox store of the test.
- * @param sessionID - The session to inspect.
- */
 function assertDeleted(store: StateStore, sessionID: string): void {
   assert.equal(store.load(sessionID).blocks.size, 0);
   assert.equal(piProcess.sessionAgents.resolve(sessionID), undefined);
@@ -421,7 +349,6 @@ function assertDeleted(store: StateStore, sessionID: string): void {
   );
 }
 
-/** The host inputs pi's declarations need; no pi API means inert surfaces. */
 function piHost(): PiServiceHost {
   const scope = piScope({});
   return {
@@ -434,13 +361,10 @@ function piHost(): PiServiceHost {
     borderColorizeForRun: () => undefined,
     contextRuntime: runtime,
     sessionCatalog,
-    // A null profile composes no settle strategy, so this wiring declares
-    // an engine-less loop session.
     capabilities: () => buildPiCapabilities(scope, piProcess),
   };
 }
 
-/** Wiring over pi's real declarations. */
 function buildPiWiring() {
   const declarations = createPiHostServices(piHost());
   return createPiLifecycleWiring({
@@ -451,7 +375,6 @@ function buildPiWiring() {
   });
 }
 
-/** Wiring over OpenCode's real declarations. */
 function buildOpenCodeWiring() {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope({}, {}),
@@ -511,9 +434,6 @@ describe("host session record contract", () => {
   it("deletes the persisted records of a session no scope owned", async () => {
     const store = sandboxStore();
     await stageRecords("ghost");
-    // A later plugin instance: the persisted state and the agent binding
-    // outlive the instance that wrote them, so its unknown-session
-    // deletion still has to remove both.
     runtime = createContextRuntime(store);
     sessionCatalog = createSessionResourceCatalog([
       ...contextSessionResources(runtime),
@@ -533,17 +453,6 @@ describe("host session record contract", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Run ownership across a runtime stop
-// ---------------------------------------------------------------------------
-
-/**
- * Describe a run the way a producer writes it: one delegation of a session.
- *
- * @param id - The run id.
- * @param startedAt - The literal start time of the run.
- * @returns The `start` input.
- */
 function runStart(id: string, startedAt: number) {
   return { id, agent: "lynx", parentSession: "s1", label: id, startedAt };
 }

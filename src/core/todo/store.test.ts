@@ -1,22 +1,9 @@
-/**
- * Unit tests for the per-session todo state store (src/core/todo/store).
- *
- * Locks the single restore path: one fetch per cache miss, none on a
- * hit, re-fetch after invalidation, `set` short-circuiting history,
- * corrupted candidates restoring to an empty list without throwing, and
- * a failed fetch recovering on the next access instead of poisoning
- * the cache. Also locks clone isolation between the cache and callers, and
- * the `serialize` gate that keeps concurrent state changes from
- * interleaving.
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { phase } from "../../testkits/todo.js";
 
 let fetchCount = 0;
 
-/** Candidate source that counts calls and replays fixed candidates. */
 function source(candidates: readonly unknown[]) {
   fetchCount = 0;
   return async (_sessionId: string) => {
@@ -25,15 +12,10 @@ function source(candidates: readonly unknown[]) {
   };
 }
 
-/** A valid snapshot payload as found in tool-result details. */
 const SNAPSHOT = {
   op: "init",
   phases: [{ name: "Todos", tasks: [{ content: "a", status: "pending" }] }],
 };
-
-// Restored states below show task "a" as `in_progress` because
-// `restoreFromHistory` normalizes: the earliest pending task is promoted
-// whenever nothing is active.
 
 describe("createTodoStore", () => {
   it("restores once on a cache miss and caches the result", async () => {
@@ -152,7 +134,6 @@ describe("createTodoStore", () => {
     const second = createTodoStore(async () => []);
 
     assert.equal((await first.get("s1")).length, 1);
-    // The second instance must not see the first one's cached state.
     assert.deepEqual(await second.get("s1"), []);
   });
 
@@ -173,8 +154,6 @@ describe("createTodoStore", () => {
     });
 
     await Promise.all([slow, fast]);
-    // The queued change read the state the first one wrote: no
-    // read-modify-write interleaving through the store.
     assert.deepEqual(order, ["slow:1", "fast:2"]);
   });
 
@@ -188,7 +167,6 @@ describe("createTodoStore", () => {
       }),
       /write failed/,
     );
-    // The gate is released: the next change still runs.
     assert.equal(await store.serialize(async () => "ok"), "ok");
   });
 });

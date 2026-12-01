@@ -1,22 +1,3 @@
-/**
- * Scenarios — context nudge and ref injection, pi lane.
- *
- * Every tool part of the opencode fixtures becomes an assistant
- * `toolCall` plus a `toolResult` message here, so one tool exchange
- * carries two ordinals.
- *
- * - G-NUDGE-01: first-evaluation silence, gentle/urgent levels, anchor
- *   ratchet down after compression, and both gate-closed paths (no
- *   compress tool / no nudge section).
- * - G-REF-01: injection placement branches (tool-output first, then
- *   last text part, then no injection on toolCall-only assistants —
- *   the pi lens does not inject into `tool-input` regions; user
- *   multi-part), and fold-view renumbering (covered messages do not
- *   occupy refs).
- *
- * @module
- */
-
 import type { PiAgentMessage } from "../../../../../src/adapters/pi/types.js";
 import {
   assistantMsg,
@@ -29,12 +10,6 @@ import type { Scenario } from "../types.js";
 
 const SID = "golden-pi-g-nudge-01";
 
-/**
- * Two-turn pi message view for nudge evaluation.
- *
- * Only a1 carries tokens (output > 0) so the last completed assistant
- * is a1 and `promptTokens` equals `inputTokens`.
- */
 function nudgeMessages(
   sessionID: string,
   inputTokens: number,
@@ -52,7 +27,6 @@ function nudgeMessages(
   ];
 }
 
-/** Transform config with the nudge section attached. */
 function nudgeConfig(activeMessages: number) {
   return {
     activeMessages,
@@ -71,9 +45,6 @@ function nudgeConfig(activeMessages: number) {
   };
 }
 
-/**
- * G-NUDGE-01 — nudge threshold evaluation and injection.
- */
 export const G_NUDGE_01: Scenario = {
   id: "G-NUDGE-01",
   sessionID: SID,
@@ -126,39 +97,20 @@ export const G_NUDGE_01: Scenario = {
 
 const REF_SID = "golden-pi-g-ref-01";
 
-/**
- * Message fixture for the injection-branch round.
- *
- * The ignored message of the opencode fixture is omitted — pi has no
- * ignored-message concept (the adapter maps every message to visible
- * lens messages), so there is nothing to exercise.  The pi lens also
- * never injects into `tool-input` regions, so the toolCall-only
- * assistant renders without a line marker (it still occupies a line).
- */
 function refMessages(sessionID: string): PiAgentMessage[] {
   return [
-    // (1) user with two text parts — the first text part carries the tag.
     userMsg([textPart("part-a"), textPart("part-b")], { id: "u1" }),
-    // (2) assistant with a completed tool output — tag goes there.
     assistantMsg([toolCallPart("c1", "bash", { input: "" })], { id: "a1" }),
     toolResultMsg("c1", "bash", [textPart("tool-out")], { id: "tr1" }),
-    // (3) assistant with text only — tag on the last text part.
     assistantMsg([textPart("text-a"), textPart("text-b")], { id: "a2" }),
-    // (4) assistant, no text and no tool result — tool-input regions are
-    //     not injectable, so no marker appears on this message.
     assistantMsg([toolCallPart("c3", "bash", { input: "x" })], { id: "a3" }),
-    // (5) user with only a non-text part — no text to inject.
     userMsg([{ type: "image", data: "eA==", mimeType: "image/png" }], {
       id: "u4",
     }),
-    // (6) a message whose text mentions a fake ref mid-line — preserved.
     userMsg("note m0009 inline", { id: "u6" }),
   ];
 }
 
-/**
- * G-REF-01 — ref injection placement, stripping, fold renumbering.
- */
 export const G_REF_01: Scenario = {
   id: "G-REF-01",
   sessionID: REF_SID,

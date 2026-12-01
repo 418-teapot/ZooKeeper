@@ -1,15 +1,3 @@
-/**
- * Comparator unit tests — prove the normalisation contracts.
- *
- * - Same observable output with different ref numbering (`m0001` vs
- *   `m0007` vs `[m1]`) compares identical.
- * - Semantic differences (folded summary text, view message count,
- *   ToolResult text, prune flags, notification texts) compare as
- *   different.
- *
- * @module
- */
-
 import { describe, expect, test } from "bun:test";
 import type { ScenarioCapture } from "../context/types.js";
 import { compareSnapshots } from "./compare.js";

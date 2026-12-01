@@ -1,16 +1,3 @@
-/**
- * Tests for the OpenCode v1 tool host adapter (`tool-host.ts`).
- *
- * Covers the host services against a fake `SessionClient`: session-id
- * resolution order (`sessionID` over `sessionId`, undefined fallback),
- * the history fetch unwrap shapes (`{ data: [...] }` wrapper and a bare
- * array) with every rejection branch, the best-effort notification
- * payload with agent resolution (resolver hit, `session.get` fallback,
- * unresolved-agent suppression), the transient `toast` port through
- * `tui.showToast` (rendering, silent drop without the TUI surface, and
- * swallowed sync/async failures), and the `resolveSessionAgent`
- * resolution order in isolation.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
@@ -21,35 +8,16 @@ import {
 } from "./tool-host.js";
 import type { ContextMessageEntry } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Logger cleanup
-// ---------------------------------------------------------------------------
-
 afterEach(() => {
   _resetForTesting();
 });
 
-// ---------------------------------------------------------------------------
-// Fake client helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a session → agent resolver backed by a plain map.
- *
- * The resolver is the production wiring shape (`Capabilities.resolveAgent`
- * reads the session agent registry); tests keep their own map so the
- * "resolver must not write back" contract stays observable.
- */
 function mapResolver(map: Map<string, string>) {
   return (sessionID: string): string | undefined => map.get(sessionID);
 }
 
-/** A resolver that never identifies anything (unbound sessions). */
 const NO_AGENT = () => undefined;
 
-/**
- * The prompt payload shape recorded by the fake client.
- */
 type PromptInput = {
   path: { id: string };
   body: {
@@ -59,9 +27,6 @@ type PromptInput = {
   };
 };
 
-/**
- * The toast payload shape recorded by the fake client.
- */
 type ToastInput = {
   body: {
     title?: string;
@@ -71,14 +36,6 @@ type ToastInput = {
   };
 };
 
-/**
- * Build a fake session client with optional messages/prompt/get behaviors.
- *
- * Absent options leave the corresponding session API undefined so the
- * "API unavailable", "prompt missing", and "no session.get" paths are
- * exercised.  `showToast` attaches the optional `tui` surface for the
- * toast port tests.
- */
 function fakeClient(options: {
   messages?: () => unknown;
   prompt?: (input: PromptInput) => Promise<unknown>;
@@ -104,19 +61,12 @@ function fakeClient(options: {
   return client as unknown as V1ToolHostClient;
 }
 
-/**
- * Build a minimal v1 message entry.
- */
 function v1Message(role: string, text: string): ContextMessageEntry {
   return {
     info: { role, id: "m1" } as ContextMessageEntry["info"],
     parts: [{ type: "text", text }] as ContextMessageEntry["parts"],
   };
 }
-
-// ---------------------------------------------------------------------------
-// fetchHistory
-// ---------------------------------------------------------------------------
 
 describe("fetchHistory", () => {
   it("unwraps the { data: [...] } wrapper and projects to lens messages", async () => {
@@ -230,10 +180,6 @@ describe("fetchHistory", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// notify
-// ---------------------------------------------------------------------------
-
 describe("notify", () => {
   it("posts an ignored prompt carrying the agent from the map", async () => {
     const promptCalls: PromptInput[] = [];
@@ -337,10 +283,6 @@ describe("notify", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// toast
-// ---------------------------------------------------------------------------
-
 describe("toast", () => {
   it("renders source and level through tui.showToast when available", () => {
     const shown: ToastInput[] = [];
@@ -426,7 +368,6 @@ describe("toast", () => {
     assert.doesNotThrow(() =>
       host.toast?.("s", { source: "x", level: "info", text: "boom" }),
     );
-    // Let the rejection microtask settle before checking the log.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const warn = _getBufferForTesting().find(
       (entry) => entry.level === "warn" && entry.event === "toast_failed",
@@ -434,10 +375,6 @@ describe("toast", () => {
     assert.ok(warn, "expected a toast_failed warn entry");
   });
 });
-
-// ---------------------------------------------------------------------------
-// resolveSessionAgent
-// ---------------------------------------------------------------------------
 
 describe("resolveSessionAgent", () => {
   it("(a) returns agent from the resolver when present", async () => {
@@ -509,7 +446,6 @@ describe("resolveSessionAgent", () => {
       },
     };
 
-    // First call — no map entry, falls to session.get, but does NOT write map
     const result1 = await resolveSessionAgent(
       "ses_change",
       client,
@@ -523,10 +459,8 @@ describe("resolveSessionAgent", () => {
       "resolver backing map must NOT be written by resolveSessionAgent",
     );
 
-    // Simulate message.updated setting the agent
     map.set("ses_change", "beaver");
 
-    // Second call — map has entry; returns it without calling session.get
     const result2 = await resolveSessionAgent(
       "ses_change",
       client,

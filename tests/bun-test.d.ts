@@ -1,13 +1,3 @@
-/**
- * Minimal type declarations for the `bun:test` module.
- *
- * The repository has no Bun type package installed, so the TypeScript test
- * suites share this declaration of the `bun:test` API subset they use.
- * Runtime behaviour comes from Bun itself.
- *
- * @module
- */
-
 declare module "bun:test" {
   export interface TestExpectation {
     toBe(expected: unknown): void;

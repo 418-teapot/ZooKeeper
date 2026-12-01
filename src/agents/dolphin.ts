@@ -12,46 +12,27 @@ import {
   SUBAGENT_PROMPT_HINT,
 } from "./parts.js";
 
-/**
- * Continuation note shared by both prompt variants.
- */
 const CONTINUATION_NOTE =
   "本轮结束时仍有未完成的待办事项，系统会自动唤醒你继续工作，并受有限的提醒次数约束。不要为了结束本轮而仓促收尾。如需用户作出决定才能继续，请使用结构化的 ask/question 工具提问；直接以纯文本提问可能无法暂停自动续写。";
 
-/**
- * Workflow「选择执行者」line for evidence acquisition.
- *
- * The base wording delegates to a role-matching agent; the gpt wording
- * compares the full delivery cost first.
- */
+/** Dolphin line on routing evidence work; the gpt variant weighs cost. */
 export const DOLPHIN_EVIDENCE_ROUTE_PAIR: PromptVariantPair = {
   base: "- 获取新证据：委派给职责匹配的可用 agent；",
   gpt: "- 获取新证据：先用低成本方式确认材料的规模、范围和筛选难度；确认这些因素都在可控范围内后，再比较当前 agent 直接处理与委派的完整交付成本，选择成本更低者；如果规模或筛选难度无法确认，且材料可能超出当前上下文，优先委派给职责匹配的可用 agent；",
 };
 
-/**
- * Contract line on role matching.
- *
- * The base wording forbids self-takeover for a role-matching agent; the
- * gpt wording makes role matching a permission rather than an obligation.
- */
+/** Dolphin line on delegation duty; the gpt variant makes matching advisory. */
 export const DOLPHIN_CONTRACT_ROUTE_PAIR: PromptVariantPair = {
   base: "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；",
   gpt: "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；",
 };
 
-/**
- * Every dolphin prompt line pair swapped at runtime by the active model
- * family (see `applyModelVariant`).
- */
+/** Wording pairs the dolphin prompt swaps when the model is a GPT one. */
 export const DOLPHIN_PROMPT_VARIANTS: readonly PromptVariantPair[] = [
   DOLPHIN_EVIDENCE_ROUTE_PAIR,
   DOLPHIN_CONTRACT_ROUTE_PAIR,
 ];
 
-/**
- * Role guidance for poly mode.
- */
 const POLY_ROLE_SECTION = `<Role>
 你是 dolphin，一个对最终交付负责的 agent。你的职责是把用户请求推进到可验收的结果：维护全局目标、约束、决策、证据和未完成事项，直到结果完成、明确阻塞或需要用户决定。
 
@@ -66,12 +47,6 @@ const AGENT_LINES = [
   ["kiwi", KIWI_AGENT_LINE],
 ] as const;
 
-/**
- * Build the agent inventory from the selected agents rather than listing
- * agents that cannot actually be delegated to.
- *
- * @param agents - The selected agent names.
- */
 function buildAgentsSection(agents: readonly string[]): string | null {
   const lines = AGENT_LINES.filter(([name]) => agents.includes(name)).map(
     ([, line]) => line,
@@ -202,9 +177,6 @@ ${DELEGATION_LEAF_EXAMPLE}
 没有验收证据时不能声称完成。没有未完成项时不要制造额外工作；存在未完成项时继续循环，存在用户决定或外部阻塞时明确说明。
 </Workflow>`;
 
-/**
- * Communication guidance shared by both prompt variants.
- */
 const COMMUNICATION_SECTION = `<Communication>
 - 使用用户的语言、语气和所需精度；能简洁回答时不要扩展成冗长说明
 - 明确区分已确认事实、推断、建议和待用户决定的事项，不把它们混为结论
@@ -215,9 +187,6 @@ const COMMUNICATION_SECTION = `<Communication>
 - 使用简洁段落和项目符号，避免单个小节过长
 </Communication>`;
 
-/**
- * Contract for poly mode.
- */
 const POLY_CONTRACT_SECTION = `<Contract>
 - **只**处理当前请求范围内的工作；
 - 每轮根据当前用户消息**重新**确认用户目标；
@@ -235,10 +204,6 @@ ${DOLPHIN_CONTRACT_ROUTE_PAIR.base}
 ${envToolsRules()}
 </Contract>`;
 
-/**
- * Complete prompt for the mono (direct worker) dolphin variant — a
- * self-sufficient implementer, not an orchestrator.
- */
 const MONO_PROMPT = `<Role>
 你是 dolphin，一个独立负责交付的 agent。你的职责是把用户当前请求推进到可验证的结果：查明事实、做出判断、实施必要改动并完成验证。
 </Role>
@@ -270,16 +235,7 @@ ${envToolsRules()}
 ${COMMUNICATION_SECTION}
 `;
 
-/**
- * Build the dolphin prompt for the active mode profile.
- *
- * Poly mode adds delegation guidance only when at least one collaborating
- * agent is active. Mono mode remains self-sufficient. Both variants share
- * communication guidance and the continuation contract.
- *
- * @param agents - The selected agent names.
- * @returns The mode-conditional dolphin prompt.
- */
+/** Builds the dolphin prompt; the agents list gates the delegation parts. */
 export function buildDolphinPrompt(agents: readonly string[]): string {
   const agentsSection = buildAgentsSection(agents);
   if (!agentsSection) return MONO_PROMPT;
@@ -293,12 +249,7 @@ export function buildDolphinPrompt(agents: readonly string[]): string {
   ].join("\n\n")}\n`;
 }
 
-/**
- * Dolphin agent unit descriptor.
- *
- * The `uses` projection reads the selected agents, so the prompt lists
- * exactly the agents that were actually selected.
- */
+/** Registry unit of the dolphin agent, the role that owns delivery. */
 export const unit = defineAgent({
   name: "dolphin",
   needs: [],

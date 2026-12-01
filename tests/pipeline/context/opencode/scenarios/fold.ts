@@ -1,18 +1,3 @@
-/**
- * Scenarios — fold semantics.
- *
- * - G-FOLD-01: multi-block folded view structure (summary position,
- *   gap preservation, first-user force-keep, summary text verbatim).
- * - G-FOLD-02: every block stopping to fold restores the original view.
- * - G-FOLD-03: revert (truncation) turns the block stale and covered
- *   messages reappear; the transition arms the pending-mark flush for
- *   the next turn (the marks stay pending in the detecting turn).
- * - G-FOLD-04: compaction removes the anchor, turns the block stale,
- *   and renumbers refs from m0001.
- *
- * @module
- */
-
 import { compactionSummaryMsg, msg, textPart, toolPart } from "../messages.js";
 import type { Scenario } from "../types.js";
 
@@ -24,11 +9,6 @@ const BASE_CONFIG = {
   purgeErrors: {},
 };
 
-/**
- * A short conversation: first user + 8 tool exchanges + trailing user +
- * final assistant.  Enough structure for two disjoint blocks, a gap,
- * and a tail.
- */
 function smallConversation(sessionID: string) {
   const msgs = [msg("user", "u0", [textPart("开场问题")], sessionID)];
   for (let i = 1; i <= 8; i++) {
@@ -41,15 +21,6 @@ function smallConversation(sessionID: string) {
   return msgs;
 }
 
-/**
- * G-FOLD-01 — multi-block folded view structure.
- *
- * b1 covers [u0, a1, a2] anchored at a2 (the first user is covered →
- * force-kept, summary injected at the anchor position).  b2 covers
- * [a4, a5, a6] anchored at a6.  a3 is the inter-block gap; a7..a10 are
- * the tail.  Expected folded view: u0 (kept), summary(b1), a3,
- * summary(b2), a7..a10.
- */
 export const G_FOLD_01: Scenario = {
   id: "G-FOLD-01",
   sessionID: "golden-g-fold-01",
@@ -92,14 +63,6 @@ export const G_FOLD_01: Scenario = {
   ],
 };
 
-/**
- * G-FOLD-02 — every block stopping to fold restores the original view.
- *
- * Creates the same two blocks as G-FOLD-01 (folded view captured),
- * then turns them stale one at a time.  The final round's view is the
- * original message list byte-for-byte — no synthetic residue, while both
- * records stay in the state map.
- */
 export const G_FOLD_02: Scenario = {
   id: "G-FOLD-02",
   sessionID: "golden-g-fold-02",
@@ -148,22 +111,6 @@ export const G_FOLD_02: Scenario = {
   ],
 };
 
-/**
- * G-FOLD-03 — a revert turns the block stale and arms the next turn's
- * mark release.
- *
- * b1 covers the closing turn [u3, a3] anchored at a3, with the two seeded
- * marks ahead of it on a1 and a2.  The revert truncates the transcript
- * before that turn, so the block's interval and its anchor are gone while
- * both marks keep their addresses.
- *
- * Round 4 detects the change: the block goes stale, the covered messages
- * are simply gone, and the fold arms the one-shot view-change flag after
- * the release phase already ran — the marks stay pending.  Round 5
- * consumes the flag and flushes both marks (one notice, two
- * placeholders); round 6 shows the effective marks re-applying on a
- * steady turn.
- */
 export const G_FOLD_03: Scenario = {
   id: "G-FOLD-03",
   sessionID: "golden-g-fold-03",
@@ -221,12 +168,6 @@ export const G_FOLD_03: Scenario = {
   ],
 };
 
-/**
- * The pre-revert transcript: two marked tool turns, then the turn the
- * block covers.
- *
- * @returns The message view.
- */
 function revertView() {
   return [
     msg("user", "u0", [textPart("hello")], "golden-g-fold-03"),
@@ -237,24 +178,10 @@ function revertView() {
   ];
 }
 
-/**
- * The reverted transcript: the revert truncates the covered turn away,
- * so the block's anchor and interval no longer exist.
- *
- * @returns The message view.
- */
 function revertedView() {
   return revertView().slice(0, 3);
 }
 
-/**
- * G-FOLD-04 — compaction invalidates the block and renumbers refs.
- *
- * b1 covers [a1..a4] anchored at a4.  Host compaction replaces the old
- * history with a summary-boundary message (info.summary === true):
- * the anchor disappears → the block goes stale; the boundary id
- * changes → refs reset and renumber from m0001 over the new view.
- */
 export const G_FOLD_04: Scenario = {
   id: "G-FOLD-04",
   sessionID: "golden-g-fold-04",

@@ -1,11 +1,3 @@
-/**
- * Tests for the OpenCode message-shape helpers used by idle
- * classification.
- *
- * Covers the transcript scans that decide whether a settled turn ended at
- * a pending question tool call (`hasUnansweredQuestion`) or at an aborted
- * assistant turn (`lastAssistantAborted`).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {

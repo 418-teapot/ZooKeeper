@@ -1,21 +1,3 @@
-/**
- * Observation probe of the end-to-end suite.
- *
- * Loaded as its own extension file (see `probe-entry.ts`) beside the real
- * ZooKeeper entry, it records real host events, registers the deterministic
- * provider and exposes one reload command.  It never mutates an event or
- * returns a result.  The additions that are not observation are the `e2e`
- * provider (no network), `/e2e-reload` (pi's real `ctx.reload()`, because RPC
- * has no reload command) and the `e2e-hang` tool: a test-only tool that holds
- * a run open until its abort signal arrives, so the suite can observe the
- * timeout's cooperative cancellation.  The tool resolves itself after
- * `HANG_ESCAPE_MS` and records that escape, so a broken cancellation fails
- * the scenario instead of hanging the suite.
- *
- * A sub-session runtime loads this file too, so the probe also reports the
- * tool face the child ends up with.
- */
-
 import { randomUUID } from "node:crypto";
 import type {
   AgentEndEvent,
@@ -39,35 +21,19 @@ import {
 } from "./deterministic.js";
 import { excerpt, loadId, record, sessionIdOf } from "./trace.js";
 
-/** Parent session of a delegation in flight. */
 let parentSessionID: string | undefined;
 
-/** Child session observed during the delegation in flight. */
 let childSessionID: string | undefined;
 
-/** Whether the parent's `subagent` tool call is running. */
 let subagentActive = false;
 
-/**
- * Track the sessions a delegation touches.
- *
- * @param sessionID - Session id of the current event.
- */
 function observeSession(sessionID: string | undefined): void {
   if (sessionID === undefined || !subagentActive) return;
   if (parentSessionID !== undefined && sessionID === parentSessionID) return;
   if (childSessionID === undefined) childSessionID = sessionID;
 }
 
-/**
- * Register the probe on a pi extension API.
- *
- * @param pi - pi ExtensionAPI instance of the current runtime.
- */
 export function probe(pi: ExtensionAPI): void {
-  // One id per extension factory execution: pi caches the extension module
-  // per (cwd, generation), so a parent and its SDK child can share this
-  // module while still being distinguishable runtime instances.
   const runtime = randomUUID();
   const rec = (event: string, data: Record<string, unknown> = {}): void =>
     record(event, { runtime, ...data });
@@ -109,8 +75,6 @@ export function probe(pi: ExtensionAPI): void {
       const sessionID = sessionIdOf(ctx);
       rec("e2e_hang_started", { sessionID, toolCallId, child: subagentActive });
       await new Promise<void>((resolve) => {
-        // One settle path for the abort signal and the escape deadline, so
-        // the timer and the listener are always released together.
         const settle = (): void => {
           clearTimeout(escapeTimer);
           signal?.removeEventListener("abort", onAbort);
@@ -156,8 +120,6 @@ export function probe(pi: ExtensionAPI): void {
     rec("session_start", {
       sessionID,
       reason: event.reason,
-      // The replaced session pi recorded on the new session's header: the
-      // evidence a scheduled session replacement is claimed by.
       parentSession: ctx.sessionManager?.getHeader?.()?.parentSession ?? null,
       toolCount: tools.length,
       trackedTools: tools.filter((name) =>
@@ -179,14 +141,10 @@ export function probe(pi: ExtensionAPI): void {
   pi.on("before_agent_start", (event: BeforeAgentStartEvent, ctx) => {
     const sessionID = sessionIdOf(ctx);
     observeSession(sessionID);
-    // The tool face of this runtime: a sub-session loads ZooKeeper from the
-    // inline factory, so its own tools must be visible here.
     const toolNames = pi
       .getAllTools()
       .map((tool) => tool.name)
       .sort();
-    // The set the model is offered, after ZooKeeper's own handler applied
-    // this session's visibility rules (handlers run in registration order).
     const activeToolNames = pi.getActiveTools().slice().sort();
     rec("before_agent_start", {
       sessionID,
@@ -195,9 +153,6 @@ export function probe(pi: ExtensionAPI): void {
         event.messageType === "user" ? event.prompt : undefined,
         160,
       ),
-      // ZooKeeper registers before the probe, so this reads the system
-      // prompt AFTER its prompt injection: the record shows which agent
-      // the session resolved.
       systemPrompt: excerpt(event.systemPrompt, 240),
       child: subagentActive,
       toolNames,

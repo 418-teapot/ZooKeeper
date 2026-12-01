@@ -1,16 +1,8 @@
-/**
- * Tests for the immutable config snapshot and its process scope.
- *
- * The snapshot is the boundary both hosts consume: it must carry the
- * parsed `CommonConfig` fields, be immutable with its nested values, and
- * be created once per configuration generation.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { configCapabilities } from "./capabilities.js";
 import { createConfigScope, createProcessScope } from "./config-snapshot.js";
 
-/** A zoo config carrying every parsed common section. */
 const ZOO = {
   validation: { context_word_limit: 200, prompt_word_limit: 500 },
   continuation: { max_wakes: 3 },
@@ -31,7 +23,6 @@ const ZOO = {
   },
 };
 
-/** The whole config root carrying the top-level agent table. */
 const RAW = {
   agent: {
     dolphin: { mode: "primary" },

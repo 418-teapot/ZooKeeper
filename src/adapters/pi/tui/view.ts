@@ -1,28 +1,7 @@
-/**
- * Pi TUI — the `zoo-view` custom-entry renderer.
- *
- * The `/view` page posts as a `zoo-view` custom entry: the core hands over
- * complete logical lines, and this renderer clips each line to the width
- * the transcript currently shows.  Clipping only removes a line's tail, so
- * the page's columns stay where the core put them and a resize repaints the
- * same entry at the new width.
- *
- * @module
- */
-
 import { truncateToWidth } from "@earendil-works/pi-tui";
 
 /**
- * Build the chat-transcript renderer for `zoo-view` custom entries.
- *
- * The appended entry carries the page's logical lines in `data.lines`.  The
- * returned duck-typed component (structurally
- * `{ render(width): string[], invalidate() }`) truncates the label and every
- * line in `render(width)` with pi-tui's `...` marker, so the client's current
- * width is the only width the page is trimmed to.  A missing or empty payload
- * degrades to `undefined`, so the entry renders as nothing.
- *
- * @returns The `EntryRenderer` for the `zoo-view` custom type.
+ * Renders a `[zoo]` view entry; every line clips to the given width.
  */
 export function buildPiViewEntryRenderer(): (
   entry: unknown,

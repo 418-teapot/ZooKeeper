@@ -1,10 +1,3 @@
-/**
- * Tests for the message-to-result reduction in `result.ts`.
- *
- * Covers: last-assistant-text extraction, skipping errored messages,
- * empty messages reducing to an error result, aborted/error classification,
- * and partial output preserved on failure variants.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -13,22 +6,12 @@ import {
   reduceMessages,
 } from "./result.js";
 
-/**
- * Build a minimal assistant message for readability.
- *
- * @param overrides - Optional field overrides on top of the base message.
- * @returns A non-errored assistant message with the given overrides.
- */
 function assistant(
   text: string,
   overrides: Partial<AgentMessage> = {},
 ): AgentMessage {
   return { role: "assistant", text, errored: false, ...overrides };
 }
-
-// ---------------------------------------------------------------------------
-// reduceMessages — last assistant text extraction
-// ---------------------------------------------------------------------------
 
 describe("reduceMessages — last assistant text extraction", () => {
   it("returns the text of the last assistant message", () => {
@@ -62,10 +45,6 @@ describe("reduceMessages — last assistant text extraction", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// reduceMessages — skipping errored messages
-// ---------------------------------------------------------------------------
-
 describe("reduceMessages — skipping errored messages", () => {
   it("skips an errored trailing assistant message", () => {
     const messages: AgentMessage[] = [
@@ -93,10 +72,6 @@ describe("reduceMessages — skipping errored messages", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// classifyOutcome — empty messages
-// ---------------------------------------------------------------------------
-
 describe("classifyOutcome — empty messages", () => {
   it("yields an error result when there are no messages", () => {
     const result = classifyOutcome({ messages: [] });
@@ -109,10 +84,6 @@ describe("classifyOutcome — empty messages", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// classifyOutcome — normal stop
-// ---------------------------------------------------------------------------
-
 describe("classifyOutcome — normal stop", () => {
   it("yields an ok result with the reduced text", () => {
     const result = classifyOutcome({
@@ -122,10 +93,6 @@ describe("classifyOutcome — normal stop", () => {
     assert.deepEqual(result, { kind: "ok", text: "done" });
   });
 });
-
-// ---------------------------------------------------------------------------
-// classifyOutcome — abort and error classification
-// ---------------------------------------------------------------------------
 
 describe("classifyOutcome — abort and error classification", () => {
   it("yields an aborted result for an aborted stop reason", () => {
@@ -160,10 +127,6 @@ describe("classifyOutcome — abort and error classification", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// classifyOutcome — partial output preserved on failure variants
-// ---------------------------------------------------------------------------
 
 describe("classifyOutcome — partial output preserved on failure variants", () => {
   it("aborted preserves the reduced text", () => {

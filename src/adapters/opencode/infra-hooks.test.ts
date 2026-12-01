@@ -1,12 +1,3 @@
-/**
- * Tests for the always-on infrastructure hooks' orchestrator gate.
- *
- * The settle/wake path is role-gated: only a session whose resolved agent
- * is the orchestrator the selection declared may wake, and the wake is
- * delivered to that same agent.  The name is an assembly input, never a
- * constant of this module — a profile that resolved no orchestrator keeps
- * the path inert (fail-closed).
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -37,16 +28,9 @@ afterEach(() => {
   _resetForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // the shard files are best-effort cleanup
-  }
+  } catch {}
 });
 
-/**
- * The profile the compositions under test run: the product's orchestrator
- * plus the todo-continuation strategy, which is the settle strategy the
- * engine is built from.
- */
 const ZOO = {
   mode: {
     poly: {
@@ -60,39 +44,25 @@ const ZOO = {
   continuation: { max_wakes: 3 },
 };
 
-/** The agent table marking both profile agents primary. */
 const AGENTS: Record<string, unknown> = {
   dolphin: { mode: "primary" },
   mola: { mode: "primary" },
 };
 
-/** The host config serving the materialisation facts of the profile. */
 const HOST_CONFIG = {
   config: { get: async () => ({ data: { agent: AGENTS } }) },
 };
 
-/** The todo list one settled turn is judged against: unfinished work. */
 const ACTIVE_TODOS = {
   data: [{ content: "finish the work", status: "in_progress" }],
 };
 
-/** The transcript a settled turn is classified from: plain, no tools. */
 const SETTLED_TRANSCRIPT = {
   data: [
     { info: { role: "assistant" }, parts: [{ type: "text", text: "hi" }] },
   ],
 };
 
-/**
- * Build the infrastructure hooks over the real OpenCode lifecycle wiring.
- *
- * The profile decides the orchestrator the gate compares against, so a
- * busier configuration is a `ready` one and an empty one resolves no role.
- *
- * @param agents - Session → agent bindings the resolver answers from.
- * @param ready - Whether the instance runs the profile (and thus a role).
- * @returns The hooks, the lifecycle, and the recorded `promptAsync` bodies.
- */
 async function makeHooks(
   agents: Record<string, string>,
   ready = true,
@@ -149,23 +119,14 @@ async function makeHooks(
   return { hooks, wakes, wiring };
 }
 
-/** The hooks one activated instance exposes. */
 type Hooks = Awaited<ReturnType<typeof makeHooks>>["hooks"];
 
-/**
- * The permit a direct hook call runs under.
- *
- * The real plugin admits every per-session event before its body runs (see
- * `withSessionWork`); a test that drives the handler itself supplies the
- * same admission proof, with a signal nothing cancels.
- */
 const PERMIT: WorkPermit = {
   sessionID: "s1",
   signal: new AbortController().signal,
   isActive: () => true,
 };
 
-/** Send one `session.idle` event for `sessionID`. */
 async function idle(hooks: Hooks, sessionID: string): Promise<void> {
   await hooks.event(
     { event: { type: "session.idle", properties: { sessionID } } },
@@ -184,8 +145,6 @@ describe("infra hooks — orchestrator gate", () => {
   });
 
   it("does not treat a known agent as the orchestrator by name", async () => {
-    // mola is a real primary of the profile, but the selection resolves
-    // dolphin as the orchestrator: only the resolved role may wake.
     const { hooks, wakes } = await makeHooks({ s1: "mola" });
 
     await idle(hooks, "s1");
@@ -203,7 +162,6 @@ describe("infra hooks — orchestrator gate", () => {
 });
 
 describe("infra hooks — per-session state", () => {
-  /** Send one `session.error` abort for `sessionID`. */
   async function abort(hooks: Hooks, sessionID: string): Promise<void> {
     await hooks.event(
       {
@@ -219,8 +177,6 @@ describe("infra hooks — per-session state", () => {
   it("records an abort on a session whose first event is the abort", async () => {
     const { hooks, wakes } = await makeHooks({ s1: "dolphin" });
 
-    // No `session.created` ever arrives: the abort is the first thing this
-    // instance hears about the session.
     await abort(hooks, "s1");
     await idle(hooks, "s1");
 

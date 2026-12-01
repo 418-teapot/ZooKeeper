@@ -1,12 +1,3 @@
-/**
- * Core scenario 4: fork transcript and todo inheritance.
- *
- * A fork continues from a stored user message, so the plan is not restored
- * from plugin state but rebuilt from the inherited transcript.  The
- * transcript snapshot is therefore the primary evidence: it must contain
- * the alpha tasks with their completed status.
- */
-
 import {
   ALPHA_TASKS,
   MARKERS,
@@ -29,9 +20,6 @@ export const forkInheritance: ScenarioDefinition = {
     const stateA = await ctx.pi.state();
     const entriesA = await ctx.pi.entriesJson();
 
-    // Add a second user message after the plan, then fork from it: a fork
-    // continues from the turn *before* the chosen message, so this is what
-    // makes the inherited transcript carry the plan's tool calls/results.
     const viewA = await ctx.pi.prompt(MARKERS.view);
     const viewAText =
       viewA.assistantTexts[viewA.assistantTexts.length - 1] ?? "";

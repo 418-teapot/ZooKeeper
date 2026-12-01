@@ -1,22 +1,8 @@
-/**
- * Scenarios — compress/decompress tool observable contracts.
- *
- * G-TOOL-01 drives the tool factories directly and captures every
- * ToolResult, notification text, and loud Chinese error path: happy-path
- * single/batch compress, argument-validation rejections (missing ranges,
- * empty array, non-string fields, empty/control/hyphen/overlong titles,
- * max_ranges overflow), decompress restore/recall results, and config /
- * session-id failures.
- *
- * @module
- */
-
 import type { Scenario } from "../types.js";
 import { longConversation, makeRange } from "./conversation.js";
 
 const SID = "golden-g-tool-01";
 
-/** Full tool config with a relaxed protection window (boundary ~18). */
 function toolConfig() {
   return {
     activeMessages: 5,
@@ -32,7 +18,6 @@ function toolConfig() {
   };
 }
 
-/** Nine ranges (max_ranges = 8) to trigger the overflow gate. */
 function nineRanges() {
   const ranges = [];
   for (let i = 1; i <= 9; i++) {
@@ -41,9 +26,6 @@ function nineRanges() {
   return ranges;
 }
 
-/**
- * G-TOOL-01 — tool ToolResult and notification contracts.
- */
 export const G_TOOL_01: Scenario = {
   id: "G-TOOL-01",
   sessionID: SID,

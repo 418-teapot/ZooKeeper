@@ -1,26 +1,3 @@
-/**
- * Tests for the ask tool adapter (`ask.ts`).
- *
- * Covers the adapter's three jobs:
- *  - argument parsing (core defaults applied through `normalizeQuestion`,
- *    lenient `recommended` handling, terminal control sequences stripped from
- *    the model's texts, loud errors for malformed input);
- *  - result assembly (one `Q<n>: <question> => <core rendering>` line per
- *    question, and the structured `data` carried in the tool result);
- *  - the contribution's own paths, driven through a fake `ui.custom` that
- *    mounts the REAL dialog headless behind the pi question channel: the
- *    defence path taken by a call without a channel (`no-ui`), a real
- *    answer run, a `ui.custom` that rejects, and the `guardAnswers`
- *    replacement of a structurally illegal `answered` slot.
- *
- * Also the unit descriptor's pi-only fail-closed behaviour (no
- * `askQuestionChannel` → zero tools) and the internal gate that keeps two
- * forms from mounting on top of each other.  The presentation contract
- * itself (`presentAskForm`) is covered in `src/adapters/pi/ask-form.test.ts`.
- *
- * @module
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -35,27 +12,14 @@ import { formHarness } from "../testkits/ask-form.js";
 import { composeForTest, facts } from "../testkits/compose.js";
 import { assembleAskResults, guardAnswers, parseAskArgs, unit } from "./ask.js";
 
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
-
-/** Let the queued tool bodies run (microtask-safe, no timers involved). */
 async function settle(turns = 6): Promise<void> {
   for (let i = 0; i < turns; i += 1) await Promise.resolve();
 }
 
-/** Send one raw key to a mounted dialog. */
 function key(component: AskDialogComponent, data: string): void {
   component.handleInput(data);
 }
 
-/**
- * Build the call context an ask call receives on pi.
- *
- * The question channel is the one the pi adapter builds from its own
- * execution context, so a pi context without an interactive surface gets
- * no channel and the tool reports the system-side slot.
- */
 function askCall(piCtx: unknown, overrides: { signal?: AbortSignal } = {}) {
   const questionChannel = createPiQuestionChannel(piCtx);
   return {
@@ -64,9 +28,6 @@ function askCall(piCtx: unknown, overrides: { signal?: AbortSignal } = {}) {
     ...(questionChannel !== undefined ? { questionChannel } : {}),
   };
 }
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
 
 describe("ask tool — argument parsing", () => {
   it("applies the core defaults and keeps options concrete", () => {
@@ -166,10 +127,6 @@ describe("ask tool — argument parsing", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Result assembly
-// ---------------------------------------------------------------------------
 
 describe("ask tool — result assembly", () => {
   const questions: NormalizedQuestion[] = [
@@ -302,10 +259,6 @@ describe("ask tool — guardAnswers", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The tool contribution
-// ---------------------------------------------------------------------------
-
 describe("ask tool — contribution", () => {
   const args = {
     questions: [
@@ -372,8 +325,8 @@ describe("ask tool — contribution", () => {
     const running = tool.execute(args, askCall({ mode: "tui", ui: form }));
     const component = form.component();
     assert.ok(component);
-    key(component, "\r"); // Q1 = A1 -> Q2
-    key(component, "\x1b"); // decline Q2
+    key(component, "\r");
+    key(component, "\x1b");
     const result = await running;
     assert.equal(
       result.text,
@@ -424,8 +377,6 @@ describe("ask tool — contribution", () => {
     );
     const component = form.component();
     assert.ok(component, "the dialog mounted");
-    // The identity theme adds no ANSI of its own, so any escape in the panel
-    // would have come from the model's text.
     const view = () => component.render(60).join("\n");
     assert.ok(
       !view().includes("\x1b"),
@@ -498,7 +449,6 @@ describe("ask tool — contribution", () => {
     await settle();
     assert.equal(dismiss.length, 1, "the first call draws the form");
 
-    // Dispatched while the first form is still on screen: it must wait.
     const second = tool.execute(args, askCall({ mode: "tui", ui: form }));
     await settle();
     assert.equal(onScreen, 1, "the second call never stacks a form");
@@ -514,8 +464,6 @@ describe("ask tool — contribution", () => {
   });
 
   it("rejects a malformed call immediately even while the gate is busy", async () => {
-    // Argument parsing runs ahead of the serialising gate, so a bad call is
-    // corrected at once instead of queueing behind the open dialog.
     const tool = unitTools()[0];
     const dismiss: Array<(outcome: AskDialogOutcome) => void> = [];
     const form = {
@@ -546,8 +494,6 @@ describe("ask tool — contribution", () => {
   });
 
   it("lets a queued call see an abort that landed while it waited", async () => {
-    // Interrupt handling stays the dialog's own already-aborted-signal
-    // check, which runs at the call's turn rather than at submission time.
     const tool = unitTools()[0];
     let customCalls = 0;
     const dismiss: Array<(outcome: AskDialogOutcome) => void> = [];
@@ -567,8 +513,6 @@ describe("ask tool — contribution", () => {
     );
     controller.abort();
 
-    // The queued call only reaches its turn after the open form is
-    // dismissed — and by then its own signal is already aborted.
     dismiss[0]({
       results: [{ status: "declined" }, { status: "declined" }] as AskResult[],
       closure: "submit" as const,
@@ -586,8 +530,6 @@ describe("ask tool — contribution", () => {
   });
 
   it("keeps no-ui calls out of the way of the gate", async () => {
-    // The channel-less path returns without touching the terminal, so it
-    // still flows through the same queue and stays a normal result.
     const tool = unitTools()[0];
     const [a, b] = await Promise.all([
       tool.execute(args, askCall({ mode: "print" })),
@@ -611,16 +553,10 @@ describe("ask tool — contribution", () => {
       "question",
       "recommended",
     ]);
-    // The description tells the model that a refusal or a timeout is a
-    // normal result (\u62d2\u7b54 / \u8d85\u65f6), so it does not re-ask.
     assert.match(tool.description, /\u62d2\u7b54/);
     assert.match(tool.description, /\u8d85\u65f6/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Unit registration
-// ---------------------------------------------------------------------------
 
 describe("ask tool — unit descriptor", () => {
   it("skips the unit and reports askQuestionChannel without the provider (OpenCode)", () => {
@@ -659,14 +595,9 @@ describe("ask tool — unit descriptor", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Capabilities helpers (same shape the neighbour tool tests use)
-// ---------------------------------------------------------------------------
-
 const FORM_HOST: NonNullable<Partial<Capabilities>["askQuestionChannel"]> =
   createPiQuestionChannel;
 
-/** The tools contributed by a pi-enabled deps set (exactly one). */
 function unitTools() {
   const contributions = unit.create(
     makeDeps({ askQuestionChannel: FORM_HOST }),
@@ -701,7 +632,6 @@ function activeSet() {
   return facts();
 }
 
-/** A minimal mode profile enabling exactly the ask tool unit. */
 const ASK_TOOL_PROFILE: ModeProfile = {
   name: "test",
   agents: [],

@@ -1,26 +1,8 @@
-/**
- * Scenarios — decompress dual path and restore gate, pi lane.
- *
- * A range over N tool exchanges covers 2N messages here (see
- * `conversation.ts`), so the covered counts and the reclaimed-token
- * figures in the tool results are roughly doubled.
- *
- * - G-DEC-01: restore vs recall — active block restores (two-round view
- *   effect), a block that stopped folding keeps its record and recalls
- *   its persisted summary, long summaries are truncated with a Chinese
- *   tail note, and invalid / missing block ids error loudly.
- * - G-DEC-02: maxFillPercent gate three states — restore allowed, and
- *   gate skipped when no model limit is known.
- *
- * @module
- */
-
 import type { Scenario } from "../types.js";
 import { longConversation, makeRange } from "./conversation.js";
 
 const SID = "golden-pi-g-dec-01";
 
-/** Compress + decompress config shared by both scenarios. */
 function decConfig(maxFillPercent: number) {
   return {
     activeMessages: 15,
@@ -36,16 +18,6 @@ function decConfig(maxFillPercent: number) {
   };
 }
 
-/**
- * G-DEC-01 — restore and recall dual path.
- *
- * b1 ([1, 13)) is consumed by b2 ([1, 31)); the record stays in the
- * map, so its recall reads back the persisted summary.  Restoring b2
- * consumes it the same way, and both records stay recallable — the
- * invented-id error lists them.  A third block with a 17000-char summary
- * is created (under the next id, never a reused one) and then consumed
- * by b4; its recall truncates to the cap.  Invalid ids error loudly.
- */
 export const G_DEC_01: Scenario = {
   id: "G-DEC-01",
   sessionID: SID,
@@ -60,7 +32,6 @@ export const G_DEC_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 6) → [1, 13): 12 messages (6 tool pairs).
         ranges: [makeRange(1, 6, "第一段")],
       },
     },
@@ -69,11 +40,6 @@ export const G_DEC_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // b1 = [1, 13) is active, so the folded view puts its summary
-        // at m2 and numbers the following units from m3.  fromRef m2
-        // (the b1 summary → [1, 13)) + toRef m11 (the a15/tr15 unit
-        // over [29, 31)) resolve to [1, 31), which swallows b1 → b2:
-        // the range stays inside the protection boundary (38).
         ranges: [
           {
             fromRef: "m0002",
@@ -119,7 +85,6 @@ export const G_DEC_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // makeRange(9, 12) → [17, 25): 8 messages (4 tool pairs).
         ranges: [makeRange(9, 12, "长摘要", "x".repeat(17000))],
       },
     },
@@ -128,10 +93,6 @@ export const G_DEC_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // b1 and b2 are consumed, b3 = [17, 25) is active: the folded
-        // view puts b3's summary at m10 and the a17/tr17 unit over
-        // [33, 35) at m15, so fromRef m10 + toRef m15 → [17, 35)
-        // swallows the long-summary block → b4.
         ranges: [
           {
             fromRef: "m0010",
@@ -150,15 +111,6 @@ export const G_DEC_01: Scenario = {
   ],
 };
 
-/**
- * G-DEC-02 — maxFillPercent gate three states.
- *
- * Restoring b1 with no model limit skips the gate.  The next compress
- * range creates b2 (ids never repeat), and restoring that block with a
- * 20000-token limit at 30% fill is rejected with the delta-guidance
- * error text and zero state change; the same restore with a
- * 500000-token limit passes.
- */
 export const G_DEC_02: Scenario = {
   id: "G-DEC-02",
   sessionID: "golden-pi-g-dec-02",
@@ -173,7 +125,6 @@ export const G_DEC_02: Scenario = {
       messages: longConversation("golden-pi-g-dec-02"),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 6) → [1, 13): 12 messages (6 tool pairs).
         ranges: [makeRange(1, 6, "第一段")],
       },
     },
@@ -187,7 +138,6 @@ export const G_DEC_02: Scenario = {
       messages: longConversation("golden-pi-g-dec-02"),
       action: {
         kind: "compress-tool",
-        // makeRange(6, 9) → [11, 19): 8 messages (4 tool pairs).
         ranges: [makeRange(6, 9, "第四段")],
       },
     },

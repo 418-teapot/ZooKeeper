@@ -1,11 +1,3 @@
-/**
- * Tests for the `zoo-notice` custom-entry renderer (`notice.ts`).
- *
- * The renderer reads the notification text from the appended entry's
- * `data.content`, labels it through the active theme when one exposes
- * `fg`, and degrades to `undefined` for a missing or empty payload so pi
- * renders nothing.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildPiNoticeEntryRenderer } from "./notice.js";

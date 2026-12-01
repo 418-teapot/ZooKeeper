@@ -1,22 +1,3 @@
-/**
- * Capability catalog.
- *
- * `Capabilities` is the union of every capability port a unit may declare
- * in its `needs` / `wants` lists.  It is an assembly-root type: unit
- * factories never receive the whole thing, only the slice they declared,
- * and the selection planner decides which units receive one at all.
- *
- * Convention: ports carry BEHAVIOR (functions and method objects), never
- * lazily-produced data.  A capability whose production is timing-
- * constrained (e.g. a host action method forbidden during extension
- * load) is modelled as a thunk the unit calls when it needs the value,
- * so plain property copies in the planner and the build stage can never
- * trigger side effects.  Parsed config values are the one exception —
- * reading the config file is always load-time work.
- *
- * @module
- */
-
 import type { AgentPort } from "./agent.js";
 import type { AskPort } from "./ask.js";
 import type { AutoDebugPort } from "./autodebug.js";
@@ -54,15 +35,7 @@ export type { ValidationPort } from "./validation.js";
 export type { ViewHost, ViewPort } from "./view.js";
 
 /**
- * Every capability a unit may declare.
- *
- * Each field describes the capability's value as the host provides it: no
- * field is optional.  Absence is a binding fact, not a type fact.  The
- * assembly host declares the keys it can bind through `capabilityBindings`
- * and the build stage only hands a unit the keys it declared in `needs` /
- * `wants`, so a field listed in `needs` is present inside the factory and a
- * `wants` field may be absent.  A value the capability itself produces
- * (e.g. a thunk returning `undefined`) is distinct from an absent field.
+ * Every host capability; a feature declares the fields it needs.
  */
 export interface Capabilities
   extends ValidationPort,

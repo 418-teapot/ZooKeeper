@@ -1,33 +1,9 @@
-/**
- * Tests for the pi ask-form presentation (`ask-form.ts`).
- *
- * The presentation paths are driven through a fake `ui.custom` that mounts
- * the REAL dialog headless: the TUI answer flow, an already-aborted signal
- * (the UI is never opened), an abort mid-form (answers already committed
- * survive), a host that closes the form without reporting, an abort that
- * lands before the dialog mounts, a `ui.custom` that rejects or whose
- * factory throws (the presenter still never throws), and the timeout budget
- * reaching the dialog title.
- *
- * The channel provider is covered here too: it is the pi-side translation
- * from an execution context to the host-neutral port.
- *
- * The tool's argument parsing, result assembly and contribution live in
- * `src/tools/ask.test.ts`.
- *
- * @module
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fakeTheme, fakeTui, formHarness } from "../../testkits/ask-form.js";
 import { parseAskArgs } from "../../tools/ask.js";
 import { createPiQuestionChannel, presentAskForm } from "./ask-form.js";
 import type { AskDialogComponent, AskDialogOutcome } from "./tui/ask-dialog.js";
-
-// ---------------------------------------------------------------------------
-// presentAskForm
-// ---------------------------------------------------------------------------
 
 describe("ask tool — presentAskForm", () => {
   const two = parseAskArgs({
@@ -42,10 +18,10 @@ describe("ask tool — presentAskForm", () => {
     const running = presentAskForm({ questions: two, custom: form.custom });
     const component = form.component();
     assert.ok(component, "the dialog mounted");
-    component.handleInput("\r"); // answer Q1 -> active Q2
-    component.handleInput("\x1b[B"); // cursor onto B2
-    component.handleInput("\r"); // answer Q2 -> Submit page
-    component.handleInput("\r"); // submit
+    component.handleInput("\r");
+    component.handleInput("\x1b[B");
+    component.handleInput("\r");
+    component.handleInput("\r");
     const results = await running;
     assert.deepEqual(results, [
       { status: "answered", answer: ["A1"], wasCustom: false },
@@ -77,7 +53,7 @@ describe("ask tool — presentAskForm", () => {
       custom: form.custom,
       signal: controller.signal,
     });
-    form.component()?.handleInput("\r"); // Q1 answered
+    form.component()?.handleInput("\r");
     controller.abort();
     assert.deepEqual(await running, [
       { status: "answered", answer: ["A1"], wasCustom: false },
@@ -103,8 +79,6 @@ describe("ask tool — presentAskForm", () => {
     const custom = (factory: unknown, _options: unknown) =>
       new Promise<AskDialogOutcome | undefined>((resolve) => {
         resolveCustom = resolve;
-        // The signal fires while the factory is still running — the dialog
-        // has no handle yet, so the abort is replayed onto it once mounted.
         controller.abort();
         (
           factory as (
@@ -164,10 +138,6 @@ describe("ask tool — presentAskForm", () => {
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// createPiQuestionChannel
-// ---------------------------------------------------------------------------
 
 describe("ask tool — createPiQuestionChannel", () => {
   const one = parseAskArgs({

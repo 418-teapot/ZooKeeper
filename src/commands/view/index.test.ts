@@ -1,18 +1,3 @@
-/**
- * Tests for the `/view` command unit (`src/commands/view/index.ts`).
- *
- * Boundary: the command contribution as the host drives it — it needs the
- * pi-only view channel plus the context capabilities, so a composition that
- * cannot bind them contributes no command, and one that can presents the
- * page of the transform's next output for the session's CURRENT
- * conversation.  No round view is published before the call in these
- * cases: the page must be produced from the session projection alone.
- *
- * The isolation case runs the command against a real per-instance runtime
- * (a temporary store with a write counter) and asserts that the preview
- * wrote no state, no store file, no round view, no model limit, no log and
- * no notice, and left the input conversation untouched.
- */
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { createPiAdapter } from "../../adapters/pi/adapter.js";
@@ -35,7 +20,6 @@ import { makeTmpDir } from "../../testkits/tmp.js";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
 import { unit } from "./index.js";
 
-/** The profile the unit is selected by. */
 const PROFILE = {
   name: "poly",
   agents: [],
@@ -45,10 +29,8 @@ const PROFILE = {
   commands: ["view"],
 };
 
-/** A config with no protection map: nothing is released or produced. */
 const CONFIG: ContextPruningConfig = {};
 
-/** One user turn, one assistant turn with thinking + a tool call, its result. */
 function transcript(): PiAgentMessage[] {
   return [
     { role: "user", content: "看一下目录" },
@@ -75,13 +57,11 @@ function transcript(): PiAgentMessage[] {
   ];
 }
 
-/** The page the transcript renders to: one line per unit, tool kept whole. */
 const EXPECTED_PAGE = [
   " 4 tokens  user:      │ [m1] 看一下目录",
   '63 tokens  assistant: │ [m2] 我来执行 [tool bash] {"command":"ls"} [result] file1',
 ];
 
-/** A view host that records every presented page. */
 function recordingHost(): { host: ViewHost; pages: string[][] } {
   const pages: string[][] = [];
   const host: ViewHost = {
@@ -92,7 +72,6 @@ function recordingHost(): { host: ViewHost; pages: string[][] } {
   return { host, pages };
 }
 
-/** A tool host that records every notice and toast. */
 function recordingToolHost(): {
   toolHost: ToolHost;
   notices: string[];
@@ -114,12 +93,10 @@ function recordingToolHost(): {
   };
 }
 
-/** One runtime over its own temporary store (the tests never share state). */
 function freshRuntime(): ContextRuntime {
   return createContextRuntime(createStateStore(makeTmpDir("zoo-view-command")));
 }
 
-/** One runtime over a temporary store that counts its writes. */
 function countingRuntime(): {
   runtime: ContextRuntime;
   saves: string[];
@@ -138,7 +115,6 @@ function countingRuntime(): {
   return { runtime: createContextRuntime(store), saves, dir };
 }
 
-/** Run the `/view` command of one composition. */
 async function runView(
   caps: Parameters<typeof unit.create>[0],
   sessionID: string,
@@ -156,7 +132,6 @@ async function runView(
   );
 }
 
-/** The capabilities the command needs, plus a notice recorder. */
 function caps(
   runtime: ContextRuntime,
   viewHost: ViewHost,

@@ -1,9 +1,3 @@
-/**
- * Public surface of the host-agnostic lifecycle kernel.
- *
- * @module
- */
-
 export {
   defineExtensionService,
   defineSessionService,

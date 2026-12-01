@@ -1,32 +1,3 @@
-/**
- * Tests for the v1 message → lens mapping adapter (`history.ts`).
- *
- * Layers:
- *
- * 1. Mapping table — every v1 part type maps to the expected region
- *    kind, message-level fields (`role`, `tokens`, `ignored`) map to the
- *    lens message fields, and edge shapes (empty parts, null parts,
- *    step-start, parallel tools, non-string text) are covered.
- * 2. Estimation — real v1 entries are mapped through `messagesOf()` and
- *    fed to the lens-based estimators (`estimateMessageHeuristic`,
- *    `measureMessages`); expected counts are hand-computed literals from
- *    the estimator definition.
- * 3. Write-back — the adapter's `WritableRegion` regions mutate the
- *    v1 object in place: `part.text`, `state.output`, and
- *    `state.input` (JSON.parse round-trip for object inputs;
- *    non-parsing placeholder text is wrapped into an object so the
- *    outbound tool input stays schema-valid), matching the prune
- *    semantics.
- * 4. Null hardening — null/undefined v1 entries map to hidden empty
- *    messages that are safe through the whole core chain (canon, span
- *    hashing, fold, first-user search) and are skipped by estimation.
- *    Line-number injection is exercised on null-derived hidden messages
- *    in `render.test.ts`.
- * 5. Injection provenance — `isInjectableRegion` marks exactly the
- *    text-derived content and tool-output regions, never the
- *    estimation-only content derived from step-start/snapshot/file
- *    parts.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { canon } from "../../core/context/canon.js";
@@ -50,21 +21,10 @@ import { _resetForTesting } from "../../utils/logger.js";
 import { history } from "./history.js";
 import type { ContextMessageEntry, ContextTokenInfo } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Logger cleanup
-// ---------------------------------------------------------------------------
-
 afterEach(() => {
   _resetForTesting();
 });
 
-// ---------------------------------------------------------------------------
-// v1 fixture helpers (real v1-shaped objects, not lens test doubles)
-// ---------------------------------------------------------------------------
-
-/**
- * Tool-part shape as it appears in real v1 messages.
- */
 interface ToolPartShape {
   type: string;
   text?: string;
@@ -76,16 +36,10 @@ interface ToolPartShape {
   };
 }
 
-/**
- * Build a reasoning part.
- */
 function reasoningPart(text: string): Record<string, unknown> {
   return { type: "reasoning", text };
 }
 
-/**
- * Build a v1 message entry.
- */
 function entry(
   role: string,
   parts?: unknown[],
@@ -103,26 +57,15 @@ function entry(
   };
 }
 
-/**
- * Regions of the single mapped message for a v1 entry.
- */
 function regionsOf(entryToMap: ContextMessageEntry): TextRegion[] {
   return history([entryToMap]).messages[0].regions;
 }
 
-/**
- * The region view of a v1 transcript (most tests here ignore the
- * invocation table; table behavior is pinned where noted).
- */
 function messagesOf(
   entries: ContextMessageEntry[] | null | undefined,
 ): HostMessage[] {
   return history(entries).messages;
 }
-
-// ---------------------------------------------------------------------------
-// Mapping table
-// ---------------------------------------------------------------------------
 
 describe("v1 part → region mapping", () => {
   it("text part maps to a content region with its text", () => {
@@ -172,7 +115,6 @@ describe("v1 part → region mapping", () => {
         output: { ordinal: 0, regionIndex: 1 },
       },
     ]);
-    // Reverse index resolves both halves to the same entry.
     assert.equal(
       snapshot.byRegion.get("0:1"),
       snapshot.invocations[0],
@@ -363,10 +305,6 @@ describe("v1 part → region mapping", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Estimation over the mapped transcript
-// ---------------------------------------------------------------------------
-
 describe("estimation over the mapped transcript", () => {
   it("ignored message maps to hidden and estimates 0", () => {
     const entryToMap = entry(
@@ -392,8 +330,8 @@ describe("estimation over the mapped transcript", () => {
       entry("user", [textPart("Follow-up text here")]),
     ];
     const measured = measureMessages(messagesOf(v1));
-    assert.equal(measured.exact, 900); // 500 + 100 + 50 + 200 + 50
-    assert.equal(measured.heuristic, 5); // ceil(19 / 4)
+    assert.equal(measured.exact, 900);
+    assert.equal(measured.heuristic, 5);
     assert.equal(measured.total, 905);
     assert.equal(measured.messageCount, 3);
   });
@@ -411,8 +349,8 @@ describe("estimation over the mapped transcript", () => {
       entry("user", [textPart("Normal follow-up")]),
     ];
     const measured = measureMessages(messagesOf(v1));
-    assert.equal(measured.exact, 600); // 500 + 100
-    assert.equal(measured.heuristic, 4); // ceil(16 / 4); ignored skipped
+    assert.equal(measured.exact, 600);
+    assert.equal(measured.heuristic, 4);
     assert.equal(measured.total, 604);
     assert.equal(measured.messageCount, 3);
   });
@@ -450,24 +388,18 @@ describe("estimation over the mapped transcript", () => {
       null as unknown as ContextMessageEntry,
     ];
     const mapped = messagesOf(v1);
-    // Ordinals line up with the v1 array; null entries become hidden
-    // empty messages (never null — the core chain assumes non-null).
     assert.equal(mapped.length, 5);
     assert.ok(mapped[0].hidden);
     assert.ok(mapped[2].hidden);
     assert.ok(mapped[4].hidden);
     assert.deepEqual(mapped[0].regions, []);
     const measured = measureMessages(mapped);
-    assert.equal(measured.exact, 150); // 100 + 50
+    assert.equal(measured.exact, 150);
     assert.equal(measured.heuristic, 0);
     assert.equal(measured.total, 150);
     assert.equal(measured.messageCount, 2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// region set() write-back
-// ---------------------------------------------------------------------------
 
 describe("region set() write-back", () => {
   it("content region set rewrites part.text", () => {
@@ -499,7 +431,6 @@ describe("region set() write-back", () => {
   });
 
   it("tool-input region set rewrites a string input verbatim", () => {
-    // Mirrors the prune path's placeholder handling for string inputs.
     const entryToMap = entry("assistant", [
       toolPart("bash", "a command", "out"),
     ]);
@@ -523,11 +454,6 @@ describe("region set() write-back", () => {
   });
 
   it("tool-input region set keeps object input an object for non-parsing text", () => {
-    // Placeholder text never parses as JSON; storing it as a bare string
-    // would make the outbound tool_use.input a string and break the
-    // Anthropic schema (input must be an object).  The placeholder is
-    // wrapped into a `{ pruned }` envelope instead.  Marks are re-applied
-    // every turn, so the write must be idempotent.
     const entryToMap = entry("assistant", [
       toolPart("bash", { cmd: "ls" }, "out"),
     ]);
@@ -543,8 +469,6 @@ describe("region set() write-back", () => {
       JSON.stringify({ pruned: PRUNED_TOOL_ERROR_INPUT_REPLACEMENT }),
     );
 
-    // Re-applying the same placeholder (release re-writes effective marks
-    // every turn) leaves the wrapped object unchanged.
     region.set(PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
     assert.equal(typeof part.state?.input, "object");
     assert.deepEqual(part.state?.input, {
@@ -552,10 +476,6 @@ describe("region set() write-back", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// Null hardening: null entries → hidden empty messages, chain-safe
-// ---------------------------------------------------------------------------
 
 describe("null entry hardening", () => {
   it("null/undefined entries map to hidden empty messages with ordinals preserved", () => {
@@ -565,7 +485,6 @@ describe("null entry hardening", () => {
       undefined as unknown as ContextMessageEntry,
     ]);
     assert.equal(mapped.length, 3);
-    // Never null — the core chain assumes non-null messages.
     for (const msg of mapped) assert.ok(msg !== null);
     assert.ok(mapped[0].hidden);
     assert.ok(mapped[2].hidden);
@@ -582,7 +501,6 @@ describe("null entry hardening", () => {
     ]);
     assert.equal(estimateMessageHeuristic(mapped[0]), 0);
     assert.equal(estimateMessageHeuristic(mapped[2]), 0);
-    // measureMessages does not throw and counts only non-hidden messages.
     assert.doesNotThrow(() => measureMessages(mapped));
     assert.equal(measureMessages(mapped).messageCount, 1);
   });
@@ -593,18 +511,11 @@ describe("null entry hardening", () => {
       entry("user", [textPart("Hello")]),
       undefined as unknown as ContextMessageEntry,
     ]);
-    // canon on a hidden empty message is deterministic and safe.
     assert.equal(canon(snapshot, 0), JSON.stringify(["user", [], [], []]));
-    // computeSpanHash over a transcript containing null-derived entries
-    // does not throw and yields a fixed-length hex hash.
     const hash = computeSpanHash(snapshot, 0, snapshot.messages.length);
     assert.match(hash, /^[0-9a-f]{8}$/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// isInjectableRegion — injection provenance
-// ---------------------------------------------------------------------------
 
 describe("isInjectableRegion", () => {
   it("text-derived content regions are injectable", () => {

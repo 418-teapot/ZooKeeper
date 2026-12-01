@@ -1,20 +1,3 @@
-/**
- * Tests for the pi dual-column todo column renderer (`todo-column.ts`).
- *
- * Boundary: the two pi-facing renderers observed at their returned strings.
- * The row semantics are the core view model's single projection (`todoLines`)
- * and `collapsedSummaryLine`; these tests assert the column's own
- * responsibilities — hue colorization,
- * spinner-frame substitution, completed-row strike styling, the focused-row
- * background band, the `+N more` cap, the empty-plan placeholder, and width
- * truncation measured with pi-tui's `visibleWidth`.  `maxRows` is an explicit
- * input here (the column owns no height opinion), so every expanded call
- * passes the test budget below.
- *
- * The fake theme wraps colors as `<color>…</color>`, the background band as
- * `<selectedBg>…</selectedBg>`, and strikethrough as `~…~`, matching the
- * conventions the fleet widget and todo card tests use.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
@@ -27,20 +10,16 @@ import {
   type TodoColumnThemeLike,
 } from "./todo-column.js";
 
-/** Fake theme: fg/bg wrap with the color name, strikethrough with `~`. */
 const THEME: TodoColumnThemeLike = makeTheme({
   fg: colorTag,
   bg: colorTag,
   strikethrough: (text) => `~${text}~`,
 });
 
-/** The expanded column's row budget the tests exercise. */
 const BUDGET = 7;
 
-/** The empty-plan placeholder text the column emits. */
 const PLACEHOLDER = "待办 —";
 
-/** A phase holding the given task contents, all pending. */
 function pendingPhase(name: string, contents: readonly string[]): TodoPhase {
   return {
     name,
@@ -74,7 +53,6 @@ describe("renderTodoColumn — expanded rows", () => {
         Array.from({ length: 10 }, (_, i) => `t${i + 1}`),
       ),
     ];
-    // header + 10 tasks = 11 projected rows; budget 7 keeps 6 + overflow.
     const rows = renderTodoColumn(phases, {
       width: 40,
       frame: 0,
@@ -161,7 +139,6 @@ describe("renderTodoColumn — expanded rows", () => {
       maxRows: BUDGET,
     });
 
-    // Header only: settled tasks stay hidden until the phase is expanded.
     assert.equal(rows.length, 1, rows.join(" | "));
     assert.ok(rows[0].includes("Done"), rows.join(" | "));
     assert.ok(!rows[0].includes("t1"), rows.join(" | "));
@@ -187,7 +164,6 @@ describe("renderTodoColumn — expanded rows", () => {
       foldOverrides: new Map([["Done", true]]),
     });
 
-    // header + three struck task rows (fits the 7-row budget).
     assert.equal(rows.length, 4, rows.join(" | "));
     assert.ok(rows[0].includes("Done"), rows.join(" | "));
     for (const id of ["t1", "t2", "t3"]) {
@@ -217,7 +193,6 @@ describe("renderTodoColumn — expanded rows", () => {
       foldOverrides: new Map([["Busy", false]]),
     });
 
-    // Header only, carrying the collapsed fold glyph.
     assert.equal(rows.length, 1, rows.join(" | "));
     assert.ok(rows[0].includes("Busy"), rows.join(" | "));
     assert.ok(rows[0].includes("\u25b8"), rows.join(" | "));
@@ -352,7 +327,6 @@ describe("renderTodoCollapsed — summary segment", () => {
 });
 
 describe("renderTodoColumn — scrolling selection", () => {
-  /** A phase with the given number of pending tasks. */
   function manyTasks(count: number): TodoPhase[] {
     return [
       pendingPhase(
@@ -374,7 +348,6 @@ describe("renderTodoColumn — scrolling selection", () => {
     });
 
     assert.ok(rows.length <= 7, `within budget: ${rows.length}`);
-    // The selection stays visible and carries the band.
     const banded = rows.find((row) => row.startsWith("<selectedBg>"));
     assert.ok(banded, rows.join(" | "));
     assert.ok(banded.includes("t8"), banded);
@@ -401,8 +374,6 @@ describe("renderTodoColumn — scrolling selection", () => {
       foldOverrides: new Map([["Done", true]]),
     });
 
-    // The selection sees the same expanded rows the render path emits, so
-    // the band can land on the last enumerated closed task.
     assert.equal(rows.length, 4, rows.join(" | "));
     const banded = rows.find((row) => row.startsWith("<selectedBg>"));
     assert.ok(banded, rows.join(" | "));
@@ -424,8 +395,6 @@ describe("renderTodoColumn — scrolling selection", () => {
       maxRows: 7,
     });
 
-    // A settled phase collapses to one header row, so the clamped selection
-    // can never land on a hidden closed row.
     assert.equal(rows.length, 1, rows.join(" | "));
     assert.ok(rows[0].includes("Done"), rows.join(" | "));
   });
@@ -466,8 +435,6 @@ describe("renderTodoColumn — scrolling selection", () => {
   });
 
   it("never exceeds a budget of 2 (one row + one combined indicator)", () => {
-    // A mid-list selection hides rows on both sides; the column must merge
-    // them into a single indicator so the output stays within two rows.
     const rows = renderTodoColumn(manyTasks(12), {
       width: 40,
       frame: 0,

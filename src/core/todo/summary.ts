@@ -1,35 +1,6 @@
-/**
- * Model-echo summary for the todo state machine.
- *
- * `formatSummary` renders a todo state (plus collected errors from the
- * applying batch) as the compact text returned to the orchestrator after a
- * todo operation. It mirrors the oh-my-pi summary conventions without any
- * truncation cap:
- * - errors lead the output (`Errors: ...`);
- * - open entries (`pending`/`in_progress`) are echoed under a
- *   `Remaining items (N):` header (`Remaining items: none.` when closed);
- * - completed/abandoned tasks are counted only, blocked tasks are counted
- *   separately;
- * - the `Overall:` line reports the closed count, the open count, and the
- *   blocked count;
- * - when later phases already hold completed/abandoned work, an extra note
- *   explains that the in-progress pointer resting behind that work is
- *   expected behavior, not a rollback.
- *
- * @module
- */
-
 import type { TodoPhase } from "./types.js";
 
-/**
- * Render a compact summary of a todo state.
- *
- * @param phases - Todo phases to summarize.
- * @param errors - Errors collected while producing this state (lead the text).
- * @param readOnly - Whether this summary describes a read-only view (changes
- *   the empty-list message).
- * @returns The summary text.
- */
+/** Render the tool reply: errors, open items, totals, and order hints. */
 export function formatSummary(
   phases: readonly TodoPhase[],
   errors: readonly string[],
@@ -45,9 +16,6 @@ export function formatSummary(
   const lines: string[] = [];
   if (errors.length > 0) lines.push(`Errors: ${errors.join("; ")}`);
 
-  // Group the open entries under the oh-my-pi "Remaining items (N):" header.
-  // An all-closed list still prints the "none." variant so the Overall
-  // count below never dangles without a preceding list context.
   const openEntries = tasks.filter(
     (task) => task.status === "pending" || task.status === "in_progress",
   );
@@ -76,9 +44,6 @@ export function formatSummary(
       ".",
   );
 
-  // The normalization postcondition parks the in-progress pointer on the
-  // earliest open task, which can sit behind completed work in later phases.
-  // Spell that out instead of letting it read as a completed task reverting.
   const currentIdx = phases.findIndex((phase) =>
     phase.tasks.some(
       (task) => task.status === "pending" || task.status === "in_progress",

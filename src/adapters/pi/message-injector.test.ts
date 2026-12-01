@@ -1,12 +1,3 @@
-/**
- * Tests for the pi message injector
- * (`src/adapters/pi/message-injector.ts`).
- *
- * The injector wraps pi's fire-and-forget `sendUserMessage`: the text is
- * delivered with the `followUp` delivery mode (safe while streaming), a
- * missing API rejects so the command reports the failure, and an
- * asynchronous delivery rejection is logged instead of thrown.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
@@ -55,7 +46,6 @@ describe("pi message injector", () => {
       createPiMessageInjector(pi).inject("sess-9", "启动调查"),
     );
 
-    // Let the detached catch handler run.
     for (let i = 0; i < 4; i += 1) await Promise.resolve();
 
     const logs = _getBufferForTesting().filter(

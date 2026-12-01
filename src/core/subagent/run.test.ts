@@ -1,11 +1,3 @@
-/**
- * Tests for the lifecycle orchestration in `run.ts`.
- *
- * Covers every remaining run outcome: normal passthrough, driver throw
- * collapse, parent abort propagation (both to the driver signal and to the
- * result), progress pass-through, and the configured run timeout (the timer
- * aborts the driver, which then settles the run as `timeout`).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type {
@@ -15,34 +7,21 @@ import type {
 } from "./driver.js";
 import { runSubagent } from "./run.js";
 
-/**
- * Flush pending microtasks and one macrotask turn.
- *
- * Lets promises queued by synchronous drivers settle before asserting on
- * observable side effects like signal state.
- */
 function tick(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-/** A fresh request for a named agent. */
 function request(agent = "worker") {
   return {
     agent,
     prompt: "do the thing",
-    // Strict mode: a request always carries a configured model.
     model: "Provider/model",
   };
 }
 
-/** A never-aborted parent signal. */
 function freshSignal(): AbortSignal {
   return new AbortController().signal;
 }
-
-// ---------------------------------------------------------------------------
-// Outcome mapping — passthrough
-// ---------------------------------------------------------------------------
 
 describe("runSubagent — driver passthrough", () => {
   it("passes through an ok result unchanged", async () => {
@@ -119,10 +98,6 @@ describe("runSubagent — driver passthrough", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Outcome mapping — driver throw collapse
-// ---------------------------------------------------------------------------
-
 describe("runSubagent — driver throw collapse", () => {
   it("collapses a driver rejection into an error result", async () => {
     const driver: SubagentDriver = {
@@ -155,10 +130,6 @@ describe("runSubagent — driver throw collapse", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Outcome mapping — parent abort
-// ---------------------------------------------------------------------------
 
 describe("runSubagent — parent abort", () => {
   it("propagates a parent abort to the driver signal and yields aborted", async () => {
@@ -214,14 +185,8 @@ describe("runSubagent — parent abort", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Outcome mapping — timeout
-// ---------------------------------------------------------------------------
-
 describe("runSubagent — timeout", () => {
   it("aborts the driver signal when the timeout elapses and reports timeout", async () => {
-    // The driver honors the signal cooperatively, exactly like a host
-    // driver: the timer only aborts, the run ends when the driver returns.
     let observed: AbortSignal | undefined;
     const driver: SubagentDriver = {
       async run(_req, ctx): Promise<SubagentResult> {
@@ -272,8 +237,6 @@ describe("runSubagent — timeout", () => {
   });
 
   it("maps a driver rejection after the timeout onto timeout", async () => {
-    // The timeout reason owns the outcome; the abort-driven rejection never
-    // reaches the caller as an error.
     const driver: SubagentDriver = {
       async run(_req, ctx): Promise<SubagentResult> {
         return new Promise<SubagentResult>((_resolve, reject) => {
@@ -307,7 +270,6 @@ describe("runSubagent — timeout", () => {
       signal: freshSignal(),
       timeoutMs: 10,
     });
-    // A cleared timer never aborts the driver signal afterwards.
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     assert.deepEqual(result, { kind: "ok", text: "done" });

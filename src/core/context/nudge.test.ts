@@ -1,21 +1,3 @@
-/**
- * Tests for the lens-based nudge module (`nudge.ts`).
- *
- * Lens-specific behavior:
- *   - threshold resolution across percentage, absolute, mixed, and
- *     malformed inputs,
- *   - nudge evaluation trigger boundaries ±1 token and the
- *     single-anchor watermark transitions,
- *   - the gates (completed assistant, absent / invalid config, empty
- *     eligible window) and watermark persistence,
- *   - the reminder text assembled from the shared templates,
- *   - the eligibility window computed over the folded, numbered view —
- *     refs and reclaim live in the `mN` address space the model holds,
- *     and a folded interval contributes no reclaim,
- *   - the reclaim credit: a compression's reclaim discounts the measured
- *     water level immediately and is consumed by the next real
- *     measurement, never subtracted twice.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { makeMsg, makeState } from "../../testkits/context.js";
@@ -35,15 +17,6 @@ import { buildProtectionMap } from "./protection-map.js";
 import type { NumberedItem } from "./view-refs.js";
 import { numberView } from "./view-refs.js";
 
-// ---------------------------------------------------------------------------
-// Shared fixtures
-// ---------------------------------------------------------------------------
-
-/**
- * Nudge config resolving against a 200K window: min 120K, max 160K,
- * growth 10K (gentle) / 5K (urgent) — the same thresholds the golden
- * G-NUDGE-01 scenario uses.
- */
 const NUDGE_CONFIG: NudgeConfig = {
   minContext: "60%",
   minContextCap: 200000,
@@ -53,14 +26,6 @@ const NUDGE_CONFIG: NudgeConfig = {
   growthContextCap: 10000,
 };
 
-/**
- * Build this round's numbered view over a transcript.
- *
- * `items` defaults to the unfolded view (one line per message), so a
- * test only names the fold when the folded coordinate system is what it
- * is exercising.  Numbering runs through the production `numberView`, so
- * hidden messages occupy no line exactly as they do in the render.
- */
 function numberedOf(
   messages: HostMessage[],
   items: ViewItem[] = messages.map((_, ordinal) => ({
@@ -72,7 +37,6 @@ function numberedOf(
   return numberView(items, (ordinal) => messages[ordinal].hidden);
 }
 
-/** A summary item folding `[start, end)` of the transcript. */
 function summaryItem(start: number, end: number): ViewItem {
   const block: BlockSpan = {
     start,
@@ -83,10 +47,6 @@ function summaryItem(start: number, end: number): ViewItem {
   return { type: "summary", block };
 }
 
-/**
- * Context inputs for the parity evaluations: a non-empty eligible window
- * whenever a level fires (no protection, no phantom gate, refs present).
- */
 function parityOpts(messages: HostMessage[]): NudgeInjectOptions {
   return {
     contextLimit: 200000,
@@ -96,7 +56,6 @@ function parityOpts(messages: HostMessage[]): NudgeInjectOptions {
   };
 }
 
-/** Injection options for the standalone lens tests over an unfolded view. */
 function injectOpts(messages: HostMessage[]): NudgeInjectOptions {
   return {
     contextLimit: 200000,
@@ -106,14 +65,6 @@ function injectOpts(messages: HostMessage[]): NudgeInjectOptions {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Fixture builders
-// ---------------------------------------------------------------------------
-
-/**
- * Build the two-turn lens nudge view.  Only a1 carries usage
- * (`output: 100 > 0`), so it is the last completed assistant.
- */
 function lensNudgeMessages(
   inputTokens: number,
   cacheRead = 0,
@@ -128,10 +79,6 @@ function lensNudgeMessages(
     makeMsg("assistant", ["done"]),
   ];
 }
-
-// ---------------------------------------------------------------------------
-// Threshold resolution — growth cap
-// ---------------------------------------------------------------------------
 
 describe("resolveThresholds growth cap", () => {
   function grown(
@@ -166,10 +113,6 @@ describe("resolveThresholds growth cap", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// evaluateNudge — gates and watermark persistence
-// ---------------------------------------------------------------------------
 
 describe("evaluateNudge gates", () => {
   it("skips when no completed assistant exists — watermark untouched", () => {
@@ -236,7 +179,6 @@ describe("evaluateNudge gates", () => {
   });
 
   it("persists the anchor but injects nothing when no window is eligible", () => {
-    // activeMessages covers the whole view → empty window.
     const state = makeState();
     const opts = (messages: HostMessage[]): NudgeInjectOptions => ({
       ...injectOpts(messages),
@@ -287,7 +229,6 @@ describe("evaluateNudge gates", () => {
   });
 
   it("keeps the text-only assistant gate (no usage at all)", () => {
-    // A text-only assistant without usage is not completed either.
     const plain = [makeMsg("user", ["hello"]), makeMsg("assistant", ["ok"])];
     const state = makeState(140000);
     const text2 = evaluateNudge(state, plain, NUDGE_CONFIG, {
@@ -297,10 +238,6 @@ describe("evaluateNudge gates", () => {
     assert.equal(state.nudges?.lastNudgeTokens, 140000);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Nudge text assembly
-// ---------------------------------------------------------------------------
 
 describe("nudge text assembly", () => {
   it("assembles the gentle reminder from the shared templates", () => {
@@ -326,8 +263,6 @@ describe("nudge text assembly", () => {
       text.includes("**CONTEXT GROWING — 150000 (75% of 200000 window)**"),
       "gentle header with tokens and percent",
     );
-    // The window is the single line between the first instruction and
-    // the active tail — a1's dense line 2, ~4 tokens.
     assert.ok(
       text.includes(
         "Compressible window: m2–m2 (~4 tokens), both refs inclusive.",
@@ -381,12 +316,7 @@ describe("nudge text assembly", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeEligibility — the window over the folded, numbered view
-// ---------------------------------------------------------------------------
-
 describe("computeEligibility", () => {
-  /** Eight messages whose heuristic estimates are 1..8 tokens. */
   const lensEligMessages: HostMessage[] = [
     makeMsg("user", ["aaaa"]),
     makeMsg("assistant", ["bbbbbbbb"]),
@@ -398,20 +328,12 @@ describe("computeEligibility", () => {
     makeMsg("assistant", ["hhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"]),
   ];
 
-  /** The fixture transcript's unfolded view, one line per message. */
   const lensEligNumbered = numberedOf(lensEligMessages);
 
-  /** Protection map of the fixture: a 2-message tail, no token tail. */
   const lensEligProtection = buildProtectionMap(lensEligMessages, 2, 0);
 
-  /** Gate config with the phantom threshold disabled. */
   const gate: EligibilityConfig = { thresholdTokens: 0 };
 
-  /**
-   * A transcript whose earlier work segment frees 100 tokens and whose
-   * later one frees 10, split by a middle instruction and followed by a
-   * two-message active tail.
-   */
   function bigThenSmall(): HostMessage[] {
     return [
       makeMsg("user", ["instruction"]),
@@ -445,9 +367,6 @@ describe("computeEligibility", () => {
   });
 
   it("advertises the highest-reclaim work segment", () => {
-    // Active tail starts at ordinal 6.  Instructions cut the work at
-    // ordinals 0, 2 and 4, leaving the runs m2 (2 tokens), m4 (4) and
-    // m6 (6): the assistant at ordinal 5 frees the most.
     assert.deepEqual(
       computeEligibility(
         lensEligProtection,
@@ -464,8 +383,6 @@ describe("computeEligibility", () => {
   });
 
   it("advertises the earlier segment when it frees more tokens", () => {
-    // Both segments clear the phantom gate, and the earlier one frees ten
-    // times more than the later one, so view order does not decide.
     const history = bigThenSmall();
     assert.deepEqual(
       computeEligibility(
@@ -479,7 +396,6 @@ describe("computeEligibility", () => {
   });
 
   it("advertises the later segment when both free the same tokens", () => {
-    // A tie goes to the newer segment: m4 sits closer to the active tail.
     const history = bigThenSmall();
     history[3] = makeMsg("assistant", ["z".repeat(400)]);
     assert.deepEqual(
@@ -494,8 +410,6 @@ describe("computeEligibility", () => {
   });
 
   it("skips a segment below the phantom threshold", () => {
-    // The later segment frees 10 tokens, below the 50-token gate, so it
-    // does not compete with the 100-token segment.
     const history = bigThenSmall();
     assert.deepEqual(
       computeEligibility(
@@ -521,8 +435,6 @@ describe("computeEligibility", () => {
   });
 
   it("returns null when the window is empty after renumbering", () => {
-    // The whole window sits inside one folded block and the protection
-    // boundary cuts it off: no line is left inside the window.
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
       summaryItem(1, 6),
@@ -541,9 +453,6 @@ describe("computeEligibility", () => {
   });
 
   it("shrinks the window when token protection is tighter than message count", () => {
-    // The 16-token budget reaches ordinal 5, so the active tail starts
-    // there.  The last work segment is the assistant at ordinal 3 — dense
-    // line m4, 4 heuristic tokens.
     assert.deepEqual(
       computeEligibility(
         buildProtectionMap(lensEligMessages, 2, 16),
@@ -556,8 +465,6 @@ describe("computeEligibility", () => {
   });
 
   it("does not protect a suffix after the last user instruction", () => {
-    // Nothing is protected but the instructions: the work after the last
-    // instruction is still compressible, so the freshest run is m8.
     assert.deepEqual(
       computeEligibility(
         buildProtectionMap(lensEligMessages, 0, 0),
@@ -592,9 +499,6 @@ describe("computeEligibility", () => {
   });
 
   it("gives no line (and no ref) to a hidden message inside the window", () => {
-    // Ordinal 5 is hidden: it occupies no line, so the final work segment
-    // after the last instruction starts at ordinal 6 and keeps its own
-    // ref, while the hidden message adds no reclaim.
     const dirty = [...lensEligMessages];
     dirty[5] = makeMsg("assistant", ["ffffffffffffffffffffff"], {
       hidden: true,
@@ -611,9 +515,6 @@ describe("computeEligibility", () => {
   });
 
   it("excludes a folded interval from the reclaim estimate", () => {
-    // Ordinals 1..5 are folded into one summary line, so the window is
-    // that line plus nothing else: the folded tokens are already spent
-    // and the whole window frees nothing new → silent.
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
       summaryItem(1, 6),
@@ -632,10 +533,6 @@ describe("computeEligibility", () => {
   });
 
   it("addresses only the work segment after the final instruction", () => {
-    // Ordinals 1..3 are folded and ordinal 4 is an instruction.  The
-    // summary line holds no instruction, so it is work, but the active
-    // tail starts at ordinal 6 and the last free run is the assistant at
-    // ordinal 5 — line m4, 6 heuristic tokens.
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
       summaryItem(1, 4),
@@ -656,9 +553,6 @@ describe("computeEligibility", () => {
   });
 
   it("keeps a summary straddling the protection boundary out of the window", () => {
-    // The block covers ordinals 1..6, i.e. it reaches past the boundary
-    // (ordinal 6), and `compress` would reject it as reaching into the
-    // protected tail — so the window ends at the line before it.
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
       summaryItem(1, 7),
@@ -675,10 +569,6 @@ describe("computeEligibility", () => {
   });
 
   it("numbers the window in the folded view, not in transcript ordinals", () => {
-    // One instruction at ordinal 0, then 21 assistants.  Folding the
-    // middle of the work into one line pulls the end ref far below the
-    // ordinal it would address unfolded, and the folded content is not
-    // billed as reclaim again.
     const many: HostMessage[] = [makeMsg("user", ["aaaa"])];
     for (let i = 1; i < 22; i++) {
       many.push(makeMsg("assistant", ["x".repeat(i * 4)]));
@@ -696,9 +586,6 @@ describe("computeEligibility", () => {
     const before = computeEligibility(protection, many, unfolded, gate);
     const after = computeEligibility(protection, many, folded, gate);
     assert.ok(before && after, "both windows eligible");
-    // Unfolded the window ends at the line addressing ordinal 21; folded
-    // the same content is one summary line, so the end ref is m4 and the
-    // 19 folded messages contribute no reclaim.
     assert.equal(after.startRef, "m2");
     assert.equal(after.endRef, "m4");
     assert.ok(
@@ -724,8 +611,6 @@ describe("computeEligibility", () => {
   });
 
   it("advertises work in a transcript without a user message", () => {
-    // No instruction exists, so nothing was ever protected by a
-    // first-user-only rule: the whole work run is eligible.
     const assistantOnly = [
       makeMsg("assistant", ["bbbbbbbb"]),
       makeMsg("assistant", ["dddddddddddddddd"]),
@@ -742,9 +627,6 @@ describe("computeEligibility", () => {
   });
 
   it("keeps 200 steps of work after a single instruction eligible", () => {
-    // One instruction, 200 assistant steps, and an active tail of the
-    // last 10 messages: the work that already left the active tail is
-    // compressible, addressed in dense view lines.
     const history: HostMessage[] = [makeMsg("user", ["instruction"])];
     for (let i = 1; i <= 200; i++) {
       history.push(makeMsg("assistant", ["brief step"]));
@@ -761,10 +643,6 @@ describe("computeEligibility", () => {
   });
 
   it("splits work segments at a middle user instruction", () => {
-    // ordinals 1..3 are large work, ordinal 4 is a middle instruction,
-    // ordinals 5..9 are small work, and the active tail starts at 10.
-    // The last segment is below the phantom threshold, so the earlier
-    // segment is advertised — and it must stop before the instruction.
     const history: HostMessage[] = [makeMsg("user", ["instruction"])];
     for (let i = 1; i <= 3; i++) {
       history.push(makeMsg("assistant", ["x".repeat(400)]));
@@ -797,12 +675,7 @@ describe("computeEligibility", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Reclaim credit — the measured level follows the view immediately
-// ---------------------------------------------------------------------------
-
 describe("reclaim credit (water level)", () => {
-  /** A view whose measured prompt-side total is `measured`. */
   function viewAt(measured: number): HostMessage[] {
     return lensNudgeMessages(measured);
   }
@@ -813,7 +686,6 @@ describe("reclaim credit (water level)", () => {
     creditReclaim(state, 40);
     assert.equal(state.nudges?.pendingReclaimTokens, 140);
 
-    // Non-positive and non-finite bookings are no-ops.
     creditReclaim(state, 0);
     creditReclaim(state, -5);
     creditReclaim(state, Number.NaN);
@@ -823,8 +695,6 @@ describe("reclaim credit (water level)", () => {
   it("drops the water level the moment the reclaim lands", () => {
     const state = makeState(150000);
     creditReclaim(state, 40000);
-    // Measured usage still says 150K; the booked reclaim is what the
-    // view actually costs, and it is below the gentle threshold (120K).
     assert.equal(readLevel(state, 150000), 110000, "pure read discounts");
     assert.equal(state.nudges?.pendingReclaimTokens, 40000, "read is pure");
 
@@ -854,8 +724,6 @@ describe("reclaim credit (water level)", () => {
     });
     assert.equal(state.nudges?.reclaimMeasurement, 150000, "anchored");
 
-    // Another transform of the same round reads the same stale usage —
-    // still not billed, so the discount still applies.
     assert.equal(readLevel(state, 150000), 110000);
     assert.equal(state.nudges?.pendingReclaimTokens, 40000, "still booked");
   });
@@ -868,9 +736,6 @@ describe("reclaim credit (water level)", () => {
     });
     assert.equal(state.nudges?.lastNudgeTokens, 110000);
 
-    // The next API call is billed against the compressed view: its
-    // measurement already includes the reclaim, so subtracting the
-    // credit again would double-count it.
     const later = viewAt(111000);
     evaluateNudge(state, later, NUDGE_CONFIG, parityOpts(later));
     assert.equal(
@@ -885,8 +750,6 @@ describe("reclaim credit (water level)", () => {
       "anchor ratchets on the measured value, not measured minus credit",
     );
 
-    // Growth measured from the same baseline still re-triggers: the
-    // anchor sits at the post-compression level (min 120K, interval 10K).
     const grown = viewAt(130000);
     assert.ok(
       evaluateNudge(state, grown, NUDGE_CONFIG, parityOpts(grown)) !== null,
@@ -898,8 +761,6 @@ describe("reclaim credit (water level)", () => {
   it("reports the discounted level in the reminder text", () => {
     const state = makeState(140000);
     creditReclaim(state, 10000);
-    // Measured 150K − credited 10K = 140K level: no growth over the
-    // anchor, so nothing fires while the credit holds.
     const same = viewAt(150000);
     assert.equal(
       evaluateNudge(state, same, NUDGE_CONFIG, parityOpts(same))?.text,
@@ -907,8 +768,6 @@ describe("reclaim credit (water level)", () => {
       "discounted level matches the anchor",
     );
 
-    // A measurement that moves off the credited one consumes the credit,
-    // so the next evaluation reports the measured value itself.
     const later = viewAt(155000);
     const decision = evaluateNudge(
       state,

@@ -1,16 +1,3 @@
-/**
- * Tests for the settle commit gate (`commit.ts`).
- *
- * The gate is the one place a host turns a verdict into a delivered wake, so
- * these tests drive it over the real engine and a recording delivery.  The
- * boundary is `commitSettle` itself: the host-visible contract is which
- * strategies run, whether a wake is charged, and whether the delivery
- * starts — never the gate's internals.
- *
- * A cancelled settle is normal silence: it consults no further strategy and
- * commits nothing.  A cancellation that lands once the delivery started
- * keeps the charge, so a stop can never become an unbounded retry loop.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { restoreEnv, saveEnv } from "../../testkits/env.js";
@@ -31,7 +18,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** A promise plus its resolvers, used to hold work mid-flight. */
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
@@ -42,21 +28,16 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** The one strategy name under test (the budget account key). */
 const WAKER = "waker";
 
-/** A wake verdict. */
 const WAKE: Decision = { kind: "wake", text: "go" };
 
-/** A silence verdict with no strategy-specific gate. */
 const SILENT: Decision = { kind: "silence", reason: "empty" };
 
-/** A settled turn that made a tool call, under `signal`. */
 function request(signal: AbortSignal): SettleRequest {
   return { cause: "settled", hadActivity: true, signal };
 }
 
-/** Build one session handle whose single strategy answers `handle`. */
 function session(
   handle: (input: SettledInput) => Promise<Decision>,
   maxWakes = 3,
@@ -65,7 +46,6 @@ function session(
   return engine.createSession("s1");
 }
 
-/** The judge events the gate and the engine wrote, in log order. */
 function judgeEvents(): string[] {
   const names = new Set(["settle_cancelled", "wake_injected", "settle_silent"]);
   return _getBufferForTesting()
@@ -206,7 +186,6 @@ describe("commitSettle — commit", () => {
     assert.equal(await pending, "sent", "the started delivery is awaited");
     assert.equal(loop.used(WAKER), 1, "the charge stands");
 
-    // A spent budget silences the next settle: the stop cannot re-wake.
     let redelivered = 0;
     const again = await commitSettle(
       loop,

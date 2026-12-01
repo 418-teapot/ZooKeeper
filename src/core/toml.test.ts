@@ -1,13 +1,3 @@
-/**
- * Integration tests for the vendored smol-toml 1.7.1 parser
- * (`vendor/smol-toml/`) — the parser pi.ts uses at runtime to read
- * config.toml.
- *
- * The parser's syntax behavior is covered by upstream's own test suite;
- * this file guards the contract ZooKeeper depends on: extracting the
- * `[zoo.*]` section (and the poly and mono profiles' five arrays) from
- * the real config.toml, plus a multi-line array smoke check.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";

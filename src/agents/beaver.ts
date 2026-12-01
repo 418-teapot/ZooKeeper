@@ -7,9 +7,7 @@ import {
   SUBAGENT_PROMPT_HINT,
 } from "./parts.js";
 
-/**
- * Complete prompt for the beaver agent.
- */
+/** Prompt of the beaver agent: implements a delegated coding goal. */
 export const BEAVER_PROMPT = `<Role>
 你是 beaver，一个代码实现 agent。你的职责是将编排器交付的编码目标落实为符合验收条件的代码变更。你可以借助其他 agent 查找信息，但实现判断、代码修改和结果核验由你负责。
 </Role>

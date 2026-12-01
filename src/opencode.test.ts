@@ -1,13 +1,3 @@
-/**
- * Tests for the OpenCode plugin entry point.
- *
- * Covers the plugin object `src/opencode.ts` derives from the composition:
- * which hook handlers exist for a profile-driven selection and for a null
- * profile, and the `/go` handoff executor derived from the selection.
- * The behavior of each handler is covered by the adapter tests
- * (`adapters/opencode/`), and profile-driven registration by
- * `opencode.mode.test.ts`.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _resetOpenCodeProcessStateForTesting } from "./adapters/opencode/process.js";
@@ -21,15 +11,7 @@ afterEach(() => {
   _resetForTesting();
 });
 
-// ---------------------------------------------------------------------------
-// Plugin wiring smoke test — hook handlers exist on the plugin object.
-// Existence only; the behavior of each handler is covered by the hook tests
-// (which drive the hook-directory adapters directly).  Profile-driven
-// registration is covered in `src/opencode.mode.test.ts`.
-// ---------------------------------------------------------------------------
-
 describe("plugin wiring", () => {
-  /** A minimal full-profile zoo config (mirrors [zoo.mode.poly]). */
   const POLY_ZOO = {
     mode: {
       poly: {
@@ -50,13 +32,6 @@ describe("plugin wiring", () => {
     },
   };
 
-  /**
-   * A client stub answering the pre-read `config.get` with the host's
-   * agent table, exactly as the real SDK client does.
-   *
-   * @param agent - The host `config.agent` table.
-   * @returns The client stub.
-   */
   function hostClient(agent: Record<string, any>): Record<string, any> {
     return { config: { get: async () => ({ data: { agent } }) } };
   }
@@ -88,10 +63,6 @@ describe("plugin wiring", () => {
   });
 
   it("exposes only the infrastructure hooks when the profile is null", async () => {
-    // An empty zoo config has no [zoo.mode.*] section — every
-    // profile-driven registration is skipped.
-    // A disabled selection needs no host config: the client exposes no
-    // `config.get` at all and the entry point must not ask for one.
     const plugin = (await buildPlugin({ client: {} }, {})) as Record<
       string,
       unknown
@@ -118,12 +89,7 @@ describe("plugin wiring", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// /go handoff executor derived from the selection
-// ---------------------------------------------------------------------------
-
 describe("plugin wiring — /go handoff executor", () => {
-  /** A workspace with one approved (planning-done) plan. */
   function planWorkspace(): string {
     const dir = makeTmpDir("zoo-go-handoff");
     writePlanFile(
@@ -135,7 +101,6 @@ describe("plugin wiring — /go handoff executor", () => {
     return dir;
   }
 
-  /** A client that records the agent every created session carries. */
   function recordingClient(created: string[]): Record<string, unknown> {
     return {
       session: {
@@ -149,11 +114,6 @@ describe("plugin wiring — /go handoff executor", () => {
     };
   }
 
-  /**
-   * A client recording the executor each handoff step was given: the
-   * created session, the `promptAsync` reference, and the silent
-   * confirmation text.
-   */
   function executorClient(recorded: {
     created: string[];
     delivered: string[];
@@ -177,13 +137,6 @@ describe("plugin wiring — /go handoff executor", () => {
     };
   }
 
-  /**
-   * Answer the pre-read `config.get` with the host's agent table.
-   *
-   * @param client - The stub client.
-   * @param agent - The host `config.agent` table.
-   * @returns The client, extended with `config.get`.
-   */
   function withAgentTable(
     client: Record<string, unknown>,
     agent: Record<string, any>,
@@ -191,7 +144,6 @@ describe("plugin wiring — /go handoff executor", () => {
     return { ...client, config: { get: async () => ({ data: { agent } }) } };
   }
 
-  /** Run the `/go` command through the assembled hook. */
   async function runGo(
     plugin: Record<string, any>,
     sessionID: string,
@@ -209,8 +161,6 @@ describe("plugin wiring — /go handoff executor", () => {
     const dir = planWorkspace();
     const created: string[] = [];
     try {
-      // The profile lists mola before dolphin; the executor must follow
-      // the declared orchestrator role, never the profile's agent order.
       const plugin = (await buildPlugin(
         {
           client: withAgentTable(recordingClient(created), {
@@ -277,8 +227,6 @@ describe("plugin wiring — /go handoff executor", () => {
 
       await runGo(plugin, "ses-parent");
 
-      // One executor for the whole handoff: the created session, the
-      // model-visible reference, and the silent confirmation.
       assert.deepEqual(recorded.created, ["dolphin"]);
       assert.deepEqual(recorded.delivered, ["dolphin"]);
       assert.deepEqual(recorded.confirmed, ["Plan handed off to dolphin."]);
@@ -291,9 +239,6 @@ describe("plugin wiring — /go handoff executor", () => {
     const dir = planWorkspace();
     const created: string[] = [];
     try {
-      // beaver is a subagent and the orchestrator is absent: the selection
-      // is invalid, so this configuration registers nothing — the
-      // infrastructure hooks keep working and no unit factory runs.
       const plugin = (await buildPlugin(
         {
           client: withAgentTable(recordingClient(created), {

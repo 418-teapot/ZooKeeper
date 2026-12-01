@@ -1,21 +1,3 @@
-/**
- * Tests for the pure edit computation of the release phase
- * (`release.computeEdits`) and the flip step (`flipReleasedMarks`).
- *
- * Two layers:
- * 1. **Selection** — for a given state, transcript, and options,
- *    `computeEdits` returns exactly the edits the release phase would
- *    write: unprotected effective marks always, pending marks only when
- *    the releasedPercent gate flips them, and never for unresolvable
- *    anchors (vanished messages, out-of-range region indices, marks
- *    without a region index).  The placeholder text mirrors the
- *    release discriminator: tool-output anchors carry the output
- *    placeholder, tool-input anchors the error-input placeholder.
- * 2. **Round result** — applying the selected edits through the
- *    testkit backing and flipping the released marks yields the
- *    transcript region texts the release phase produces, across
- *    gate-open/closed and defensive-anchor fixtures.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -39,35 +21,12 @@ import {
 import { contentFingerprint } from "./spanhash.js";
 import { markKey, RECALL_MAX_CHARS, type SessionState } from "./state.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
-/** Output long enough to reclaim tokens against the output placeholder. */
 const LONG_OUTPUT = "x".repeat(500);
 
-/**
- * The round's protection map with both windows disabled: nothing is
- * protected, so every seeded mark is eligible.
- *
- * @param history - The transcript.
- * @returns The frozen protection map.
- */
 function openProtection(history: HostMessage[]): ProtectionMap {
   return buildProtectionMap(history, 0, 0);
 }
 
-/**
- * Seed a lens mark for the given region.
- *
- * `regionIndex` is optional: pass undefined to seed a mark without a
- * region index (the unresolvable-anchor shape).  `content` is the mark's
- * content snapshot and defaults to the fixture's long tool output, so it
- * matches the region it addresses unless a test states otherwise.  The
- * stored snapshot and the fingerprint are the ones `addPendingMark`
- * writes for the same content: a truncated snapshot over the full-text
- * fingerprint.
- */
 function seedMark(
   state: SessionState,
   ordinal: number,
@@ -82,12 +41,6 @@ function seedMark(
   if (mark !== undefined) mark.contentHash = contentFingerprint(content);
 }
 
-/**
- * Seed a mark that carries no content fingerprint.
- *
- * The shape of a file written before fingerprints existed, or of a
- * hand-written record: the anchor check has no proof of the content.
- */
 function seedUnhashed(
   state: SessionState,
   ordinal: number,
@@ -106,7 +59,6 @@ function seedUnhashed(
   });
 }
 
-/** An assistant message with two bash calls (four regions: in/out/in/out). */
 function twoCallAssistant(): HostMessage {
   return makeAssistantMsg({
     toolCalls: [
@@ -116,7 +68,6 @@ function twoCallAssistant(): HostMessage {
   });
 }
 
-/** Apply edits through the testkit backing, mirroring the adapter loop. */
 function applyEdits(messages: HostMessage[], edits: RegionEdit[]): void {
   for (const edit of edits) {
     if (edit.regionIndex === undefined) continue;
@@ -124,28 +75,12 @@ function applyEdits(messages: HostMessage[], edits: RegionEdit[]): void {
   }
 }
 
-/** All region texts of a transcript, flattened in ordinal order. */
 function regionTexts(messages: HostMessage[]): string[] {
   return messages.flatMap((message) =>
     message.regions.map((region) => region.get()),
   );
 }
 
-/**
- * Run the release round over independently seeded copies and return the
- * applied transcript texts.
- *
- * The full release contract: `computeEdits` selects the round's edits,
- * they are applied through the testkit backing, and
- * `flipReleasedMarks` flips the released marks.  Only the resulting
- * region texts are asserted — the expected texts are literal in each
- * test.
- *
- * @param seed - Seeds the mark collection on the state.
- * @param messages - Builds a fresh transcript.
- * @param options - Release gate inputs.
- * @returns All region texts of the applied transcript, in ordinal order.
- */
 function runRelease(
   seed: (state: SessionState) => void,
   messages: () => HostMessage[],
@@ -163,10 +98,6 @@ function runRelease(
   flipReleasedMarks(state, roundOptions);
   return regionTexts(lens);
 }
-
-// ===========================================================================
-// computeEdits selection
-// ===========================================================================
 
 describe("computeEdits selection", () => {
   it("effective output marks yield the output placeholder at the anchor region", () => {
@@ -368,10 +299,6 @@ describe("computeEdits selection", () => {
   });
 });
 
-// ===========================================================================
-// Release round result
-// ===========================================================================
-
 describe("release round result", () => {
   it("mixed effective and gate-released marks land their placeholders", () => {
     const texts = runRelease(
@@ -398,9 +325,8 @@ describe("release round result", () => {
   it("error-input and output marks both land across a gate flip", () => {
     const texts = runRelease(
       (state) => {
-        // Equality at 5% of 100_000 = 5000 pending tokens.
-        seedMark(state, 0, 0, false, 3000, '"ls"'); // tool-input
-        seedMark(state, 0, 1, false, 2000); // tool-output
+        seedMark(state, 0, 0, false, 3000, '"ls"');
+        seedMark(state, 0, 1, false, 2000);
       },
       () => [makeToolMsg("bash", '"ls"', LONG_OUTPUT)],
       { promptTokens: 100_000, releasedPercent: 5, pendingViewChange: false },
@@ -456,10 +382,10 @@ describe("release round result", () => {
   it("defensive anchors leave only the resolvable region replaced", () => {
     const texts = runRelease(
       (state) => {
-        seedMark(state, 0, 1, true, 100); // valid
-        seedMark(state, 7, 1, true, 100); // vanished message
-        seedMark(state, 0, 9, false, 100); // out-of-range region
-        seedMark(state, 1, undefined, false, 100); // no region index
+        seedMark(state, 0, 1, true, 100);
+        seedMark(state, 7, 1, true, 100);
+        seedMark(state, 0, 9, false, 100);
+        seedMark(state, 1, undefined, false, 100);
       },
       () => [twoCallAssistant()],
       { promptTokens: 100_000, releasedPercent: 0, pendingViewChange: false },
@@ -476,14 +402,11 @@ describe("release round result", () => {
     const seed = (state: SessionState): void => {
       seedMark(state, 0, 1, true, 100);
     };
-    // First release.
     const first = runRelease(seed, () => [twoCallAssistant()], {
       promptTokens: 100_000,
       releasedPercent: 5,
       pendingViewChange: false,
     });
-    // Second release over the same already-replaced transcript — both
-    // passes carry the same placeholder text.
     const second = runRelease(seed, () => [twoCallAssistant()], {
       promptTokens: 100_000,
       releasedPercent: 5,
@@ -498,10 +421,6 @@ describe("release round result", () => {
     assert.deepEqual(second, first);
   });
 });
-
-// ===========================================================================
-// Anchor content check
-// ===========================================================================
 
 describe("anchor content check", () => {
   const gate: ReleaseOptions = {
@@ -634,10 +553,6 @@ describe("anchor content check", () => {
     ]);
   });
 });
-
-// ===========================================================================
-// Read-side materialization
-// ===========================================================================
 
 describe("materializeEffectiveMarks anchor check", () => {
   it("shifted anchor over foreign content — the new text stays visible", () => {

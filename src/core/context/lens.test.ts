@@ -1,12 +1,3 @@
-/**
- * Tests for the host-agnostic context lens (`lens.ts`) and its in-memory
- * testkit (`../testkits/context.ts`).
- *
- * Covers: region read semantics (text replacement goes through the
- * testkit `setRegionText` helper), hidden/usage field shapes, ViewItem
- * discriminated-union narrowing, the three testkit constructors'
- * region-kind layouts, and the region helper.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -20,29 +11,16 @@ import {
 import type { HostMessage, ViewItem } from "./lens.js";
 import { computeUnits, regionsOfKind } from "./lens.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Collapse a message to its observable text surface: per-region
- * `[kind, text]` pairs.  Avoids coupling assertions to testkit internals.
- */
 function regionSurface(msg: HostMessage): Array<[string, string]> {
   return msg.regions.map((r) => [r.kind, r.get()]);
 }
 
-/** Narrow a ViewItem to a short description, exercising union narrowing. */
 function describeViewItem(item: ViewItem): string {
   if (item.type === "original") {
     return `original:${item.start}-${item.end}`;
   }
   return `summary:${item.block.start}-${item.block.end}:${item.block.summary}`;
 }
-
-// ---------------------------------------------------------------------------
-// makeMsg
-// ---------------------------------------------------------------------------
 
 describe("makeMsg", () => {
   it("builds content regions from the given texts, in order", () => {
@@ -77,10 +55,6 @@ describe("makeMsg", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Region text replacement
-// ---------------------------------------------------------------------------
-
 describe("region text replacement", () => {
   it("setRegionText rewrites the backing so a later get reads the new text", () => {
     const msg = makeMsg("user", ["before"]);
@@ -101,10 +75,6 @@ describe("region text replacement", () => {
     assert.equal(msg.regions[0].get(), "a");
   });
 });
-
-// ---------------------------------------------------------------------------
-// makeToolMsg
-// ---------------------------------------------------------------------------
 
 describe("makeToolMsg", () => {
   it("produces tool-input then tool-output regions with the given texts", () => {
@@ -146,10 +116,6 @@ describe("makeToolMsg", () => {
     assert.deepEqual(projectMessages([assistant]).invocations, []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// makeAssistantMsg
-// ---------------------------------------------------------------------------
 
 describe("makeAssistantMsg", () => {
   it("lays out content, thinking, then tool call pairs in order", () => {
@@ -228,10 +194,6 @@ describe("makeAssistantMsg", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ViewItem
-// ---------------------------------------------------------------------------
-
 describe("ViewItem", () => {
   it("narrows the discriminated union on the type field", () => {
     const items: ViewItem[] = [
@@ -263,10 +225,6 @@ describe("ViewItem", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeUnits
-// ---------------------------------------------------------------------------
-
 describe("computeUnits", () => {
   it("partitions into single messages when no invocation is paired", () => {
     assert.deepEqual(computeUnits([], 3), [
@@ -278,9 +236,6 @@ describe("computeUnits", () => {
   });
 
   it("merges parallel calls that share one input ordinal into a single unit", () => {
-    // Two calls in message 1, their results in messages 2 and 3 (the pi
-    // cross-message shape).  The shared input links all three messages
-    // into one unit, so a fold range cannot split the batch.
     const history: HostMessage[] = [
       makeMsg("user", ["q"]),
       makeAssistantMsg({
@@ -337,7 +292,6 @@ describe("computeUnits", () => {
       }),
     ];
     const projection = projectMessages(history);
-    // Strip the output half to model a call still in flight.
     projection.invocations[0].output = undefined;
     assert.deepEqual(computeUnits(projection.invocations, history.length), [
       { start: 0, end: 1 },
@@ -346,8 +300,6 @@ describe("computeUnits", () => {
   });
 
   it("degenerates to single messages when call and result share an ordinal", () => {
-    // The OpenCode shape: one message holds both regions, so the edge is
-    // a self-edge and the unit is that single message.
     const history: HostMessage[] = [
       makeMsg("user", ["q"]),
       makeToolMsg("bash", "in", "out"),
@@ -376,10 +328,6 @@ describe("computeUnits", () => {
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// regionsOfKind
-// ---------------------------------------------------------------------------
 
 describe("regionsOfKind", () => {
   it("filters regions by kind, preserving order", () => {

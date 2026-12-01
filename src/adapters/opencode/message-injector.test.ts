@@ -1,13 +1,3 @@
-/**
- * Tests for the OpenCode message injector
- * (`src/adapters/opencode/message-injector.ts`).
- *
- * The injector is exercised against a fake `InjectorClient`: the
- * injected text goes to `session.promptAsync` with the resolved session
- * agent (never omitting it, which would switch the session identity),
- * the agent falls back to `session.get`, and every unavailable or
- * unresolvable case rejects so the command surfaces the failure.
- */
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -30,12 +20,9 @@ afterEach(() => {
   _resetForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 });
 
-/** One recorded `promptAsync` invocation. */
 interface PromptCall {
   path: { id: string };
   body?: {
@@ -44,7 +31,6 @@ interface PromptCall {
   };
 }
 
-/** Build a fake client recording `promptAsync` calls. */
 function makeClient(options: { promptRejects?: Error; agent?: string }): {
   client: InjectorClient;
   calls: PromptCall[];

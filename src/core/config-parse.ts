@@ -1,24 +1,3 @@
-/**
- * Framework-independent config parsing for the ZooKeeper plugin.
- *
- * All parsing functions read the zoo config (the `zoo` section of
- * `config.toml`, compiled into the host config by `install.py`) and turn
- * it into typed, validated structures consumed by the plugin hooks.
- *
- * Every config section follows the same "whole-section discard" contract:
- * a section whose keys are individually optional keeps each present key
- * only when it is valid; ANY present-but-invalid (or, for strict sections,
- * any missing) key invalidates the WHOLE section — the section becomes
- * `undefined` (fail to skip) and exactly one warn is logged with the
- * offending key/value.
- *
- * Zero OpenCode framework dependencies — only the shared logger, core
- * regexes, and the node stdlib (fs/os/path, for the mode state file) are
- * imported, so this module is importable from any TS runtime.
- *
- * @module
- */
-
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -41,32 +20,12 @@ import type { AgentPermissionMap } from "./permissions/deny-tools.js";
 import { extractDeniedTools } from "./permissions/deny-tools.js";
 import type { ValidationLimits } from "./validate.js";
 
-// ---------------------------------------------------------------------------
-// Key-check table pattern
-// ---------------------------------------------------------------------------
-
-/** One row of a declarative config key-check table. */
 type KeyCheck = [key: string, value: unknown, isValid: (v: unknown) => boolean];
 
-/**
- * Find the first row whose value fails its validator.
- *
- * @param checks - The key-check table for a config section.
- * @returns The first offending row, or `undefined` when every row passes.
- */
 function findBadKey(checks: KeyCheck[]): KeyCheck | undefined {
   return checks.find(([, value, isValid]) => !isValid(value));
 }
 
-/**
- * Log the single "section invalid" warn for an offending key.
- *
- * Event name is `<section>_config_invalid` (e.g. `nudge_config_invalid`),
- * carrying the offending key and value so the config edit is actionable.
- *
- * @param section - The config section name (prefix of the log event).
- * @param bad - The offending key-check row.
- */
 function warnSectionInvalid(section: string, bad: KeyCheck): void {
   log.warn({
     hook: "config",
@@ -76,15 +35,8 @@ function warnSectionInvalid(section: string, bad: KeyCheck): void {
   });
 }
 
-/**
- * A removed config key and the key that replaces it.
- *
- * `from` / `to` are full TOML paths so the migration warn names both the
- * dead location and the live one.
- */
 type RemovedKey = { key: string; from: string; to: string };
 
-/** Keys removed from the `[zoo.context]` core group. */
 const REMOVED_CONTEXT_KEYS: readonly RemovedKey[] = [
   {
     key: "protected_messages",
@@ -93,7 +45,6 @@ const REMOVED_CONTEXT_KEYS: readonly RemovedKey[] = [
   },
 ];
 
-/** Keys removed from the `[zoo.context.compress]` section. */
 const REMOVED_COMPRESS_KEYS: readonly RemovedKey[] = [
   {
     key: "protected_tokens",
@@ -102,16 +53,6 @@ const REMOVED_COMPRESS_KEYS: readonly RemovedKey[] = [
   },
 ];
 
-/**
- * Log one migration warn per removed key that is still present.
- *
- * Event name is `context_config_key_removed`, carrying the removed key
- * and its replacement path.  The removed value is never read: the warn
- * only reports that the key is dead.
- *
- * @param table - The raw config table that may still carry removed keys.
- * @param removed - The removed keys this table used to hold.
- */
 function warnRemovedKeys(table: unknown, removed: readonly RemovedKey[]): void {
   if (table === null || typeof table !== "object" || Array.isArray(table)) {
     return;
@@ -129,34 +70,12 @@ function warnRemovedKeys(table: unknown, removed: readonly RemovedKey[]): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Mode state file (multi-profile selection)
-// ---------------------------------------------------------------------------
-
-/**
- * Resolve the path of the mode state file.
- *
- * `ZOO_MODE_FILE` (an env var set by the installer or by tests) overrides
- * the default `~/.zoo/mode.json`.  The override lets tests point the file
- * at a temp path without touching the real home directory.
- *
- * @returns The absolute path of the mode state file.
- */
 function resolveModeFilePath(): string {
   const override = process.env.ZOO_MODE_FILE;
   if (override) return override;
   return join(homedir(), ".zoo", "mode.json");
 }
 
-/**
- * Log the single "mode state file invalid" warn.
- *
- * Event name is `mode_file_invalid`, carrying the resolved path and the
- * failure reason so the state file is easy to repair.
- *
- * @param reason - Why the state file failed to select a profile.
- * @param extra - Additional fields (e.g. the requested mode name).
- */
 function warnModeFileInvalid(
   reason: string,
   extra?: Record<string, unknown>,
@@ -170,15 +89,6 @@ function warnModeFileInvalid(
   });
 }
 
-/**
- * Read the active mode name from the mode state file.
- *
- * The file is JSON of the shape `{"mode": "<profile-name>"}`.  Fail
- * closed: a missing/unreadable file, malformed JSON, a non-object root,
- * or a non-string `mode` field yields `null` with exactly one warn.
- *
- * @returns The mode name, or `null` when the file cannot select one.
- */
 function readModeFile(): string | null {
   let text: string;
   try {
@@ -208,53 +118,27 @@ function readModeFile(): string | null {
   return modeName;
 }
 
-// ---------------------------------------------------------------------------
-// Shared validators (absent-OK semantics)
-// ---------------------------------------------------------------------------
-
-/** Accept `undefined` or a finite number `>= 0`. */
 const isOptionalNonNegativeNumber = (v: unknown): boolean =>
   v === undefined || (typeof v === "number" && Number.isFinite(v) && v >= 0);
 
-/** Accept `undefined` or a finite number `> 0`. */
 const isOptionalPositiveNumber = (v: unknown): boolean =>
   v === undefined || (typeof v === "number" && Number.isFinite(v) && v > 0);
 
-/** Accept `undefined` or a positive finite integer. */
 const isOptionalPositiveInteger = (v: unknown): boolean =>
   v === undefined || (typeof v === "number" && Number.isInteger(v) && v > 0);
 
-/** Accept `undefined` or an array of strings. */
 const isOptionalStringArray = (v: unknown): boolean =>
   v === undefined ||
   (Array.isArray(v) && v.every((t: unknown) => typeof t === "string"));
 
-/** Accept a positive finite integer. */
 const isPositiveInteger = (v: unknown): boolean =>
   typeof v === "number" && Number.isInteger(v) && v > 0;
 
-/** Accept `undefined` or a finite number in `[0, 100]`. */
 const isOptionalPercent = (v: unknown): boolean =>
   v === undefined ||
   (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
 
-// ---------------------------------------------------------------------------
-// Config parsers
-// ---------------------------------------------------------------------------
-
-/**
- * Extract word-count limits from the `[zoo.validation]` section.
- *
- * Whole-section discard: when the section is present and ANY present key
- * is invalid (non-number, non-finite, zero, or negative), both
- * `contextWordLimit` and `promptWordLimit` become `undefined` and exactly
- * one warn (`validation_config_invalid`) is logged.  Absent keys are fine
- * (their value stays `undefined`), and an absent section produces
- * `undefined` fields silently.
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The parsed limits (fields `undefined` when not configured).
- */
+/** Reads validation word limits; a bad section yields no limits. */
 export function parseLimits(zooConfig: any): ValidationLimits {
   const v = zooConfig.validation as Record<string, unknown> | undefined;
   if (v == null) {
@@ -277,21 +161,7 @@ export function parseLimits(zooConfig: any): ValidationLimits {
   };
 }
 
-/**
- * Extract the ask-tool config from the `[zoo.ask]` section.
- *
- * Fail to skip with zero invented defaults: an absent section yields
- * `undefined` silently; a malformed section (non-object, unknown key,
- * or a present-but-invalid `timeout` — non-number, non-finite, zero, or
- * negative) yields `undefined` and exactly one `ask_config_invalid`
- * warn.  A present section without a valid `timeout` key yields an
- * `AskConfig` whose `timeoutSeconds` is `undefined` — the ask tool then
- * waits indefinitely (there is no default timeout seconds value).
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The parsed ask config, or `undefined` when the section is
- *   absent or invalid.
- */
+/** Reads the ask section; a missing or invalid section yields undefined. */
 export function parseAskConfig(zooConfig: any): AskConfig | undefined {
   const a = zooConfig.ask as unknown;
   if (a == null) return undefined;
@@ -319,37 +189,17 @@ export function parseAskConfig(zooConfig: any): AskConfig | undefined {
   return { timeoutSeconds: table.timeout as number | undefined };
 }
 
-/**
- * Largest delay `setTimeout` accepts, in milliseconds.
- *
- * A larger delay overflows the timer and fires after 1 ms instead.
- */
 const TIMER_MAX_DELAY_MS = 2_147_483_647;
 
-/** Largest subagent timeout in seconds (the run multiplies it by 1000). */
 const MAX_SUBAGENT_TIMEOUT_SECONDS = TIMER_MAX_DELAY_MS / 1000;
 
-/** Accept `undefined` or a timeout the millisecond timer can hold. */
 const isOptionalSubagentTimeout = (v: unknown): boolean =>
   v === undefined ||
   (isOptionalPositiveNumber(v) &&
     (v as number) <= MAX_SUBAGENT_TIMEOUT_SECONDS);
 
 /**
- * Extract the subagent config from the `[zoo.subagent]` section.
- *
- * Fail to skip with zero invented defaults: an absent section yields
- * `undefined` silently; a malformed section (non-object, unknown key, or
- * a present-but-invalid `timeout` — non-number, non-finite, zero, negative,
- * or above the timer limit) yields `undefined` and exactly one
- * `subagent_config_invalid` warn.  A present section without a valid
- * `timeout` key yields a `SubagentConfig` whose `timeoutSeconds` is
- * `undefined` — a run then waits without a time limit (there is no default
- * timeout seconds value).
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The parsed subagent config, or `undefined` when the section is
- *   absent or invalid.
+ * Reads the subagent section; a missing or invalid section yields undefined.
  */
 export function parseSubagentConfig(
   zooConfig: any,
@@ -385,19 +235,7 @@ export function parseSubagentConfig(
 }
 
 /**
- * Extract the auto-continuation config from the `[zoo.continuation]` section.
- *
- * Fail to skip with zero invented defaults: an absent section yields
- * `undefined` silently; a malformed section (non-object, unknown key, or
- * a missing/invalid `max_wakes` — non-number, non-integer, zero, or
- * negative) yields `undefined` and exactly one
- * `continuation_config_invalid` warn.  A valid section always carries a
- * positive-integer `maxWakes`; hosts disable continuation entirely
- * when this parser returns `undefined`.
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The parsed continuation config, or `undefined` when the
- *   section is absent or invalid.
+ * Reads the continuation section; absent or invalid yields undefined.
  */
 export function parseContinuationConfig(
   zooConfig: any,
@@ -433,22 +271,7 @@ export function parseContinuationConfig(
 }
 
 /**
- * Extract the auto-debug config from the `[zoo.autodebug]` section.
- *
- * Fail to skip with zero invented defaults: an absent section yields
- * `undefined` silently; a malformed section (non-object, unknown key, or
- * a missing/invalid `max_wakes` — which must be a positive integer)
- * yields `undefined` and exactly one `autodebug_config_invalid` warn.  A
- * valid section always carries the positive-integer `max_wakes`; the
- * auto-debug strategy contributes nothing when this parser returns
- * `undefined`.  A `verify_timeout_ms` key is rejected as unknown: the
- * per-run bound now derives from each Case's declared criterion timeout,
- * not from config.  `summary_tail_lines` is likewise unknown: the wake
- * text no longer injects a summary tail.
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The parsed auto-debug config, or `undefined` when the section
- *   is absent or invalid.
+ * Reads the autodebug section; absent or invalid yields undefined.
  */
 export function parseAutoDebugConfig(
   zooConfig: any,
@@ -483,18 +306,6 @@ export function parseAutoDebugConfig(
   return { maxWakes: table.max_wakes as number };
 }
 
-/**
- * Parse a single `[zoo.mode.<name>]` sub-table into a `ModeProfile`.
- *
- * Whole-section discard: a present-but-invalid category (non-array or
- * non-string elements) invalidates the WHOLE profile with exactly one
- * `mode_config_invalid` warn; a non-object profile value warns the same.
- * Unknown keys are ignored; an absent category becomes an empty list.
- *
- * @param name - The profile name (the sub-table key).
- * @param profile - The raw sub-table value.
- * @returns The parsed profile, or `null` when invalid.
- */
 function parseProfileEntry(name: string, profile: unknown): ModeProfile | null {
   if (
     profile === null ||
@@ -532,31 +343,7 @@ function parseProfileEntry(name: string, profile: unknown): ModeProfile | null {
 }
 
 /**
- * Extract the active mode profile from the `[zoo.mode.*]` section.
- *
- * `zoo.mode` holds the declared profiles — `[zoo.mode.<name>]`
- * sub-tables whose category lists (agents / skills / hooks / tools /
- * commands) declare which loadable units the plugin registers.  A single
- * sub-table is the active profile, used as-is (the mode state file is NOT
- * consulted — backward compatible with existing single-profile
- * installs).  With multiple sub-tables the active profile is read from
- * the mode state file (`~/.zoo/mode.json`, overridable via
- * `ZOO_MODE_FILE`): the file's `mode` field must name one of the
- * declared profiles.  Fail to skip: an absent, empty, malformed section,
- * or a multi-profile selection that fails (file missing/unreadable/
- * malformed, or naming an unknown profile) yields `null` and every
- * profile-driven registration is skipped — no default profile, no
- * fallback to a full load.  Unknown keys inside the profile are ignored;
- * an absent category becomes an empty list.
- *
- * Whole-section discard: a present-but-invalid category (non-array or
- * non-string elements) invalidates the WHOLE profile with exactly one
- * `mode_config_invalid` warn; the same warn fires for an empty or
- * non-object `zoo.mode`.  A failed multi-profile selection logs exactly
- * one `mode_file_invalid` warn instead.
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The active profile, or `null` when absent or invalid.
+ * Picks the active mode profile; several modes resolve through the mode file.
  */
 export function parseModeProfile(zooConfig: any): ModeProfile | null {
   const mode = zooConfig.mode as unknown;
@@ -572,11 +359,6 @@ export function parseModeProfile(zooConfig: any): ModeProfile | null {
     return null;
   }
 
-  // Multiple sub-tables: pick the active profile from the mode state
-  // file, consulted ONLY in this case so existing single-profile
-  // installs keep working untouched.  Fail closed — a missing/malformed
-  // file or an unknown profile name yields `null`, exactly like the
-  // pre-multi-profile rejection did.
   if (entries.length > 1) {
     const selected = readModeFile();
     if (selected === null) return null;
@@ -588,33 +370,10 @@ export function parseModeProfile(zooConfig: any): ModeProfile | null {
     return parseProfileEntry(entry[0], entry[1]);
   }
 
-  // Single sub-table: the active profile, mode state file ignored.
   return parseProfileEntry(entries[0][0], entries[0][1]);
 }
 
-/**
- * Extract the per-agent mode map from the top-level `[agent.*]` tables.
- *
- * The `agent` table lives at the TOP LEVEL of config.toml (sibling of
- * `zoo`, not under it), but every other parser in this module receives
- * the `zoo` section.  To keep the same single-argument contract, this
- * function reads the `agent` table from the raw parsed config: callers
- * pass the whole parsed TOML (which carries both `zoo` and top-level
- * `agent`), and the `agent` section is looked up at the root.
- *
- * Value must be exactly `"primary"` or `"subagent"`.  Fail-closed:
- * an agent whose `mode` is missing, non-string, or not one of the two
- * allowed values is skipped (absent from the returned map) and exactly
- * one `agent_mode_invalid` warn is logged with the offending key/value.
- * No default mode is ever invented.  An absent or non-object `agent`
- * table yields an empty map silently.
- *
- * @param rawConfig - The whole parsed config.toml (root object, carrying
- *   the top-level `agent` table; the `zoo` section is not needed here).
- * @returns A map of agent name → validated mode.  Agents with a missing
- *   or invalid `mode` are absent; an empty map means no agent declared a
- *   valid mode.
- */
+/** Collects agent modes by name; agents without a valid mode are skipped. */
 export function parseAgentModes(rawConfig: any): AgentModeMap {
   const agents = rawConfig.agent as Record<string, unknown> | undefined;
   if (agents == null || typeof agents !== "object" || Array.isArray(agents)) {
@@ -636,16 +395,6 @@ export function parseAgentModes(rawConfig: any): AgentModeMap {
   return modes;
 }
 
-/**
- * Log the single "agent mode invalid" warn for a skipped agent.
- *
- * Event name is `agent_mode_invalid`, carrying the offending agent name
- * and its `mode` value so the config edit is actionable.
- *
- * @param agent - The agent name whose `mode` field was invalid.
- * @param mode - The offending `mode` value (may be `undefined` when the
- *   key is absent).
- */
 function warnAgentModeInvalid(agent: string, mode: unknown): void {
   log.warn({
     hook: "config",
@@ -655,38 +404,12 @@ function warnAgentModeInvalid(agent: string, mode: unknown): void {
   });
 }
 
-/**
- * Accept a `#RRGGBB` / `#RGB` hex color string.
- *
- * The digits are not validated for hex-ness here (the caller's regex
- * `#RRGGBB` / `#RGB` already bounds them) — this guard only rejects
- * non-strings so the per-agent `color` value can be looked up safely.
- *
- * @param v - The raw config value.
- * @returns `true` when the value is a non-empty string.
- */
 function isHexColorString(v: unknown): boolean {
   return typeof v === "string" && v.length > 0;
 }
 
 /**
- * Parse the per-agent color map from the top-level `[agent.*]` tables.
- *
- * Like `parseAgentModes`, reads the top-level `agent` table (sibling of
- * `zoo`) from the whole parsed config root.  For every agent entry the
- * `[agent.<name>].color` scalar is validated: a `#RRGGBB` or `#RGB` hex
- * string (case-insensitive) is accepted and normalized to uppercase
- * `#RRGGBB`; a missing `color` or a malformed value (non-string,
- * non-hex, wrong length) omits that agent from the map and logs exactly
- * one `agent_color_invalid` warn — never a default color.  Fail-closed:
- * an absent or non-object `agent` table yields an empty map silently, a
- * non-object agent entry is skipped silently.
- *
- * @param rawConfig - The whole parsed config.toml (root object, carrying
- *   the top-level `agent` table; the `zoo` section is not needed here).
- * @returns A map of agent name → normalized `#RRGGBB` hex.  Agents with
- *   no valid `color` are absent; an empty map means no agent declared a
- *   usable color.
+ * Collects agent colors by name as upper-case hex; invalid colors are skipped.
  */
 export function parseAgentColors(rawConfig: any): AgentColorMap {
   const agents = rawConfig.agent as Record<string, unknown> | undefined;
@@ -711,18 +434,6 @@ export function parseAgentColors(rawConfig: any): AgentColorMap {
   return colors;
 }
 
-/**
- * Parse and normalize a single hex color value.
- *
- * Accepts `#RRGGBB` (6 hex digits) and `#RGB` (3 hex digits, expanded to
- * `#RRGGBB`), case-insensitive.  `#RGB` expands by doubling each digit
- * (`#fA5` → `#FFAA55`), matching the CSS shorthand convention.  Anything
- * else — non-strings, `red`, `#12`, bare `123456` — is rejected.
- *
- * @param value - The raw `color` scalar.
- * @returns The normalized uppercase `#RRGGBB` hex, or `null` when
- *   malformed.
- */
 function parseHexColor(value: unknown): string | null {
   if (!isHexColorString(value)) return null;
   const text = (value as string).trim();
@@ -736,16 +447,6 @@ function parseHexColor(value: unknown): string | null {
   return text.toUpperCase();
 }
 
-/**
- * Log the single "agent color invalid" warn for a skipped agent.
- *
- * Event name is `agent_color_invalid`, carrying the offending agent name
- * and its `color` value so the config edit is actionable.
- *
- * @param agent - The agent name whose `color` field was invalid.
- * @param color - The offending `color` value (may be `undefined` when the
- *   key is absent).
- */
 function warnAgentColorInvalid(agent: string, color: unknown): void {
   log.warn({
     hook: "config",
@@ -755,25 +456,7 @@ function warnAgentColorInvalid(agent: string, color: unknown): void {
   });
 }
 
-/**
- * Extract the per-agent tool-level deny map from the top-level
- * `[agent.*]` tables.
- *
- * Like `parseAgentModes`, reads the top-level `agent` table (sibling of
- * `zoo`) from the whole parsed config root.  For every agent entry the
- * `[agent.<name>].permission` sub-table is fed to `extractDeniedTools`
- * (tool-level denies only — the fine-grained bash / edit / skill rule
- * sub-tables are not tool-level).  Fail-closed: an absent or non-object
- * `agent` table yields an empty map silently, a non-object agent entry
- * is skipped silently, and an agent without a tool-level deny is
- * omitted: the trim removes no tool for that agent, and only the ask
- * tool's visibility rule still writes the active set.
- *
- * @param rawConfig - The whole parsed config.toml (root object, carrying
- *   the top-level `agent` table; the `zoo` section is not needed here).
- * @returns A map of agent name → sorted tool-level denied tool names.
- *   Agents with no tool-level denies are absent.
- */
+/** Collects denied tools by agent; agents with no denials are omitted. */
 export function parseAgentPermissions(rawConfig: any): AgentPermissionMap {
   const agents = rawConfig.agent as Record<string, unknown> | undefined;
   if (agents == null || typeof agents !== "object" || Array.isArray(agents)) {
@@ -792,15 +475,6 @@ export function parseAgentPermissions(rawConfig: any): AgentPermissionMap {
   return permissions;
 }
 
-/**
- * Accept a nudge threshold value: a positive finite number (absolute
- * tokens) or a non-zero percentage string (`"NN%"`).  Zero, negative,
- * and malformed values are rejected — thresholds have no "disable"
- * meaning (enablement is decided by the mode profile).
- *
- * @param v - The raw config value.
- * @returns `true` when the value is a valid threshold.
- */
 function isValidNudgeThreshold(v: unknown): boolean {
   if (typeof v === "number") return Number.isFinite(v) && v > 0;
   if (typeof v === "string") {
@@ -811,48 +485,15 @@ function isValidNudgeThreshold(v: unknown): boolean {
 }
 
 /**
- * Extract context-pruning config from the `[zoo.context]` section.
- *
- * The section is composed of independent sub-sections, each with its own
- * whole-section discard contract.  Enablement is NOT part of this
- * section — the mode profile decides whether the pruning pipeline and
- * the compress / decompress tools load at all:
- *
- *  - The core group (`active_messages`, `active_tokens`,
- *    `released_percent`) — keys are individually optional; any PRESENT
- *    invalid key invalidates the whole group (all become `undefined`)
- *    with one `context_config_invalid` warn.
- *  - `dedup` / `purge_errors` — keys individually optional; any present
- *    invalid key drops the whole sub-section (`undefined`) with one
- *    `dedup_config_invalid` / `purge_errors_config_invalid` warn.
- *  - `nudge` / `compress` / `decompress` — strict: all keys are required
- *    when the section is present; any missing or invalid key drops the
- *    whole sub-section with one `nudge_config_invalid` /
- *    `compress_config_invalid` / `decompress_config_invalid` warn.
- *
- * Unknown keys are silently ignored, except the removed keys
- * `[zoo.context].protected_messages` and
- * `[zoo.context.compress].protected_tokens`: each present removed key
- * logs one `context_config_key_removed` migration warn naming its
- * replacement (`active_messages` / `active_tokens` in the core group).
- * Their values are never read and never mapped, and the new keys win
- * when both old and new are present.  An absent key never gets a
- * default: every field of this config stays `undefined` when absent.
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @returns The unified context-pruning config (fail to skip).
+ * Reads the context pruning sections; an invalid section is dropped on its
+ * own.
  */
 export function parseContextConfig(zooConfig: any): ContextPruningConfig {
   const c = (zooConfig.context ?? {}) as Record<string, unknown>;
 
-  // Removed keys are dead config: warn about each one, then parse the
-  // live keys exactly as before.
   warnRemovedKeys(c, REMOVED_CONTEXT_KEYS);
   warnRemovedKeys(c.compress, REMOVED_COMPRESS_KEYS);
 
-  // ── Core group (active_messages / active_tokens / released_percent) ──
-  // Keys are individually optional; a PRESENT invalid key invalidates the
-  // whole group (fail to skip) and logs exactly one warn.
   let activeMessages: number | undefined;
   let activeTokens: number | undefined;
   let releasedPercent: number | undefined;
@@ -870,9 +511,6 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
     releasedPercent = c.released_percent as number | undefined;
   }
 
-  // ── Dedup producer gate ───────────────────────────────────────────────
-  // Keys individually optional; a PRESENT invalid key invalidates the
-  // whole sub-section (fail to skip — the producer is silently absent).
   let dedup: ContextPruningConfig["dedup"];
   const d = c.dedup as Record<string, unknown> | undefined;
   if (d != null) {
@@ -893,8 +531,6 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
     }
   }
 
-  // ── Purge-errors producer gate ────────────────────────────────────────
-  // Same contract as dedup.
   let purgeErrors: ContextPruningConfig["purgeErrors"];
   const pe = c.purge_errors as Record<string, unknown> | undefined;
   if (pe != null) {
@@ -915,11 +551,6 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
     }
   }
 
-  // ── Nudge section ─────────────────────────────────────────────────────
-  // Strict: all six keys are required when the section is present.
-  // Any missing, wrong-typed, or malformed value invalidates the WHOLE
-  // section (fail to skip — the subsystem is silently absent) and logs
-  // exactly one warn.
   let nudge: ContextNudgeConfig | undefined;
   if (c.nudge !== undefined) {
     const n = c.nudge as Record<string, unknown>;
@@ -958,8 +589,6 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
     }
   }
 
-  // ── Compress section ──────────────────────────────────────────────────
-  // Strict: both keys are required when the section is present.
   let compress: CompressConfig | undefined;
   if (c.compress !== undefined) {
     const cm = c.compress as Record<string, unknown>;
@@ -986,8 +615,6 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
     }
   }
 
-  // ── Decompress section ────────────────────────────────────────────────
-  // Strict: `max_fill_percent` is required when the section is present.
   let decompress: DecompressConfig | undefined;
   if (c.decompress !== undefined) {
     const dm = c.decompress as Record<string, unknown>;
@@ -1022,19 +649,7 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
 }
 
 /**
- * Initialize the file-based logger from the `[zoo.logging]` section.
- *
- * Whole-section discard: when the section is present and ANY present key
- * is invalid (type/finite/range check), NO logging option is applied
- * (rotation, backup trimming, and old-log cleanup all stay disabled) and
- * exactly one warn (`logging_config_invalid`) is logged.
- *
- *  - `max_file_size_mb`: must be > 0 (file-rotation threshold).
- *  - `max_backups`: must be >= 0 (0 disables backups; negative is invalid).
- *  - `retention_days`: must be > 0 (negative would delete all logs).
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @param host - The host name (e.g. `"opencode"`, `"pi"`).
+ * Starts the logger with host defaults or the configured rotation limits.
  */
 export function initPluginLogger(zooConfig: any, host: string): void {
   const lc = zooConfig.logging as Record<string, unknown> | undefined;
@@ -1064,40 +679,18 @@ export function initPluginLogger(zooConfig: any, host: string): void {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Common config assembly
-// ---------------------------------------------------------------------------
-
-/** Everything parsed from the config that is host-independent. */
+/** Parsed configuration shared by every host adapter. */
 export interface CommonConfig {
-  /** The active mode profile, or `null` when absent/invalid. */
   modeProfile: ModeProfile | null;
-  /** Word-count limits from `[zoo.validation]`. */
   limits: ValidationLimits;
-  /** Unified context-pruning configuration (`[zoo.context]`). */
   contextConfig: ContextPruningConfig;
-  /** Auto-continuation budget (`[zoo.continuation]`), or `undefined`. */
   continuationConfig: ContinuationConfig | undefined;
-  /** Auto-debug wake budget (`[zoo.autodebug]`), or `undefined`. */
   autoDebugConfig: AutoDebugConfig | undefined;
-  /** Per-agent mode map from the top-level `agent` table. */
   agentModes: AgentModeMap;
-  /** Per-agent tool-level deny map from the top-level `agent` table. */
   agentPermissions: AgentPermissionMap;
 }
 
-/**
- * Parse the host-independent config slice.
- *
- * Every section is parsed fail-closed by the config parsers: a missing or
- * invalid section yields `undefined` (never a default), so the
- * corresponding capability stays unbound and the planner skips the units
- * that need it.
- *
- * @param zooConfig - The `zoo` section of the parsed config.toml.
- * @param rawConfig - The whole parsed config root (carries `agent` tables).
- * @returns The parsed common config.
- */
+/** Missing or invalid sections skip their feature; never use defaults. */
 export function parseCommonConfig(
   zooConfig: any,
   rawConfig: any,

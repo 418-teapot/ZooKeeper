@@ -1,30 +1,8 @@
-/**
- * OpenCode user-message injector for commands that start an in-session
- * turn.
- *
- * Adapts the OpenCode v1 `session.promptAsync` API to the host-agnostic
- * `MessageInjector` contract: the text is delivered as a real user
- * message the model reads on its next turn.  The session's current agent
- * is resolved and passed explicitly, because OpenCode's prompt defaults
- * the session agent when the body omits it — injecting without the agent
- * would silently switch the session identity.  An unresolvable agent
- * fails closed instead of switching.
- *
- * @module
- */
-
 import type { MessageInjector } from "../../core/ports/handoff.js";
 import { log } from "../../utils/logger.js";
 import { resolveSessionAgent } from "./tool-host.js";
 
-/**
- * Minimal client interface required by the injector.
- *
- * Only `session.promptAsync` (delivery) and `session.get` (the agent
- * fallback read inside `resolveSessionAgent`) are used.  The full
- * OpenCode client object is much larger; this slice keeps the injector
- * thin while remaining trivially compatible with it.
- */
+/** Host client surface used to inject prompts into an existing session. */
 export interface InjectorClient {
   session?: {
     promptAsync?: (input: {
@@ -40,28 +18,12 @@ export interface InjectorClient {
   };
 }
 
-/**
- * Build the OpenCode message injector from a v1 client and the
- * session agent resolver.
- *
- * @param client - The OpenCode client (may be partial or absent).
- * @param resolveAgent - Resolves a session's agent name from the shared
- *   session agent registry.
- * @returns The OpenCode message injector.
- */
+/** Builds the injector; unresolved agent or absent prompt API throws. */
 export function createOpenCodeMessageInjector(
   client: InjectorClient | null | undefined,
   resolveAgent: (sessionID: string) => string | undefined,
 ): MessageInjector {
   return {
-    /**
-     * Inject `text` into `sessionID` as a model-visible user message.
-     *
-     * @param sessionID - The current session id.
-     * @param text - The user-message text.
-     * @throws Error when `promptAsync` is unavailable, the session agent
-     *   cannot be resolved, or the injection request rejects.
-     */
     async inject(sessionID, text) {
       if (!client?.session?.promptAsync) {
         throw new Error(

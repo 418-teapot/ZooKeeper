@@ -1,18 +1,8 @@
-/**
- * Tests for the todo nudge decision (`nudge.ts`).
- *
- * Locks the pure tier semantics over flattened task views: the empty-list
- * silence, the resume tier when no active work remains (including mixes of
- * settled statuses), the done tier for a lone in-progress task, and the
- * progress tier for every other active configuration. Blocked, abandoned,
- * and completed tasks must never disturb the active counts.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { decideTodoNudge } from "./nudge.js";
 import type { TodoItemView, TodoStatus } from "./types.js";
 
-/** Build a task view from a status (content is irrelevant to the decision). */
 function item(status: TodoStatus): TodoItemView {
   return { content: `task-${status}`, status };
 }

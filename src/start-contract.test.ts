@@ -1,18 +1,3 @@
-/**
- * Cross-entry contract: one start protocol for every real host entry.
- *
- * Three entries start a ZooKeeper runtime: the pi main entry
- * (`zookeeperPi`), the pi subagent entry (`buildPiSubagentExtension`) and
- * the OpenCode entry (`buildPlugin`).  All three run the same sequence
- * (create the owner, prepare, publish) and differ only in the
- * `RuntimeOrigin` they name, so this suite compares what the entries
- * deliver and what a failed start leaves behind.
- *
- * Boundary: the entry surfaces driven end to end, because the contract is
- * about what a host entry does, not about the phases (covered by
- * `core/runtime.test.ts`) or the registrations (covered by each adapter's
- * own suite).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -36,13 +21,10 @@ afterEach(() => {
   _resetForTesting();
 });
 
-// The registered card renderers read the coding-agent theme singleton.
 initTheme();
 
-/** The profile the pi main entry selects (mirrors `[zoo.mode.poly]`). */
 const POLY_MODE = JSON.stringify({ mode: "poly" });
 
-/** The scope the pi main entry builds from the real config.toml. */
 function realPiScope(): PiProcessScope {
   const rawConfig = loadConfig();
   const zooConfig = rawConfig.zoo ?? {};
@@ -53,12 +35,10 @@ function realPiScope(): PiProcessScope {
   });
 }
 
-/** The names of the tools one recording API instance received. */
 function toolNames(api: ReturnType<typeof mockApi>): string[] {
   return (api.tools as { name: string }[]).map((tool) => tool.name).sort();
 }
 
-/** A recording API instance whose command write fails. */
 function failingApi(message: string): ReturnType<typeof mockApi> {
   const api = mockApi();
   return {
@@ -71,9 +51,6 @@ function failingApi(message: string): ReturnType<typeof mockApi> {
 
 describe("start protocol — every real entry", () => {
   it("delivers the same pi surface to the main and the subagent entry", async () => {
-    // One configuration generation, two origins: the subagent entry starts
-    // the same runtime protocol over the same generation, so it delivers
-    // the same surface.  The origin is the only difference between them.
     const mainApi = mockApi();
     const childApi = mockApi();
     await withModeFile(POLY_MODE, async () => {

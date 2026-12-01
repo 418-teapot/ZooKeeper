@@ -1,42 +1,14 @@
-/**
- * Pi host adapter — settled-turn analysis for the pre-settle loop judge.
- *
- * The `agent_before_settle` boundary carries no transcript, so the loop
- * judge reconstructs the settled turn from the messages `agent_end`
- * recorded and derives its activity facts: how many tool calls the turn
- * issued and pi's own activity outcome.  These helpers read pi's
- * duck-typed message shapes without importing any pi package, and every
- * payload is untrusted — a malformed entry is skipped so the caller keeps
- * its fail-closed verdict.
- *
- * @module
- */
-
 import type { PiBoundaryResult } from "./types.js";
 
-/** Message roles that start a fresh conversational turn. */
 const TURN_BOUNDARY_ROLES: ReadonlySet<string> = new Set(["user", "custom"]);
 
-/** The string `role` of a pi message, or `undefined` for a non-message. */
 function messageRole(message: unknown): string | undefined {
   if (message === null || typeof message !== "object") return undefined;
   const role = (message as { role?: unknown }).role;
   return typeof role === "string" ? role : undefined;
 }
 
-/**
- * Slice the settled turn out of a run's messages.
- *
- * A turn starts right after the most recent boundary message — a
- * `user` message (a real prompt) or a `custom` message (an injected
- * follow-up such as the loop wake itself).  Everything after it
- * is the run the judge is asked about; with no boundary the whole array
- * is the turn.  Only the LAST boundary is honoured, so a multi-turn
- * transcript still resolves to the final run.
- *
- * @param messages - The `agent_end` payload's message array.
- * @returns The messages belonging to the settled turn.
- */
+/** Messages after the last user or custom boundary; all of them when none. */
 export function settledTurnMessages(messages: readonly unknown[]): unknown[] {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const role = messageRole(messages[i]);
@@ -47,17 +19,7 @@ export function settledTurnMessages(messages: readonly unknown[]): unknown[] {
   return messages.slice();
 }
 
-/**
- * Count the well-formed tool calls the settled turn issued.
- *
- * Walks every assistant message's content parts, counting each
- * well-formed `toolCall` part; tool names are never inspected further.
- * Non-assistant messages, non-object parts, and malformed calls are
- * skipped.
- *
- * @param messages - The settled turn's messages.
- * @returns The number of observed tool calls.
- */
+/** Counts the tool call parts of the assistant messages given. */
 export function countTurnToolCalls(messages: readonly unknown[]): number {
   let count = 0;
   for (const message of messages) {
@@ -76,34 +38,13 @@ export function countTurnToolCalls(messages: readonly unknown[]): number {
   return count;
 }
 
-/**
- * Read the activity outcome pi reports on the pre-settle boundary event.
- *
- * pi derives it from the run's terminal stop reason, so it is the host's
- * own first-hand verdict.  pi currently reports three literals
- * (`"completed"` / `"aborted"` / `"error"`); a missing or non-string
- * payload returns `undefined`.  Either way the caller treats anything
- * other than `"completed"` as "not completed" (silence, fail closed), so
- * a wake requires the explicit `"completed"` outcome.
- *
- * @param evt - The `agent_before_settle` event.
- * @returns The reported outcome, or `undefined` when absent/unreadable.
- */
+/** Outcome of an activity event; undefined when the event has none. */
 export function readActivityOutcome(evt: unknown): string | undefined {
   const outcome = (evt as { outcome?: unknown } | undefined)?.outcome;
   return typeof outcome === "string" ? outcome : undefined;
 }
 
-/**
- * Read the boundary drafts earlier handlers contributed.
- *
- * pi adopts a handler's returned `entries` as the new accumulated list
- * without merging, so the wake draft must be appended to whatever the
- * event already carries.
- *
- * @param evt - The `agent_before_settle` event.
- * @returns The accumulated drafts, or an empty list when absent/unreadable.
- */
+/** Entries of a boundary result; a missing or invalid list reads as empty. */
 export function boundaryEntries(
   evt: unknown,
 ): NonNullable<PiBoundaryResult["entries"]> {
@@ -113,17 +54,7 @@ export function boundaryEntries(
     : [];
 }
 
-/**
- * Read the live model id from pi's handler context.
- *
- * pi exposes the active model on the extension context (`ctx.model.id`) —
- * the same duck-typed source `capturePiModelLimit` reads.  A missing
- * context, model, or string id resolves to undefined so the caller can
- * fail closed to the base prompt wording.
- *
- * @param ctx - The pi handler context (typed loosely on purpose).
- * @returns The model id, or undefined when pi did not expose one.
- */
+/** Model id of a context handler context; undefined when pi hides it. */
 export function resolveContextModelId(ctx: unknown): string | undefined {
   if (!ctx || typeof ctx !== "object") return undefined;
   const model = (ctx as { model?: unknown }).model;

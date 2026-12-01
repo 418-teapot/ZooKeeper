@@ -1,27 +1,7 @@
-/**
- * JSON error detection and recovery utilities for ZooKeeper.
- *
- * Provides constants and a function to detect JSON parse errors in tool
- * call output and append a recovery reminder instructing the LLM to fix its
- * JSON syntax and retry. Uses the file-based logger for observability.
- *
- * This module has no OpenCode framework dependencies.
- *
- * @module
- */
-
 import { applyNudge } from "./nudge.js";
 import { JSON_ERROR_REMINDER, JSON_ERROR_REMINDER_MARKER } from "./prompts.js";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/**
- * List of tool names excluded from JSON error recovery.
- * These tools may legitimately produce JSON-like output or contain "JSON"
- * in returned text.
- */
+/** Tools whose output never carries a JSON parse error. */
 export const JSON_ERROR_TOOL_EXCLUDE_LIST = [
   "bash",
   "read",
@@ -34,16 +14,12 @@ export const JSON_ERROR_TOOL_EXCLUDE_LIST = [
   "skill",
 ];
 
-/**
- * Set of excluded tool names (lowercased) for O(1) lookup.
- */
+/** Lowercase lookup of `JSON_ERROR_TOOL_EXCLUDE_LIST`. */
 export const JSON_ERROR_TOOL_EXCLUDES: Set<string> = new Set(
   JSON_ERROR_TOOL_EXCLUDE_LIST.map((n) => n.toLowerCase()),
 );
 
-/**
- * Regex patterns that detect JSON parse errors in tool output.
- */
+/** Case-insensitive patterns that mark a JSON parse error. */
 export const JSON_ERROR_PATTERNS: RegExp[] = [
   /json parse error/i,
   /failed to parse json/i,
@@ -55,29 +31,11 @@ export const JSON_ERROR_PATTERNS: RegExp[] = [
   /json[^\n]*unexpected eof/i,
 ];
 
-// ---------------------------------------------------------------------------
-// Handler
-// ---------------------------------------------------------------------------
-
-/**
- * Check tool output for JSON parse errors and append a recovery reminder.
- *
- * Skips excluded tools, non-string output, and output that already contains
- * the reminder marker. If any JSON error pattern matches, the reminder is
- * appended to the output in place.
- *
- * @param input - Input containing the tool name and optional identifiers.
- * @param input.tool - Name of the tool that was executed.
- * @param input.sessionID - Optional session identifier for logging.
- * @param input.callID - Optional call identifier for logging.
- * @param output - Output object mutated in place.
- * @param output.output - Text output from the tool call.
- */
+/** Appends the reminder once, when the tool output matches an error pattern. */
 export function recoverJsonError(
   input: { tool: string; sessionID?: string; callID?: string },
   output: { output?: string },
 ): void {
-  // Captured by the pattern guard for the injected-log fields.
   let matchedPattern: RegExp | undefined;
 
   applyNudge({
@@ -92,10 +50,8 @@ export function recoverJsonError(
     },
     rules: [
       {
-        // Skip if the tool is in the exclude list.
         matches: (tool) => !JSON_ERROR_TOOL_EXCLUDES.has(tool),
         guards: [
-          // Skip undefined/missing output.
           () =>
             output.output == null
               ? {
@@ -103,7 +59,6 @@ export function recoverJsonError(
                   fields: { tool: input.tool, reason: "no_output" },
                 }
               : null,
-          // Skip if output already contains the reminder marker (dedup).
           () =>
             (output.output as string).includes(JSON_ERROR_REMINDER_MARKER)
               ? {
@@ -111,7 +66,6 @@ export function recoverJsonError(
                   fields: { tool: input.tool, reason: "already_marked" },
                 }
               : null,
-          // Find the first matching pattern; none means no_match.
           () => {
             matchedPattern = JSON_ERROR_PATTERNS.find((pattern) =>
               pattern.test(output.output as string),

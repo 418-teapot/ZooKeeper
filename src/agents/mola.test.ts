@@ -1,17 +1,9 @@
-/**
- * Tests for the mode-conditional mola prompt builder.
- *
- * Covers the poly/mono mode gate, delegation guidance, shared sections, and
- * the unit descriptor's `uses` projection without duplicating the prompt body
- * as a second fixture.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Capabilities } from "../core/ports/index.js";
 import { facts } from "../testkits/compose.js";
 import { buildMolaPrompt, unit } from "./mola.js";
 
-/** Minimal deps for unit descriptor instantiation. */
 const DEPS: Partial<Capabilities> = {
   limits: {},
   contextConfig: {},
@@ -19,7 +11,6 @@ const DEPS: Partial<Capabilities> = {
   resolveAgent: () => undefined,
 };
 
-/** Poly selection: lynx + spider present. */
 const POLY_AGENTS: readonly string[] = [
   "dolphin",
   "mola",
@@ -30,10 +21,8 @@ const POLY_AGENTS: readonly string[] = [
   "kiwi",
 ];
 
-/** Mono selection: no lynx / spider. */
 const MONO_AGENTS: readonly string[] = ["dolphin", "mola"];
 
-/** Extract one <Tag>...</Tag> section verbatim from a prompt. */
 function section(text: string, name: string): string {
   const start = text.indexOf(`<${name}>`);
   const end = text.indexOf(`</${name}>`);

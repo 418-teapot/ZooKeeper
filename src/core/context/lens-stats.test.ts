@@ -1,13 +1,3 @@
-/**
- * Tests for the lens-based sidebar statistics (`lens-stats.ts`).
- *
- * Boundary chosen: the three exported aggregates over a lens transcript
- * (`computeTokenBreakdown`, `computeCacheTrend`, `computeCumulativeCacheRate`).
- * Expected values are hand-computed literals from the API-usage
- * definition, independent of the code's own arithmetic.  Covered edges:
- * no assistant message, assistant without usage, a single assistant,
- * zero cache denominators, and non-assistant roles carrying usage.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { makeAssistantMsg, makeMsg } from "../../testkits/context.js";
@@ -17,14 +7,8 @@ import {
   computeTokenBreakdown,
 } from "./lens-stats.js";
 
-// ---------------------------------------------------------------------------
-// computeTokenBreakdown
-// ---------------------------------------------------------------------------
-
 describe("computeTokenBreakdown (lens)", () => {
   it("sums cacheRead, input, and output across assistant messages", () => {
-    // assistant 1: read 200, input 500, output 100
-    // assistant 2: read 100, input 300, output 80
     const messages = [
       makeMsg("user", ["Hello"]),
       makeAssistantMsg({ usage: { input: 500, output: 100, cacheRead: 200 } }),
@@ -95,15 +79,8 @@ describe("computeTokenBreakdown (lens)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeCacheTrend
-// ---------------------------------------------------------------------------
-
 describe("computeCacheTrend (lens)", () => {
   it("reports an up trend and a rounded label", () => {
-    // previous: 200 / (500 + 200 + 50) = 200/750
-    // last:     300 / (300 + 300 + 50) = 300/650
-    // delta:    (300/650 − 200/750) × 100 ≈ 19.487 percentage points
     const messages = [
       makeMsg("user", ["First"]),
       makeAssistantMsg({
@@ -207,14 +184,8 @@ describe("computeCacheTrend (lens)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeCumulativeCacheRate
-// ---------------------------------------------------------------------------
-
 describe("computeCumulativeCacheRate (lens)", () => {
   it("sums across all assistant messages", () => {
-    // input 500+300=800, read 200+100=300, write 50+20=70
-    // denominator 1170, rate 300/1170 ≈ 0.2564
     const messages = [
       makeMsg("user", ["First"]),
       makeAssistantMsg({

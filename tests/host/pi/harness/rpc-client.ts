@@ -1,25 +1,12 @@
-/**
- * Minimal JSONL RPC client for `pi --mode rpc`.
- *
- * Framing follows the protocol contract: records split on LF only (never on
- * Unicode line separators), commands correlate by id, and session events are
- * kept in arrival order so a waiter can match a future or an already
- * recorded event.  Timeouts and unexpected exits surface as
- * {@link HarnessError} codes instead of hanging the suite.
- */
-
 import { type ChildProcess, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { HarnessError } from "./errors.js";
 
-/** Default per-request timeout. */
 const DEFAULT_TIMEOUT_MS = 300_000;
 
-/** Grace period for the process to disappear after a kill. */
 const KILL_GRACE_MS = 5_000;
 
-/** One protocol record (command response or session event). */
 export interface RpcRecord {
   type?: string;
   id?: string;
@@ -30,13 +17,11 @@ export interface RpcRecord {
   [key: string]: any;
 }
 
-/** How a child process ended. */
 export interface RpcExit {
   code: number | string | null;
   signal: NodeJS.Signals | null;
 }
 
-/** One pending request. */
 interface PendingRequest {
   resolve(record: RpcRecord): void;
   reject(error: Error): void;
@@ -44,7 +29,6 @@ interface PendingRequest {
   label: string;
 }
 
-/** One pending record wait. */
 interface RecordWaiter {
   predicate(record: RpcRecord): boolean;
   from: number;
@@ -54,33 +38,17 @@ interface RecordWaiter {
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** Client construction options. */
 export interface RpcClientOptions {
-  /** Log name of this process (`startup-todo`, ...). */
   label: string;
-  /** Executable to spawn (the PATH-resolved pi, or a stub in tests). */
   binary: string;
-  /** Executable arguments. */
   args?: string[];
-  /** Working directory of the child. */
   cwd: string;
-  /** Full child environment. */
   env: Record<string, string>;
-  /** JSONL file receiving every stdout record. */
   recordsPath: string;
-  /** File receiving stderr diagnostics. */
   stderrPath: string;
-  /** Default request/wait timeout. */
   defaultTimeoutMs?: number;
 }
 
-/**
- * Split buffered stdout into complete LF-terminated records.
- *
- * @param buffer - Bytes not yet consumed.
- * @param chunk - Newly received text.
- * @returns Complete lines (blank lines dropped) and the remaining buffer.
- */
 export function splitRecords(
   buffer: string,
   chunk: string,
@@ -98,9 +66,6 @@ export function splitRecords(
   return { records, rest: combined.slice(start) };
 }
 
-/**
- * One pi RPC process.
- */
 export class RpcClient {
   readonly label: string;
   readonly records: RpcRecord[] = [];
@@ -115,9 +80,6 @@ export class RpcClient {
   private exitPromise: Promise<RpcExit> | undefined;
   private closeResult: RpcExit | undefined;
 
-  /**
-   * @param options - Client options.
-   */
   constructor(options: RpcClientOptions) {
     this.options = options;
     this.label = options.label;
@@ -128,12 +90,10 @@ export class RpcClient {
     writeFileSync(options.stderrPath, "");
   }
 
-  /** Process id of the child, once started. */
   get pid(): number | undefined {
     return this.child?.pid;
   }
 
-  /** Spawn the child and start consuming its output. */
   start(): this {
     const { binary, args = [], cwd, env, stderrPath } = this.options;
     let child: ChildProcess;
@@ -189,14 +149,12 @@ export class RpcClient {
     return this;
   }
 
-  /** Feed stdout bytes, writing every complete record to the log. */
   #onData(chunk: Buffer): void {
     const split = splitRecords(this.buffer, chunk.toString("utf8"));
     this.buffer = split.rest;
     for (const line of split.records) this.#onRecord(line);
   }
 
-  /** Handle one protocol record. */
   #onRecord(line: string): void {
     let record: RpcRecord;
     try {
@@ -225,7 +183,6 @@ export class RpcClient {
     }
   }
 
-  /** Reject every outstanding request and wait. */
   #rejectAll(error: Error): void {
     for (const waiter of this.waiters) {
       clearTimeout(waiter.timer);
@@ -239,13 +196,6 @@ export class RpcClient {
     this.pending.clear();
   }
 
-  /**
-   * Send one command and await its correlated response.
-   *
-   * @param command - Command payload without `id`.
-   * @param timeoutMs - Response deadline.
-   * @returns The response record.
-   */
   send(
     command: Record<string, unknown>,
     timeoutMs = this.defaultTimeoutMs,
@@ -296,13 +246,6 @@ export class RpcClient {
     });
   }
 
-  /**
-   * Wait for a record matching `predicate`.
-   *
-   * @param predicate - Match test.
-   * @param options - Optional timeout, label and start index.
-   * @returns The first matching record.
-   */
   waitFor(
     predicate: (record: RpcRecord) => boolean,
     options: { label?: string; timeoutMs?: number; fromIndex?: number } = {},
@@ -334,30 +277,14 @@ export class RpcClient {
     });
   }
 
-  /**
-   * Records received at or after an index.
-   *
-   * @param fromIndex - Start index (see {@link mark}).
-   * @returns The record slice.
-   */
   since(fromIndex: number): RpcRecord[] {
     return this.records.slice(fromIndex);
   }
 
-  /** Index to pass as `fromIndex` for a step that starts now. */
   mark(): number {
     return this.records.length;
   }
 
-  /**
-   * Close stdin (orderly shutdown) and wait for the exit.
-   *
-   * A process that ignores EOF past `timeoutMs` is killed, and the returned
-   * exit keeps `code: "timeout"` so the scenario can fail with evidence.
-   *
-   * @param options - Shutdown deadline.
-   * @returns How the process ended.
-   */
   async close(options: { timeoutMs?: number } = {}): Promise<RpcExit> {
     const timeoutMs = options.timeoutMs ?? 120_000;
     if (this.closeResult !== undefined) return this.closeResult;
@@ -379,15 +306,6 @@ export class RpcClient {
     return first;
   }
 
-  /**
-   * Wait for the exit, but only until the deadline.
-   *
-   * The timer is cleared when the exit wins, so a closed scenario cannot
-   * keep the suite process alive until the deadline expires.
-   *
-   * @param timeoutMs - Maximum wait.
-   * @returns The exit, or `null` on timeout.
-   */
   async #raceExit(timeoutMs: number): Promise<RpcExit | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<null>((resolve) => {

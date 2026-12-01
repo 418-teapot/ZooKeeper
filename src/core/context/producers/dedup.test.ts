@@ -1,19 +1,3 @@
-/**
- * Tests for the lens-based dedup producer (`producers/dedup.ts`).
- *
- * Two layers:
- * 1. **Dedup semantics** — the lens producer's decisions over
- *    `HostMessage` transcripts are pinned literally: duplicate detection
- *    (2 and 3 occurrences, single-message duplicates), signature
- *    normalisation (key order, null fields, volatile fields, array
- *    order, null inputs, tool names), skip rules (protected tools,
- *    non-completed statuses, zero-benefit outputs), the message-count
- *    protection window, and re-run idempotency.
- * 2. **Lens-specific semantics** — explicit self-gating parameters
- *    (minMessages, thresholdContext, protectedTools), the protected
- *    map fail-closed, folded-message skipping, parse-failure inputs,
- *    mark content truncation, and the first-write-wins clamp.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -30,26 +14,14 @@ import { buildProtectionMap, freezeProtectionMap } from "../protection-map.js";
 import { markKey } from "../state.js";
 import { type DedupProducerOptions, runDedup } from "./dedup.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
-/** Output long enough to reclaim tokens against the placeholder. */
 const LONG_OUTPUT = "x".repeat(500);
 
-/** Output too short to reclaim tokens against the placeholder. */
 const SHORT_OUTPUT = "short";
 
-/** Model limit used to open the context-fraction gate. */
 const MODEL_LIMIT = 1_000_000;
 
-/**
- * Net reclaim of one LONG_OUTPUT mark: ceil(500/4) = 125 tokens minus
- * the output-placeholder estimate of 20 tokens.
- */
 const MARK_TOKENS = 105;
 
-/** One tool call in a fixture message. */
 interface CallSpec {
   tool: string;
   input: Record<string, unknown> | string | null;
@@ -57,7 +29,6 @@ interface CallSpec {
   status?: string;
 }
 
-/** A bash call with the given input, output and optional status. */
 function bash(
   input: Record<string, unknown> | string | null,
   output = LONG_OUTPUT,
@@ -66,10 +37,6 @@ function bash(
   return { tool: "bash", input, output, status };
 }
 
-/**
- * Dedup options with both gates open over the given transcript (empty
- * protection window, no protected tools).
- */
 function dedupOptions(
   messages: HostMessage[],
   overrides: Partial<DedupProducerOptions> = {},
@@ -84,10 +51,6 @@ function dedupOptions(
   };
 }
 
-/**
- * Run dedup with the common open options over a fresh state and return
- * the created mark keys (sorted) and the reported reclaim tokens.
- */
 function runOpen(
   messages: HostMessage[],
   overrides: Partial<DedupProducerOptions> = {},
@@ -100,10 +63,6 @@ function runOpen(
   );
   return { keys: [...state.marks.keys()].sort(), tokens: result.tokens };
 }
-
-// ===========================================================================
-// Dedup semantics
-// ===========================================================================
 
 describe("dedup semantics", () => {
   it("marks older duplicates and keeps the newest (2 and 3 occurrences)", () => {
@@ -234,8 +193,6 @@ describe("dedup semantics", () => {
   });
 
   it("honours the message-count protection window", () => {
-    // Protected ordinals [2, 4) are excluded from the scan entirely, so
-    // only the first two duplicates compete: the older one is marked.
     const lens = [
       lensMsg([bash({ cmd: "ls" })]),
       lensMsg([bash({ cmd: "ls" })]),
@@ -271,8 +228,6 @@ describe("dedup semantics", () => {
   });
 
   it("protects a tool region anchored at a user instruction ordinal", () => {
-    // The map protects instruction ordinals outside the active tail too,
-    // so the middle duplicate is skipped and only the oldest is marked.
     const lens = [
       lensMsg([bash({ cmd: "ls" })]),
       lensMsg([bash({ cmd: "ls" })]),
@@ -318,10 +273,6 @@ describe("dedup semantics", () => {
     assert.equal(state.marks.size, 1);
   });
 });
-
-// ===========================================================================
-// Lens-specific gating semantics
-// ===========================================================================
 
 describe("lens-specific gating semantics", () => {
   it("fail-closed: an absent protection map skips with zero side effects", () => {
@@ -383,7 +334,6 @@ describe("lens-specific gating semantics", () => {
     });
     assert.equal(rBelow.created, 0);
 
-    // Equality opens the gate.
     const at = makeState();
     const rAt = runDedup(at, projectMessages(lens), {
       minMessages: 0,
@@ -418,10 +368,6 @@ describe("lens-specific gating semantics", () => {
     assert.equal(state.marks.size, 0);
   });
 });
-
-// ===========================================================================
-// Lens-specific skip and dedup semantics
-// ===========================================================================
 
 describe("lens-specific skip and dedup semantics", () => {
   it("undefined protectedTools protects nothing (neutral)", () => {
@@ -606,20 +552,7 @@ describe("lens-specific skip and dedup semantics", () => {
   });
 });
 
-// ===========================================================================
-// Pi cross-message pairing (regression: the invocation table, not layout)
-// ===========================================================================
-
 describe("pi cross-message dedup (invocation-table pairing)", () => {
-  /**
-   * Build a pi-shaped transcript: each entry pairs an assistant tool-call
-   * message (tool-input region only, paired by call identity to the
-   * following standalone toolResult message) with its input text.  The
-   * pairing mirrors what the pi adapter produces at projection time:
-   * without a pairing table, a pi-shaped transcript hides each input in
-   * a different message than its output, same-name calls would collapse
-   * into one signature bucket, and dedup would mark unrelated calls.
-   */
   function piTranscript(inputs: string[]): {
     lens: HostMessage[];
     resultOrdinals: number[];
@@ -627,8 +560,6 @@ describe("pi cross-message dedup (invocation-table pairing)", () => {
     const lens: HostMessage[] = [];
     const resultOrdinals: number[] = [];
     for (const input of inputs) {
-      // The result lands at `lens.length + 1` (call message, then
-      // result message).
       const resultOrdinal = lens.length + 1;
       lens.push(
         makeAssistantMsg({
@@ -657,7 +588,6 @@ describe("pi cross-message dedup (invocation-table pairing)", () => {
     ]);
     const result = runOpen(lens);
     assert.deepEqual(result, { keys: [], tokens: 0 }, "no false duplicates");
-    // Sanity: the pairing under test really addresses the result regions.
     assert.deepEqual(resultOrdinals, [1, 3, 5]);
     const snapshot = projectMessages(lens);
     assert.equal(snapshot.invocations.length, 3);
@@ -675,14 +605,11 @@ describe("pi cross-message dedup (invocation-table pairing)", () => {
   it("dedups same-name pi calls with SAME arguments, marking the older result", () => {
     const { lens } = piTranscript(['{"cmd":"ls"}', '{"cmd":"ls"}']);
     const result = runOpen(lens);
-    // The older call's result sits at ordinal 1, region 0.
     assert.deepEqual(result.keys, [markKey(1, 0)]);
     assert.equal(result.tokens, MARK_TOKENS);
   });
 
   it("normalises pi cross-message signatures like the same-message shape", () => {
-    // Key-order equivalence across the pi shape: the signature must read
-    // the INPUT from the paired call message, not the result message.
     const { lens } = piTranscript([
       '{"cmd":"ls","path":"/tmp"}',
       '{"path":"/tmp","cmd":"ls"}',
@@ -693,8 +620,6 @@ describe("pi cross-message dedup (invocation-table pairing)", () => {
   });
 
   it("abstains from unpaired pi result messages (fail-closed)", () => {
-    // A standalone toolResult whose call never appears in the transcript
-    // carries no pairing; the producer must not touch it.
     const lens = [
       makeToolResultMsg(LONG_OUTPUT),
       makeToolResultMsg(LONG_OUTPUT),

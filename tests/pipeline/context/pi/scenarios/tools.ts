@@ -1,25 +1,8 @@
-/**
- * Scenarios — compress/decompress tool observable contracts, pi lane.
- *
- * A range over tool exchanges spans two messages per exchange here (see
- * `conversation.ts`).
- *
- * G-TOOL-01 drives the tool factories directly and captures every
- * ToolResult, notification text, and loud Chinese error path: happy-path
- * single/batch compress, argument-validation rejections (missing ranges,
- * empty array, non-string fields, empty/control/hyphen/overlong titles,
- * max_ranges overflow), decompress restore/recall results, and config /
- * session-id failures.
- *
- * @module
- */
-
 import type { Scenario } from "../types.js";
 import { longConversation, makeRange } from "./conversation.js";
 
 const SID = "golden-pi-g-tool-01";
 
-/** Full tool config with a relaxed protection window (boundary ~38). */
 function toolConfig() {
   return {
     activeMessages: 5,
@@ -35,7 +18,6 @@ function toolConfig() {
   };
 }
 
-/** Nine ranges (max_ranges = 8) to trigger the overflow gate. */
 function nineRanges() {
   const ranges = [];
   for (let i = 1; i <= 9; i++) {
@@ -44,9 +26,6 @@ function nineRanges() {
   return ranges;
 }
 
-/**
- * G-TOOL-01 — tool ToolResult and notification contracts.
- */
 export const G_TOOL_01: Scenario = {
   id: "G-TOOL-01",
   sessionID: SID,
@@ -61,7 +40,6 @@ export const G_TOOL_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 9) → [1, 19): 18 messages (9 tool pairs).
         ranges: [makeRange(1, 9, "执行命令主题")],
       },
     },
@@ -70,11 +48,6 @@ export const G_TOOL_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // With b1 = [1, 19) active, the folded view puts its summary
-        // at m2, so makeRange(9, 13) resolves to m10..m14 and
-        // makeRange(13, 17) to m14..m18 — both reach into the
-        // protection window and the batch is rejected, the same
-        // protection rejection shape the v1 snapshot registered.
         ranges: [makeRange(9, 13, "主题一"), makeRange(13, 17, "主题二")],
       },
     },
@@ -98,8 +71,6 @@ export const G_TOOL_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool-raw",
-        // Title validation runs before ref resolution, so the raw v1
-        // refs are never resolved.
         args: {
           ranges: [
             { fromRef: "m0002", toRef: "m0006", title: "", summary: "s" },

@@ -1,12 +1,3 @@
-/**
- * Tests for the OpenCode host config boundary.
- *
- * Covers the host-config projection the planner reads (which agents the
- * host will materialise, and which of them it accepts as its default
- * primary), the failure classification of the pre-read, and the writes the
- * `config` hook performs for a ready selection — including the final
- * materialisation check that runs before the first write.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Capabilities } from "../../core/ports/index.js";
@@ -18,15 +9,8 @@ import {
 } from "../../testkits/contributions.js";
 import { createConfigHook, readHostMaterialisation } from "./config.js";
 
-/** Minimal deps: the hook only reads `limits`. */
 const DEPS: Partial<Capabilities> = { limits: {} };
 
-/**
- * A tool contribution stub, keyed by name only.
- *
- * @param name - The tool name.
- * @returns The contribution.
- */
 function tool(name: string): ToolContribution {
   return {
     name,
@@ -35,24 +19,14 @@ function tool(name: string): ToolContribution {
   };
 }
 
-/** A client stub answering the pre-read with the given config. */
 function clientAnswering(data: unknown): Record<string, any> {
   return { config: { get: async () => ({ data }) } };
 }
 
-/** A host config table carrying the given agent entries. */
 function hostConfig(agent: Record<string, any>): Record<string, any> {
   return { agent };
 }
 
-/**
- * Build the config hook under test.
- *
- * @param overrides - The composition slots the hook reads.
- * @param selection - The selection the composition was built from.
- * @param skillPaths - The skill directories the preparation read.
- * @returns The hook.
- */
 function hookFor(
   overrides: Parameters<typeof composedResult>[0],
   selection: Selection = readySelection(),
@@ -65,10 +39,6 @@ function hookFor(
     skillPaths,
   );
 }
-
-// ---------------------------------------------------------------------------
-// Host config projection
-// ---------------------------------------------------------------------------
 
 describe("readHostMaterialisation", () => {
   it("separates materialised agents from default-agent candidates", async () => {
@@ -84,8 +54,6 @@ describe("readHostMaterialisation", () => {
       }),
     );
 
-    // A disabled entry is not materialised at all; a subagent or hidden
-    // one is materialised but unusable as the host's default agent.
     assert.deepEqual(facts, {
       kind: "available",
       facts: {
@@ -145,16 +113,12 @@ describe("readHostMaterialisation", () => {
   });
 
   it("reports an array response as missing data", async () => {
-    // An array is serialisable but cannot carry the config table, so it is
-    // not a usable host config.
     const answer = await readHostMaterialisation(clientAnswering([]));
     assert.equal(answer.kind, "unavailable");
     assert.equal(answer.kind === "unavailable" && answer.cause, "no-data");
   });
 
   it("lets an unexpected program error escape", async () => {
-    // Only the expected environment failures become facts: a fault of the
-    // client itself is not a statement about the host's agents.
     const client = Object.defineProperty({}, "config", {
       get() {
         throw new Error("SDK bug");
@@ -164,10 +128,6 @@ describe("readHostMaterialisation", () => {
     await assert.rejects(readHostMaterialisation(client), /SDK bug/);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Config writes of a ready selection
-// ---------------------------------------------------------------------------
 
 describe("createConfigHook — ready selection", () => {
   it("writes the orchestrator, prompts, skill paths, tools and commands", async () => {
@@ -336,15 +296,8 @@ describe("createConfigHook — ready selection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// A non-ready selection registers nothing
-// ---------------------------------------------------------------------------
-
 describe("createConfigHook — non-ready selection", () => {
   it("leaves the config untouched for an invalid selection", async () => {
-    // The entry point hands an invalid selection to the adapter instead of
-    // refusing the plugin: the configuration is closed, the infrastructure
-    // is not.
     const selection: Selection = {
       ...readySelection(["dolphin"], "dolphin"),
       status: "invalid",

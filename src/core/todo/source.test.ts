@@ -1,19 +1,9 @@
-/**
- * Direct unit tests for core/todo/source.ts.
- *
- * Covers the store-backed `TodoSource` adapter: flattening phases into a
- * single ordered view, carrying the blocker note, per-session isolation,
- * and the empty view for a session with no phases.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { todoSourceFromStore } from "./source.js";
 import type { TodoStateStore } from "./store.js";
 import type { TodoPhase } from "./types.js";
 
-/**
- * Build a fake TodoStateStore serving fixed phase lists per session id.
- */
 function mockStore(
   phasesBySession: Record<string, TodoPhase[]>,
 ): TodoStateStore {
@@ -21,12 +11,8 @@ function mockStore(
     async get(sessionId: string): Promise<TodoPhase[]> {
       return phasesBySession[sessionId] ?? [];
     },
-    set(): void {
-      /* unused by the read-only adapter */
-    },
-    invalidate(): void {
-      /* unused by the read-only adapter */
-    },
+    set(): void {},
+    invalidate(): void {},
     serialize<T>(fn: () => Promise<T>): Promise<T> {
       return fn();
     },

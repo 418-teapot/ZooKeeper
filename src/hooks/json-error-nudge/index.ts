@@ -1,11 +1,3 @@
-/**
- * JSON error recovery barrel export.
- *
- * All logic lives in `src/core/recovery.ts`.
- * Prompt constants live in `src/core/prompts.ts`.
- *
- * @module
- */
 export {
   JSON_ERROR_REMINDER,
   JSON_ERROR_REMINDER_MARKER,
@@ -26,11 +18,7 @@ export {
   recoverJsonError,
 };
 
-/**
- * Json-error-nudge hook unit descriptor.
- *
- * Contributes the after-exec JSON parse error recovery nudge.
- */
+/** Registry unit of the JSON error recovery after-exec hook. */
 export const unit = defineHook({
   name: "json-error-nudge",
   needs: [],

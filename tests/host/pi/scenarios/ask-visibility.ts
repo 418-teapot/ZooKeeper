@@ -1,15 +1,3 @@
-/**
- * Core scenario 10: ask-tool visibility on a real host without a dialog.
- *
- * `pi --mode rpc` owns no terminal dialog, so the session yields no question
- * channel: the ask tool stays registered but must never be declared to the
- * model.  The probe records both faces of the runtime — every registered
- * tool and the active set — and the checks read them from one real turn:
- * `ask` is registered, the active set is non-empty and holds a known
- * ZooKeeper tool, and `ask` is absent from it.  The non-empty precondition
- * is what keeps an unreadable active set from passing as "ask hidden".
- */
-
 import {
   REQUIRED_TOOLS,
   TOOL_VISIBILITY_PROMPT,
@@ -19,7 +7,6 @@ import {
   waitForTrace,
 } from "../harness/scenario-runtime.js";
 
-/** Tool the model must not be offered when the session cannot ask. */
 const ASK_TOOL = "ask";
 
 export const askVisibility: ScenarioDefinition = {
@@ -27,8 +14,6 @@ export const askVisibility: ScenarioDefinition = {
   title: "真实 RPC 宿主下 ask 工具已注册但不激活",
   risk: "无提问通道的宿主把 ask 暴露给模型，或工具可见性集合读取失败被误判为已隐藏",
   async run(ctx) {
-    // One real turn: the probe reads the runtime state after ZooKeeper's own
-    // `before_agent_start` handler applied this session's active tool set.
     await ctx.pi.prompt(TOOL_VISIBILITY_PROMPT);
     const turn = await waitForTrace(
       ctx.pi,

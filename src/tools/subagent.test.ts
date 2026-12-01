@@ -1,23 +1,3 @@
-/**
- * Tests for the subagent delegation tool unit (`src/tools/subagent.ts`).
- *
- * Covers the full delegation flow of the contributed tool's `execute`:
- * resolving the CALLER identity, the `runSubagent` request shape (agent /
- * prompt / model / parentSession, with no tool set — the target runtime
- * trims its own active tools), the `SubagentResult` → tool-text mapping
- * (ok → text verbatim; failure variants → text plus a short reason line),
- * and the run-registry write lifecycle (start / update / finish with the
- * forwarded tool-call id and the nested parent-session pointer).  Also
- * covers the fail-closed registration gate: with no `subagentDriver` in
- * deps the unit contributes zero tools.
- *
- * The tool contains no delegation policy and no prompt-formatting policy —
- * the composed delegation gate and the subagent-prompt format hint are both
- * enforced at the host registration boundary (see
- * `src/adapters/pi/registration.test.ts`
- * and the OpenCode adapter's `tool.definition` tests), so no gate or hint
- * cases appear here.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { ModeProfile } from "../core/config-types.js";
@@ -44,8 +24,6 @@ import {
 } from "../utils/logger.js";
 import { unit } from "./subagent.js";
 
-// Each test owns its run registry, so the registry-write assertions never
-// depend on what an earlier test wrote.
 let runs: RunRegistry = createRunRegistry();
 
 beforeEach(() => {
@@ -56,12 +34,10 @@ afterEach(() => {
   _resetLoggerForTesting();
 });
 
-/** The call context a delegation receives, unless a case overrides it. */
 function TOOL_CALL(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   return callFor("sess-subagent", overrides);
 }
 
-/** A minimal ToolHost over this suite's history read and notify. */
 const TOOL_HOST: ToolHost = {
   async fetchHistory(): Promise<Projection> {
     return project([], []);
@@ -69,7 +45,6 @@ const TOOL_HOST: ToolHost = {
   async notify(): Promise<void> {},
 };
 
-/** A fake driver that records its request and returns a fixed result. */
 function fakeDriver(result: SubagentResult): {
   driver: SubagentDriver;
   calls: Array<{ request: SubagentRequest; signal: AbortSignal }>;
@@ -84,7 +59,6 @@ function fakeDriver(result: SubagentResult): {
   return { driver, calls };
 }
 
-/** Build a `create`-compatible Capabilities with the given overrides. */
 function makeDeps(
   overrides: Partial<Partial<Capabilities>> = {},
 ): Partial<Capabilities> {
@@ -92,31 +66,21 @@ function makeDeps(
     limits: {},
     contextConfig: {},
     runs,
-    // The target-role guard reads the parsed agent modes; the default
-    // fixture declares beaver as a delegatable subagent so the existing
-    // happy-path cases keep running the driver.
     agentModes: { beaver: "subagent", dolphin: "primary" },
-    // Strict model mode: agents.json is the sole model source, so the
-    // default fixture configures beaver (the usual delegation target) to
-    // keep the happy-path cases running the driver.
     subagentModels: { beaver: "Dummy/dummy-small" },
     directory: "/tmp/zoo",
-    // The caller resolution the tool reads: the session the call names is
-    // the poly profile's orchestrator unless a case overrides it.
     resolveCallerAgent: async () => "dolphin",
     toolHost: TOOL_HOST,
     ...overrides,
   };
 }
 
-/** Configured roles used by the selection-aware target cases. */
 const SELECTION_MODES = {
   dolphin: "primary",
   beaver: "subagent",
   lynx: "subagent",
 } as const;
 
-/** The contributed subagent tool for a set of deps and a fact projection. */
 function tool(
   deps: Partial<Capabilities>,
   uses = facts({ agents: ["beaver"] }),
@@ -127,11 +91,6 @@ function tool(
   return contributions.tools[0];
 }
 
-// ---------------------------------------------------------------------------
-// Fail-closed registration
-// ---------------------------------------------------------------------------
-
-/** A minimal mode profile enabling exactly the subagent tool unit. */
 const SUBAGENT_TOOL_PROFILE: ModeProfile = {
   name: "test",
   agents: [],
@@ -151,8 +110,6 @@ describe("subagent tool unit — fail-closed registration", () => {
   });
 
   it("refuses a configured subagent the composed profile does not select", async () => {
-    // The profile selects dolphin only, so lynx keeps its role prompt out
-    // of the run: the composed tool must refuse it.
     const composed = composeForTest(
       { ...SUBAGENT_TOOL_PROFILE, agents: ["dolphin"] },
       [unit],
@@ -176,10 +133,6 @@ describe("subagent tool unit — fail-closed registration", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Argument validation
-// ---------------------------------------------------------------------------
 
 describe("subagent tool execute — argument validation", () => {
   it("rejects missing description and never runs the driver", async () => {
@@ -251,10 +204,6 @@ describe("subagent tool execute — argument validation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Successful delegation (dolphin → beaver)
-// ---------------------------------------------------------------------------
-
 describe("subagent tool execute — successful delegation", () => {
   it("dolphin → beaver runs the driver and returns the subagent text", async () => {
     const { driver, calls } = fakeDriver({
@@ -279,15 +228,11 @@ describe("subagent tool execute — successful delegation", () => {
       agent: "beaver",
       prompt: "Implement the feature",
       parentSession: "sess-subagent",
-      // Strict mode: the agents.json configured model is the sole source.
       model: "Dummy/dummy-small",
     });
   });
 
   it("hands the driver no tool set: the target runtime decides its own face", async () => {
-    // Delegation carries the task, the target identity, the model and the
-    // lineage only.  A capability list computed here would let the caller's
-    // trimmed face reach the target.
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
     const t = tool(makeDeps({ subagentDriver: driver }));
 
@@ -305,8 +250,6 @@ describe("subagent tool execute — successful delegation", () => {
   });
 
   it("runs under the call's cancellation signal", async () => {
-    // A hanging driver that records the signal it observes and only resolves
-    // once the run is aborted.
     let release: (() => void) | undefined;
     let observedSignal: AbortSignal | undefined;
     const driver: SubagentDriver = {
@@ -327,7 +270,6 @@ describe("subagent tool execute — successful delegation", () => {
       { agent: "beaver", description: "实现任务", prompt: "task" },
       TOOL_CALL({ signal: hostController.signal }),
     );
-    // Let the run reach the hanging driver, then abort the call's signal.
     await new Promise((resolve) => setTimeout(resolve, 20));
     hostController.abort();
     release?.();
@@ -357,10 +299,6 @@ describe("subagent tool execute — successful delegation", () => {
   it('passes a concatenated "provider/model" value through to the request (registry-prefixed id)', async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
-    // The loader maps `{provider: "Dummy", model: "dummy/prefixed-id"}`
-    // to the concatenated `"Dummy/dummy/prefixed-id"`; the tool must
-    // forward that string verbatim (resolveModel splits it on the first `/`
-    // back into provider + full registry id).
     const t = tool(
       makeDeps({
         subagentDriver: driver,
@@ -378,7 +316,6 @@ describe("subagent tool execute — successful delegation", () => {
   it("reports an actionable error when agents.json has no entry for the target", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
-    // The map exists but lacks the target agent.
     const t = tool(
       makeDeps({
         subagentDriver: driver,
@@ -409,7 +346,6 @@ describe("subagent tool execute — successful delegation", () => {
   it("reports an actionable error when agents.json is missing or invalid (empty map)", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
-    // No subagentModels → the loader failed closed to an empty map.
     const t = tool(
       makeDeps({ subagentDriver: driver, subagentModels: undefined }),
     );
@@ -433,28 +369,9 @@ describe("subagent tool execute — successful delegation", () => {
     );
   });
 
-  it("uses the configured model even without an inherited model", async () => {
-    const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
-
-    const t = tool(
-      makeDeps({
-        subagentDriver: driver,
-        subagentModels: { beaver: "Dummy/dummy-large" },
-      }),
-    );
-    await t.execute(
-      { agent: "beaver", description: "实现任务", prompt: "task" },
-      TOOL_CALL(),
-    );
-
-    assert.equal(calls[0].request.model, "Dummy/dummy-large");
-  });
-
   it("never inherits the parent model when agents.json has no entry for the target", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
-    // No entry for beaver: strict mode must not fall back to the parent —
-    // it errors instead.
     const t = tool(
       makeDeps({
         subagentDriver: driver,
@@ -474,10 +391,6 @@ describe("subagent tool execute — successful delegation", () => {
     assert.ok(result.includes("未配置"), `missing error text: ${result}`);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Target-role guard (fail-closed on non-subagent targets)
-// ---------------------------------------------------------------------------
 
 describe("subagent tool execute — target-role guard", () => {
   it('rejects a target declared mode = "primary" with a reason text and never runs the driver', async () => {
@@ -535,7 +448,6 @@ describe("subagent tool execute — target-role guard", () => {
   it("rejects every target when the modes map is absent (fail-closed)", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
-    // No agentModes in deps → no target can be verified as a subagent.
     const t = tool(makeDeps({ subagentDriver: driver, agentModes: undefined }));
 
     const { text: result } = await t.execute(
@@ -557,8 +469,6 @@ describe("subagent tool execute — target-role guard", () => {
   it("rejects a configured subagent the profile does not select", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
-    // lynx is a configured subagent, but the profile enables only dolphin
-    // and beaver, so lynx runs without its role prompt.
     const t = tool(
       makeDeps({
         subagentDriver: driver,
@@ -630,10 +540,6 @@ describe("subagent tool execute — target-role guard", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Caller resolution failures
-// ---------------------------------------------------------------------------
-
 describe("subagent tool execute — unresolved caller", () => {
   it("fails closed with a text result when no caller identity resolves", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
@@ -676,10 +582,6 @@ describe("subagent tool execute — unresolved caller", () => {
     assert.deepEqual(asked, ["sess-subagent"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Result mapping
-// ---------------------------------------------------------------------------
 
 describe("subagent tool execute — result mapping", () => {
   it("maps an ok result to the subagent text verbatim", async () => {
@@ -732,16 +634,8 @@ describe("subagent tool execute — result mapping", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Progress → registry updates
-// ---------------------------------------------------------------------------
-
 describe("subagent tool execute — progress to registry updates", () => {
   it("hands the run's fact log to the driver and patches progress from its report", async () => {
-    // The driver appends the full facts to the log the tool hands over (the
-    // registry run's own log) and reports the running token total it already
-    // computed while appending them — the registry counter follows the
-    // report, never a rescan of the log.
     const driver: SubagentDriver = {
       async run(_req, ctx) {
         assert.ok(
@@ -773,7 +667,6 @@ describe("subagent tool execute — progress to registry updates", () => {
           4,
         );
         ctx.onProgress?.({ done: false, tokens: 234 });
-        // While the run is live its registry log holds the driver's facts.
         assert.equal(
           runs.get("call-log")?.log.size,
           4,
@@ -790,23 +683,16 @@ describe("subagent tool execute — progress to registry updates", () => {
 
     const run = runs.get("call-log");
     assert.ok(run);
-    // Finishing the run releases its fact log (resident memory tracks active
-    // work only; the durable copy lives in the persisted sub-session file).
     assert.equal(
       run?.log.size,
       0,
       "the terminal run must not hold the driver's facts",
     );
-    // The token total the driver reported as it appended both messages.
     assert.equal(run?.tokens, 234);
     assert.equal(run?.currentTool, "bash");
   });
 
   it("takes the token total from the progress payload, not from the log", async () => {
-    // Discriminating check for the rescan fix: the driver reports a token
-    // total without appending any usage fact to the log.  A tool that still
-    // derived counters from `run.log.facts()` would leave the run's tokens
-    // undefined here.
     const driver: SubagentDriver = {
       async run(_req, ctx) {
         ctx.onProgress?.({ done: false, tokens: 4242 });
@@ -820,13 +706,10 @@ describe("subagent tool execute — progress to registry updates", () => {
       TOOL_CALL({ callID: "call-tokens" }),
     );
     assert.equal(runs.get("call-tokens")?.tokens, 4242);
-    // The log stayed empty, so no scan of it could have produced the number.
     assert.equal(runs.get("call-tokens")?.log.size, 0);
   });
 
   it("leaves the run's token total absent when no report carried usage", async () => {
-    // Parity check: a run that never reported usage keeps
-    // the token segment absent rather than zeroed.
     const driver: SubagentDriver = {
       async run(_req, ctx) {
         ctx.onProgress?.({ done: false });
@@ -843,10 +726,6 @@ describe("subagent tool execute — progress to registry updates", () => {
   });
 
   it("clears the run's currentTool when the driver reports no current tool", async () => {
-    // `currentTool: null` is the driver's "this tool finished" signal; an
-    // absent field means "unchanged".  The tool must forward the clear and
-    // never mistake it for silence, so the card title cannot keep showing a
-    // finished tool between calls.
     let toolAfterStart: string | null | undefined;
     let toolAfterUnrelated: string | null | undefined;
     let toolAfterClear: string | null | undefined;
@@ -854,7 +733,6 @@ describe("subagent tool execute — progress to registry updates", () => {
       async run(_req, ctx) {
         ctx.onProgress?.({ currentTool: "bash", done: false });
         toolAfterStart = runs.get("call-clear")?.currentTool;
-        // A report with no currentTool field leaves the running tool alone.
         ctx.onProgress?.({ done: false });
         toolAfterUnrelated = runs.get("call-clear")?.currentTool;
         ctx.onProgress?.({ currentTool: null, done: false });
@@ -899,8 +777,6 @@ describe("subagent tool execute — progress to registry updates", () => {
     );
 
     assert.equal(result, "done");
-    // The card body projects the run's log, so a repaint carries no
-    // payload at all.
     assert.equal(repaints, 3);
   });
 
@@ -918,10 +794,6 @@ describe("subagent tool execute — progress to registry updates", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Run-registry write lifecycle
-// ---------------------------------------------------------------------------
-
 describe("subagent tool execute — run-registry writes", () => {
   it("writes start/update/finish keyed by the forwarded tool-call id", async () => {
     const snapshots: SubagentProgress[] = [
@@ -937,7 +809,6 @@ describe("subagent tool execute — run-registry writes", () => {
     const t = tool(makeDeps({ subagentDriver: driver }));
     const { text: result } = await t.execute(
       { agent: "beaver", description: "实现任务", prompt: "t" },
-      // The host forwards its tool-call id on the call context.
       TOOL_CALL({ callID: "call-42" }),
     );
     assert.equal(result, "done");
@@ -947,22 +818,13 @@ describe("subagent tool execute — run-registry writes", () => {
     assert.equal(run?.agent, "beaver");
     assert.equal(run?.parentSession, "sess-subagent");
     assert.equal(run?.label, "实现任务");
-    // The running snapshot's currentTool was patched via `runs.update`.
     assert.equal(run?.currentTool, "bash");
-    // Terminal state: done with the session path captured from the last
-    // snapshot.
     assert.equal(run?.status, "done");
     assert.equal(run?.sessionPath, "/tmp/s.jsonl");
     assert.ok(run?.endedAt !== undefined, "endedAt must be set");
   });
 
   it("patches sessionPath on the running run before it finishes", async () => {
-    // The driver reads the registry synchronously right after its running
-    // (done: false) snapshot is delivered — at that point the tool's
-    // onProgress handler has already run but `runs.finish` has not, so the run
-    // must be non-terminal AND already carry sessionPath for enter-inspect.
-    // Primitive fields are captured at probe time because the registry
-    // mutates the live run object in place on `runs.finish`.
     let statusDuring: string | undefined;
     let sessionPathDuring: string | undefined;
     const driver: SubagentDriver = {
@@ -1044,10 +906,6 @@ describe("subagent tool execute — run-registry writes", () => {
     );
     assert.equal(runs.get("call-p")?.childSession, "child-ses-1");
 
-    // A nested delegation inside the beaver sub-session carries that child
-    // session as its own parentSession (topLevel under the main session
-    // therefore excludes it).  lynx must be declared a subagent the profile
-    // selects.
     const nestedT = tool(
       makeDeps({
         subagentDriver: driver,
@@ -1085,10 +943,6 @@ describe("subagent tool execute — run-registry writes", () => {
         },
       }),
     );
-    // Two delegations without a forwarded tool-call id (the OpenCode / test
-    // path) must get DISTINCT synthetic ids — the previous scheme stamped
-    // `Date.now()` (colliding within the same millisecond) with a non-ASCII
-    // `→` arrow.
     await t.execute(
       { agent: "beaver", description: "任务一", prompt: "t" },
       TOOL_CALL(),
@@ -1121,10 +975,6 @@ describe("subagent tool execute — run-registry writes", () => {
   });
 
   it("commits the final progress batch with the finish event", async () => {
-    // The terminal report carries the run's last facts (tokens, model, the
-    // sub-session pointers).  They belong to the finish write: a subscriber
-    // must never see them on a still-running run, because no consumer needs
-    // that intermediate state.
     const driver: SubagentDriver = {
       async run(_req, ctx) {
         ctx.onProgress?.({ currentTool: "bash", done: false });
@@ -1186,14 +1036,8 @@ describe("subagent tool execute — run-registry writes", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Run timeout
-// ---------------------------------------------------------------------------
-
 describe("subagent tool execute — run timeout", () => {
   it("aborts the run and reports the timeout text when the budget elapses", async () => {
-    // The driver honors the signal cooperatively and reports the partial
-    // text it produced before the abort, like a host driver.
     let observed: AbortSignal | undefined;
     const driver: SubagentDriver = {
       async run(_request, ctx): Promise<SubagentResult> {

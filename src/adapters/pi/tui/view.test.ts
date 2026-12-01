@@ -1,32 +1,19 @@
-/**
- * Tests for the `zoo-view` custom-entry renderer (`view.ts`).
- *
- * The renderer owns the page's final width: it clips each logical line in
- * `render(width)` and never re-flows the columns, so the same entry paints
- * differently after a resize.  Widths are asserted through pi-tui's
- * `visibleWidth`, so CJK content and the `...` marker are measured the way
- * the host measures them.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { buildPiViewEntryRenderer } from "./view.js";
 
-/** The page used by every case: an aligned two-row view. */
 const PAGE = [
   "   4 tokens  user:      │ [m9]  第一条消息",
   "1000 tokens  assistant: │ [m10] 后续消息",
 ];
 
-/** A themed label, so the label line is observable without a real theme. */
 const THEME = {
   fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
 };
 
-/** The label line the theme above produces. */
 const THEMED_LABEL = THEME.fg("customMessageLabel", "[zoo]");
 
-/** Render the entry and return the component's lines. */
 function render(
   entry: unknown,
   width: number,
@@ -55,11 +42,8 @@ describe("buildPiViewEntryRenderer", () => {
     for (const line of lines.slice(1)) {
       assert.ok(visibleWidth(line) <= 36, `${line} fits 36 columns`);
     }
-    // Both rows keep the aligned prefix and the aligned separator column.
     assert.equal(lines[1]?.indexOf("│"), lines[2]?.indexOf("│"));
     assert.ok(lines[1]?.startsWith("   4 tokens  user:      │ [m9]  "));
-    // Truncation appends zero-width ANSI resets, so match the marker, not
-    // the tail.
     assert.ok(lines[1]?.includes("..."));
     assert.ok(lines[2]?.includes("..."));
   });

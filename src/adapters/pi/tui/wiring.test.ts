@@ -1,14 +1,3 @@
-/**
- * Tests for the pi fleet-widget wiring (`wiring.ts`).
- *
- * Boundary: the factory's returned wiring, observed through injected deps
- * and the widget's rendered output.  The widget's own rendering and key
- * handling live in `widget.test.ts`, and the entry-point integration in
- * `src/pi.test.ts`; here the wiring's own responsibilities are asserted —
- * loading the session's todo phases into the widget column, the one-shot
- * seed, keeping the last good cache on a read failure, and opening the
- * transcript overlay for a selected run.
- */
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import {
@@ -21,12 +10,10 @@ import { makeTheme, stubTui } from "../../../testkits/theme.js";
 import type { FleetTuiLike } from "./widget.js";
 import { createFleetWiring, type FleetWiringDeps } from "./wiring.js";
 
-/** Let a fire-and-forget cache refresh settle before asserting. */
 async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** A deps stub for the wiring, overridable per test. */
 function deps(over: Partial<FleetWiringDeps> = {}): FleetWiringDeps {
   return {
     runs,
@@ -41,7 +28,6 @@ function deps(over: Partial<FleetWiringDeps> = {}): FleetWiringDeps {
   };
 }
 
-/** A todo store serving a fixed (or computed) phase list. */
 function fakeStore(
   phases: readonly TodoPhase[] | (() => Promise<readonly TodoPhase[]>),
 ): { store: TodoStateStore; gets: string[] } {
@@ -59,10 +45,8 @@ function fakeStore(
   return { store, gets };
 }
 
-/** An identity theme — the passthrough text keeps assertions literal. */
 const THEME = makeTheme({ fg: (_color: string, text: string) => text });
 
-/** A TUI stub with a focused empty editor so the widget's keys activate. */
 function focusedTui(): FleetTuiLike {
   return {
     ...stubTui(),

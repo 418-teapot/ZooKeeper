@@ -1,14 +1,3 @@
-/**
- * Tests for the pi handoff target (`src/adapters/pi/handoff-target.ts`).
- *
- * The handoff target is exercised through the full handoff protocol
- * (`executeHandoff`) with a fake pi command context: the parent session
- * id is passed into `newSession`, the plan reference is delivered via
- * the `withSession` callback's `sendUserMessage`, the parentage session is
- * bound to the executor the handoff call carried (and the executor is
- * published for the replacement session), and a cancelled or throwing
- * replacement restores the binding that preceded the handoff.
- */
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -29,10 +18,6 @@ import {
   type PiSwitchState,
 } from "./switch-host.js";
 
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
-
 function tmpDir(): string {
   return makeTmpDir("zoo-handoff-target-pi");
 }
@@ -49,21 +34,11 @@ afterEach(() => {
   _resetForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 });
 
-/** Fixture executor — a made-up name, never a real agent. */
 const EXECUTOR = "alpha";
 
-/**
- * A handoff identity surface over an isolated process state.
- *
- * The state carries both the pending replacement the replacement session
- * claims its executor from and the session bindings, so a test reads it to
- * prove the handoff published (or dropped) the target.
- */
 function handoffIdentity(): {
   identity: ReturnType<typeof createPiHandoffIdentity>;
   state: PiSwitchState;
@@ -75,13 +50,10 @@ function handoffIdentity(): {
   return { identity: createPiHandoffIdentity(state), state };
 }
 
-/** A fake pi command context with a recording newSession. */
 function fakeCommandCtx(overrides?: {
   cancelled?: boolean;
   sendError?: Error;
-  /** When set, `newSession` rejects with this error (no session created). */
   newSessionError?: Error;
-  /** When set, `sendUserMessage` returns this promise (the "first turn"). */
   sendTurn?: Promise<unknown>;
 }): {
   ctx: any;
@@ -100,17 +72,12 @@ function fakeCommandCtx(overrides?: {
         return Promise.resolve({
           cancelled: false,
         }).then(async () => {
-          // Simulate pi running the withSession callback against the
-          // fresh replaced-session context.
           const newCtx = {
             sendUserMessage: (content: string) => {
               sentUserMessages.push(content);
               if (overrides?.sendError) {
                 return Promise.reject(overrides.sendError);
               }
-              // A supplied turn promise models pi's blocking first turn;
-              // otherwise the user message resolves immediately (idle
-              // replacement with no live agent turn).
               if (overrides?.sendTurn) {
                 return overrides.sendTurn;
               }
@@ -126,10 +93,6 @@ function fakeCommandCtx(overrides?: {
   };
   return { ctx, newSessionOptions, sentUserMessages };
 }
-
-// ---------------------------------------------------------------------------
-// Create + install
-// ---------------------------------------------------------------------------
 
 describe("pi handoff target — create and install", () => {
   it("create validates newSession and carries the parentage", async () => {
@@ -150,8 +113,6 @@ describe("pi handoff target — create and install", () => {
       directory: baseDir,
     });
 
-    // The parent session id flows into newSession through the session the
-    // create step returned.
     assert.equal(newSessionOptions.length, 1);
     assert.equal(newSessionOptions[0].parentSession, sessionID);
     assert.equal(sentUserMessages.length, 1);
@@ -181,8 +142,6 @@ describe("pi handoff target — create and install", () => {
       directory: baseDir,
     });
 
-    // Both steps address the session the handoff replaces: no step reads
-    // the command context of whichever session ran a command last.
     assert.deepEqual(asked, [sessionID, sessionID]);
 
     cleanupPlan(planPath);
@@ -207,7 +166,6 @@ describe("pi handoff target — create and install", () => {
         }),
       /newSession/,
     );
-    // Plan untouched — nothing delivered or marked.
     assert.ok(
       readFileSync(planPath, "utf-8").includes("status: planning-done"),
     );
@@ -215,10 +173,6 @@ describe("pi handoff target — create and install", () => {
     cleanupPlan(planPath);
   });
 });
-
-// ---------------------------------------------------------------------------
-// setPrimary
-// ---------------------------------------------------------------------------
 
 describe("pi handoff target — setPrimary", () => {
   it("calls setPrimary with the executor the handoff carried", async () => {
@@ -266,10 +220,6 @@ describe("pi handoff target — setPrimary", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Deliver — withSession and cancellation
-// ---------------------------------------------------------------------------
-
 describe("pi handoff target — deliver semantics", () => {
   it("delivers the plan reference through the withSession callback", async () => {
     const sessionID = `test-deliver-${Date.now()}`;
@@ -288,7 +238,6 @@ describe("pi handoff target — deliver semantics", () => {
       directory: baseDir,
     });
 
-    // The reference must be sent into the fresh session context.
     assert.equal(sentUserMessages.length, 1);
     assert.ok(sentUserMessages[0].includes("Plan file:"));
 
@@ -299,9 +248,6 @@ describe("pi handoff target — deliver semantics", () => {
     const sessionID = `test-deliver-faf-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
 
-    // A controllable promise models pi's first LLM turn: it only settles
-    // when the test releases the latch, so if deliver (and thus the
-    // handoff) awaited it, the handoff would hang here.
     let releaseTurn!: () => void;
     const turn = new Promise<void>((resolve) => {
       releaseTurn = resolve;
@@ -334,13 +280,9 @@ describe("pi handoff target — deliver semantics", () => {
       ),
     ]);
 
-    // While the first-turn latch is STILL held, the handoff must already
-    // have resolved — the plan reference is only queued, not awaited.
     assert.equal(await settled, "resolved");
     assert.equal(turnHeld, true, "the first turn must still be in flight");
 
-    // The plan reference was accepted as the new session's first user
-    // message, and the plan was marked executing before the turn ends.
     assert.equal(sentUserMessages.length, 1);
     assert.equal(sentUserMessages[0], buildPlanReference(planPath));
     assert.ok(
@@ -348,8 +290,6 @@ describe("pi handoff target — deliver semantics", () => {
       "markExecuting must run before the first turn can edit the plan file",
     );
 
-    // Release the latch and let the fire-and-forget turn settle so no
-    // dangling promise leaks into later tests.
     releaseTurn();
     await turn;
 
@@ -360,9 +300,6 @@ describe("pi handoff target — deliver semantics", () => {
     const sessionID = `test-send-fail-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
 
-    // A turn that rejects AFTER the deliver has already returned: the
-    // handoff must already have moved on, so the failure is fire-and-forget
-    // — observed as a warn, never a deliver throw.
     let rejectTurn!: (err: Error) => void;
     const turn = new Promise<void>((_resolve, reject) => {
       rejectTurn = reject;
@@ -383,14 +320,8 @@ describe("pi handoff target — deliver semantics", () => {
     });
     assert.equal(sentUserMessages.length, 1);
 
-    // Reject the turn after the handoff already succeeded.  `deliver` must
-    // not throw now — the rejection belongs to the detached promise, whose
-    // warn handler consumes it.  `.catch(() => {})` lets the test await the
-    // turn's settling without re-throwing it here.
     rejectTurn(new Error("first turn crashed"));
     await turn.catch(() => {});
-    // The warn lands in the in-memory buffer (logged by the detached
-    // promise's catch handler) — read it before any flush empties it.
     const warns = _getBufferForTesting().filter(
       (entry) =>
         entry.event === "deliver_async_failed" && entry.level === "warn",
@@ -398,7 +329,6 @@ describe("pi handoff target — deliver semantics", () => {
     assert.equal(warns.length, 1);
     assert.ok(String(warns[0].error).includes("first turn crashed"));
 
-    // markExecuting already ran before the turn crashed (fire-and-forget).
     assert.ok(
       readFileSync(planPath, "utf-8").includes("status: executing"),
       "the async failure must not roll back markExecuting",
@@ -434,16 +364,6 @@ describe("pi handoff target — deliver semantics", () => {
     cleanupPlan(planPath);
   });
 
-  // -------------------------------------------------------------------------
-  // The pending executor and its rollback
-  // -------------------------------------------------------------------------
-  //
-  // `installAgent` (handoff step 3) binds the parentage session to the
-  // handoff's executor and `deliver` (step 4) publishes that executor for
-  // the replacement session.  When the replacement is cancelled or throws,
-  // pi never created the session: the surviving planning session must keep
-  // its own binding and the published target must be dropped.
-
   it("publishes the executor for the replacement session's bind-time events", async () => {
     const sessionID = `test-pending-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
@@ -461,8 +381,6 @@ describe("pi handoff target — deliver semantics", () => {
       directory: baseDir,
     });
 
-    // The replacement session is not named yet, so its own start claims the
-    // published executor.
     assert.equal(
       state.switchOps.claim("sess-replacement", {
         reason: "new",
@@ -511,7 +429,6 @@ describe("pi handoff target — deliver semantics", () => {
     const { planPath, baseDir } = createPlanFile("planning-done");
     const { ctx } = fakeCommandCtx({ cancelled: true });
     const { identity, state } = handoffIdentity();
-    // An earlier replacement queued its tool trim and never claimed it.
     state.switchOps.begin("sess-stale");
     state.switchOps.stash({ activeTools: ["lynx"] });
 
@@ -530,8 +447,6 @@ describe("pi handoff target — deliver semantics", () => {
       /cancelled/,
     );
 
-    // The handoff opened its own replacement, so the stale trim is dropped
-    // with it: no session exists that could claim either.
     assert.equal(
       state.switchOps.claim(sessionID, { reason: "new", parentSession: "x" }),
       undefined,
@@ -579,8 +494,6 @@ describe("pi handoff target — deliver semantics", () => {
     const { ctx } = fakeCommandCtx({ cancelled: true });
 
     const { identity, state } = handoffIdentity();
-    // The user is planning as a DIFFERENT primary (not the handoff
-    // executor): the handoff is about to strand them on the executor.
     state.sessionAgents.bind(sessionID, "mola");
 
     const handoffTarget = createPiHandoffTarget({
@@ -597,8 +510,6 @@ describe("pi handoff target — deliver semantics", () => {
         }),
       /cancelled/,
     );
-    // No session was created, so the surviving planning session's primary
-    // must be restored.
     assert.equal(state.sessionAgents.resolve(sessionID), "mola");
 
     cleanupPlan(planPath);
@@ -626,7 +537,6 @@ describe("pi handoff target — deliver semantics", () => {
         }),
       /session runtime exploded/,
     );
-    // The session was never created — the primary must be rolled back.
     assert.equal(state.sessionAgents.resolve(sessionID), "mola");
 
     cleanupPlan(planPath);
@@ -650,17 +560,11 @@ describe("pi handoff target — deliver semantics", () => {
       sessionID,
       directory: baseDir,
     });
-    // The replacement succeeded — the handoff owns the new primary and
-    // must NOT roll back to the planning session's identity.
     assert.equal(state.sessionAgents.resolve(sessionID), EXECUTOR);
 
     cleanupPlan(planPath);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Concurrent handoffs
-// ---------------------------------------------------------------------------
 
 describe("pi handoff target — concurrent handoffs", () => {
   it("keeps two interleaved handoffs' parentage and identity apart", async () => {
@@ -676,7 +580,6 @@ describe("pi handoff target — concurrent handoffs", () => {
     ]);
 
     const { identity, state } = handoffIdentity();
-    // Both sessions are planning as a different primary before the handoff.
     state.sessionAgents.bind(sessionA, "mola");
     state.sessionAgents.bind(sessionB, "mola");
     const handoffTarget = createPiHandoffTarget({
@@ -685,7 +588,6 @@ describe("pi handoff target — concurrent handoffs", () => {
       identity,
     });
 
-    // Both handoffs start together, so their steps interleave.
     await Promise.all([
       executeHandoff({
         handoffTarget,
@@ -701,7 +603,6 @@ describe("pi handoff target — concurrent handoffs", () => {
       }),
     ]);
 
-    // Each replacement names its own parent session.
     assert.deepEqual(
       fakeA.newSessionOptions.map((options) => options.parentSession),
       [sessionA],
@@ -710,12 +611,10 @@ describe("pi handoff target — concurrent handoffs", () => {
       fakeB.newSessionOptions.map((options) => options.parentSession),
       [sessionB],
     );
-    // Each session receives its own plan reference, never the other's.
     assert.equal(fakeA.sentUserMessages.length, 1);
     assert.ok(fakeA.sentUserMessages[0].includes(planA.planPath));
     assert.equal(fakeB.sentUserMessages.length, 1);
     assert.ok(fakeB.sentUserMessages[0].includes(planB.planPath));
-    // Each session keeps the executor its own handoff carried.
     assert.equal(state.sessionAgents.resolve(sessionA), "alpha");
     assert.equal(state.sessionAgents.resolve(sessionB), "beta");
     assert.ok(
@@ -742,7 +641,6 @@ describe("pi handoff target — concurrent handoffs", () => {
     ]);
 
     const { identity, state } = handoffIdentity();
-    // Both sessions are planning as a different primary before the handoff.
     state.sessionAgents.bind(cancelledSession, "mola");
     state.sessionAgents.bind(okSession, "mola");
     const handoffTarget = createPiHandoffTarget({
@@ -768,11 +666,8 @@ describe("pi handoff target — concurrent handoffs", () => {
 
     assert.equal(cancelled.status, "rejected");
     assert.equal(ok.status, "fulfilled");
-    // The cancelled handoff restores ITS session's planning identity; the
-    // successful one keeps its executor.
     assert.equal(state.sessionAgents.resolve(cancelledSession), "mola");
     assert.equal(state.sessionAgents.resolve(okSession), "beta");
-    // The failed handoff leaves its plan untouched, the other one runs.
     assert.ok(
       readFileSync(cancelledPlan.planPath, "utf-8").includes(
         "status: planning-done",

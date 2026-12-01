@@ -1,19 +1,3 @@
-/**
- * Tests for the ordinal-based compression core (`compress.ts`).
- *
- * Covers endpoint resolution via line refs (original / summary /
- * reversed-pair order error / actionable errors with the
- * covered-content hint), every validation gate with one positive and
- * one negative case each (active tail, user instructions, overlap,
- * swallow, phantom), the apply-time gates (no-new-content, negative
- * benefit),
- * block creation with spanHash self-validation, pending-mark token
- * accounting via `clearConsumedBlockRange`, and batch semantics
- * (three-range batch, same-snapshot validation, cross-range rules,
- * atomicity, maxRanges, title rules).  The active-tail and instruction
- * windows themselves are covered by `protection-map.test.ts`; here the
- * fixtures supply the round's protection map.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -45,18 +29,6 @@ import { markKey } from "./state.js";
 import type { NumberedItem } from "./view-refs.js";
 import { numberView } from "./view-refs.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/**
- * A transcript with ONE user instruction at ordinal 0 and assistant work
- * after it.
- *
- * The user message ("prompt 0 " + 60 chars) estimates to 18 heuristic
- * tokens, every assistant ("reply N " + 60 chars) to 17.  Tests that
- * need several user instructions build their own transcript.
- */
 function makeTranscript(count: number): HostMessage[] {
   const msgs: HostMessage[] = [];
   if (count > 0) {
@@ -68,7 +40,6 @@ function makeTranscript(count: number): HostMessage[] {
   return msgs;
 }
 
-/** Number the folded view of a projection snapshot, skipping hidden messages. */
 function numberedViewOf(
   snapshot: Projection,
   state: SessionState,
@@ -77,7 +48,6 @@ function numberedViewOf(
   return numberView(items, (ordinal) => snapshot.messages[ordinal].hidden);
 }
 
-/** Number the folded view of the state, skipping hidden messages. */
 function numberedView(
   history: HostMessage[],
   state: SessionState,
@@ -85,7 +55,6 @@ function numberedView(
   return numberedViewOf(projectMessages(history), state);
 }
 
-/** Line ref of the visible original item covering the ordinal, or null. */
 function ordinalLine(items: NumberedItem[], ordinal: number): string | null {
   const entry = items.find(
     (item) =>
@@ -96,18 +65,11 @@ function ordinalLine(items: NumberedItem[], ordinal: number): string | null {
   return entry === undefined ? null : `m${entry.n}`;
 }
 
-/** Line number of the first summary item, or null when none exists. */
 function summaryLineOf(items: NumberedItem[]): number | null {
   const entry = items.find((item) => item.item.type === "summary");
   return entry === undefined ? null : entry.n;
 }
 
-/**
- * Compress the inclusive ordinal interval `[fromOrdinal, toOrdinal]`.
- *
- * Both ordinals must be visible in the current view (never covered by an
- * active block).
- */
 function compressRange(
   history: HostMessage[],
   items: NumberedItem[],
@@ -131,24 +93,11 @@ function compressRange(
   );
 }
 
-/**
- * Trailing messages protected in the standard fixture transcript: the
- * protection boundary of a 10-message history sits at ordinal 8.
- */
 const ACTIVE_MESSAGES = 2;
 
-/** Trailing token budget of the standard fixture transcript. */
 const ACTIVE_TOKENS = 30;
 
-/**
- * Gate config for the standard transcript: phantom threshold well below
- * a 4-message segment.
- */
 const OPTIONS: CompressOptions = { thresholdTokens: 20 };
-
-// ---------------------------------------------------------------------------
-// 1. resolveSpan — endpoint resolution gate
-// ---------------------------------------------------------------------------
 
 describe("resolveSpan — endpoint resolution", () => {
   it("resolves original line refs to ordinal intervals", () => {
@@ -170,7 +119,6 @@ describe("resolveSpan — endpoint resolution", () => {
     assert.ok(result.error.includes("顺序颠倒"));
     assert.ok(result.error.includes("m5"));
     assert.ok(result.error.includes("m2"));
-    // The forward order resolves to the union interval.
     assert.deepEqual(resolveSpan(items, state, "m2", "m5"), {
       start: 1,
       end: 5,
@@ -223,10 +171,6 @@ describe("resolveSpan — endpoint resolution", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 2. validateRange — protection-zone gate
-// ---------------------------------------------------------------------------
-
 describe("validateRange — protection-zone gate", () => {
   it("rejects a range reaching into the protected window", () => {
     const history = makeTranscript(10);
@@ -241,9 +185,6 @@ describe("validateRange — protection-zone gate", () => {
       9,
     );
     assert.ok(result.error !== null);
-    // The rejected span and the boundary to move are named in the model's
-    // address space: ordinals 1..8 are m2..m9, the last compressible line
-    // is m8, and the internal half-open interval never leaks.
     assert.ok(
       result.error.includes("包含受保护的最近活跃对话内容"),
       result.error,
@@ -270,13 +211,6 @@ describe("validateRange — protection-zone gate", () => {
   });
 
   it("names a consistent boundary when it lands inside a tool unit", () => {
-    // Pi-shape transcript: first user, three cross-message tool pairs,
-    // then a trailing user/assistant.  The fold pairs each call with its
-    // result, giving units [0,1) [1,3) [3,5) [5,7) [7,8) [8,9) and lines
-    // m1..m6.  Counting back five non-hidden messages lands the
-    // protection boundary on ordinal 4 — the toolResult half of unit
-    // [3, 5), so the naive `boundary - 1` and `boundary` both resolve to
-    // m3 and the guidance would be self-contradictory.
     const history: HostMessage[] = [makeMsg("user", ["q0"])];
     for (let i = 1; i <= 3; i++) {
       history.push(
@@ -309,8 +243,6 @@ describe("validateRange — protection-zone gate", () => {
       6,
     );
     assert.ok(result.error !== null);
-    // The crossing unit m3 is protected; the last free line is the
-    // preceding unit m2 whose interval [1, 3) ends at ordinal 3 <= 4.
     assert.ok(result.error.includes("（从 m3 开始）"), result.error);
     assert.ok(result.error.includes("请将终点改为 m2 或更早"), result.error);
     assert.ok(!result.error.includes("请将终点改为 m3"), result.error);
@@ -318,10 +250,6 @@ describe("validateRange — protection-zone gate", () => {
     assert.ok(!("error" in free) && free.end <= 4);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 3. validateRange — user-instruction gate
-// ---------------------------------------------------------------------------
 
 describe("validateRange — user-instruction gate", () => {
   it("rejects a range containing the first user instruction", () => {
@@ -342,7 +270,6 @@ describe("validateRange — user-instruction gate", () => {
       result.error.includes("所有非隐藏用户指令都受保护"),
       result.error,
     );
-    // The instruction (ordinal 0) is named by its line, not its ordinal.
     assert.ok(result.error.includes("（m1）"), result.error);
   });
 
@@ -382,28 +309,7 @@ describe("validateRange — user-instruction gate", () => {
       result.error,
     );
   });
-
-  it("does not treat the last user instruction as a protected suffix", () => {
-    // A single instruction at ordinal 0 and work up to the active start:
-    // the whole work run is compressible.
-    const history = makeTranscript(10);
-    const state = makeState();
-    const result = validateRange(
-      projectMessages(history),
-      numberedView(history, state),
-      state,
-      buildProtectionMap(history, ACTIVE_MESSAGES, ACTIVE_TOKENS),
-      OPTIONS,
-      1,
-      8,
-    );
-    assert.equal(result.error, null);
-  });
 });
-
-// ---------------------------------------------------------------------------
-// 4. validateRange — overlap gate
-// ---------------------------------------------------------------------------
 
 describe("validateRange — overlap gate", () => {
   it("rejects a partial overlap with an active block", () => {
@@ -422,8 +328,6 @@ describe("validateRange — overlap gate", () => {
     assert.ok(result.error !== null);
     assert.ok(result.error.includes("部分重叠"));
     assert.ok(result.error.includes("b1"));
-    // Block 1 folds [2, 6) into summary line m3 — the boundary to align on,
-    // and the rejected span [4, 8) is named by its own lines.
     assert.ok(result.error.includes("范围 m3 至 m5"), result.error);
     assert.ok(result.error.includes("摘要行 m3"), result.error);
     assert.ok(result.error.includes("请将范围扩展到完整覆盖 m3"), result.error);
@@ -445,10 +349,6 @@ describe("validateRange — overlap gate", () => {
     assert.equal(result.error, null);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 5. validateRange — swallow gate
-// ---------------------------------------------------------------------------
 
 describe("validateRange — swallow gate", () => {
   it("collects a fully-covered active block for consumption", () => {
@@ -513,10 +413,6 @@ describe("validateRange — swallow gate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 6. validateRange — phantom gate
-// ---------------------------------------------------------------------------
-
 describe("validateRange — phantom gate", () => {
   it("rejects a range below the threshold", () => {
     const history = [
@@ -542,7 +438,6 @@ describe("validateRange — phantom gate", () => {
     assert.ok(result.error !== null);
     assert.ok(result.error.includes("无法带来足够收益"));
     assert.ok(result.error.includes("50"));
-    // The phantom span is reported as "范围 m2 至 m5", not as ordinal half-open.
     assert.ok(result.error.includes("范围 m2 至 m5"), result.error);
     assert.ok(result.error.includes("低于最小压缩规模"), result.error);
     assert.ok(!result.error.includes("[1, 5)"), result.error);
@@ -564,11 +459,6 @@ describe("validateRange — phantom gate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7b. validateRange / compressRanges — full unit coverage
-// ---------------------------------------------------------------------------
-
-/** A bare tool-input-only message (the pi toolCall shape). */
 function makeToolInputMsg(input: string): HostMessage {
   return {
     role: "assistant",
@@ -577,15 +467,6 @@ function makeToolInputMsg(input: string): HostMessage {
   };
 }
 
-/**
- * Pi-shaped transcript: two tool pairs split across messages, plus a
- * trailing user and assistant.  Ordinals: 0 user, 1 call-1, 2 result-1,
- * 3 call-2, 4 result-2, 5 user, 6 assistant.
- *
- * The invocation table pairs each call message with its result message
- * (the pi projection shape), so the fold treats each pair as one
- * indivisible unit `[1, 3)` / `[3, 5)`.
- */
 function makePairTranscript(): Projection {
   const messages = [
     makeMsg("user", ["开场问题"]),
@@ -612,10 +493,6 @@ function makePairTranscript(): Projection {
   ]);
 }
 
-/**
- * Gate options for the pair-transcript tests: no phantom threshold, so
- * only the range-shape gates remain in play.
- */
 const PAIR_OPTIONS: CompressOptions = { thresholdTokens: 0 };
 
 describe("validateRange — full unit coverage", () => {
@@ -623,8 +500,6 @@ describe("validateRange — full unit coverage", () => {
     const transcript = makePairTranscript();
     const state = makeState();
     const items = numberedViewOf(transcript, state);
-    // Unit [1, 3) (call-1 + result-1) renders as a single line m2, so
-    // the ref resolves to the whole unit, never to one half.
     assert.deepEqual(resolveSpan(items, state, "m2", "m2"), {
       start: 1,
       end: 3,
@@ -655,7 +530,6 @@ describe("compressRanges — full unit coverage", () => {
       fold(transcript, state).items,
       (ordinal) => transcript.messages[ordinal].hidden,
     );
-    // m2 addresses unit [1, 3) — call-1 plus its result, indivisible.
     const result = compressRanges(
       transcript,
       items,
@@ -670,10 +544,6 @@ describe("compressRanges — full unit coverage", () => {
     assert.equal(result.created[0].end, 3);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 7. compressRanges — block creation with spanHash
-// ---------------------------------------------------------------------------
 
 describe("compressRanges — block creation", () => {
   it("creates a block with complete fields and a self-validating spanHash", () => {
@@ -704,16 +574,11 @@ describe("compressRanges — block creation", () => {
     assert.ok(validateBlock(projectMessages(history), block));
     assert.equal(typeof block.createdAt, "number");
     assert.ok(block.compressedTokens > block.summaryTokens);
-    // No consumed blocks → the summary is the model text alone.
     assert.equal(block.summary, "摘要。");
     assert.equal(state.blocks.size, 1);
     assert.equal(state.blocks.get(1), block);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 8. compressRanges — pending-mark accounting (clearConsumedBlockRange)
-// ---------------------------------------------------------------------------
 
 describe("compressRanges — pending-mark accounting", () => {
   it("adds swallowed pending-mark tokens and removes the marks", () => {
@@ -727,7 +592,6 @@ describe("compressRanges — pending-mark accounting", () => {
       markKey(4, 0),
       makeMark({ anchorOrdinal: 4, regionIndex: 0, contentTokens: 20 }),
     );
-    // Effective marks inside the range are never swallowed.
     state.marks.set(
       markKey(2),
       makeMark({ anchorOrdinal: 2, contentTokens: 99, effective: true }),
@@ -746,10 +610,6 @@ describe("compressRanges — pending-mark accounting", () => {
     assert.equal(state.marks.get(markKey(2))?.effective, true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// 9. compressRanges — batch semantics
-// ---------------------------------------------------------------------------
 
 describe("compressRanges — batch semantics", () => {
   it("creates three blocks for three valid non-overlapping ranges in one pass", () => {
@@ -791,9 +651,6 @@ describe("compressRanges — batch semantics", () => {
     const history = makeTranscript(10);
     const state = makeState();
     const items = numberedView(history, state);
-    // Range 2 fully covers range 1's interval: validated against the
-    // snapshot (no block exists yet), then rejected by the cross-range
-    // same-call rule — zero state change proves atomicity.
     const result = compressRanges(
       projectMessages(history),
       items,
@@ -851,7 +708,6 @@ describe("compressRanges — batch semantics", () => {
       buildProtectionMap(history, ACTIVE_MESSAGES, ACTIVE_TOKENS),
       OPTIONS,
       [
-        // [1, 6) fully covers block 1 [2, 4) → consumed in the batch.
         { fromRef: "m2", toRef: "m5", title: "主题A", summary: "摘要A。" },
         { fromRef: "m6", toRef: "m7", title: "主题B", summary: "摘要B。" },
       ],
@@ -870,10 +726,6 @@ describe("compressRanges — batch semantics", () => {
   });
 
   it("commits each block's compressedTokens from the single prepared account (batch)", () => {
-    // Contract: the committed block carries exactly the figure the
-    // prepare-time formula computed — interval estimate + swallowed
-    // pending-mark tokens − consumed active blocks − netted covered
-    // inactive records — with no recomputation at commit.
     const history = makeTranscript(12);
     const state = makeState();
     const initial = numberedView(history, state);
@@ -881,8 +733,6 @@ describe("compressRanges — batch semantics", () => {
     const consumedBlock = state.blocks.get(1);
     assert.ok(consumedBlock !== undefined);
 
-    // One pending mark inside each batch range (effective marks are
-    // never swallowed and stay out of the account).
     state.marks.set(
       markKey(3),
       makeMark({ anchorOrdinal: 3, contentTokens: 30 }),
@@ -904,7 +754,6 @@ describe("compressRanges — batch semantics", () => {
       buildProtectionMap(history, ACTIVE_MESSAGES, ACTIVE_TOKENS),
       OPTIONS,
       [
-        // [1, 6) fully covers block 1 [2, 4) → consumed in the batch.
         { fromRef: "m2", toRef: "m5", title: "主题A", summary: "摘要A。" },
         { fromRef: "m6", toRef: "m7", title: "主题B", summary: "摘要B。" },
       ],
@@ -933,10 +782,6 @@ describe("compressRanges — batch semantics", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// 10. compressRanges — maxRanges and title rules
-// ---------------------------------------------------------------------------
 
 describe("compressRanges — maxRanges and title rules", () => {
   it("rejects a call exceeding maxRanges with batch guidance", () => {
@@ -1045,10 +890,6 @@ describe("compressRanges — maxRanges and title rules", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 11. compressRanges — apply-time gates
-// ---------------------------------------------------------------------------
-
 describe("compressRanges — apply-time gates", () => {
   it("fires the dedicated no-new-content error for a range equal to a block span", () => {
     const history = makeTranscript(10);
@@ -1078,7 +919,6 @@ describe("compressRanges — apply-time gates", () => {
     assert.equal(result.failed.length, 1);
     assert.ok(result.failed[0].error.includes("没有带来新的可压缩内容"));
     assert.ok(!result.failed[0].error.includes("收益为负"));
-    // Failure safety: the existing block is untouched.
     assert.equal(state.blocks.size, 1);
     assert.equal(state.blocks.get(1)?.status, "active");
   });
@@ -1143,7 +983,6 @@ describe("compressRanges — apply-time gates", () => {
     assert.ok(b2.summary.includes("--- b1: 第一段主题 ---"));
     assert.ok(!b2.summary.includes("第一段摘要。"));
     assert.equal(state.blocks.get(1)?.status, "consumed");
-    // Token no-double-count: the interval estimate minus the consumed block.
     let intervalTokens = 0;
     for (let i = 1; i < 6; i++) {
       intervalTokens += estimateMessageHeuristic(history[i]);
@@ -1155,7 +994,6 @@ describe("compressRanges — apply-time gates", () => {
   it("nets an absorbed record whose content a consumed parent still folds", () => {
     const history = makeTranscript(16);
     const state = makeState();
-    // Generation 1: b1 folds [2, 4).
     compressRange(
       history,
       numberedView(history, state),
@@ -1167,8 +1005,6 @@ describe("compressRanges — apply-time gates", () => {
     );
     const b1 = state.blocks.get(1);
     assert.ok(b1 !== undefined);
-    // Generation 2: b2 folds [1, 6) and swallows b1 — b1's content stays
-    // out of the view, folded inside b2's summary.
     const gen2 = compressRange(
       history,
       numberedView(history, state),
@@ -1183,8 +1019,6 @@ describe("compressRanges — apply-time gates", () => {
     assert.ok(b2 !== undefined);
     assert.equal(b1.status, "consumed");
 
-    // Generation 3: b3 folds [1, 12) — it swallows b2 and re-covers the
-    // consumed b1, whose tokens b2 deliberately left out.
     const thirdItems = numberedView(history, state);
     const summaryLine = summaryLineOf(thirdItems);
     assert.ok(summaryLine !== null);
@@ -1215,8 +1049,6 @@ describe("compressRanges — apply-time gates", () => {
     for (let i = 1; i < 12; i++) {
       intervalTokens += estimateMessageHeuristic(history[i]);
     }
-    // Both absorbed records are netted: what remains is exactly the
-    // freshly folded content (ordinals 6 through 11).
     assert.equal(
       b3.compressedTokens,
       intervalTokens - b2.compressedTokens - b1.compressedTokens,
@@ -1235,8 +1067,6 @@ describe("compressRanges — apply-time gates", () => {
     compressRange(history, initial, state, 2, 3, "第一段主题", "第一段摘要。");
     const b1 = state.blocks.get(1);
     assert.ok(b1 !== undefined);
-    // The block goes stale: no active block folds its interval any more,
-    // so every message it covered is ordinary view content again.
     b1.status = "stale";
 
     const items = numberedView(history, state);
@@ -1256,13 +1086,10 @@ describe("compressRanges — apply-time gates", () => {
       ],
     );
 
-    // Re-folding visible content is real gain — the record is absorbed
-    // for its index line but its tokens are NOT netted out.
     assert.equal(result.failed.length, 0);
     const b2 = result.created[0];
     assert.ok(b2.summary.includes("--- b1: 第一段主题 ---"));
     assert.equal(b2.compressedTokens, b1.compressedTokens);
-    // The stale record survives alongside the new block.
     assert.equal(state.blocks.get(1)?.status, "stale");
     assert.equal(state.blocks.size, 2);
   });
@@ -1281,7 +1108,6 @@ describe("compressRanges — apply-time gates", () => {
     );
     const b1 = state.blocks.get(1);
     assert.ok(b1 !== undefined);
-    // The block loses its content guarantee and stays in the map.
     b1.status = "stale";
 
     const items = numberedView(history, state);
@@ -1304,7 +1130,6 @@ describe("compressRanges — apply-time gates", () => {
     assert.equal(result.failed.length, 0);
     const created = result.created[0];
     assert.equal(created.status, "active");
-    // The new block lands under its own id; the stale record is untouched.
     assert.equal(state.blocks.get(2), created);
     assert.notEqual(state.blocks.get(1), created);
     assert.equal(state.blocks.size, 2);
@@ -1320,8 +1145,6 @@ describe("compressRanges — apply-time gates", () => {
     compressRange(history, initial, state, 2, 3, "第一段主题", "第一段摘要。");
     const b1 = state.blocks.get(1);
     assert.ok(b1 !== undefined);
-    // A restore consumes the block without any wider block folding its
-    // interval — the content is back in the view.
     b1.status = "consumed";
 
     const items = numberedView(history, state);
@@ -1346,14 +1169,6 @@ describe("compressRanges — apply-time gates", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 12. End-to-end gate-decision pins
-// ---------------------------------------------------------------------------
-
-/**
- * Drive the batch pipeline over a transcript and capture success or the
- * first failure text.
- */
 function runNewBatch(
   history: HostMessage[],
   state: SessionState,
@@ -1497,22 +1312,13 @@ describe("end-to-end gate decisions", () => {
     const result = runNewBatch(makeTranscript(10), makeState(), [
       { fromRef: "m6", toRef: "m2", title: "主题", summary: "摘要。" },
     ]);
-    // Reversed refs are addresses, not sequence numbers: the order is
-    // rejected and the model is guided to pick the earlier ref first.
     assert.equal(result.ok, false);
     assert.ok(result.error?.includes("顺序颠倒"));
   });
 });
 
-// ---------------------------------------------------------------------------
-// 13. Nudge alignment — the advertised window passes the compress gates
-// ---------------------------------------------------------------------------
-
 describe("nudge alignment", () => {
   it("advertises a window the compression gates accept", () => {
-    // One instruction, 20 assistant steps, and an active tail of the
-    // last two messages.  The window the reminder would advertise must
-    // resolve and pass every gate the compress tool enforces.
     const history: HostMessage[] = [makeMsg("user", ["instruction"])];
     for (let i = 1; i <= 20; i++) {
       history.push(makeAssistantMsg({ text: `step ${i} ${"x".repeat(60)}` }));

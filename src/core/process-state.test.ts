@@ -1,14 +1,3 @@
-/**
- * Tests for the process state (`process-state.ts`).
- *
- * The process state is the one state owner of an OS process: the session →
- * agent bindings and the subagent run records.  Two configuration
- * generations of the same host process share one owner, so a reload keeps
- * both, and two owners never see each other's state.
- *
- * Boundary: `createProcessState()` and the two stores it owns, because the
- * sharing rule is what a reload depends on.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createProcessState } from "./process-state.js";

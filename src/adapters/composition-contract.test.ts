@@ -1,24 +1,3 @@
-/**
- * Cross-host composition contract: one shared assembly service.
- *
- * Both hosts declare a capabilities service and let the shared core
- * composition service assemble the active profile over it.  This suite
- * compares the two real service graphs — pi's declarations and OpenCode's
- * declarations, driven through their own lifecycle wiring — and asserts the
- * facts the shared seam is responsible for:
- *
- *  - the graph order: capabilities, then the composition, then the loop
- *    engine that consumes the composed settle strategies;
- *  - the selection both hosts produce from the same config, including the
- *    empty profile and an invalid orchestrator;
- *  - the pi identity path: the main instance answers the orchestrator its
- *    composition resolved, a sub instance answers its fixed agent, and an
- *    invalid profile leaves both unbound.
- *
- * Boundary: the activated service graphs, because the contract is about
- * what a host obtains from its services, not about the assembly internals
- * (covered by `core/composition.test.ts` and `core/compose.test.ts`).
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createConfigScope } from "../core/config-snapshot.js";
@@ -42,7 +21,6 @@ afterEach(() => {
   resetPiTestState();
 });
 
-/** The agent mode table of the fixture profile. */
 const RAW = {
   agent: {
     dolphin: { mode: "primary" },
@@ -51,7 +29,6 @@ const RAW = {
   },
 };
 
-/** A profile with two primaries and one settle-contributing hook unit. */
 const PROFILE = {
   agents: ["dolphin", "mola"],
   skills: ["wiki-query"],
@@ -60,22 +37,17 @@ const PROFILE = {
   commands: ["go"],
 };
 
-/** The zoo config declaring that profile plus its continuation budget. */
 const ZOO = { mode: { poly: PROFILE }, continuation: { max_wakes: 3 } };
 
-/** The same profile without the orchestrator the product requires. */
 const INVALID_ZOO = {
   mode: { poly: { ...PROFILE, agents: ["mola"] } },
   continuation: { max_wakes: 3 },
 };
 
-/** The instance records every graph under test shares. */
 const CONTEXT_RUNTIME = createContextRuntime();
 
-/** The process state the graphs under test run over (one per test). */
 let piProcess: PiProcessState;
 
-/** The session records of that process state. */
 let SESSION_CATALOG: SessionResourceCatalog;
 
 beforeEach(() => {
@@ -86,14 +58,6 @@ beforeEach(() => {
   ]);
 });
 
-/**
- * Build the pi host declarations of one runtime.
- *
- * @param zoo - The `zoo` section of the generation.
- * @param raw - The whole config root (carries the agent mode table).
- * @param fixedAgent - The agent a sub-session runtime is fixed to.
- * @returns The activated extension services.
- */
 async function piServices(
   zoo: Record<string, unknown>,
   raw: Record<string, unknown>,
@@ -127,7 +91,6 @@ async function piServices(
   return services;
 }
 
-/** The host config serving the materialisation facts of the profile. */
 function hostConfig(agents: readonly string[]) {
   return {
     config: {
@@ -142,14 +105,6 @@ function hostConfig(agents: readonly string[]) {
   };
 }
 
-/**
- * Build the OpenCode host declarations of one instance.
- *
- * @param zoo - The `zoo` section of the generation.
- * @param raw - The whole config root (carries the agent mode table).
- * @param agents - The agent names the host config materialises.
- * @returns The activated extension services.
- */
 async function openCodeServices(
   zoo: Record<string, unknown>,
   raw: Record<string, unknown>,
@@ -169,7 +124,6 @@ async function openCodeServices(
   return { services: extension.services, declarations };
 }
 
-/** The facts two hosts must agree on for one config. */
 function measured(selection: Selection) {
   return {
     status: selection.status,
@@ -196,9 +150,6 @@ describe("host composition — service graph order", () => {
     });
     const names = declarations.extension.map((definition) => definition.name);
 
-    // The composition depends on the provision, and the loop on the
-    // composition: the three names appear in that order, after the ports
-    // they read.
     assert.deepEqual(names.slice(-3), ["capabilities", "composition", "loop"]);
     const composition = declarations.extension.find(
       (definition) => definition.name === "composition",
@@ -241,8 +192,6 @@ describe("host composition — service graph order", () => {
     const pi = await piServices(ZOO, RAW);
     const openCode = await openCodeServices(ZOO, RAW, ["dolphin", "mola"]);
 
-    // The strategy is the todo-continuation unit's contribution: both
-    // engines exist because both compositions selected it.
     assert.equal(pi.loop.engine === undefined, false);
     assert.equal(openCode.services.loop.engine === undefined, false);
   });
@@ -261,8 +210,6 @@ describe("host composition — selection agreement", () => {
     const pi = await piServices(ZOO, RAW);
     const openCode = await openCodeServices(ZOO, RAW, ["dolphin", "mola"]);
 
-    // The literals are the independent source: the profile enables both
-    // primaries, and dolphin is the product's orchestrator.
     assert.deepEqual(measured(pi.composition.selection), {
       status: "ready",
       selected: ["todo-continuation", "go", "dolphin", "mola", "wiki-query"],
@@ -333,9 +280,6 @@ describe("pi identity — main and sub instances", () => {
   it("resolves a sub instance's fixed agent", async () => {
     const sub = await piServices(ZOO, RAW, "beaver");
 
-    // The runtime is built for exactly one delegation, so every session of
-    // it answers that agent — the orchestrator its composition resolved
-    // never takes over.
     assert.equal(sub.capabilities.resolveAgent("sess-child"), "beaver");
     assert.equal(sub.composition.selection.orchestrator, "dolphin");
   });

@@ -1,14 +1,3 @@
-/**
- * Tests for the Direct Work Nudge hook.
- *
- * Covers edit/write firing, non-matching tools, null/undefined output,
- * case-insensitivity, no path exemptions, consecutive calls, constants,
- * grep/glob search delegation, plan nudge scenarios, the dolphin-gated
- * `nudgeDirectWorkForAgent` wrapper (skip + delegate paths), the
- * tool.execute.after agent-gating states (message.updated / session.deleted)
- * driven directly through `nudgeDirectWorkForAgent`, and the todo source
- * selected by the hook unit at composition time.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { Capabilities } from "../../core/ports/index.js";
@@ -28,10 +17,8 @@ import {
   unit,
 } from "./index.js";
 
-// The todo nudge text produced when the list still holds active work.
 const TODO_MARKER = "TODO UPDATE REQUIRED";
 
-/** A todo list with work in flight (the progress tier). */
 const ACTIVE_PHASES: TodoPhase[] = [
   {
     name: "Implement",
@@ -42,7 +29,6 @@ const ACTIVE_PHASES: TodoPhase[] = [
   },
 ];
 
-/** Active host-shaped todo items as returned by a mock client. */
 const ACTIVE_HOST_TODOS: HostTodo[] = [
   {
     content: "Wire source",
@@ -53,17 +39,9 @@ const ACTIVE_HOST_TODOS: HostTodo[] = [
   { content: "Update tests", status: "pending", priority: "high", id: "t2" },
 ];
 
-// ---------------------------------------------------------------------------
-// Logger cleanup
-// ---------------------------------------------------------------------------
-
 afterEach(() => {
   _resetForTesting();
 });
-
-// ---------------------------------------------------------------------------
-// Constants / helpers
-// ---------------------------------------------------------------------------
 
 const NON_EDIT_WRITE_TOOLS = [
   "bash",
@@ -76,9 +54,6 @@ const NON_EDIT_WRITE_TOOLS = [
 
 const SEARCH_TOOLS = ["grep", "glob"];
 
-/**
- * Invoke nudgeDirectWork with the given tool, output, and optional options.
- */
 async function applyReminder(
   tool: string,
   text: string,
@@ -89,9 +64,6 @@ async function applyReminder(
   return result;
 }
 
-/**
- * Assert that `obj.output` contains the DIRECT_WORK_NUDGE text.
- */
 function assertHasReminder(obj: { output?: string }, message?: string): void {
   assert.ok(
     obj.output?.includes("你刚刚直接修改了文件"),
@@ -99,9 +71,6 @@ function assertHasReminder(obj: { output?: string }, message?: string): void {
   );
 }
 
-/**
- * Assert that `obj.output` contains the SEARCH_DELEGATE_NUDGE text.
- */
 function assertHasSearchReminder(
   obj: { output?: string },
   message?: string,
@@ -112,15 +81,10 @@ function assertHasSearchReminder(
   );
 }
 
-/** Generate a unique session ID for test isolation. */
 let _idCounter = 0;
 function uniqueSid(): string {
   return `s_test_${Date.now()}_${_idCounter++}`;
 }
-
-// ---------------------------------------------------------------------------
-// edit / write fire the reminder
-// ---------------------------------------------------------------------------
 
 describe("edit/write fires reminder", () => {
   it('appends reminder for tool="edit"', async () => {
@@ -135,10 +99,6 @@ describe("edit/write fires reminder", () => {
     assert.ok(res.output?.includes(DIRECT_WORK_NUDGE));
   });
 });
-
-// ---------------------------------------------------------------------------
-// grep / glob fire the search delegation reminder
-// ---------------------------------------------------------------------------
 
 describe("grep/glob fires search delegation reminder", () => {
   for (const tool of SEARCH_TOOLS) {
@@ -160,10 +120,6 @@ describe("grep/glob fires search delegation reminder", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Non-matching tools are skipped
-// ---------------------------------------------------------------------------
-
 describe("non edit/write tools are skipped", () => {
   for (const tool of NON_EDIT_WRITE_TOOLS) {
     it(`skips tool "${tool}"`, async () => {
@@ -176,10 +132,6 @@ describe("non edit/write tools are skipped", () => {
     });
   }
 });
-
-// ---------------------------------------------------------------------------
-// Null / undefined output
-// ---------------------------------------------------------------------------
 
 describe("null / undefined output", () => {
   it("does not modify when output is absent", async () => {
@@ -201,10 +153,6 @@ describe("null / undefined output", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Case-insensitive tool names
-// ---------------------------------------------------------------------------
-
 describe("case-insensitive tool name matching", () => {
   it('matches "EDIT"', async () => {
     const res = await applyReminder("EDIT", "some change");
@@ -221,10 +169,6 @@ describe("case-insensitive tool name matching", () => {
     assertHasReminder(res);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fires on ANY path (no exemptions)
-// ---------------------------------------------------------------------------
 
 describe("fires on any path (no path exemptions)", () => {
   it('fires on ".opencode/config.json"', async () => {
@@ -246,23 +190,17 @@ describe("fires on any path (no path exemptions)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Consecutive calls — stateless, both fire
-// ---------------------------------------------------------------------------
-
 describe("consecutive calls", () => {
   it("both calls append the reminder (stateless, no dedup)", async () => {
     const obj: { output?: string } = {
       output: "original content",
     };
 
-    // First call
     await nudgeDirectWork({ tool: "edit", sessionID: "s1" }, obj);
     const out1 = obj.output as string;
     const countAfterFirst = out1.split("你刚刚直接修改了文件").length - 1;
     assert.equal(countAfterFirst, 1);
 
-    // Second call — reminder appended again
     await nudgeDirectWork({ tool: "edit", sessionID: "s1" }, obj);
     const out2 = obj.output as string;
     const countAfterSecond = out2.split("你刚刚直接修改了文件").length - 1;
@@ -270,14 +208,8 @@ describe("consecutive calls", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Agent gating: nudgeDirectWork is agent-agnostic — it always fires.
-// Agent filtering happens in the hook unit via deps.resolveAgent.
-// ---------------------------------------------------------------------------
-
 describe("agent-agnostic: fires for any caller", () => {
   it("nudges edit regardless of the session's resolved identity", async () => {
-    // nudgeDirectWork has no agent awareness. It always fires for edit/write.
     const res = await applyReminder("edit", "some edit output");
     assertHasReminder(res);
   });
@@ -288,15 +220,10 @@ describe("agent-agnostic: fires for any caller", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Agent-gated wrapper: nudgeDirectWorkForAgent (dolphin only)
-// ---------------------------------------------------------------------------
-
 describe("nudgeDirectWorkForAgent (dolphin-gated wrapper)", () => {
   let origZooDebug: string | undefined;
 
   beforeEach(() => {
-    // Capture debug-level entries for the nudge_skipped assertions.
     origZooDebug = saveEnv("ZOO_DEBUG");
     process.env.ZOO_DEBUG = "1";
   });
@@ -304,10 +231,6 @@ describe("nudgeDirectWorkForAgent (dolphin-gated wrapper)", () => {
   afterEach(() => {
     restoreEnv("ZOO_DEBUG", origZooDebug);
   });
-
-  // -----------------------------------------------------------------------
-  // Non-dolphin path: skip without touching output
-  // -----------------------------------------------------------------------
 
   it('skips the nudge for agent="beaver" without touching output', async () => {
     const output: { output?: string } = { output: "beaver edited a file" };
@@ -373,10 +296,6 @@ describe("nudgeDirectWorkForAgent (dolphin-gated wrapper)", () => {
     assert.equal(output.output, "dolphin edited a file");
   });
 
-  // -----------------------------------------------------------------------
-  // Dolphin path: delegates to nudgeDirectWork
-  // -----------------------------------------------------------------------
-
   it('appends the direct-work nudge for agent="dolphin" (edit)', async () => {
     const output: { output?: string } = { output: "dolphin edited file" };
     await nudgeDirectWorkForAgent({ tool: "edit", sessionID: "s1" }, output, {
@@ -422,10 +341,6 @@ describe("nudgeDirectWorkForAgent (dolphin-gated wrapper)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Constants checks
-// ---------------------------------------------------------------------------
-
 describe("DIRECT_WORK_NUDGE contents", () => {
   it("describes the closed-delivery check", () => {
     assert.ok(DIRECT_WORK_NUDGE.includes("范围明确、局部且可验证"));
@@ -451,31 +366,6 @@ describe("SEARCH_DELEGATE_NUDGE contents", () => {
     assert.ok(SEARCH_DELEGATE_NUDGE.endsWith("\n</internal-reminder>"));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Barrel export
-// ---------------------------------------------------------------------------
-
-describe("barrel export", () => {
-  it("exports nudgeDirectWork as a function", () => {
-    assert.equal(typeof nudgeDirectWork, "function");
-  });
-
-  it("exports DIRECT_WORK_NUDGE as a string", () => {
-    assert.equal(typeof DIRECT_WORK_NUDGE, "string");
-  });
-
-  it("exports SEARCH_DELEGATE_NUDGE as a string", () => {
-    assert.equal(typeof SEARCH_DELEGATE_NUDGE, "string");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Integration: tool.execute.after mapping (direct adapter)
-// The hook unit resolves the session agent via deps.resolveAgent and
-// passes it to nudgeDirectWorkForAgent via the tool.execute.after handler.
-// Here the resolved agent is passed directly to the adapter.
-// ---------------------------------------------------------------------------
 
 describe("integration: tool.execute.after → nudgeDirectWorkForAgent", () => {
   it("edit tool appends reminder when message.updated set dolphin", async () => {
@@ -556,17 +446,9 @@ describe("integration: tool.execute.after → nudgeDirectWorkForAgent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Agent-gating state transitions (message.updated / session.deleted)
-// The plugin's event hook maintains the session agent registry; the
-// adapter receives the agent value `deps.resolveAgent` would yield for
-// each event-driven state.
-// ---------------------------------------------------------------------------
-
 describe("integration: agent-gating states via nudgeDirectWorkForAgent", () => {
   it("session.deleted event clears the agent map entry", async () => {
     const sid = uniqueSid();
-    // Agent known (message.updated dolphin) — edit should nudge
     let output: { output?: string } = { output: "first edit" };
     await nudgeDirectWorkForAgent(
       { tool: "edit", sessionID: sid, callID: "c1" },
@@ -575,7 +457,6 @@ describe("integration: agent-gating states via nudgeDirectWorkForAgent", () => {
     );
     assertHasReminder(output);
 
-    // After session.deleted — no agent info, edit should NOT nudge
     output = { output: "second edit" };
     await nudgeDirectWorkForAgent(
       { tool: "edit", sessionID: sid, callID: "c2" },
@@ -587,7 +468,6 @@ describe("integration: agent-gating states via nudgeDirectWorkForAgent", () => {
 
   it("message.updated overwrites previous agent for same session", async () => {
     const sid = uniqueSid();
-    // First: set as beaver
     let output: { output?: string } = { output: "beaver edit" };
     await nudgeDirectWorkForAgent(
       { tool: "edit", sessionID: sid, callID: "c1" },
@@ -596,7 +476,6 @@ describe("integration: agent-gating states via nudgeDirectWorkForAgent", () => {
     );
     assert.equal(output.output, "beaver edit");
 
-    // Then: overwrite as dolphin
     output = { output: "dolphin edit" };
     await nudgeDirectWorkForAgent(
       { tool: "edit", sessionID: sid, callID: "c2" },
@@ -608,7 +487,6 @@ describe("integration: agent-gating states via nudgeDirectWorkForAgent", () => {
 
   it("non-message.updated events do not affect agent map", async () => {
     const sid = uniqueSid();
-    // No agent should be set for this session
     const output: { output?: string } = {
       output: "edited without agent",
     };
@@ -621,14 +499,7 @@ describe("integration: agent-gating states via nudgeDirectWorkForAgent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Hook unit wiring: the contributed after-exec handler reads the session
-// agent through `deps.resolveAgent` — the gate skips every identity that
-// is not "dolphin" (subagents and unresolvable sessions alike).
-// ---------------------------------------------------------------------------
-
 describe("unit.create wiring — gating through deps.resolveAgent", () => {
-  /** Build the contributed after-exec handler with a fixed resolver. */
   function handlerWith(
     resolveAgent: (sessionID: string) => string | undefined,
     orchestrator = "dolphin",
@@ -681,8 +552,6 @@ describe("unit.create wiring — gating through deps.resolveAgent", () => {
   });
 
   it("gates on the orchestrator the selection declares, not on a name", async () => {
-    // The unit reads `uses.orchestrator`; a profile whose orchestrator is
-    // not dolphin gates on that name instead.
     const handler = handlerWith(() => "planner", "planner");
     const output: { output?: string } = { output: "planner edited a file" };
     await handler.handle(
@@ -724,10 +593,6 @@ describe("unit.create wiring — gating through deps.resolveAgent", () => {
     assert.deepEqual(unit.uses, ["orchestrator"]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Plan nudge scenarios
-// ---------------------------------------------------------------------------
 
 let _planNudgeCounter = 0;
 
@@ -838,10 +703,6 @@ describe("plan nudge scenarios", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Todo progress check through the injected `todoSource` port
-// ---------------------------------------------------------------------------
-
 describe("options.todoSource drives the todo progress check", () => {
   it("appends the todo nudge for edit when the source lists active work", async () => {
     const source: TodoSource = async () => [
@@ -926,26 +787,12 @@ describe("options.todoSource drives the todo progress check", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Hook unit wiring: the unit reads the assembly-bound `todoSource` port;
-// when no source is bound it contributes no todo nudge.
-// ---------------------------------------------------------------------------
-
-/** Assemble a partial deps object for unit-level tests. */
 function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
   return partial as unknown as Partial<Capabilities>;
 }
 
-/** The fact projection these unit-level tests hand to `unit.create`. */
 const SELECTION = facts({ orchestrator: "dolphin" });
 
-/**
- * Compose the unit and run its after-exec handler for an edit in `sid`.
- *
- * @param deps - Dependencies handed to `unit.create`.
- * @param sid - Session ID for the simulated tool call.
- * @returns The mutated output object.
- */
 async function runComposedEdit(deps: Partial<Capabilities>, sid: string) {
   const composed = unit.create(deps, SELECTION);
   assert.equal(composed.afterExec.length, 1);

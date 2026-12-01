@@ -1,18 +1,3 @@
-/**
- * Tests for the lens-based release phase (`release.ts`).
- *
- * Two layers:
- * 1. **Release decisions** — the gate formula is pinned with literal
- *    expectations over `HostMessage` transcripts and `SessionState`
- *    marks: the releasedPercent threshold (0 / below / equality / above /
- *    undefined), the promptTokens-0 closed gate, the pendingViewChange
- *    bypass, the placeholder texts written by effective marks, and a
- *    two-turn flow driving the lens dedup producer.
- * 2. **Lens-specific semantics** — the two-turn lifecycle (turn N marks
- *    stay pending and invisible; turn N+1 flips and applies), defensive
- *    anchors (vanished messages flip without an edit, out-of-range
- *    regions), idempotent re-release, and the derived stats.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -45,17 +30,10 @@ import {
 import { contentFingerprint } from "./spanhash.js";
 import { type Mark, markKey, type SessionState } from "./state.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
-
-/** Output long enough to reclaim tokens against the output placeholder. */
 const LONG_OUTPUT = "x".repeat(500);
 
-/** Model limit used to open the producer context gates in flow runs. */
 const MODEL_LIMIT = 1_000_000;
 
-/** One tool call in a fixture message. */
 interface CallSpec {
   tool: string;
   input: string;
@@ -63,7 +41,6 @@ interface CallSpec {
   status?: string;
 }
 
-/** A bash call with the given fields. */
 function bashCall(
   input = '{"cmd":"ls"}',
   output = LONG_OUTPUT,
@@ -72,14 +49,6 @@ function bashCall(
   return { tool: "bash", input, output, status };
 }
 
-/**
- * Seed a lens mark for the region the given side occupies: tool-input at
- * `2*partIndex`, tool-output at `2*partIndex+1`.
- *
- * `content` is the mark's content snapshot and defaults to the fixture's
- * long tool output, so it matches the region it addresses.  The
- * fingerprint is the full-text one `addPendingMark` stores.
- */
 function seedLensMark(
   state: SessionState,
   messageIndex: number,
@@ -101,7 +70,6 @@ function seedLensMark(
   });
 }
 
-/** Seed a lens mark with an explicit region index (defensive anchors). */
 function rawSeed(
   state: SessionState,
   ordinal: number,
@@ -121,7 +89,6 @@ function rawSeed(
   });
 }
 
-/** New pipeline turn: release phase first, then the lens dedup producer. */
 function newTurn(
   state: SessionState,
   messages: HostMessage[],
@@ -143,16 +110,6 @@ function newTurn(
   });
 }
 
-/**
- * Run the release phase over a transcript.
- *
- * The full release contract: `computeEdits` selects the round's region
- * edits, they are applied through the testkit backing (the pure
- * counterpart of the adapter edit application), and `flipReleasedMarks`
- * flips the released marks effective.  Every call runs with an explicit
- * protection map — the fixture default disables both windows, and a test
- * that needs protection passes its own.  Returns the flip result.
- */
 function releasePhase(
   state: SessionState,
   messages: HostMessage[],
@@ -169,10 +126,6 @@ function releasePhase(
   }
   return flipReleasedMarks(state, roundOptions);
 }
-
-// ===========================================================================
-// Derived stats
-// ===========================================================================
 
 describe("derived stats", () => {
   it("pendingTokens sums non-effective contentTokens", () => {
@@ -192,15 +145,7 @@ describe("derived stats", () => {
   });
 });
 
-// ===========================================================================
-// Release decisions
-// ===========================================================================
-
 describe("release decisions (lens)", () => {
-  /**
-   * Seed two pending output marks on a two-message transcript and run
-   * the release gate with the given inputs, pinned as literals.
-   */
   function runLens(
     tokens: [number, number],
     promptTokens: number,
@@ -242,7 +187,6 @@ describe("release decisions (lens)", () => {
   });
 
   it("at threshold — equality opens the gate", () => {
-    // 5% of 100000 = 5000; pending 3000 + 2000 = 5000.
     const { result } = runLens([3000, 2000], 100_000, 5, false);
     assert.deepEqual(result, {
       releasedCount: 2,
@@ -330,31 +274,25 @@ describe("release decisions (lens)", () => {
     const releasedPercent = 0;
     const state = makeState();
 
-    // Turn 1: two identical calls — dedup marks the older output.
     const turn1 = [lensMsg([bashCall("ls"), bashCall("ls")])];
     newTurn(state, turn1, promptTokens, releasedPercent, false);
-    // This turn's mark never prunes this turn's view.
     assert.ok(
       turn1[0].regions[1].get().startsWith("x"),
       "turn 1 output unchanged",
     );
     assert.equal(state.marks.get(markKey(0, 1))?.effective, false);
 
-    // Turn 2: the old transcript plus a new duplicate pair.
     const turn2 = [
       lensMsg([bashCall("ls"), bashCall("ls")]),
       lensMsg([bashCall("ls"), bashCall("ls")]),
     ];
     newTurn(state, turn2, promptTokens, releasedPercent, false);
-    // Turn 1's mark is now visible.
     assert.equal(
       turn2[0].regions[1].get(),
       PRUNED_TOOL_OUTPUT_REPLACEMENT,
       "turn 1 mark applied",
     );
 
-    // Convergence: one more release flushes the last wave of pending
-    // marks from the turn-2 dedup run.
     releasePhase(state, turn2, {
       promptTokens,
       releasedPercent,
@@ -370,17 +308,11 @@ describe("release decisions (lens)", () => {
   });
 });
 
-// ===========================================================================
-// Two-turn lifecycle (lens-only)
-// ===========================================================================
-
 describe("two-turn lifecycle", () => {
   it("turn N pending stays invisible; turn N+1 flips and applies", () => {
     const state = makeState();
     const lens = [makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT)];
 
-    // Turn N: the release phase runs before the producers, so nothing is
-    // pending yet; the producers then write their pending marks.
     const r1 = releasePhase(state, lens, {
       promptTokens: 100_000,
       releasedPercent: 0,
@@ -395,7 +327,6 @@ describe("two-turn lifecycle", () => {
     assert.equal(lens[0].regions[1].get(), LONG_OUTPUT, "turn N output intact");
     assert.equal(state.marks.get(markKey(0, 1))?.effective, false);
 
-    // Turn N+1: the release phase flips the pending mark and applies it.
     const r2 = releasePhase(state, lens, {
       promptTokens: 100_000,
       releasedPercent: 0,
@@ -412,8 +343,6 @@ describe("two-turn lifecycle", () => {
     const state = makeState();
     const lens = [makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT)];
     rawSeed(state, 0, 1, 100, true);
-    // promptTokens 0 and no bypass — the gate is closed, but the apply
-    // phase still writes placeholders for every effective mark.
     const r = releasePhase(state, lens, {
       promptTokens: 0,
       releasedPercent: 5,
@@ -423,10 +352,6 @@ describe("two-turn lifecycle", () => {
     assert.deepEqual(r, { releasedCount: 0, releasedTokens: 0, forced: false });
   });
 });
-
-// ===========================================================================
-// releasedPercent gate (lens-only)
-// ===========================================================================
 
 describe("releasedPercent gate", () => {
   it("undefined skips entirely — pending retained across calls", () => {
@@ -468,7 +393,6 @@ describe("releasedPercent gate", () => {
     });
     assert.equal(r1.releasedCount, 0);
     seedLensMark(state, 0, 1, "output", 200, false);
-    // Cumulative 300 still below the 5000 threshold.
     const r2 = releasePhase(state, lens, {
       promptTokens: 100_000,
       releasedPercent: 5,
@@ -492,10 +416,6 @@ describe("releasedPercent gate", () => {
     assert.equal(r.releasedTokens, 5000);
   });
 });
-
-// ===========================================================================
-// pendingViewChange bypass (lens-only)
-// ===========================================================================
 
 describe("pendingViewChange bypass", () => {
   it("forces release below the threshold", () => {
@@ -544,7 +464,6 @@ describe("pendingViewChange bypass", () => {
     const lens = [makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT)];
     seedLensMark(state, 0, 0, "output", 100, false);
 
-    // Turn 1: forced flush.
     const r1 = releasePhase(state, lens, {
       promptTokens: 100_000,
       releasedPercent: 5,
@@ -553,7 +472,6 @@ describe("pendingViewChange bypass", () => {
     assert.equal(r1.forced, true);
     assert.equal(r1.releasedCount, 1);
 
-    // Turn 2: flag cleared by the caller — normal batching.
     seedLensMark(state, 0, 1, "output", 200, false);
     const r2 = releasePhase(state, lens, {
       promptTokens: 100_000,
@@ -567,17 +485,10 @@ describe("pendingViewChange bypass", () => {
   });
 });
 
-// ===========================================================================
-// Defensive anchors and idempotency (lens-only)
-// ===========================================================================
-
 describe("defensive anchors", () => {
   it("vanished anchor message — flips without an edit", () => {
     const state = makeState();
     const lens = [makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT)];
-    // Anchor ordinal 3 does not exist in a one-message transcript.  An
-    // invalid ordinal is not part of the active tail, so the mark is
-    // eligible: the flip happens, the write has no target.
     rawSeed(state, 3, 1, 100, false);
     const r = releasePhase(state, lens, {
       promptTokens: 100_000,
@@ -592,7 +503,6 @@ describe("defensive anchors", () => {
   it("out-of-range region index — apply skipped, flip happens", () => {
     const state = makeState();
     const lens = [makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT)];
-    // The message has exactly two regions; region 5 does not exist.
     rawSeed(state, 0, 5, 100, false);
     const r = releasePhase(state, lens, {
       promptTokens: 100_000,
@@ -677,12 +587,7 @@ describe("defensive anchors", () => {
   });
 });
 
-// ===========================================================================
-// Protection map (lens-only)
-// ===========================================================================
-
 describe("protection", () => {
-  /** Three messages with one bash call each (in/out region pairs). */
   function threeCalls(): HostMessage[] {
     return [
       makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT),
@@ -691,7 +596,6 @@ describe("protection", () => {
     ];
   }
 
-  /** A map protecting the active tail from `activeStart` upward. */
   function tailFrom(activeStart: number, messageCount = 3): ProtectionMap {
     return freezeProtectionMap({ activeStart, messageCount, instructions: [] });
   }
@@ -787,7 +691,6 @@ describe("protection", () => {
       makeToolMsg("bash", '{"cmd":"ls"}', LONG_OUTPUT),
       makeToolMsg("bash", '{"cmd":"pwd"}', LONG_OUTPUT),
     ];
-    // 100_000 prompt tokens at 10% → a 10_000-token batch threshold.
     rawSeed(state, 1, 1, 9_000, false);
     rawSeed(state, 0, 1, 5_000, false);
     assert.equal(pendingTokens(state), 14_000, "the full total is unchanged");
@@ -805,7 +708,6 @@ describe("protection", () => {
     assert.equal(state.marks.get(markKey(1, 1))?.effective, false);
     assert.equal(state.marks.get(markKey(0, 1))?.effective, false);
 
-    // With the tail lifted, the full total clears the threshold.
     const released = flipReleasedMarks(state, {
       ...options,
       protection: tailFrom(lens.length),

@@ -1,49 +1,18 @@
-/**
- * Operation semantics of the todo state machine.
- *
- * Every op entry is validated before it mutates anything, and a whole batch
- * is atomic: if any entry reports an error the batch is discarded wholesale,
- * the input state is returned unchanged, and every error is reported.
- *
- * Tasks are addressed exclusively by verbatim content equality — synthetic
- * IDs like `task-1` are rejected with an explicit corrective message.
- * `init` accepts both the canonical `list` shape and a flattened
- * `tasks` (+ optional `phase`) shape; a repeated `init` replaces the whole
- * list (restart semantics).
- *
- * @module
- */
-
 import { normalizePhases } from "./normalize.js";
 import type { TodoEntry, TodoInitPhase, TodoItem, TodoPhase } from "./types.js";
 import { clonePhases } from "./types.js";
 
-/** Result of applying a batch of entries. */
+/** Resulting phases plus the errors that blocked the change. */
 export interface ApplyResult {
-  /** The resulting state, a fresh clone; unchanged from the input on error. */
   phases: TodoPhase[];
-  /** All errors from the batch; non-empty means nothing was applied. */
   errors: string[];
 }
 
-/** Phase name used for a flattened `init` with no explicit `phase`. */
 const DEFAULT_INIT_PHASE = "Todos";
 
-/** Target-looking strings treated as synthetic-ID references. */
 const TASK_ID_PATTERN = /^task-\d+$/i;
 
-/**
- * Apply a batch of op entries to a todo state.
- *
- * Entries are applied in order against a working clone. Any error aborts the
- * batch: the input state is returned untouched and every collected error is
- * reported. On a clean batch the result is normalized (single point of
- * normalization) as the pipeline's postcondition.
- *
- * @param state - Current todo phases (never mutated).
- * @param entries - Op entries to apply.
- * @returns The new state and the collected errors.
- */
+/** All-or-nothing: on any error it returns the input state unchanged. */
 export function applyEntries(
   state: readonly TodoPhase[],
   entries: readonly TodoEntry[],
@@ -94,7 +63,6 @@ function applyEntry(
       applyAppend(phases, entry, errors);
       break;
     case "view":
-      // Read-only: the state is echoed back without any change.
       break;
     default:
       errors.push(`Unknown operation "${entry.op}"`);
@@ -132,14 +100,6 @@ function hasTargetField(entry: TodoEntry): boolean {
   return entry.task !== undefined || entry.phase !== undefined;
 }
 
-/**
- * Resolve the task targets of an entry by exact content equality, pushing
- * errors and returning `null` on any failure so callers never mutate
- * partially.
- *
- * `allowDefault` lets a target-less entry mean "every task" (used by
- * `done`/`drop`/`rm`); otherwise a missing target is itself an error.
- */
 function resolveTargets(
   phases: TodoPhase[],
   entry: TodoEntry,
@@ -178,10 +138,6 @@ function resolveTargets(
   return null;
 }
 
-/**
- * Resolve the source list of an `init`: canonical `list`, or a synthesized
- * single-phase list from flat `tasks` (default phase "Todos").
- */
 function resolveInitList(entry: TodoEntry): TodoInitPhase[] | undefined {
   if (entry.list !== undefined) return entry.list;
   if (Array.isArray(entry.tasks) && entry.tasks.length > 0) {
@@ -201,12 +157,6 @@ function applyInit(
     return;
   }
 
-  // Duplicate phase names or task contents would be permanently unaddressable
-  // (content targeting always resolves the first match), so the whole batch
-  // is rejected up front and nothing is replaced. Each entry is also guarded
-  // structurally: a malformed `list` entry (missing or mistyped fields, or
-  // non-string tasks) is reported as an error and never thrown, keeping the
-  // batch atomic.
   const seenPhases = new Set<string>();
   const seenTasks = new Set<string>();
   let invalid = false;
@@ -282,7 +232,6 @@ function applyStart(
     return;
   }
 
-  // Only the named task stays active; any other in-progress task falls back.
   for (const phase of phases) {
     for (const candidate of phase.tasks) {
       if (candidate.status === "in_progress" && candidate !== hit.task) {
@@ -311,8 +260,6 @@ function applyRm(
   entry: TodoEntry,
   errors: string[],
 ): void {
-  // With no targets the whole list is cleared; with a phase target that
-  // phase's tasks are removed; with task contents those tasks are removed.
   const targets = resolveTargets(phases, entry, errors, true);
   if (!targets) return;
   const doomed = new Set(targets);
@@ -333,9 +280,6 @@ function applyBlock(
   const targets = resolveTargets(phases, entry, errors, false);
   if (!targets) return;
 
-  // Collapse whitespace runs (incl. newlines) to single spaces so the note
-  // stays one-line-safe for every consumer; an empty collapsed note is an
-  // error because the design requires every block to carry a reason.
   const reason =
     entry.reason === undefined ? "" : entry.reason.replace(/\s+/g, " ").trim();
   if (reason === "") {
@@ -343,9 +287,6 @@ function applyBlock(
     return;
   }
 
-  // Only actionable open work can be blocked: blocking must never reopen
-  // completed/abandoned tasks or erase finished progress. An already-blocked
-  // task stays eligible so a later block can refine its note.
   for (const task of targets) {
     if (
       task.status === "pending" ||
@@ -397,8 +338,6 @@ function applyAppend(
     return;
   }
 
-  // Validate against the whole list and the batch itself before mutating, so
-  // a failing append reports every duplicate and leaves nothing half-applied.
   const seen = new Set<string>();
   let hasDuplicate = false;
   for (const content of entry.tasks) {

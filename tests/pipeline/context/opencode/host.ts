@@ -1,15 +1,3 @@
-/**
- * Pipeline host, opencode lane — the host seam the scenario runner drives.
- *
- * Encapsulates every host-dependent operation the host-neutral runner
- * drives: the transform invocation through the v1 adapter, tool
- * execution through the v1 tool host, call-id →
- * mark-target resolution under the v1 lens mapping, plan landing with
- * span hashing over the v1 transcript, and the v1 view projection.
- *
- * @module
- */
-
 import { createV1Adapter } from "../../../../src/adapters/opencode/adapter.js";
 import { history } from "../../../../src/adapters/opencode/history.js";
 import { createV1ToolHost } from "../../../../src/adapters/opencode/tool-host.js";
@@ -39,18 +27,6 @@ import type {
 } from "../types.js";
 import { captureView } from "./capture.js";
 
-/**
- * Build a minimal session client over a message view.
- *
- * `session.messages` returns the given view (the tool / command paths
- * fetch from "storage"); `session.get` resolves a fixed agent so the
- * v1 tool host's notify path (agent resolution) reaches `session.prompt`,
- * which appends the notification text to the capture list.
- *
- * @param messages - The view the client serves.
- * @param notifications - Notification-text accumulator (mutated).
- * @returns A session client.
- */
 function makeClient(
   messages: ContextMessageEntry[],
   notifications: string[],
@@ -74,14 +50,6 @@ function makeClient(
   } as unknown as SessionClient;
 }
 
-/**
- * Resolve a message id to its ordinal position within a session view.
- *
- * @param messages - The session messages (an id may appear zero, one,
- *   or many times; the first occurrence wins).
- * @param messageId - The id to look up.
- * @returns The ordinal index, or -1 when no match is found.
- */
 function ordinalOfMessageId(
   messages: ContextMessageEntry[],
   messageId: string,
@@ -92,23 +60,6 @@ function ordinalOfMessageId(
   return -1;
 }
 
-/**
- * Resolve the (ordinal, regionIndex) of a tool part by its call id.
- *
- * The core keys marks by `(anchorOrdinal, regionIndex)`; the runner
- * needs that key to seed callID-keyed `add-mark` actions into the
- * shared state.  The lens mapping in
- * `adapters/opencode/history.ts` iterates each tool part's regions
- * in order — a tool part with `state` contributes a `tool-input`
- * region (increment) then a `tool-output` region (increment, the
- * prune-anchor one).  The tool-output region's index is therefore
- * the part's tool-output region index in the lens transcript.
- *
- * @param messages - The session messages to scan.
- * @param callID - The tool call identifier (`part.callID`).
- * @returns The (ordinal, regionIndex) pair with the region's current
- *   text, or null when the lens has no such region.
- */
 function resolveMarkTarget(
   messages: ContextMessageEntry[],
   callID: string,
@@ -123,14 +74,6 @@ function resolveMarkTarget(
   return { ...target, text };
 }
 
-/**
- * Locate the (ordinal, regionIndex) pair a tool part's call id addresses.
- *
- * @param messages - The session messages to scan.
- * @param callID - The tool call identifier (`part.callID`).
- * @returns The (ordinal, regionIndex) pair, or null when no part
- *   carries the call id.
- */
 function locateTarget(
   messages: ContextMessageEntry[],
   callID: string,
@@ -145,7 +88,6 @@ function locateTarget(
           (p.callID as string | undefined) === callID ||
           (p.callId as string | undefined) === callID;
         if (isMatch) {
-          // tool-input is regionIndex, tool-output is regionIndex + 1.
           return { ordinal, regionIndex: regionIndex + 1 };
         }
         regionIndex += 2;
@@ -157,20 +99,6 @@ function locateTarget(
   return null;
 }
 
-/**
- * Land a `CompressionPlan` (id-keyed) on the core state as an
- * ordinal-keyed block.
- *
- * The first id in `messageIds` becomes `start` and one past the last
- * becomes `end` — fixture ids address consecutive ordinals.  The plan's
- * `compressedTokens` and `summaryTokens` are stored verbatim and the
- * `spanHash` is computed over the live transcript so the fold layer can
- * validate it.
- *
- * @param state - The session state (mutated).
- * @param messages - The current transcript (for `computeSpanHash`).
- * @param plan - The id-shaped plan.
- */
 function landPlan(
   state: SessionState,
   messages: ContextMessageEntry[],
@@ -184,10 +112,6 @@ function landPlan(
     if (ord > endOrdinal) endOrdinal = ord;
   }
   const end = endOrdinal + 1;
-  // Compute the span hash over the host-agnostic transcript produced by
-  // the v1 adapter.  Throws when the interval is empty / out of bounds;
-  // we silently bail in that case (a plan that cannot land on the
-  // current view is a no-op for the captured snapshot).
   let spanHash: string;
   try {
     spanHash = computeSpanHash(history(messages), startOrdinal, end);
@@ -209,16 +133,6 @@ function landPlan(
   state.blocks.set(id, block);
 }
 
-/**
- * Execute one tool action through the v1 tool host.
- *
- * @param action - The tool action to run.
- * @param sessionID - The scenario session id.
- * @param config - The merged (scenario + round) transform config.
- * @param messages - The round's message view.
- * @param notifications - Notification accumulator (mutated).
- * @returns `{ result, error }` — at most one is non-null.
- */
 async function runTool(
   sandbox: PipelineSandbox,
   action: ToolRoundAction,
@@ -269,14 +183,6 @@ async function runTool(
   }
 }
 
-/**
- * Build the opencode lane's host seam.
- *
- * The returned object is stateless — every call constructs the clients
- * and adapters it needs — so one instance serves all scenarios.
- *
- * @returns The opencode host implementation.
- */
 export function createV1PipelineHost(
   sandbox: PipelineSandbox,
 ): PipelineHost<ContextMessageEntry> {
@@ -296,8 +202,6 @@ export function createV1PipelineHost(
         notify,
         hasCompressTool,
       )) as ContextMessageEntry[];
-      // The v1 adapter delivers into a private copy, so the round's view is
-      // spliced back into the runner's array.
       if (pruned !== messages) {
         messages.splice(0, messages.length, ...pruned);
       }

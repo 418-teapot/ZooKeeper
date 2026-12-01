@@ -1,27 +1,3 @@
-/**
- * Tests for the pi subagent-history scanner (`src/adapters/pi/subagent-scan.ts`).
- *
- * The scanner rebuilds the process-level run registry from the pi session
- * message history on session restore / resume (pi exits wipe the in-memory
- * registry, so the fleet widget would otherwise render empty).  It maps the
- * pi message shape returned by `sessionManager.buildContextEntries()` —
- * `toolCall` blocks in assistant messages paired with `toolResult` messages
- * by call id — onto `RunSnapshot` entries scoped to the calling session.
- *
- * Covered here:
- * - completed / errored / interrupted (in-flight at pi exit) resolution
- * - agent / label / error-text extraction from tool args and results
- * - timestamp resolution with fallback when the history carries none
- * - idempotent re-scanning (the registry's terminal immutability is the
- *   guarantee — a duplicate call id never produces a second entry)
- * - `details` extraction: the reduced `{ sessionPath }` payload and the
- *   legacy pointers, with ill-shaped `details` leaving them absent
- * - recursive nested rebuild: single-level and multi-level delegation
- *   chains reconstructed through sub-session files, with the parent's
- *   `childSession` recovered from the child file's header id, missing-file
- *   tolerance, cycle detection (a global visited set), and idempotence
- *   across re-scans
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,7 +20,6 @@ import {
 
 const _tmpDirs: string[] = [];
 
-/** Create a fresh temp fixture directory tracked for cleanup. */
 function makeFixtureDir(): string {
   const dir = makeTmpDir("zoo-subagent-scan");
   _tmpDirs.push(dir);
@@ -67,13 +42,10 @@ afterEach(() => {
   for (const dir of _tmpDirs.splice(0)) {
     try {
       rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 });
 
-/** Serialise a pi history entry list into a session jsonl file's lines. */
 function sessionFileText(sessionId: string, entries: PiHistoryEntry[]): string {
   const header = {
     type: "session",
@@ -97,7 +69,6 @@ function sessionFileText(sessionId: string, entries: PiHistoryEntry[]): string {
   return lines.join("\n");
 }
 
-/** Write a pi session jsonl file and return its absolute path. */
 function writeSessionFile(
   dir: string,
   name: string,
@@ -109,21 +80,10 @@ function writeSessionFile(
   return path;
 }
 
-/**
- * The `details` payload a subagent result persists TODAY: the sub-session
- * file path ONLY (see `terminalToolDetails` in
- * `src/adapters/pi/terminal-details.ts`).  A run without a sub-session
- * path persists `{}`.
- */
 function detailsPayload(sessionPath?: string): Record<string, unknown> {
   return sessionPath === undefined ? {} : { sessionPath };
 }
 
-/**
- * The `details` payload written BEFORE that reduction — it also carried the
- * run id and the created child-session id.  Used only by the fixtures that
- * lock backward compatibility with pre-reduction session files.
- */
 function legacyDetailsPayload(facts: {
   runId?: string;
   childSession?: string;
@@ -138,16 +98,10 @@ function legacyDetailsPayload(facts: {
   };
 }
 
-/** The warn entries emitted by the scanner in the logger buffer. */
 function scanWarns(): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter((e) => e.hook === "subagent-scan");
 }
 
-/**
- * Write a pi session jsonl whose LAST assistant message carries the given
- * `stopReason` (the shape a real sub-session file ends with — pi persists
- * the terminal assistant message's `stopReason` verbatim).
- */
 function writeChildSessionWithStopReason(
   dir: string,
   name: string,
@@ -194,12 +148,10 @@ function writeChildSessionWithStopReason(
   return path;
 }
 
-/** A pi assistant toolCall block. */
 function toolCall(id: string, name: string, args: Record<string, unknown>) {
   return { type: "toolCall", id, name, arguments: args };
 }
 
-/** A pi assistant message entry carrying toolCall blocks. */
 function assistantEntry(blocks: unknown[], timestamp?: number) {
   return {
     type: "message",
@@ -211,7 +163,6 @@ function assistantEntry(blocks: unknown[], timestamp?: number) {
   } as PiHistoryEntry;
 }
 
-/** A pi toolResult message entry. */
 function toolResultEntry(
   toolCallId: string,
   toolName: string,
@@ -365,9 +316,6 @@ describe("extractSubagentRuns — scan pi history for subagent calls", () => {
   });
 
   it("carries sessionPath from the reduced details payload", () => {
-    // The producer persists ONLY the sub-session path; the child-session id
-    // is recovered later (from the child file's header), so the scanned run
-    // itself carries no childSession.
     const runs = extractSubagentRuns(
       [
         assistantEntry(
@@ -412,9 +360,6 @@ describe("extractSubagentRuns — scan pi history for subagent calls", () => {
   });
 
   it("uses the tool-call id as the run id even when legacy details carry a runId", () => {
-    // On pi the subagent tool's registry run id IS the forwarded tool-call
-    // id, so the never-written `details.runId` is not consulted: an
-    // id-bearing legacy payload must not re-key the run.
     const runs = extractSubagentRuns(
       [
         assistantEntry(
@@ -433,8 +378,6 @@ describe("extractSubagentRuns — scan pi history for subagent calls", () => {
   });
 
   it("leaves the run id and session pointers absent when details is ill-shaped", () => {
-    // `details` missing, empty, or non-object: the top-level run is still
-    // rebuilt with the call id, and no session pointers are attached.
     for (const details of [undefined, {}, "oops", 42, []]) {
       const runs = extractSubagentRuns(
         [
@@ -493,8 +436,6 @@ describe("rebuildSubagentRuns — write scanned runs into the registry", () => {
   });
 
   it("does not clobber an existing terminal entry on re-scan (idempotent)", () => {
-    // A live run that finished in this process holds a terminal entry; a
-    // later re-scan of the same history must leave it untouched.
     runs.start({
       id: "r1",
       agent: "beaver",
@@ -511,7 +452,6 @@ describe("rebuildSubagentRuns — write scanned runs into the registry", () => {
       [
         assistantEntry([toolCall("r1", "subagent", { agent: "beaver" })], 10),
         toolResultEntry("r1", "subagent", [{ type: "text", text: "ok" }]),
-        // A second scan of the same history must not duplicate entries.
       ],
       "sess-1",
       runs,
@@ -571,9 +511,6 @@ describe("rebuildSubagentRuns — write scanned runs into the registry", () => {
   });
 
   it("preserves an existing running entry when a scan reports it aborted", () => {
-    // A run still live in this process must not be flipped to aborted by a
-    // scan of stale history (the registry's terminal-immutability rule
-    // silently ignores the finish).
     runs.start({
       id: "r1",
       agent: "lynx",
@@ -595,8 +532,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const sessionsRoot = join(root, "sessions", "cwd");
     mkdirSync(sessionsRoot, { recursive: true });
 
-    // The nested sub-session file: beaver delegated to lynx inside it.  The
-    // lynx run delegates no further, so its own details carry no pointer.
     const lynxPath = writeSessionFile(
       sessionsRoot,
       "child-ses-1.jsonl",
@@ -609,8 +544,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       ],
     );
 
-    // The main session: the beaver run's persisted details carry ONLY the
-    // sub-session path — the shape the producer writes today.
     rebuildSubagentRuns(
       [
         assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
@@ -632,7 +565,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     );
     assert.equal(parent?.sessionPath, lynxPath);
 
-    // The nested lynx run must be attached under the parent's child session.
     const child = runs.get("n1");
     assert.equal(child?.status, "done");
     assert.equal(child?.agent, "lynx");
@@ -641,7 +573,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       runs.childrenOf("p1").map((c) => c.id),
       ["n1"],
     );
-    // The nested run must NOT show up as a top-level run of the main session.
     assert.deepEqual(
       runs.topLevel("main").map((r) => r.id),
       ["p1"],
@@ -649,9 +580,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
   });
 
   it("attaches nested children on a rebuild after a restart from sessionPath-only details", () => {
-    // Regression: the reduced persisted payload dropped `childSession`, so a
-    // rebuilt parent kept no child-session id and its nested runs became
-    // orphans (missing from the fleet tree, project card, and summary).
     const root = makeFixtureDir();
     const sessionsRoot = join(root, "sessions", "cwd");
     mkdirSync(sessionsRoot, { recursive: true });
@@ -670,13 +598,10 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const history = [
       assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
       toolResultEntry("p1", "subagent", [{ type: "text", text: "ok" }], {
-        // ONLY { sessionPath } — no childSession, no runId on disk.
         details: detailsPayload(lynxPath),
       }),
     ];
 
-    // The run finishes in this process, pi exits (the process-level registry
-    // is wiped), and the resume rebuild reconstructs the tree from disk.
     rebuildSubagentRuns(history, "main", runs, { sessionsRoot });
     runs = createRunRegistry();
     assert.equal(runs.get("p1"), undefined, "the wipe emptied the registry");
@@ -701,7 +626,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const cwdDir = join(sessionsRoot, "cwd");
     mkdirSync(cwdDir, { recursive: true });
 
-    // The nested file carries a header id matching the parent's childSession.
     writeSessionFile(cwdDir, "child-ses-1.jsonl", "child-ses-1", [
       assistantEntry([toolCall("n1", "subagent", { agent: "lynx" })], 500),
       toolResultEntry("n1", "subagent", [{ type: "text", text: "ok" }], {
@@ -709,8 +633,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       }),
     ]);
 
-    // Pre-reduction details carry ONLY childSession (no sessionPath) — the
-    // scanner must locate the file by scanning for the header id.
     rebuildSubagentRuns(
       [
         assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
@@ -739,9 +661,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const sessionsRoot = join(root, "sessions");
     mkdirSync(sessionsRoot, { recursive: true });
 
-    // A pointer whose header id disagrees with the persisted childSession
-    // (a rewritten / corrupted file) must not re-parent the tree — the
-    // persisted pointer wins, keeping backward compatibility exact.
     const mismatched = writeSessionFile(
       sessionsRoot,
       "child-ses-1.jsonl",
@@ -782,9 +701,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const cwdDir = join(sessionsRoot, "cwd");
     mkdirSync(cwdDir, { recursive: true });
 
-    // Three distinct nested session files, each located by header id (their
-    // parent runs carry no sessionPath).  A per-run linear scan would sweep
-    // the root three times; the shared index must sweep it once.
     const childIds = ["child-a", "child-b", "child-c"];
     for (const id of childIds) {
       writeSessionFile(cwdDir, `${id}.jsonl`, id, [
@@ -798,10 +714,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       ]);
     }
 
-    // A counting fs surface: every readdirSync over the sessions root tree is
-    // recorded (one for the root, one per cwd dir).  The listing itself is
-    // served from the real fixture, so the index resolves real paths; the
-    // nested files are then read from disk by the scanner's own reader.
     let rootScans = 0;
     let dirScans = 0;
     const indexIO = {
@@ -814,7 +726,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
         return childIds.map((id) => `${id}.jsonl`);
       },
       readFileSync: (path: string, _encoding: "utf-8"): string => {
-        // The index only reads each file's header line to build the id map.
         const header =
           childIds.find((id) => path.endsWith(`/${id}.jsonl`)) ?? "";
         return JSON.stringify({
@@ -827,8 +738,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       },
     };
 
-    // Three legacy parent runs, each carrying only a childSession (no
-    // sessionPath), so every nested branch resolves through the shared index.
     const history = childIds.flatMap((id, i) => [
       assistantEntry(
         [toolCall(`p${i}`, "subagent", { agent: "beaver" })],
@@ -840,7 +749,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     ]);
     rebuildSubagentRuns(history, "main", runs, { sessionsRoot, indexIO });
 
-    // All three nested branches rebuilt (behavior unchanged).
     for (const id of childIds) {
       assert.equal(runs.get(`r-${id}`)?.status, "done", `${id} rebuilt`);
       assert.deepEqual(
@@ -866,7 +774,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const cwdDir = join(sessionsRoot, "cwd");
     mkdirSync(cwdDir, { recursive: true });
 
-    // Deepest sub-session: lynx delegated to spider.
     const spiderPath = writeSessionFile(
       cwdDir,
       "child-ses-2.jsonl",
@@ -879,8 +786,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       ],
     );
 
-    // Middle sub-session: beaver delegated to lynx, which then delegated to
-    // spider (lynx's file carries the deepest delegation).
     writeSessionFile(cwdDir, "child-ses-1.jsonl", "child-ses-1", [
       assistantEntry([toolCall("n1", "subagent", { agent: "lynx" })], 500),
       toolResultEntry("n1", "subagent", [{ type: "text", text: "ok" }], {
@@ -888,7 +793,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       }),
     ]);
 
-    // Main session: beaver delegated to lynx (details → middle file).
     rebuildSubagentRuns(
       [
         assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
@@ -923,9 +827,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
   });
 
   it("rebuilds the top-level run but skips the nested branch when details is missing", () => {
-    // A completed subagent call whose details carry no session pointer: the
-    // top-level run is still rebuilt, but the nested scan cannot descend
-    // (and must not crash).
     rebuildSubagentRuns(
       [
         assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
@@ -962,7 +863,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       { sessionsRoot },
     );
 
-    // The parent run is still rebuilt; no nested runs were found.
     assert.equal(runs.get("p1")?.status, "done");
     assert.equal(
       runs.get("p1")?.childSession,
@@ -971,7 +871,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     );
     assert.equal(runs.childrenOf("p1").length, 0);
 
-    // A warn entry must be logged for the skipped branch.
     const warns = scanWarns().filter(
       (e) => e.event === "nested_session_unreadable",
     );
@@ -984,10 +883,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const sessionsRoot = join(root, "sessions");
     mkdirSync(sessionsRoot, { recursive: true });
 
-    // session-B's file points back at session-A — a corrupted
-    // back-reference forming the cycle A → B → A.  Without cycle detection
-    // this would recurse forever; the visited set must stop the second
-    // visit with a warn.
     const aPath = join(sessionsRoot, "sess-a.jsonl");
     const bPath = writeSessionFile(sessionsRoot, "sess-b.jsonl", "sess-b", [
       assistantEntry([toolCall("rb", "subagent", { agent: "spider" })], 900),
@@ -1002,7 +897,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       }),
     ]);
 
-    // Main session delegates into sess-a, which points back at sess-b.
     rebuildSubagentRuns(
       [
         assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
@@ -1015,8 +909,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       { sessionsRoot },
     );
 
-    // The first visit to each file still rebuilt its runs, attached under
-    // the header-derived child sessions.
     assert.equal(runs.get("p1")?.status, "done");
     assert.equal(runs.get("ra")?.status, "done");
     assert.equal(runs.get("rb")?.status, "done", "level-2 run rebuilt");
@@ -1029,8 +921,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       ["rb"],
     );
 
-    // A warn must mark the repeated session (the back-reference back to
-    // sess-a inside sess-b), and the scan must have terminated (not hung).
     const cycleWarns = scanWarns().filter(
       (e) => e.event === "nested_session_cycle",
     );
@@ -1043,9 +933,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const sessionsRoot = join(root, "sessions");
     mkdirSync(sessionsRoot, { recursive: true });
 
-    // The main session's own id is seeded into the visited set, so a run
-    // whose nested pointer loops straight back to the main session id is
-    // caught without recursing.
     const mainPath = join(sessionsRoot, "sess-main.jsonl");
     writeSessionFile(sessionsRoot, "sess-main.jsonl", "main", [
       assistantEntry([toolCall("rm", "subagent", { agent: "beaver" })], 900),
@@ -1067,8 +954,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     );
 
     assert.equal(runs.get("p1")?.status, "done");
-    // The repeated main-session branch is skipped — only the top-level
-    // run exists.
     assert.equal(runs.get("rm"), undefined);
     const cycleWarns = scanWarns().filter(
       (e) => e.event === "nested_session_cycle",
@@ -1082,10 +967,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     const sessionsRoot = join(root, "sessions");
     mkdirSync(sessionsRoot, { recursive: true });
 
-    // Build a chain of 12 sub-session files: level0 → level1 → … → level11.
-    // Each level i's run points at level i+1's file; the deepest level's
-    // run has no session pointer.  A former depth cap of 8 would have
-    // stopped at level 7 — the cycle-guard rebuild must reach the leaf.
     const CHAIN_DEPTH = 12;
     const pathOf = (i: number) => join(sessionsRoot, `lvl${i}.jsonl`);
     for (let i = 0; i < CHAIN_DEPTH; i++) {
@@ -1104,7 +985,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       ]);
     }
 
-    // Main session delegates into level 0.
     rebuildSubagentRuns(
       [
         assistantEntry([toolCall("p1", "subagent", { agent: "beaver" })], 100),
@@ -1118,8 +998,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
     );
 
     assert.equal(runs.get("p1")?.status, "done");
-    // Every level of the chain must be rebuilt and attached to its parent —
-    // no depth cap, and no orphaned nested run.
     let parent = "p1";
     for (let i = 0; i < CHAIN_DEPTH; i++) {
       assert.equal(
@@ -1140,7 +1018,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
       parent = `r${i}`;
     }
     assert.equal(runs.childrenOf(parent).length, 0, "the leaf has no children");
-    // No cycle warns — the chain is acyclic.
     const cycleWarns = scanWarns().filter(
       (e) => e.event === "nested_session_cycle",
     );
@@ -1185,11 +1062,6 @@ describe("rebuildSubagentRuns — recursive nested delegation rebuild", () => {
 
 describe("terminal status recovery — persisted outcome / child stopReason", () => {
   it("rebuilds a user-aborted run from the child session's terminal stopReason", () => {
-    // The pre-outcome producer persisted a NON-error result for a run the
-    // user aborted: isError=false, details carrying only the sessionPath,
-    // while the sub-session file's last assistant message records
-    // stopReason:"aborted".  The old isError binary rebuilt it as done —
-    // the stopReason is the authoritative evidence.
     const dir = makeFixtureDir();
     const childPath = writeChildSessionWithStopReason(
       dir,
@@ -1219,16 +1091,11 @@ describe("terminal status recovery — persisted outcome / child stopReason", ()
       "an aborted run carries no error",
     );
 
-    // The registry rebuild writes the same status.
     rebuildSubagentRuns(history, "sess-rebuild", runs);
     assert.equal(runs.get("call-abort")?.status, "aborted");
   });
 
   it("trusts the persisted details.outcome without reading the sub-session file", () => {
-    // New data: terminalToolDetails writes outcome on every terminal
-    // result.  The pointer here names a NONEXISTENT file, so reaching the
-    // stopReason fallback would be impossible — the outcome alone must
-    // decide.
     for (const outcome of ["done", "error", "aborted"] as const) {
       const runs = extractSubagentRuns(
         [
@@ -1257,8 +1124,6 @@ describe("terminal status recovery — persisted outcome / child stopReason", ()
   });
 
   it("recovers aborted via stopReason when details.outcome is not a legal terminal string", () => {
-    // An unrecognized outcome value must not win — the scan falls through
-    // to the sub-session evidence.
     const dir = makeFixtureDir();
     const childPath = writeChildSessionWithStopReason(
       dir,
@@ -1314,8 +1179,6 @@ describe("terminal status recovery — persisted outcome / child stopReason", ()
   });
 
   it("falls back to the isError binary when the child session is missing", () => {
-    // Old data with a pointer to a file that no longer exists (or never
-    // did): the legacy binary decides — non-error result → done.
     const runs = extractSubagentRuns(
       [
         assistantEntry(
@@ -1338,5 +1201,4 @@ describe("terminal status recovery — persisted outcome / child stopReason", ()
   });
 });
 
-/** A sample shape guard so the typed export stays honest. */
 void ((): PiHistoryEntry => assistantEntry([]))();

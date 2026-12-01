@@ -1,21 +1,6 @@
-/**
- * Tests for `extractDeniedTools` in `src/core/permissions/deny-tools.ts`.
- *
- * Covers the tool-level deny extraction contract used by the
- * primary-switch command to trim the pi active tool set: a missing or
- * malformed permission table yields an empty list (fail-closed); only
- * TOP-LEVEL `permission` keys whose value is exactly `"deny"` are
- * collected; sub-tables (`permission.bash` / `permission.edit` /
- * `permission.skill`) and non-deny scalars are never treated as
- * tool-level denies; and the output is sorted deterministically.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { extractDeniedTools } from "./deny-tools.js";
-
-// ---------------------------------------------------------------------------
-// extractDeniedTools
-// ---------------------------------------------------------------------------
 
 describe("extractDeniedTools", () => {
   it("returns an empty list for a missing or undefined table", () => {
@@ -37,7 +22,6 @@ describe("extractDeniedTools", () => {
   });
 
   it("sorts the collected deny keys deterministically", () => {
-    // TOML key order is not significant; the output must be stable.
     assert.deepEqual(
       extractDeniedTools({ websearch: "deny", webfetch: "deny", bash: "deny" }),
       ["bash", "webfetch", "websearch"],
@@ -57,8 +41,6 @@ describe("extractDeniedTools", () => {
   });
 
   it("does NOT treat sub-tables as tool-level denies", () => {
-    // The fine-grained bash/edit/skill rule tables are objects — they
-    // must never be collected as tool-level denies.
     assert.deepEqual(
       extractDeniedTools({
         webfetch: "deny",
@@ -75,7 +57,6 @@ describe("extractDeniedTools", () => {
   });
 
   it("returns an empty list when every value is a sub-table", () => {
-    // mola's permission table is sub-table-only: no tool-level denies.
     assert.deepEqual(
       extractDeniedTools({
         bash: { "git commit *": "deny", "rm *": "deny" },

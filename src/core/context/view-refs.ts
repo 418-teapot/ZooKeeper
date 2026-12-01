@@ -1,80 +1,17 @@
-/**
- * View-as-address-space render layer.
- *
- * The folded view is the address space the LLM addresses in this round:
- * every view item — an original transcript message or a folded block
- * summary — carries a dense line number injected at line start
- * (`[m1] `, `[m2] `, …).  Numbers are derived from the view alone on
- * every round: no registry, no allocation, no persistence, so a restart
- * re-derives identical numbers from the same fold output without any
- * reconciliation.
- *
- * Three identity layers stay distinct: block identity `bN` (persistent,
- * owned by the block map), internal identity = the ordinal interval +
- * span hash (persistent), and the view line number (transient, valid for
- * the current round only).
- *
- * The module renders but never materializes: the render plan
- * (`core/context/render-plan.ts`) turns a numbered view into the
- * per-item materialization steps, and the host adapters only wrap each
- * step in their own message shape.  `formatSummaryText` composes the
- * summary item's shared text (the label, optionally prefixed with
- * `refPrefix(n)`, followed by the summary body) for that plan.
- *
- * Hidden messages occupy an ordinal but are skipped by numbering and
- * injection: they stay visible in the view with their raw text and no
- * line number, so the visible numbering stays dense 1..N.
- *
- * @module
- */
-
 import type { BlockSpan, ViewItem } from "./lens.js";
 
-/**
- * A view item paired with its dense line number.
- *
- * The line number is the per-round address of the item: visible original
- * items and summary items both occupy a line; items absent from the
- * view (messages consumed by a swallowing block) and hidden original
- * messages occupy none.
- */
+/** View item with the line number shown to the model. */
 export interface NumberedItem {
-  /** Dense line number, 1-based, unique within the round. */
   n: number;
-  /** The addressed view item. */
   item: ViewItem;
 }
 
-/**
- * Result of resolving a line-number ref against the current view.
- *
- * The `error` variant carries a user-facing Chinese message naming the
- * failure and the valid addressing range — the material the phase-two
- * adapter logs for hallucinated refs.
- */
+/** Resolved message span of a ref, or the reason the ref is unusable. */
 export type ResolvedEndpoint =
   | { start: number; end: number }
   | { error: string };
 
-/**
- * Number the view items densely 1..N over the visible items.
- *
- * Stateless and deterministic: the same items and hidden predicate
- * always produce the same numbering, and independent calls agree — the
- * property that makes line numbers naturally reproducible across a
- * restart.  An original item whose entire unit is hidden is skipped: it
- * stays in the view (raw text, no marker) but occupies no line, while a
- * unit with at least one visible message keeps its single line even if
- * another message in it is hidden, so the numbering has no holes and a
- * call/result unit can never lose one half.  Summary items always
- * occupy a line — the folded block covers its interval wholesale,
- * hidden members inside do not matter.
- *
- * @param items - The folded view items, in view order.
- * @param isHidden - Reports whether the message at an ordinal is hidden
- *   (skipped by numbering and injection).
- * @returns The visible items with their 1-based line numbers.
- */
+/** Numbers the view items and skips the originals that are fully hidden. */
 export function numberView(
   items: ViewItem[],
   isHidden: (ordinal: number) => boolean,
@@ -96,39 +33,14 @@ export function numberView(
   return numbered;
 }
 
-/**
- * The ordinal interval a view item covers.
- *
- * An original item covers exactly its unit interval; a summary item
- * covers the whole interval of the block it folds.  This is the
- * address→content map the view layer is built on: everything that turns
- * an `mN` line into transcript ordinals goes through it, so the
- * compression gates and any window measured over the view agree on what
- * a line stands for.
- *
- * @param item - The view item to measure.
- * @returns The half-open ordinal interval `[start, end)`.
- */
+/** Message ordinals that a view item covers. */
 export function itemInterval(item: ViewItem): { start: number; end: number } {
   return item.type === "original"
     ? { start: item.start, end: item.end }
     : { start: item.block.start, end: item.block.end };
 }
 
-/**
- * The view item covering an ordinal, if any of its lines does.
- *
- * The inverse of the address→content map `itemInterval` provides: an
- * ordinal inside an original item's unit maps back to that line, an
- * ordinal folded into a surviving block maps back to the block's summary
- * line.  An ordinal that belongs to no view item — a message swallowed
- * by a folding block's interval, a hidden original — maps to nothing,
- * which is why callers must treat the result as optional.
- *
- * @param items - The numbered view items of the current round.
- * @param ordinal - The transcript ordinal to locate.
- * @returns The numbered item whose interval contains the ordinal.
- */
+/** Numbered item that covers the ordinal, if any. */
 export function itemAtOrdinal(
   items: NumberedItem[],
   ordinal: number,
@@ -140,20 +52,7 @@ export function itemAtOrdinal(
   return undefined;
 }
 
-/**
- * The line ref (`mN`) of the view item covering an ordinal.
- *
- * Error-text guidance is written in the address space the model was shown:
- * a gate that rejects a range names the lines to move, not the internal
- * ordinals it cannot act on.  Returns undefined when no visible line
- * covers the ordinal (folded-away or hidden content) — callers then fall
- * back to telling the model to re-read the view instead of inventing a
- * ref.
- *
- * @param items - The numbered view items of the current round.
- * @param ordinal - The transcript ordinal to locate.
- * @returns The ref text (`"m7"`), or undefined when unaddressable.
- */
+/** Ref of the item that covers the ordinal, if any. */
 export function refAtOrdinal(
   items: NumberedItem[],
   ordinal: number,
@@ -162,40 +61,15 @@ export function refAtOrdinal(
   return entry === undefined ? undefined : `m${entry.n}`;
 }
 
-/**
- * Line-start ref pattern matching a rendered line-number marker: `[mN] `
- * — natural integer, no zero padding, trailing space included.  Matches
- * only an exact line start; bare refs in prose are not matched.
- */
+/** Matches a ref at the start of a message line. */
 export const LINE_START_REF_PREFIX = /^\[m\d+\] /;
 
-/**
- * Build the line-number prefix `[mN] `.
- *
- * Natural integer, no zero padding, trailing space included, no
- * newline — a marker plus a space (line-number mental model, token
- * cheap), not a heading.
- *
- * @param n - The 1-based line number.
- * @returns The prefix string.
- */
+/** Formats a line number as the ref prefix used in messages. */
 export function refPrefix(n: number): string {
   return `[m${n}] `;
 }
 
-/**
- * Render the label of a folded block summary item.
- *
- * Format: `[Block bN · K 条] 标题` where K is the covered message count
- * (`end - start`) — the count is shown because it never expires, the
- * interval line numbers are not, because line numbers are valid only
- * for the current round.  A missing or empty title degrades the label
- * to `[Block bN · K 条]`; a missing block id (defensive) omits the id
- * segment.
- *
- * @param block - The block span plus its persistent block id.
- * @returns The label line.
- */
+/** Formats the summary header with block id, span size and title. */
 export function formatSummaryLabel(block: BlockSpan & { id?: number }): string {
   const count = block.end - block.start;
   const idPart = block.id === undefined ? "" : `b${block.id} · `;
@@ -205,23 +79,7 @@ export function formatSummaryLabel(block: BlockSpan & { id?: number }): string {
   return title === undefined ? header : `${header} ${title}`;
 }
 
-/**
- * Render the text of a folded block summary item.
- *
- * The text is the label (`formatSummaryLabel`) followed by the block's
- * summary body on the next line; the body line is omitted when the
- * summary is empty, so an empty summary renders as the bare label.
- * When the item occupies a visible view line, the per-round `[mN] `
- * prefix goes in front of the label — summary items are addressed like
- * any other view item.
- *
- * Host message materialization is deliberately not part of this
- * function: each adapter wraps the text into its own message shape.
- *
- * @param block - The block span plus its persistent block id.
- * @param lineNumber - The per-round dense line number, when visible.
- * @returns The summary item's text.
- */
+/** Formats a summary entry, with its ref prefix when a line number is given. */
 export function formatSummaryText(
   block: BlockSpan & { id?: number },
   lineNumber?: number,
@@ -233,15 +91,6 @@ export function formatSummaryText(
     : `${refPrefix(lineNumber)}${label}${body}`;
 }
 
-/**
- * Parse a line-number ref in either accepted spelling.
- *
- * Both `"m3"` and `"[m3]"` resolve to line 3.  Any other shape (e.g.
- * `"m3]"`, `"[m3"`, `"3"`) is not an mN form and returns null.
- *
- * @param ref - The ref text to parse.
- * @returns The line number, or null when the ref is not an mN form.
- */
 function parseLineNumber(ref: string): number | null {
   const bare =
     ref.startsWith("[") && ref.endsWith("]") ? ref.slice(1, -1) : ref;
@@ -249,25 +98,7 @@ function parseLineNumber(ref: string): number | null {
   return match === null ? null : Number(match[1]);
 }
 
-/**
- * Resolve a line-number ref to its ordinal interval in the view.
- *
- * A ref addressing an original item maps to its unit interval
- * `[start, end)`; a ref addressing a summary item maps to the block's
- * full interval, so referencing a summary as an endpoint covers the
- * whole block.  A line outside the round (a hallucinated ref) errors
- * with the valid range; a ref that is not an mN form errors naming the
- * expected format.
- *
- * Hidden items carry no line number and therefore cannot be addressed —
- * a ref beyond the visible range (which would have landed on a hidden
- * item's position) falls into the existing out-of-view error, so no
- * hidden-specific error path exists.
- *
- * @param ref - The ref text (`"m3"` or `"[m3]"`).
- * @param items - The numbered view items of the current round.
- * @returns The resolved interval, or an actionable error.
- */
+/** Resolves a ref to a span, or to an error text that describes the ref. */
 export function resolveEndpoint(
   ref: string,
   items: NumberedItem[],
@@ -293,23 +124,7 @@ export function resolveEndpoint(
   return itemInterval(target.item);
 }
 
-/**
- * Resolve two line-number refs into a single interval.
- *
- * The two endpoints are resolved independently and combined as
- * `start = from.start` and `end = max(from.end, to.end)` — a valid range
- * requires the from endpoint to appear at or before the to endpoint
- * (`from.start <= to.start`).  A reversed ordering (the from ref points
- * at a later view item than the to ref) is rejected with an order error
- * naming both line numbers: refs are addresses, not sequence numbers, so
- * the model must pick the earlier ref as the start.  A right endpoint
- * landing on a summary item covers the whole block via `resolveEndpoint`.
- *
- * @param fromRef - The start endpoint ref.
- * @param toRef - The end endpoint ref.
- * @param items - The numbered view items of the current round.
- * @returns The combined interval, or the first endpoint error.
- */
+/** Resolves two refs to one span; a reversed order returns an error text. */
 export function resolveRange(
   fromRef: string,
   toRef: string,

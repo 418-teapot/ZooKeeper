@@ -1,16 +1,6 @@
-/**
- * Core todo types: the five-status task model, the nine-operation vocabulary,
- * and the entry/phase shapes consumed by the todo state machine.
- *
- * Pure declarations plus identity helpers (guards, deep cloning). No logic
- * that mutates or interprets state lives here.
- *
- * @module
- */
-
 import { isRecord } from "../records.js";
 
-/** Status of a single todo task. */
+/** Task lifecycle state; `blocked` carries a blocker reason. */
 export type TodoStatus =
   | "pending"
   | "in_progress"
@@ -18,7 +8,7 @@ export type TodoStatus =
   | "abandoned"
   | "blocked";
 
-/** Operations accepted by the todo state machine. */
+/** Operation names accepted by `applyEntries`. */
 export type TodoOperation =
   | "init"
   | "start"
@@ -30,75 +20,48 @@ export type TodoOperation =
   | "append"
   | "view";
 
-/** A single todo task, addressed exclusively by its exact content text. */
+/** One task with its lifecycle state. */
 export interface TodoItem {
-  /** Identity key: matched verbatim, never trimmed or normalized. */
   content: string;
   status: TodoStatus;
-  /** Why the task is blocked; required (and whitespace-collapsed) when blocked. */
   blocker?: string;
 }
 
-/** A named group of tasks within the todo list. */
+/** Named group of tasks. */
 export interface TodoPhase {
   name: string;
   tasks: TodoItem[];
 }
 
-/**
- * Flattened, phase-agnostic view of a single todo entry.
- *
- * Consumed by progress checks that need at most content, status, and the
- * block reason, regardless of which source (state store or host client)
- * produced it.
- */
+/** Read-only task projection used by nudge and source helpers. */
 export interface TodoItemView {
   content: string;
   status: TodoStatus;
-  /** Why the task is blocked; absent unless the source carries it. */
   blocker?: string;
 }
 
-/** One phase entry of a canonical `init` list. */
+/** Replacement list entry used by the `init` operation. */
 export interface TodoInitPhase {
   phase: string;
   tasks: string[];
 }
 
-/** One operation entry targeting the todo state machine. */
+/** One requested operation; the target fields depend on `op`. */
 export interface TodoEntry {
   op: TodoOperation;
-  /** Canonical phased list for `init`. */
   list?: TodoInitPhase[];
-  /** Flat contents for a single-phase `init`, or the payload of `append`. */
   tasks?: string[];
-  /** Phase name for a flattened `init`, the `append` target, or a phase target. */
   phase?: string;
-  /** Single task target by exact content text. */
   task?: string;
-  /** Blocker note for `block` (whitespace-collapsed when stored). */
   reason?: string;
 }
 
-/**
- * Whether a status counts as active work.
- *
- * `pending` and `in_progress` are active; `completed`, `abandoned`, and
- * `blocked` are settled and never active.
- *
- * @param status - Status to test.
- * @returns True when the status denotes active work.
- */
+/** True for tasks that still need work. */
 export function isActiveTodoStatus(status: TodoStatus): boolean {
   return status === "pending" || status === "in_progress";
 }
 
-/**
- * Whether a value is one of the five known task statuses.
- *
- * @param value - Value to test.
- * @returns True when the value is a known status string.
- */
+/** Type guard for persisted status strings. */
 export function isTodoStatus(value: unknown): value is TodoStatus {
   return (
     value === "pending" ||
@@ -109,15 +72,7 @@ export function isTodoStatus(value: unknown): value is TodoStatus {
   );
 }
 
-/**
- * Whether an unknown value is a structurally valid persisted todo phase.
- *
- * Every task must carry a string `content` and one of the five known
- * statuses; anything else fails the guard.
- *
- * @param value - Value to test.
- * @returns True when the value is a valid `TodoPhase`.
- */
+/** Type guard for persisted phases. */
 export function isTodoPhase(value: unknown): value is TodoPhase {
   if (
     !isRecord(value) ||
@@ -140,12 +95,7 @@ function cloneTask(item: TodoItem): TodoItem {
     : { content: item.content, status: item.status };
 }
 
-/**
- * Deep-clone a todo list so mutations never leak into the origin state.
- *
- * @param phases - Todo phases to clone.
- * @returns A structurally independent copy.
- */
+/** Deep copy, so callers can mutate without touching the source. */
 export function clonePhases(phases: readonly TodoPhase[]): TodoPhase[] {
   return phases.map((phase) => ({
     name: phase.name,

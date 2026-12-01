@@ -1,11 +1,3 @@
-/**
- * Tests for the ZooKeeper plugin's subagent prompt validation judge.
- *
- * These tests cover `validateSubagentPrompt()` — the core function used by the
- * subagent-prompt delegation judge to verify task() prompt format — plus the
- * judge wrapper (`judgeSubagentPrompt`) and the tool-definition / output-nudge
- * handlers that were part of the same hook unit.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { restoreEnv, saveEnv } from "../../testkits/env.js";
@@ -19,26 +11,15 @@ import {
   validateSubagentPrompt,
 } from "./index.js";
 
-// Keep the logger buffer isolated between tests.
 afterEach(() => {
   _resetForTesting();
 });
 
-// Limits mirror `[zoo.validation]` in config.toml — the plugin entry point
-// derives them via parseLimits and passes them to the hook adapters.
 const limits: ValidationLimits = {
   contextWordLimit: 200,
   promptWordLimit: 500,
 };
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a minimal valid prompt that passes all checks.
- * Callers can override individual sections.
- */
 function validPrompt(overrides?: {
   summary?: string;
   context?: string;
@@ -52,10 +33,6 @@ function validPrompt(overrides?: {
     overrides?.acceptance ?? "All auth tests pass with no new flaky tests";
   return `SUMMARY: ${s}\nCONTEXT: ${c}\nACCEPTANCE: ${a}`;
 }
-
-// ---------------------------------------------------------------------------
-// Section extraction
-// ---------------------------------------------------------------------------
 
 describe("extractSections (via validateSubagentPrompt)", () => {
   it("accepts plain SUMMARY / CONTEXT / ACCEPTANCE headers", () => {
@@ -116,8 +93,6 @@ describe("extractSections (via validateSubagentPrompt)", () => {
   });
 
   it("rejects a hyphenated-compound bullet as a fake ACCEPTANCE header", () => {
-    // "- acceptance-criteria ..." must not count as an ACCEPTANCE section:
-    // dash separators require whitespace on both sides.
     const prompt = [
       "SUMMARY: Fix the flaky auth test",
       "CONTEXT: The auth.login test fails intermittently on CI",
@@ -129,8 +104,6 @@ describe("extractSections (via validateSubagentPrompt)", () => {
   });
 
   it("recognizes a lowercase 'acceptance:' content line as a header", () => {
-    // Section names are recognized in any letter case — the hard gate looks
-    // for evidence of the three required elements, not exact typography.
     const prompt = [
       "SUMMARY: Fix the flaky auth test",
       "CONTEXT: The auth.login test fails intermittently on CI",
@@ -191,9 +164,6 @@ describe("extractSections (via validateSubagentPrompt)", () => {
   });
 
   it("accepts undecorated bare titles: a lone 'acceptance' line opens a section", () => {
-    // A lone undecorated `acceptance` line satisfies the hard gate. Known
-    // tradeoff: a prose word could forge a section boundary; the stricter
-    // rule was reverted because it rejected naturally written prompts.
     const prompt = [
       "**SUMMARY:** Fix the flaky auth test",
       "**CONTEXT:** The auth.login test fails intermittently on CI",
@@ -206,15 +176,12 @@ describe("extractSections (via validateSubagentPrompt)", () => {
   });
 
   it("captures no leaked bold markers in section content", () => {
-    // `**SUMMARY:**` bolds name + colon; the closing asterisks must not leak
-    // into the captured content, which would inflate the CONTEXT word count.
     const prompt = [
       "**SUMMARY:** one two three",
       "**CONTEXT:** four five",
       "**ACCEPTANCE:** six",
     ].join("\n");
     const result = validateSubagentPrompt(prompt, { contextWordLimit: 2 });
-    // Content is "four five" (2 words) — no leaked `**` token pushing it over.
     assert.equal(result.ctx_words, 2);
     assert.equal(
       result.warnings.filter((w) => w.includes("CONTEXT is")).length,
@@ -274,10 +241,6 @@ describe("extractSections (via validateSubagentPrompt)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Word count limits → soft warnings
-// ---------------------------------------------------------------------------
-
 describe("CONTEXT word count limit — soft warning", () => {
   it("passes when CONTEXT is exactly at contextWordLimit", () => {
     const words = Array.from({ length: 100 }, (_, i) => `word${i + 1}`);
@@ -313,7 +276,6 @@ describe("total prompt word count limit — soft warning", () => {
       context: contextWords.join(" "),
       acceptance: "All tests pass",
     });
-    // Total = 3 (headers) + 3 (summary) + 97 (context) + 3 (acceptance) = 106
     const result = validateSubagentPrompt(prompt, { promptWordLimit: 250 });
     assert.equal(result.valid, true);
     assert.deepEqual(result.warnings, []);
@@ -326,7 +288,6 @@ describe("total prompt word count limit — soft warning", () => {
       context: contextWords.join(" "),
       acceptance: "All pass",
     });
-    // Total = 3 (headers) + 1 (summary) + 100 (context) + 2 (acceptance) = 106
     const result = validateSubagentPrompt(prompt, { promptWordLimit: 250 });
     assert.equal(result.valid, true);
     assert.deepEqual(result.warnings, []);
@@ -344,7 +305,6 @@ describe("total prompt word count limit — soft warning", () => {
       `CONTEXT: ${contextWords.join(" ")}`,
       `ACCEPTANCE: ${acceptanceWords.join(" ")}`,
     ].join("\n");
-    // Total = 3 + 100 + 50 + 100 = 253 > 250
     const result = validateSubagentPrompt(prompt, { promptWordLimit: 250 });
     assert.equal(result.valid, true);
     assert.deepEqual(result.errors, []);
@@ -356,13 +316,8 @@ describe("total prompt word count limit — soft warning", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Configurable word-count limits
-// ---------------------------------------------------------------------------
-
 describe("validateSubagentPrompt with custom limits", () => {
   it("uses custom contextWordLimit instead of default 100", () => {
-    // With default 100, 80 words would pass; with custom 50, 80 words warns
     const contextWords = Array.from({ length: 80 }, (_, i) => `word${i + 1}`);
     const prompt = validPrompt({ context: contextWords.join(" ") });
     const result = validateSubagentPrompt(prompt, { contextWordLimit: 50 });
@@ -395,7 +350,6 @@ describe("validateSubagentPrompt with custom limits", () => {
       `CONTEXT: ${contextWords.join(" ")}`,
       `ACCEPTANCE: ${acceptanceWords.join(" ")}`,
     ].join("\n");
-    // Total ≈ 3 + 80 + 50 + 80 = 213, which exceeds custom limit of 150
     const result = validateSubagentPrompt(prompt, { promptWordLimit: 150 });
     assert.equal(result.valid, true);
     assert.deepEqual(result.errors, []);
@@ -414,7 +368,6 @@ describe("validateSubagentPrompt with custom limits", () => {
       `CONTEXT: ${contextWords.join(" ")}`,
       `ACCEPTANCE: ${acceptanceWords.join(" ")}`,
     ].join("\n");
-    // Total ≈ 3 + 100 + 80 + 100 = 283, but custom limit of 500 passes
     const result = validateSubagentPrompt(prompt, { promptWordLimit: 500 });
     assert.equal(result.valid, true);
     assert.deepEqual(result.errors, []);
@@ -427,7 +380,6 @@ describe("validateSubagentPrompt with custom limits", () => {
   it("accepts both limits overridden simultaneously", () => {
     const contextWords = Array.from({ length: 60 }, (_, i) => `word${i + 1}`);
     const prompt = validPrompt({ context: contextWords.join(" ") });
-    // 60 > 50 (context limit) → warn; total ≈ 3+3+60+3 = 69 < 300 → no total warn
     const result = validateSubagentPrompt(prompt, {
       contextWordLimit: 50,
       promptWordLimit: 300,
@@ -442,28 +394,21 @@ describe("validateSubagentPrompt with custom limits", () => {
   });
 
   it("skips context word check when contextWordLimit is omitted (only promptWordLimit given)", () => {
-    // Only override promptWordLimit; contextWordLimit omitted → skip context check.
     const contextWords = Array.from({ length: 101 }, (_, i) => `word${i + 1}`);
     const prompt = validPrompt({ context: contextWords.join(" ") });
     const result = validateSubagentPrompt(prompt, { promptWordLimit: 300 });
-    // contextWordLimit is undefined → skip CONTEXT word count check
     assert.equal(result.valid, true);
     assert.deepEqual(result.errors, []);
     assert.equal(
       result.warnings.filter((w) => w.includes("CONTEXT is")).length,
       0,
     );
-    // prompt is ~107 words, well under 300 → no total warning
     assert.equal(
       result.warnings.filter((w) => w.includes("concise")).length,
       0,
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Forbidden patterns in CONTEXT → soft warnings
-// ---------------------------------------------------------------------------
 
 describe("forbidden patterns in CONTEXT — soft warning", () => {
   it("warns on triple-backtick code blocks in CONTEXT", () => {
@@ -538,10 +483,6 @@ describe("forbidden patterns in CONTEXT — soft warning", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Integration: realistic valid prompts
-// ---------------------------------------------------------------------------
-
 describe("realistic valid prompts", () => {
   it("passes a well-formed bug-fix prompt", () => {
     const prompt = [
@@ -576,10 +517,6 @@ describe("realistic valid prompts", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Edge cases
-// ---------------------------------------------------------------------------
-
 describe("edge cases", () => {
   it("handles empty prompt", () => {
     const result = validateSubagentPrompt("");
@@ -593,7 +530,6 @@ describe("edge cases", () => {
   });
 
   it("handles prompt with sections out of order", () => {
-    // order shouldn't matter — section extraction is order-independent
     const prompt = [
       "CONTEXT: The auth.login test fails on CI",
       "SUMMARY: Fix the flaky auth test",
@@ -604,7 +540,6 @@ describe("edge cases", () => {
   });
 
   it('handles "line" as a substring of a larger word', () => {
-    // "outline" contains "line" but is not a line-number reference
     const prompt = validPrompt({
       context: "The outline of the plan is to refactor the module",
     });
@@ -619,7 +554,6 @@ describe("edge cases", () => {
       contextWordLimit: 100,
       promptWordLimit: 200,
     });
-    // Sections are present → valid, word count issues are soft warnings
     assert.equal(result.valid, true);
     assert.deepEqual(result.errors, []);
     assert.ok(
@@ -630,10 +564,6 @@ describe("edge cases", () => {
     assert.ok(result.warnings.some((e) => e.includes("concise")));
   });
 });
-
-// ---------------------------------------------------------------------------
-// tool.definition enhancement (enhanceSubagentDefinition)
-// ---------------------------------------------------------------------------
 
 describe("tool.definition enhancement", () => {
   it("appends hint to the prompt argument description when the tool is subagent", () => {
@@ -665,10 +595,8 @@ describe("tool.definition enhancement", () => {
         },
       },
     };
-    // Capture a snapshot before
     const originalDesc = view.args.pattern.description;
     enhanceSubagentDefinition(view);
-    // Should remain unchanged
     assert.equal(view.args.pattern.description, originalDesc);
   });
 
@@ -676,11 +604,8 @@ describe("tool.definition enhancement", () => {
     const view = {
       name: "subagent",
       description: "Run a task",
-      // No args at all
     };
-    // Should not throw
     enhanceSubagentDefinition(view);
-    // View remains as-is
     assert.equal(view.description, "Run a task");
   });
 
@@ -689,14 +614,12 @@ describe("tool.definition enhancement", () => {
       name: "subagent",
       description: "Run a task",
       args: {
-        // No 'prompt' argument
         pattern: {
           description: "Some other param",
           type: "string",
         },
       },
     };
-    // Should not throw
     enhanceSubagentDefinition(view);
     assert.equal(view.description, "Run a task");
   });
@@ -714,7 +637,6 @@ describe("tool.definition enhancement", () => {
       },
     };
     enhanceSubagentDefinition(view);
-    // Existing text should be preserved, hint appended after double newline
     assert.ok(view.args.prompt.description.startsWith(existingDesc));
     assert.ok(view.args.prompt.description.includes(SUBAGENT_PROMPT_HINT));
     assert.equal(
@@ -723,10 +645,6 @@ describe("tool.definition enhancement", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// subagent-prompt delegation judge (judgeSubagentPrompt)
-// ---------------------------------------------------------------------------
 
 describe("judgeSubagentPrompt", () => {
   it("valid prompt allows (returns null)", () => {
@@ -755,9 +673,6 @@ describe("judgeSubagentPrompt", () => {
   });
 
   it("refuses when acceptance is only a hyphenated-compound content bullet", () => {
-    // Regression: the header regex must not treat "- acceptance-criteria ..."
-    // as an ACCEPTANCE section, otherwise a prompt missing the section would
-    // slip through the hard delegation gate.
     const refusal = judgeSubagentPrompt(
       {
         caller: "dolphin",
@@ -782,7 +697,6 @@ describe("judgeSubagentPrompt", () => {
       limits,
     );
     assert.equal(refusal, null);
-    // The nudge is delivered via nudgeSubagentOutput (after-exec).
     const afterOutput: { output?: string } = {
       output: "Task completed successfully",
     };
@@ -829,15 +743,9 @@ describe("judgeSubagentPrompt", () => {
       { caller: "dolphin", target: "beaver", prompt: "" as never },
       limits,
     );
-    // Empty string is still a string — the gate boundary converts a
-    // non-string argument to `undefined` before the judge runs.
     assert.ok(refusal !== null);
   });
 });
-
-// ---------------------------------------------------------------------------
-// tool.execute.after hook (nudgeSubagentOutput — soft nudges)
-// ---------------------------------------------------------------------------
 
 describe("tool.execute.after hook (nudge delivery)", () => {
   it("appends nudges when prompt has soft warnings", () => {
@@ -853,12 +761,11 @@ describe("tool.execute.after hook (nudge delivery)", () => {
     );
     assert.ok(output.output?.includes("Guidance for next time"));
     assert.ok(output.output?.includes("201 words"));
-    // Original output preserved
     assert.ok(output.output?.startsWith("Task result here"));
   });
 
   it("does NOT append nudges when prompt is clean", () => {
-    const prompt = validPrompt(); // short, no forbidden patterns
+    const prompt = validPrompt();
     const output: { output?: string } = {
       output: "Task completed",
     };
@@ -872,7 +779,7 @@ describe("tool.execute.after hook (nudge delivery)", () => {
 
   it("non-subagent tools are skipped", () => {
     const prompt = validPrompt({
-      context: "line 42 bug here", // would trigger nudge if this were subagent
+      context: "line 42 bug here",
     });
     const output: { output?: string } = {
       output: "grep result",
@@ -919,12 +826,6 @@ describe("word count precision", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Case-insensitive tool gate
-// The gate normalises the tool name before matching, so a host that reports
-// the canonical name in a different letter case still gets the nudge.
-// ---------------------------------------------------------------------------
-
 describe("case-insensitive tool gate", () => {
   const prompt = validPrompt({ context: "The bug is at src/db.py line 42." });
 
@@ -953,10 +854,6 @@ describe("case-insensitive tool gate", () => {
     assert.equal(output.output, "grep result");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Logger fields
-// ---------------------------------------------------------------------------
 
 describe("logger fields", () => {
   it("logs nudge_injected with the warning list", () => {

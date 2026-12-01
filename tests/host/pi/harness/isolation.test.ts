@@ -1,21 +1,11 @@
-/**
- * Self-tests for the per-scenario isolation builder.
- *
- * The E2E run must never read the developer's HOME, pi configuration or
- * provider credentials.  These tests prove the builder yields a fresh root
- * per scenario and a child environment carrying only harness-owned values.
- */
-
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildChildEnv, createIsolatedRoot } from "./isolation.js";
 
-/** Repository root (three levels above this file). */
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
-/** A plausible developer environment full of secrets. */
 const DEVELOPER_ENV = {
   HOME: "/home/developer",
   PATH: "/usr/local/bin:/usr/bin",
@@ -43,9 +33,6 @@ describe("createIsolatedRoot", () => {
         expect(existsSync(dir)).toBe(true);
         expect(dir.startsWith(first.root)).toBe(true);
       }
-      // Two extension files of the repository itself, never copies:
-      // ZooKeeper first (it must handle events before the probe), then the
-      // observation probe.
       const settings = JSON.parse(
         readFileSync(join(first.agentDir, "settings.json"), "utf8"),
       ) as { extensions?: string[] };
@@ -83,10 +70,8 @@ describe("createIsolatedRoot", () => {
       const section = config.slice(config.indexOf("[zoo.subagent]"));
       const body = section.slice(0, section.indexOf("\n[", 1));
       expect(/^timeout\s*=\s*2$/m.test(body)).toBe(true);
-      // Shared read-only inputs resolve into the repository.
       expect(existsSync(join(zooDir, "vendor", "smol-toml"))).toBe(true);
       expect(existsSync(join(zooDir, "skills"))).toBe(true);
-      // The repository config.toml is never rewritten.
       expect(readFileSync(join(REPO_ROOT, "config.toml"), "utf8")).toBe(
         repoConfig,
       );

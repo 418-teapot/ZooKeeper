@@ -1,16 +1,3 @@
-/**
- * Tests for the pi lifecycle mapping (`lifecycle.ts`).
- *
- * The mapping is the only place pi's event vocabulary meets the kernel:
- * `session_start` becomes a real start notice for the session pi keeps on
- * the event context, `session_shutdown` becomes an extension stop because
- * pi tears its whole extension runtime down, and any other event is an
- * explicit no-op.  pi never deletes a session, so every session it stops
- * receives the `release-runtime` mode.  The expectations below are the
- * kernel's observable effects — factory, `start` and disposer calls with
- * their mode — plus the returned outcome, never a replay of the mapping's
- * own branching.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -22,14 +9,6 @@ import { createSessionLifecycle } from "../../core/session/lifecycle.js";
 import { createSessionResourceCatalog } from "../../core/session/resources.js";
 import { createPiLifecycleMapping } from "./lifecycle.js";
 
-/**
- * Build the operations the mapping drives, over a kernel that records
- * every creation, start and disposal call.
- *
- * The mapping runs against the real coordinator, so the assertions read
- * the resource effects an event produces rather than the calls the
- * mapping makes.
- */
 function buildLifecycle(log: string[], failSessionDispose = false) {
   const extension = defineExtensionService({
     name: "ext",
@@ -63,7 +42,6 @@ function buildLifecycle(log: string[], failSessionDispose = false) {
   );
 }
 
-/** pi keeps the session id on the event context, never on the event. */
 function context(sessionID: string | undefined) {
   return { sessionManager: { getSessionId: () => sessionID } };
 }
@@ -180,7 +158,6 @@ describe("pi lifecycle mapping", () => {
       },
       { scope: "session", sessionID: "session-1", service: "worker" },
     );
-    // The extension disposer still ran after the failing session cleanup.
     assert.ok(log.includes("dispose:ext:quit"));
   });
 });

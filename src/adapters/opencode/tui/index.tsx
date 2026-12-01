@@ -19,50 +19,14 @@ import { createContextController } from "./controller.js";
 import type { CategoryInfo } from "./subagent.js";
 import { formatDuration } from "./subagent.js";
 
-/**
- * ZooKeeper TUI — sidebar_content live data panel.
- *
- * Displays the current session's context token usage, cache hit rate,
- * and category breakdown (user/asst/tool/sys).  The panel is
- * collapsible — click the "ZooKeeper" title to toggle — and collapsed
- * state is persisted via `api.kv`.
- *
- * Data flow:
- * 1. `onMount` — shared fetch via
- *    `fetchSessionMessages()` (no limit, one API call),
- *    compute report, subscribe to three events with a
- *    2-second debounce.
- * 2. Each event triggers a debounced recalculation.
- *
- * The panel reads this repository's `config.toml` and parses the `zoo`
- * section with the same strict parser as the server entry, so the
- * report overlay follows the release phase's protection window.  A
- * missing or invalid section yields no protection map and the overlay
- * stays off.
- *
- * @module
- */
-
 const plugin: TuiPluginModule = {
   id: "zookeeper-tui",
   tui: async (api) => {
-    // Initialise this process's logger for the host only when this module has
-    // not done so yet.  The server entry and this panel can share the module:
-    // the server configures the logger from config.toml, and a bare init here
-    // would discard that configuration.  A panel that runs in its own process
-    // establishes the default logger (no rotation, no old-log cleanup), so the
-    // two processes never rotate the same shard.
     const zooConfig = (config as { zoo?: unknown }).zoo ?? {};
     ensureLogger("opencode");
 
-    // The sidebar overlays the pruned regions the release phase actually
-    // writes, so it needs the same protection inputs.  Parse the `zoo`
-    // section of this repository's config.toml through the strict parser
-    // the server entry uses; an absent or invalid section yields no
-    // protection map and the controller then overlays no mark.
     const contextConfig = parseContextConfig(zooConfig);
 
-    // ── Shared panel signals (tui() scope) ──────────────────────────
     const [getCache, setCache] = createSignal<string>("—");
     const [getLoaded, setLoaded] = createSignal(false);
     const [getCategories, setCategories] = createSignal<CategoryInfo | null>(
@@ -84,10 +48,6 @@ const plugin: TuiPluginModule = {
       null,
     );
 
-    // ── Context data controller ───────────────────────────────────
-    // Shared fetch, compute, and the 2 s debounced refresh live in
-    // the controller factory; the panel wires the returned methods
-    // onto the mount lifecycle and the event bus.
     const controller = createContextController({
       client: api.client,
       state: api.state,
@@ -102,16 +62,12 @@ const plugin: TuiPluginModule = {
       setLoaded,
     });
 
-    // ── Collapse toggles with KV persistence ─────────────────────
     const KV_PANEL = "zookeeper.context_panel.collapsed";
     const KV_SUB = "zookeeper.subagent_panel.collapsed";
     const KV_CACHE = "zookeeper.cache_section.collapsed";
     const KV_DETAIL = "zookeeper.detail_section.collapsed";
     const KV_DIST = "zookeeper.distribution_section.collapsed";
 
-    // Returns a toggle function that flips the given signal and
-    // persists the new state under the given KV key.  KV write
-    // failures are silently ignored (must never crash the host).
     function makeCollapseToggle(
       get: () => boolean,
       set: (v: boolean) => void,
@@ -160,10 +116,8 @@ const plugin: TuiPluginModule = {
       KV_DIST,
     );
 
-    // ── ZookeeperPanel component ───────────────────────────────────
     function ZookeeperPanel(props: {
       sessionId: string;
-      // Theme colours forwarded from the slot context.
       theme: {
         primary: RGBA;
         text: RGBA;
@@ -175,41 +129,21 @@ const plugin: TuiPluginModule = {
         error: RGBA;
       };
     }) {
-      // ── Real-time clock for running sub-agent durations ─────────
-      // A 1 s interval tick used to compute live "time elapsed" for
-      // running entries in renderSubEntry.  Kept always-active for
-      // simplicity — the overhead is negligible (< 1 μs per tick)
-      // and avoids the complexity of observing whether any running
-      // entry exists.
       const [getNowTick, setNowTick] = createSignal(Date.now());
-      // ── Subagent rows: a projection of the core registry ────────
-      // The panel keeps no subagent state of its own — the rows are
-      // re-read from the registry whenever a run changes.
       const [getSubRuns, setSubRuns] = createSignal<RunSnapshot[]>([]);
-      // Hover state for the "enter session" button in expanded entries.
       const [getHoveredOpenId, setHoveredOpenId] = createSignal<
         string | undefined
       >(undefined);
-      // Panel content width in terminal cells, tracked via the root
-      // box's onSizeChange.  Used to right-align header stats and to
-      // size separator lines.
       const [getPanelWidth, setPanelWidth] = createSignal(28);
-      // opentui box element ref — untyped, matches magazine pattern.
       let boxEl: any;
       let clockTimer: ReturnType<typeof setInterval> | undefined;
 
-      // ── Lifecycle ──────────────────────────────────────────────
       onMount(() => {
-        // Start the 1 s real-time clock.
         clockTimer = setInterval(() => setNowTick(Date.now()), 1000);
 
-        // Reset the projected subagent rows and expand state on every
-        // mount.  Both signals live across panel remounts (e.g. session
-        // switches) and would otherwise carry stale rows.
         setSubRuns([]);
         setExpandedSubIds(new Set<string>());
 
-        // Restore collapsed state from persisted KV storage.
         try {
           if (api.kv.ready) {
             const restore = (kvKey: string, set: (v: boolean) => void) => {
@@ -223,7 +157,6 @@ const plugin: TuiPluginModule = {
             restore(KV_DETAIL, setDetailCollapsed);
           }
         } catch (err) {
-          // Silently ignore — default to expanded.
           log.debug({
             hook: "opencode-tui",
             event: "kv_read_failed",
@@ -232,15 +165,11 @@ const plugin: TuiPluginModule = {
           });
         }
 
-        // Shared fetch: one API call shared between compute and scan.
         const messagesPromise = controller.fetchSessionMessages(
           props.sessionId,
         );
         controller.compute(props.sessionId, messagesPromise);
 
-        // Helper: only refresh when the event belongs to the current
-        // session, so child-subagent events don't trigger spurious
-        // refetches (issue #4).
         function onOwnEvent(event: { properties?: Record<string, unknown> }) {
           const eid: unknown =
             event?.properties?.sessionID ??
@@ -257,14 +186,6 @@ const plugin: TuiPluginModule = {
         const unsub2 = api.event.on("message.part.updated", onOwnEvent);
         const unsub3 = api.event.on("session.updated", onOwnEvent);
 
-        // ── Subagent facts ────────────────────────────────────────
-        // The panel owns no subagent state machine: the translator writes
-        // host facts into the core run registry, and the rendered rows are
-        // a projection of that registry, refreshed on every run change.
-        // Created and disposed with the panel.  The rows come from this
-        // module instance's registry, which the server plugin fills when
-        // both entries load into one module; a panel that runs in its own
-        // process rebuilds them from the host events it receives.
         const { runs } = openCodeProcessState();
         const source = createSubagentSource({
           runs,
@@ -283,16 +204,11 @@ const plugin: TuiPluginModule = {
         );
         const unsub5 = api.event.on("session.idle", source.onSessionIdle);
         const unsub6 = api.event.on("session.error", source.onSessionError);
-        // One subscription covers every run change of this session: the
-        // event names the run's parent session, so another session's runs
-        // never repaint this panel.
         const unsub7 = runs.subscribe((change) => {
           if (change.parentSession !== props.sessionId) return;
           refreshSubRuns();
         });
 
-        // Mount-time reconcile: recover the delegations this session
-        // already performed (the shared fetch is reused).
         void source.reconcile(messagesPromise);
 
         onCleanup(() => {
@@ -309,7 +225,6 @@ const plugin: TuiPluginModule = {
         });
       });
 
-      // ── Expand / collapse toggle ──────────────────────────────
       function toggleExpand(id: string) {
         setExpandedSubIds((prev) => {
           const next = new Set(prev);
@@ -319,16 +234,9 @@ const plugin: TuiPluginModule = {
         });
       }
 
-      // ── Render helpers ─────────────────────────────────────────
       function renderCategoryRow(label: string, value: number, total: number) {
         const ratio = total > 0 ? value / total : 0;
         const bar = progressBar(ratio, 10);
-        // Two-child space-between (the only layout proven reliable in
-        // this opentui version — a three-child row glues the middle
-        // child to its neighbours).  The bar is merged into the right
-        // element ahead of the numbers; bar width is constant, so
-        // bars stay aligned across rows.  Token and percent columns
-        // use fixed-width padding for cross-row alignment.
         const tokenStr = formatTokens(value).padStart(6);
         const pctStr = formatPercent(ratio).padStart(5);
         return (
@@ -344,8 +252,6 @@ const plugin: TuiPluginModule = {
         );
       }
 
-      // Render a plain breakdown row (no bar) for the 明细 sub-section:
-      // muted label on the left, muted token + percent on the right.
       function renderDetailRow(label: string, value: number, total: number) {
         const ratio = total > 0 ? value / total : 0;
         const tokenStr = formatTokens(value).padStart(6);
@@ -358,22 +264,16 @@ const plugin: TuiPluginModule = {
         );
       }
 
-      // Compute terminal-cell width.  Wide characters (Hangul jamo,
-      // CJK, full-width forms) occupy 2 cells; everything else —
-      // including box-drawing chars like ─ and chevrons ▾/▸ — is 1.
       function cellWidth(s: string): number {
         let cells = 0;
         for (const ch of s) {
           const cp = ch.codePointAt(0) ?? 0;
-          const wide =
-            (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
-            cp >= 0x2e80; // CJK radicals .. full-width forms
+          const wide = (cp >= 0x1100 && cp <= 0x115f) || cp >= 0x2e80;
           cells += wide ? 2 : 1;
         }
         return cells;
       }
 
-      // Pad a detail label to a fixed terminal-cell width so values align.
       function padLabel(label: string, width: number): string {
         return label + " ".repeat(Math.max(0, width - cellWidth(label)));
       }
@@ -381,9 +281,6 @@ const plugin: TuiPluginModule = {
       function renderSubEntry(run: RunSnapshot) {
         const expanded = getExpandedSubIds().has(run.id);
         const chevron = expanded ? "▾" : "▸";
-        // Status is conveyed by the dot colour alone (running=warning,
-        // done=success, aborted=muted, error=error) — no redundant status
-        // text, except the explicit "已取消" line for a cancellation.
         const dotColor =
           run.status === "running"
             ? props.theme.warning
@@ -392,7 +289,6 @@ const plugin: TuiPluginModule = {
               : run.status === "aborted"
                 ? props.theme.textMuted
                 : props.theme.error;
-        // Running entries blink: alternate ● / ○ on the 1 s clock tick.
         const dotChar =
           run.status === "running" && Math.floor(getNowTick() / 1000) % 2 === 1
             ? "○"
@@ -400,10 +296,6 @@ const plugin: TuiPluginModule = {
         const tokenStr =
           run.tokens !== undefined ? formatTokens(run.tokens) : "";
 
-        // Compute duration string:
-        // - Running with startedAt → real-time elapsed (now - startedAt).
-        // - Terminal with both times → total duration (endedAt - startedAt).
-        // - Missing startedAt → "—".
         let durationStr: string;
         if (run.startedAt === undefined) {
           durationStr = "—";
@@ -447,10 +339,9 @@ const plugin: TuiPluginModule = {
                     {`${padLabel("状态:", 8)}已取消`}
                   </text>
                 ) : null}
-                {/* Jump into the child session — same pattern as the
-                    subagent-magazine plugin: route.navigate("session"). */}
                 {run.childSession ? (
-                  // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithMouseEvents: clickable enter-session link (TUI has no keyboard focus for this element)
+                  // biome-ignore lint/a11y/noStaticElementInteractions: row mouse events
+                  // biome-ignore lint/a11y/useKeyWithMouseEvents: row mouse events
                   <text
                     onMouseOver={() => setHoveredOpenId(run.id)}
                     onMouseOut={() => setHoveredOpenId(undefined)}
@@ -480,7 +371,6 @@ const plugin: TuiPluginModule = {
         );
       }
 
-      // ── Render ─────────────────────────────────────────────────
       return (
         <box flexDirection="column" paddingRight={1} gap={1}>
           <box
@@ -490,15 +380,11 @@ const plugin: TuiPluginModule = {
             backgroundColor={props.theme.backgroundElement}
             border={["left"]}
             borderColor={props.theme.primary}
-            // The opentui universal renderer calls props.ref(node) as
-            // a function — ref must be a callback, a plain variable
-            // binding would be evaluated as undefined at JSX creation.
             ref={(el: any) => {
               boxEl = el;
             }}
             onSizeChange={() => {
               const raw = boxEl?.width as number | undefined;
-              // Guard against NaN/non-finite widths from the ref.
               const w =
                 typeof raw === "number" && Number.isFinite(raw)
                   ? Math.max(20, raw)
@@ -518,12 +404,6 @@ const plugin: TuiPluginModule = {
               <text fg={props.theme.textMuted}>数据异常</text>
             ) : getLoaded() ? (
               <>
-                {/* Cache statistics section — header is clickable and
-                    collapses the whole section; the collapsed state is
-                    persisted via api.kv (same pattern as the sub-agent
-                    section).  Wrapped in a concrete <box> (not a
-                    fragment) so Yoga measures its height correctly and
-                    mouse hit-test coordinates stay accurate. */}
                 <box
                   flexDirection="column"
                   border={["top", "bottom", "right"]}
@@ -537,13 +417,9 @@ const plugin: TuiPluginModule = {
                   </text>
                   {getCacheCollapsed() ? null : (
                     <>
-                      {/* Separator under the section header.  Width
-                          subtracts the outer panel's border + padding
-                          (3) and this section's right border (1). */}
                       <text fg={props.theme.textMuted}>
                         {"─".repeat(Math.max(1, getPanelWidth() - 4))}
                       </text>
-                      {/* Cache hit rate + trend arrow (right-aligned) */}
                       <box flexDirection="row" justifyContent="space-between">
                         <text fg={props.theme.text}>{"命中率"}</text>
                         <text>
@@ -568,18 +444,12 @@ const plugin: TuiPluginModule = {
                           })()}
                         </text>
                       </box>
-                      {/* Cumulative cache hit rate (right-aligned) */}
                       <box flexDirection="row" justifyContent="space-between">
                         <text fg={props.theme.textMuted}>{"总命中"}</text>
                         <text fg={props.theme.textMuted}>
                           {getCumulative()}
                         </text>
                       </box>
-                      {/* Detail sub-section — clickable header with an
-                          inline separator fill on the same row; collapsed
-                          state persisted via api.kv.  Concrete <box>
-                          wrapper for correct Yoga height measurement
-                          (same reason as the distribution section). */}
                       <box flexDirection="column">
                         {/* biome-ignore lint/a11y/noStaticElementInteractions: clickable section header */}
                         <text onMouseUp={() => toggleDetailCollapsed()}>
@@ -625,12 +495,6 @@ const plugin: TuiPluginModule = {
                               );
                             })()}
                       </box>
-                      {/* Context distribution sub-section — clickable
-                          header with an inline separator fill on the
-                          same row; collapsed state persisted via api.kv.
-                          Concrete <box> wrapper for correct Yoga height
-                          measurement (same reason as the sub-agent
-                          section). */}
                       <box flexDirection="column">
                         {/* biome-ignore lint/a11y/noStaticElementInteractions: clickable section header */}
                         <text onMouseUp={() => toggleDistCollapsed()}>
@@ -684,17 +548,6 @@ const plugin: TuiPluginModule = {
                     </>
                   )}
                 </box>
-                {/* Sub-agent status section.  The rows are a projection of
-                    the core run registry, re-read whenever a run changes,
-                    so all rows re-render on any progress or token change —
-                    acceptable for small run counts (<10).  The section
-                    header (chevron + name + status counts + total context)
-                    is clickable and collapses the whole section; the
-                    collapsed state is persisted via api.kv.  A concrete
-                    <box> container (not a fragment) wraps the section so
-                    Yoga measures its height correctly — a fragment wrapper
-                    caused hit-test coordinates to drift several rows above
-                    the visual position. */}
                 {(() => {
                   const runs = getSubRuns();
                   if (runs.length === 0) return null;
@@ -709,12 +562,6 @@ const plugin: TuiPluginModule = {
                     else if (run.status === "aborted") aborted++;
                     else errored++;
                   }
-                  // Aggregate token snapshots per child session: a resumed
-                  // task() call creates a new part entry that shares the
-                  // same child session, so keep only the latest (max)
-                  // snapshot per session before summing. Runs without a
-                  // child session fall back to their own id and count
-                  // individually.
                   const tokensBySession = new Map<string, number>();
                   for (const run of runs) {
                     const key = run.childSession ?? run.id;
@@ -740,9 +587,6 @@ const plugin: TuiPluginModule = {
                       border={["top", "bottom", "right"]}
                       borderColor={props.theme.borderSubtle}
                     >
-                      {/* Header row: label on the left, status counts
-                          and token total right-aligned via flexbox
-                          space-between (no manual spacer math). */}
                       <box flexDirection="row" justifyContent="space-between">
                         {/* biome-ignore lint/a11y/noStaticElementInteractions: clickable section header */}
                         <text onMouseUp={() => toggleSubCollapsed()}>
@@ -776,9 +620,6 @@ const plugin: TuiPluginModule = {
                           <text fg={props.theme.textMuted}>
                             {"─".repeat(Math.max(1, getPanelWidth() - 4))}
                           </text>
-                          {/* Running entries first (newest started
-                              first); terminal entries keep insertion
-                              order (sort is stable). */}
                           {runs
                             .slice()
                             .sort((a, b) => {
@@ -805,7 +646,6 @@ const plugin: TuiPluginModule = {
       );
     }
 
-    // ── Register slot ──────────────────────────────────────────────
     api.slots.register({
       order: 55,
       slots: {
@@ -831,4 +671,5 @@ const plugin: TuiPluginModule = {
   },
 };
 
+/** OpenCode TUI plugin; it registers the ZooKeeper sidebar slot. */
 export default plugin;

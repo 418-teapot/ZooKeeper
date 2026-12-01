@@ -1,16 +1,3 @@
-/**
- * Unit tests for the todo state machine core (src/core/todo).
- *
- * Covers all nine operations, their boundary cases (flattened init,
- * duplicate rejection, strict content matching, block without reason,
- * rm clear-all, batch atomicity, normalization), snapshot serialization
- * and recovery, and the summary renderer.
- *
- * Every successful batch exits through normalization (single point), so the
- * earliest pending task is `in_progress` whenever no task is active and
- * pending work exists.
- */
-
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { phase } from "../../testkits/todo.js";
@@ -31,11 +18,6 @@ import {
   type TodoStatus,
 } from "./types.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Apply entries to a state; returns the full result. */
 function apply(
   state: readonly TodoPhase[],
   ...entries: TodoEntry[]
@@ -43,19 +25,16 @@ function apply(
   return applyEntries(state, entries);
 }
 
-/** Apply one entry; returns the resulting phases (convenience). */
 function applied(state: readonly TodoPhase[], entry: TodoEntry): TodoPhase[] {
   return apply(state, entry).phases;
 }
 
-/** Status of a task in a state, by exact content. */
 function statusOf(state: readonly TodoPhase[], content: string): string {
   const hit = state.flatMap((p) => p.tasks).find((t) => t.content === content);
   assert.ok(hit, `task "${content}" should exist`);
   return hit.status;
 }
 
-/** Blocker note of a task in a state, by exact content. */
 function blockerOf(
   state: readonly TodoPhase[],
   content: string,
@@ -70,10 +49,6 @@ function contentsOf(state: readonly TodoPhase[]): string[] {
 }
 
 const ENTRY_VIEW: TodoEntry = { op: "view" };
-
-// ---------------------------------------------------------------------------
-// types: guards and cloning
-// ---------------------------------------------------------------------------
 
 describe("types", () => {
   it("isTodoPhase accepts a structurally valid phase", () => {
@@ -119,10 +94,6 @@ describe("types", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// init
-// ---------------------------------------------------------------------------
-
 describe("init", () => {
   it("builds phases from the canonical list shape with all tasks pending", () => {
     const result = applied([], {
@@ -132,7 +103,6 @@ describe("init", () => {
         { phase: "Auth", tasks: ["Port store"] },
       ],
     });
-    // Normalization promotes the earliest pending task right after init.
     assert.deepEqual(result, [
       phase("Foundation", ["Scaffold", "in_progress"], ["Wire", "pending"]),
       phase("Auth", ["Port store", "pending"]),
@@ -183,7 +153,6 @@ describe("init", () => {
 
   it("rejects malformed init list entries without throwing", () => {
     const before = [phase("Keep", ["x", "pending"])];
-    // Missing tasks field.
     const missingTasks = apply(before, {
       op: "init",
       list: [{ phase: "A" }],
@@ -192,7 +161,6 @@ describe("init", () => {
     assert.ok(missingTasks.errors[0].includes("Malformed init list entry"));
     assert.deepEqual(missingTasks.phases, before);
 
-    // Non-array tasks.
     const nonArray = apply(before, {
       op: "init",
       list: [{ phase: "A", tasks: 42 }],
@@ -200,7 +168,6 @@ describe("init", () => {
     assert.equal(nonArray.errors.length, 1);
     assert.deepEqual(nonArray.phases, before);
 
-    // Non-string phase: never becomes an unaddressable orphan phase.
     const nonStringPhase = apply(before, {
       op: "init",
       list: [{ phase: 7, tasks: ["a"] }],
@@ -208,7 +175,6 @@ describe("init", () => {
     assert.equal(nonStringPhase.errors.length, 1);
     assert.deepEqual(nonStringPhase.phases, before);
 
-    // Non-string tasks element.
     const nonStringTask = apply(before, {
       op: "init",
       list: [{ phase: "A", tasks: ["ok", 42] }],
@@ -216,7 +182,6 @@ describe("init", () => {
     assert.equal(nonStringTask.errors.length, 1);
     assert.deepEqual(nonStringTask.phases, before);
 
-    // Flat tasks must be an array of strings.
     const flatNonArray = apply(before, {
       op: "init",
       tasks: 42,
@@ -259,10 +224,6 @@ describe("init", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// append
-// ---------------------------------------------------------------------------
-
 describe("append", () => {
   it("appends to an existing phase", () => {
     const before = [phase("Build", ["a", "pending"])];
@@ -271,7 +232,6 @@ describe("append", () => {
       phase: "Build",
       tasks: ["b"],
     });
-    // a was the earliest pending task and becomes active post-batch.
     assert.deepEqual(result, [
       phase("Build", ["a", "in_progress"], ["b", "pending"]),
     ]);
@@ -318,7 +278,6 @@ describe("append", () => {
 
   it("rejects malformed append tasks without throwing", () => {
     const before = [phase("P", ["a", "pending"])];
-    // Non-array tasks.
     const nonArray = apply(before, {
       op: "append",
       phase: "P",
@@ -328,7 +287,6 @@ describe("append", () => {
     assert.ok(nonArray.errors[0].includes("Missing tasks"));
     assert.deepEqual(nonArray.phases, before);
 
-    // A string must not be iterated character-by-character.
     const stringTasks = apply(before, {
       op: "append",
       phase: "P",
@@ -337,7 +295,6 @@ describe("append", () => {
     assert.equal(stringTasks.errors.length, 1);
     assert.deepEqual(stringTasks.phases, before);
 
-    // Non-string tasks element.
     const nonString = apply(before, {
       op: "append",
       phase: "P",
@@ -348,10 +305,6 @@ describe("append", () => {
     assert.deepEqual(nonString.phases, before);
   });
 });
-
-// ---------------------------------------------------------------------------
-// start
-// ---------------------------------------------------------------------------
 
 describe("start", () => {
   it("activates the target and demotes other in-progress tasks", () => {
@@ -380,8 +333,6 @@ describe("start", () => {
   });
 
   it("treats a literal task-N content as addressable", () => {
-    // The corrective message only applies to ID-shaped references that fail
-    // to match any content; a real task whose content is "task-1" resolves.
     const result = applied([phase("P", ["task-1", "pending"])], {
       op: "start",
       task: "task-1",
@@ -434,7 +385,6 @@ describe("start", () => {
     const blockedHit = apply(before, { op: "start", task: "block1" });
     assert.ok(blockedHit.errors[0].includes("blocked"));
     assert.ok(blockedHit.errors[0].includes("unblock"));
-    // Nothing changed for any of the rejected starts.
     assert.equal(statusOf(before, "block1"), "blocked");
     assert.equal(statusOf(before, "done1"), "completed");
     assert.deepEqual(doneHit.phases, before);
@@ -445,10 +395,6 @@ describe("start", () => {
     assert.equal(result.errors[0], "Missing task content");
   });
 });
-
-// ---------------------------------------------------------------------------
-// done / drop
-// ---------------------------------------------------------------------------
 
 describe("done and drop", () => {
   it("done completes a single task, a phase, or everything", () => {
@@ -486,7 +432,6 @@ describe("done and drop", () => {
     const before = [phase("P", ["a", "in_progress"], ["b", "pending"])];
     const result = applied(before, { op: "drop", task: "a" });
     assert.equal(statusOf(result, "a"), "abandoned");
-    // b becomes the active task through normalization.
     assert.equal(statusOf(result, "b"), "in_progress");
   });
 
@@ -498,8 +443,6 @@ describe("done and drop", () => {
     const result = applied(before, { op: "drop", phase: "P1" });
     assert.equal(statusOf(result, "a"), "abandoned");
     assert.equal(statusOf(result, "b"), "abandoned");
-    // No pending is left in the dropped phase, so the auto-promote can only
-    // land on the next pending outside it.
     assert.equal(statusOf(result, "c"), "in_progress");
   });
 
@@ -531,10 +474,6 @@ describe("done and drop", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// rm
-// ---------------------------------------------------------------------------
-
 describe("rm", () => {
   it("removes a single task or a whole phase", () => {
     const before = [
@@ -556,7 +495,6 @@ describe("rm", () => {
       phase("P2", ["b", "in_progress"]),
     ];
     const result = applied(before, { op: "rm" });
-    // Phases remain as empty shells; tasks are gone.
     assert.deepEqual(result, [phase("P1"), phase("P2")]);
   });
 
@@ -567,10 +505,6 @@ describe("rm", () => {
     assert.deepEqual(result.phases, before);
   });
 });
-
-// ---------------------------------------------------------------------------
-// block / unblock
-// ---------------------------------------------------------------------------
 
 describe("block and unblock", () => {
   it("blocks a task with a reason and collapses whitespace", () => {
@@ -591,7 +525,6 @@ describe("block and unblock", () => {
     const result = applied(before, { op: "block", phase: "P", reason: "gate" });
     assert.equal(statusOf(result, "a"), "blocked");
     assert.equal(statusOf(result, "b"), "blocked");
-    // Closed work is never reopened by a block.
     assert.equal(statusOf(result, "c"), "completed");
   });
 
@@ -618,7 +551,6 @@ describe("block and unblock", () => {
     const before = [phase("P", ["a", "blocked"], ["b", "in_progress"])];
     before[0].tasks[0].blocker = "gate";
     const result = applied(before, { op: "unblock", task: "a" });
-    // The active task elsewhere keeps normalization from re-promoting `a`.
     assert.equal(statusOf(result, "a"), "pending");
     assert.equal(blockerOf(result, "a"), undefined);
   });
@@ -631,10 +563,6 @@ describe("block and unblock", () => {
     assert.deepEqual(result, before);
   });
 });
-
-// ---------------------------------------------------------------------------
-// view
-// ---------------------------------------------------------------------------
 
 describe("view", () => {
   it("is read-only: the state comes back unchanged", () => {
@@ -654,10 +582,6 @@ describe("view", () => {
     assert.deepEqual(result.phases, []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// batch atomicity
-// ---------------------------------------------------------------------------
 
 describe("batch atomicity", () => {
   it("discards the whole batch and keeps the state when any entry fails", () => {
@@ -704,8 +628,6 @@ describe("batch atomicity", () => {
       { op: "append", phase: "P", tasks: ["b"] },
       { op: "append", phase: "P", tasks: ["b"] },
     );
-    // The second append duplicates the first's content, so the batch as a
-    // whole is invalid and nothing is applied.
     assert.equal(result.errors.length, 1);
     assert.deepEqual(result.phases, before);
   });
@@ -719,14 +641,9 @@ describe("batch atomicity", () => {
     );
     assert.equal(result.errors.length, 0);
     assert.equal(statusOf(result.phases, "a"), "completed");
-    // Normalization promotes the earliest remaining pending task.
     assert.equal(statusOf(result.phases, "b"), "in_progress");
   });
 });
-
-// ---------------------------------------------------------------------------
-// normalize
-// ---------------------------------------------------------------------------
 
 describe("normalize", () => {
   it("keeps only the first in-progress task across phases", () => {
@@ -753,7 +670,6 @@ describe("normalize", () => {
     const state = [phase("P", ["a", "blocked"], ["b", "pending"])];
     normalizePhases(state);
     assert.equal(statusOf(state, "a"), "blocked");
-    // The earliest pending (b) is promoted instead of the blocked task.
     assert.equal(statusOf(state, "b"), "in_progress");
   });
 
@@ -773,15 +689,11 @@ describe("normalize", () => {
       phase("P1", ["a", "in_progress"]),
       phase("P2", ["b", "in_progress"]),
     ];
-    const result = apply(unnormalized); // empty batch: normalize still applies
+    const result = apply(unnormalized);
     assert.equal(statusOf(result.phases, "a"), "in_progress");
     assert.equal(statusOf(result.phases, "b"), "pending");
   });
 });
-
-// ---------------------------------------------------------------------------
-// serialize / restore
-// ---------------------------------------------------------------------------
 
 describe("serialize and restore", () => {
   it("round-trips a state through the canonical { op, phases } shape", () => {
@@ -795,7 +707,6 @@ describe("serialize and restore", () => {
       op: "done",
       phases: state,
     });
-    // No version field is emitted.
     assert.deepEqual(Object.keys(snapshot).sort(), ["op", "phases"]);
     const restored = restoreFromHistory([snapshot]);
     assert.deepEqual(restored, state);
@@ -944,10 +855,6 @@ describe("serialize and restore", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// summary
-// ---------------------------------------------------------------------------
-
 describe("formatSummary", () => {
   it("returns the read-only empty message for view", () => {
     assert.equal(formatSummary([], [], true), "Todo list is empty.");
@@ -970,7 +877,6 @@ describe("formatSummary", () => {
       phase("P2", ["b", "in_progress"], ["drop1", "abandoned"]),
     ];
     const text = formatSummary(state, []);
-    // A count header naming the open entries precedes the echoed lines.
     assert.ok(text.includes("Remaining items (2):"));
     assert.ok(text.indexOf("Remaining items (2):") < text.indexOf("  - a"));
     assert.ok(text.includes("  - a [pending] (P1)"));
@@ -989,7 +895,6 @@ describe("formatSummary", () => {
     const text = formatSummary(state, [], true);
     assert.ok(text.includes("Remaining items (1):"));
     assert.ok(text.includes("Overall: 2/5 done, 1 open, 2 blocked."));
-    // Blocked tasks are counted only, never echoed.
     assert.ok(!text.includes("[blocked]"));
   });
 
@@ -1019,7 +924,6 @@ describe("formatSummary", () => {
       formatSummary(state, []),
       "Remaining items: none.\nOverall: 2/2 done, 0 open.",
     );
-    // Blocked work keeps the none header while staying counted.
     const blocked = [phase("P", ["a", "blocked"])];
     blocked[0].tasks[0].blocker = "gate";
     assert.equal(

@@ -1,12 +1,3 @@
-/**
- * Scenarios — persistence round-trip, pi lane.
- *
- * - G-PERSIST-01: state written to disk survives a simulated restart —
- *   blocks keep folding and effective marks keep pruning afterwards.
- *
- * @module
- */
-
 import type { PiAgentMessage } from "../../../../../src/adapters/pi/types.js";
 import {
   assistantMsg,
@@ -19,10 +10,8 @@ import type { Scenario } from "../types.js";
 
 const SID = "golden-pi-g-persist-01";
 
-/** Output long enough to clear the zero-benefit gate (~125 tokens). */
 const LONG = "x".repeat(500);
 
-/** The round's pi view: u0, a1 (two calls), tr1, tr2, u2, a2, tr3. */
 function persistView(): PiAgentMessage[] {
   return [
     userMsg("hello", { id: "u0" }),
@@ -43,9 +32,6 @@ function persistView(): PiAgentMessage[] {
   ];
 }
 
-/**
- * G-PERSIST-01 — state write → restart → behaviour continuation.
- */
 export const G_PERSIST_01: Scenario = {
   id: "G-PERSIST-01",
   sessionID: SID,

@@ -1,17 +1,3 @@
-/**
- * Tests for the `/view` page formatter (`view-page.ts`).
- *
- * Boundary: `formatViewPage` — it turns one round's preview (its folded
- * view items, its numbering, its render plan, the pre-render lens and the
- * projection of the rendered conversation) into the page's complete logical
- * lines.  Expected lines are hand-computed literals, so they pin the field
- * order, the separators, the page-wide column widths and the token
- * accounting.
- *
- * The render plan is part of every fixture: it is the only evidence of
- * which message received a `[mN] ` line ref, so the page must read the
- * injected ref from it instead of pattern-matching every region.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type {
@@ -32,11 +18,6 @@ import {
   type RegionProvenance,
 } from "./writable-regions.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** The provenance a host adapter records for each fixture region kind. */
 const PROVENANCE: Record<RegionKind, RegionProvenance> = {
   content: "text",
   thinking: "thinking",
@@ -44,7 +25,6 @@ const PROVENANCE: Record<RegionKind, RegionProvenance> = {
   "tool-output": "tool",
 };
 
-/** One region over fixed text, with the provenance an adapter records. */
 function region(kind: RegionKind, text: string): TextRegion {
   return createWritableRegion(
     kind,
@@ -54,7 +34,6 @@ function region(kind: RegionKind, text: string): TextRegion {
   );
 }
 
-/** One lens message over the given regions. */
 function message(
   role: Role,
   regions: TextRegion[],
@@ -63,16 +42,6 @@ function message(
   return { role, hidden, regions };
 }
 
-/**
- * Assemble a round preview from its parts.
- *
- * @param lens - The pre-render transcript (token accounting, roles).
- * @param rendered - The transcript the transform sends (text, invocations).
- * @param items - The folded view items.
- * @param plan - The render plan the transform applied to `rendered`.
- * @param invocations - The rendered invocation table.
- * @returns The preview.
- */
 function preview(
   lens: HostMessage[],
   rendered: HostMessage[],
@@ -106,17 +75,11 @@ function preview(
   };
 }
 
-/** An original view item over `[start, end)`. */
 function original(start: number, end: number): ViewItem {
   return { type: "original", start, end };
 }
 
-// ---------------------------------------------------------------------------
-// Rows
-// ---------------------------------------------------------------------------
-
 describe("formatViewPage — rows", () => {
-  /** A transcript whose second unit is a long-thinking tool call. */
   function toolTurn(): RoundPreview {
     const thinking = "思考".repeat(40);
     const lens = [
@@ -407,10 +370,6 @@ describe("formatViewPage — rows", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fail-closed pages
-// ---------------------------------------------------------------------------
 
 describe("formatViewPage — missing round", () => {
   it("reports a hint when the session holds no message to preview", () => {

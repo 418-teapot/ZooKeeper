@@ -1,10 +1,3 @@
-/**
- * Tests for src/core/plan.ts — pure plan lifecycle logic.
- *
- * All filesystem operations use temporary directories under os.tmpdir()
- * to avoid polluting any real .zoo/plans directory.
- */
-
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -30,10 +23,6 @@ import {
   writePlan,
 } from "./plan.js";
 
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
-
 function tmpDir(): string {
   return makeTmpDir("zoo-plan-test");
 }
@@ -41,14 +30,8 @@ function tmpDir(): string {
 function cleanup(dir: string): void {
   try {
     rmSync(dir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
-
-// ---------------------------------------------------------------------------
-// plansDir
-// ---------------------------------------------------------------------------
 
 describe("plansDir", () => {
   it("returns path under <baseDir>/.zoo/plans", () => {
@@ -65,10 +48,6 @@ describe("plansDir", () => {
     cleanup(base);
   });
 });
-
-// ---------------------------------------------------------------------------
-// parseFrontmatter
-// ---------------------------------------------------------------------------
 
 describe("parseFrontmatter", () => {
   it("parses basic frontmatter", () => {
@@ -106,10 +85,6 @@ describe("parseFrontmatter", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// findPlanByStatus
-// ---------------------------------------------------------------------------
-
 describe("findPlanByStatus", () => {
   it("returns null when plans directory does not exist", () => {
     const base = tmpDir();
@@ -119,8 +94,6 @@ describe("findPlanByStatus", () => {
   });
 
   it("returns null when baseDir is empty (no hidden cwd scan)", () => {
-    // An empty baseDir must NOT fall back to process.cwd()/.zoo/plans —
-    // that would be a hidden indirection breaking worktree-readiness.
     const plan = findPlanByStatus("", "planning-done");
     assert.strictEqual(plan, null);
   });
@@ -158,7 +131,6 @@ describe("findPlanByStatus", () => {
       "# newer.md",
     );
 
-    // Set deterministic mtimes: older first, newer second.
     const reference = Date.now();
     utimesSync(
       olderPath,
@@ -169,7 +141,6 @@ describe("findPlanByStatus", () => {
 
     const plan = findPlanByStatus(base, "planning-done");
     assert.notStrictEqual(plan, null);
-    // Newest plan should be returned first.
     assert.strictEqual(plan?.path, newerPath);
     assert.strictEqual(plan?.slug, "newer");
 
@@ -231,12 +202,8 @@ describe("findPlanByStatus", () => {
     const plansDirPath = join(base, ".zoo", "plans");
     mkdirSync(plansDirPath, { recursive: true });
 
-    // Create a directory named "bad.md" — readdirSync includes it (ends
-    // with ".md"), but readFileSync would throw. The per-file try/catch
-    // inside findPlanByStatus skips this entry rather than aborting.
     mkdirSync(join(plansDirPath, "bad.md"), { recursive: true });
 
-    // Create a real readable plan with the target status.
     const realPath = writePlanFile(
       base,
       "real.md",
@@ -252,10 +219,6 @@ describe("findPlanByStatus", () => {
     cleanup(base);
   });
 });
-
-// ---------------------------------------------------------------------------
-// updatePlanStatus
-// ---------------------------------------------------------------------------
 
 describe("updatePlanStatus", () => {
   it("replaces status in frontmatter", () => {
@@ -284,10 +247,6 @@ describe("updatePlanStatus", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// writePlan
-// ---------------------------------------------------------------------------
-
 describe("writePlan", () => {
   it("writes content to the specified path", () => {
     const dir = tmpDir();
@@ -298,15 +257,10 @@ describe("writePlan", () => {
     const readBack = readFileSync(planPath, "utf-8");
     assert.strictEqual(readBack, "# Test Plan\n");
 
-    // Cleanup
     unlinkSync(planPath);
     cleanup(dir);
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildPlanReference
-// ---------------------------------------------------------------------------
 
 describe("buildPlanReference", () => {
   it("includes the plan file path", () => {
@@ -324,10 +278,6 @@ describe("buildPlanReference", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// buildConfirmText
-// ---------------------------------------------------------------------------
-
 describe("buildConfirmText", () => {
   it("names the executor the handoff ran with", () => {
     const text = buildConfirmText("alpha");
@@ -338,10 +288,6 @@ describe("buildConfirmText", () => {
     assert.strictEqual(buildConfirmText("beta"), "Plan handed off to beta.");
   });
 });
-
-// ---------------------------------------------------------------------------
-// countOpenTodos / allTodosDone
-// ---------------------------------------------------------------------------
 
 describe("countOpenTodos", () => {
   it("returns 0 for empty string", () => {

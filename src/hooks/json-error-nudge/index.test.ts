@@ -1,9 +1,3 @@
-/**
- * Tests for the JSON error recovery hook.
- *
- * Covers pattern detection, excluded tools, deduplication, non-string output,
- * and false positives.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { restoreEnv, saveEnv } from "../../testkits/env.js";
@@ -13,55 +7,35 @@ import {
   type ValidationLimits,
 } from "../subagent-prompt/index.js";
 import {
-  JSON_ERROR_PATTERNS,
   JSON_ERROR_REMINDER,
   JSON_ERROR_REMINDER_MARKER,
   JSON_ERROR_TOOL_EXCLUDE_LIST,
-  JSON_ERROR_TOOL_EXCLUDES,
   recoverJsonError,
 } from "./index.js";
 
-// Keep the logger buffer isolated between tests.
 afterEach(() => {
   _resetForTesting();
 });
 
-// Limits mirror `[zoo.validation]` in config.toml — needed to drive the
-// subagent-prompt nudge adapter when simulating the plugin's after pipeline.
 const limits: ValidationLimits = {
   contextWordLimit: 200,
   promptWordLimit: 500,
 };
 
-// ---------------------------------------------------------------------------
-// Constants / helpers
-// ---------------------------------------------------------------------------
-
 const ALL_TOOLS = JSON_ERROR_TOOL_EXCLUDE_LIST;
 
-/**
- * Invoke recoverJsonError with the given tool and output and return the
- * mutated output object.
- */
 function applyRecovery(tool: string, output: string): { output?: string } {
   const result: { output?: string } = { output };
   recoverJsonError({ tool }, result);
   return result;
 }
 
-/**
- * Assert that `obj.output` contains the reminder marker.
- */
 function assertHasReminder(obj: { output?: string }, message?: string): void {
   assert.ok(
     obj.output?.includes(JSON_ERROR_REMINDER_MARKER),
     message ?? "expected output to contain reminder marker",
   );
 }
-
-// ---------------------------------------------------------------------------
-// Detection — JSON error patterns append reminder
-// ---------------------------------------------------------------------------
 
 describe("JSON error detection", () => {
   it("detects 'json parse error' and appends reminder", () => {
@@ -88,10 +62,6 @@ describe("JSON error detection", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// False positives — template errors without JSON prefix
-// ---------------------------------------------------------------------------
-
 describe("false positives", () => {
   it("does not match template error 'expected }' without json prefix", () => {
     const res = applyRecovery(
@@ -106,10 +76,6 @@ describe("false positives", () => {
     assertHasReminder(res);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Excluded tools — no reminder appended
-// ---------------------------------------------------------------------------
 
 describe("excluded tools", () => {
   for (const tool of ALL_TOOLS) {
@@ -129,10 +95,6 @@ describe("excluded tools", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Prose within excluded tools — still no reminder
-// ---------------------------------------------------------------------------
-
 describe("JSON error text in excluded tool output", () => {
   for (const tool of ALL_TOOLS) {
     it(`does not append reminder for "${tool}" with JSON error prose`, () => {
@@ -148,10 +110,6 @@ describe("JSON error text in excluded tool output", () => {
     });
   }
 });
-
-// ---------------------------------------------------------------------------
-// Deduplication — marker appears only once
-// ---------------------------------------------------------------------------
 
 describe("deduplication", () => {
   it("does not append reminder a second time", () => {
@@ -174,10 +132,6 @@ describe("deduplication", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// No output property — no change
-// ---------------------------------------------------------------------------
-
 describe("missing output property", () => {
   it("does not throw or modify when output property is absent", () => {
     const obj: { output?: string } = {};
@@ -191,10 +145,6 @@ describe("missing output property", () => {
     assert.equal(obj.output, undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Every pattern individually testable
-// ---------------------------------------------------------------------------
 
 describe("all JSON_ERROR_PATTERNS match individually", () => {
   const testCases: Array<{ pattern: RegExp; matching: string }> = [
@@ -222,40 +172,21 @@ describe("all JSON_ERROR_PATTERNS match individually", () => {
 
   for (const { pattern, matching } of testCases) {
     it(`pattern ${pattern} matches "${matching}"`, () => {
-      // Verify the pattern itself works
       assert.ok(
         pattern.test(matching),
         `pattern ${pattern} should match "${matching}"`,
       );
-      // Verify recoverJsonError appends the reminder
       const res = applyRecovery("write", matching);
       assertHasReminder(res, `expected reminder for "${matching}"`);
     });
   }
 });
 
-// ---------------------------------------------------------------------------
-// Integration with barrel export
-// ---------------------------------------------------------------------------
-
-describe("barrel export", () => {
-  it("exports all expected symbols", () => {
-    assert.ok(Array.isArray(JSON_ERROR_TOOL_EXCLUDE_LIST));
-    assert.ok(JSON_ERROR_TOOL_EXCLUDES instanceof Set);
-    assert.ok(Array.isArray(JSON_ERROR_PATTERNS));
-    assert.equal(typeof JSON_ERROR_REMINDER, "string");
-    assert.equal(typeof JSON_ERROR_REMINDER_MARKER, "string");
-    assert.equal(typeof recoverJsonError, "function");
-  });
-
+describe("reminder invariant", () => {
   it("JSON_ERROR_REMINDER starts with the marker", () => {
     assert.ok(JSON_ERROR_REMINDER.startsWith(JSON_ERROR_REMINDER_MARKER));
   });
 });
-
-// ---------------------------------------------------------------------------
-// Helper: build a minimal valid prompt that passes all checks.
-// ---------------------------------------------------------------------------
 
 function validPrompt(overrides?: {
   summary?: string;
@@ -270,12 +201,6 @@ function validPrompt(overrides?: {
     overrides?.acceptance ?? "All auth tests pass with no new flaky tests";
   return `SUMMARY: ${s}\nCONTEXT: ${c}\nACCEPTANCE: ${a}`;
 }
-
-// ---------------------------------------------------------------------------
-// Integration: tool.execute.after mapping (direct adapter)
-// The plugin's tool.execute.after handler runs a pipeline of adapters;
-// recoverJsonError is invoked here directly with the unwrapped input.
-// ---------------------------------------------------------------------------
 
 describe("integration: tool.execute.after → recoverJsonError", () => {
   it("non-task tool with JSON parse error appends reminder", () => {
@@ -292,9 +217,6 @@ describe("integration: tool.execute.after → recoverJsonError", () => {
       output: "File written successfully",
     };
     recoverJsonError({ tool: "write", sessionID: "s1", callID: "c1" }, output);
-    // JSON error recovery must NOT have appended — no JSON error detected.
-    // Other handlers (e.g. nudgeDirectWork) may append, so check absence
-    // of JSON marker rather than strict equality.
     assert.equal(
       output.output?.includes(JSON_ERROR_REMINDER_MARKER),
       false,
@@ -331,9 +253,6 @@ describe("integration: tool.execute.after → recoverJsonError", () => {
     const output: { output?: string } = {
       output: "Task finished with a json parse error in subagent output",
     };
-    // Simulate the plugin's after-handler pipeline order: subagent-prompt nudge
-    // first, then JSON recovery (the subagent tool is excluded from JSON
-    // recovery).
     nudgeSubagentOutput(
       { tool: "subagent", sessionID: "s1", callID: "c1", args: { prompt } },
       output,
@@ -365,10 +284,6 @@ describe("integration: tool.execute.after → recoverJsonError", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Reminder separator — the reminder is set off by a blank line
-// ---------------------------------------------------------------------------
-
 describe("reminder separator", () => {
   it("prepends a blank line before the reminder", () => {
     const res = applyRecovery("write", "json parse error: token");
@@ -378,10 +293,6 @@ describe("reminder separator", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Logger fields
-// ---------------------------------------------------------------------------
 
 describe("logger fields", () => {
   it("logs recovery_injected with tool and pattern", () => {

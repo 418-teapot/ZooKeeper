@@ -1,19 +1,3 @@
-/**
- * Tests for the runtime run scope (`registry.ts` `RunScope`).
- *
- * One OS process keeps one run table, and every runtime of that process
- * (a configuration generation, a pi sub-session) creates its own scope over
- * it.  A scope is the runtime's write path: the runs it starts enter the
- * process table (so a reloaded generation still renders them) and the scope
- * remembers that they are ITS active runs.  Stopping the runtime disposes the
- * scope, which aborts exactly those still-running runs and leaves the
- * process history, the terminal records and every other runtime untouched.
- *
- * The scope is tested through its public API only: `createScope` on the
- * process table, the shared read/write methods, and `dispose`.  Every
- * expectation is a literal, so the suite would fail if the scope started
- * writing somewhere else.
- */
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 import {
@@ -22,7 +6,6 @@ import {
   type RunScope,
 } from "./registry.js";
 
-/** The process table every test starts from. */
 let runs: RunRegistry = createRunRegistry();
 
 beforeEach(() => {
@@ -41,8 +24,6 @@ describe("run scope — process history", () => {
     });
 
     assert.equal(handle.id, "call-1");
-    // The process table is the history every generation reads, so the run
-    // is visible there with the facts the scope wrote.
     assert.deepEqual(
       runs.topLevel("main").map((run) => run.id),
       ["call-1"],
@@ -69,8 +50,6 @@ describe("run scope — process history", () => {
       startedAt: 200,
     });
 
-    // A scope is a write path, not a private table: the reloaded generation
-    // must see the previous generation's runs.
     assert.deepEqual(
       second.topLevel("main").map((run) => run.id),
       ["call-1", "call-2"],
@@ -121,21 +100,17 @@ describe("run scope — stop cleanup", () => {
 
     stopping.dispose();
 
-    // The owned live run is closed as an abort, keeping its metadata.
     const aborted = runs.get("owned-live");
     assert.equal(aborted?.status, "aborted");
     assert.equal(typeof aborted?.endedAt, "number");
     assert.equal(aborted?.label, "owned");
     assert.equal(aborted?.startedAt, 100);
-    // A terminal run of the same scope keeps exactly what it had.
     assert.equal(runs.get("owned-done")?.status, "done");
     assert.equal(runs.get("owned-done")?.endedAt, 250);
     assert.equal(runs.get("owned-done")?.tokens, 7);
-    // Another live runtime and the process history are untouched.
     assert.equal(runs.get("other-live")?.status, "running");
     assert.equal(runs.get("history")?.status, "error");
     assert.equal(runs.get("history")?.error, "boom");
-    // Terminal records are never deleted.
     assert.equal(runs.topLevel("main").length, 4);
   });
 
@@ -181,8 +156,6 @@ describe("run scope — stop cleanup", () => {
       changes.push(change);
     });
 
-    // A stopped runtime fails closed: a late start writes nothing, so no
-    // unowned running record can outlive the runtime.
     assert.throws(
       () =>
         runtime.start({
@@ -226,8 +199,6 @@ describe("run scope — stop cleanup", () => {
     assert.equal(duplicate.id, first.id);
     assert.equal(runs.get("call-1")?.agent, "lynx");
     assert.equal(runs.get("call-1")?.parentSession, "main");
-    // The duplicate start did not move the ownership: only the owner's stop
-    // ends the run.
     late.dispose();
     assert.equal(runs.get("call-1")?.status, "running");
     owner.dispose();
@@ -257,8 +228,6 @@ describe("run scope — stop cleanup", () => {
     );
     failing();
 
-    // The run reached the process table before the notification, so the
-    // scope must own it: without an owner no stop would ever end it.
     assert.equal(runs.get("call-1")?.status, "running");
     runtime.dispose();
     recording();

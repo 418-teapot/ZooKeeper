@@ -1,33 +1,3 @@
-/**
- * Todo list view model — host-agnostic display projections over todo phases.
- *
- * Everything here is a pure projection of a `TodoPhase[]`: it turns the state
- * into semantic display rows (glyph, hue, text, and semantic flags).  No
- * mutation, no host dependency — the module stays
- * importable and unit-testable in any TS runtime.
- *
- * A single projection, `todoLines`, always enumerates the plan: every
- * non-empty phase renders its header, and a phase's fold defaults to its
- * settled status — a phase holding open work enumerates all of its tasks in
- * declaration order (completed work included and struck through), while a
- * settled phase (all tasks closed) renders header-only.  A per-phase entry
- * in `opts.foldOverrides` replaces that default in either direction, so a
- * surface can collapse a busy in-progress phase or expand finished work on
- * demand.  Callers clip the projection to their budget with the shared
- * `fitToBudget` (the `+N` overflow row this module builds keeps dropped work
- * discoverable) without re-deriving any shape policy.
- *
- * Rows carry semantics only — a `hue` from the shared `DisplayHue`
- * vocabulary (`running` / `success` / `error` / `muted` / `accent`, defined
- * in `../display.ts`) and a glyph from the shared symbol table.  Rendering sites
- * map those onto their own concrete colors.  The `in_progress` glyph is
- * deliberately left as a spinner flag with no fixed frame character: core
- * never emits frames, the host's refresh clock drives the concrete spinner
- * character.
- *
- * @module
- */
-
 import {
   type DisplayHue,
   FOLD_COLLAPSED,
@@ -37,11 +7,7 @@ import {
 } from "../display.js";
 import type { TodoItem, TodoPhase, TodoStatus } from "./types.js";
 
-/**
- * The todo domain's mapping from a task status to the canonical presentation
- * status.  Everything else (glyph, hue, spinner flag) resolves through the
- * single `STATUS_PRESENTATION` table in `../display.ts`.
- */
+/** Status to shared presentation mapping for todo rows. */
 export const TODO_PRESENTATION: Record<TodoStatus, PresentationStatus> = {
   pending: "waiting",
   in_progress: "active",
@@ -50,88 +16,62 @@ export const TODO_PRESENTATION: Record<TodoStatus, PresentationStatus> = {
   blocked: "blocked",
 };
 
-/** A phase header row of the todo view. */
+/** Phase header row with fold marker and progress counts. */
 export interface TodoHeaderLine {
   kind: "header";
-  /** The phase name (verbatim identity). */
   name: string;
-  /** The one-based phase ordinal within the plan. */
   index: number;
-  /** Closed (completed or abandoned) tasks within the phase. */
   done: number;
-  /** Total tasks within the phase. */
   total: number;
-  /** Whether this is the phase currently being worked on. */
   active: boolean;
-  /** Whether every task in the phase is closed (settled work). */
   settled: boolean;
-  /** The structural fold glyph (`▾` expanded / `▸` collapsed). */
   fold: string;
-  /** The rendered header text (`<fold> <name>  <done>/<total>`). */
   text: string;
-  /** The header's semantic hue. */
   hue: DisplayHue;
 }
 
-/** A single task row of the todo view. */
+/** Task row; blocked tasks append their reason. */
 export interface TodoTaskViewLine {
   kind: "task";
-  /** The task content (verbatim identity). */
   content: string;
-  /** The task status. */
   status: TodoStatus;
-  /** The status glyph (empty when the spinner flag is set). */
   glyph: string;
-  /** The status hue. */
   hue: DisplayHue;
-  /** Whether the glyph is the animated spinner (host drives the frame char). */
   spinner: boolean;
-  /** Whether the task text renders strikethrough. */
   strikethrough: boolean;
-  /** The blocker note for a blocked task, when one is set. */
   blocker?: string;
-  /** The rendered task text (content, plus the blocker note when set). */
   text: string;
 }
 
-/** A `+N` summary row standing in for work a surface's budget dropped. */
+/** Placeholder row for tasks hidden by the fold. */
 export interface TodoOverflowLine {
   kind: "overflow";
-  /** How many tasks the row summarizes. */
   count: number;
-  /** The rendered text (e.g. `+3 more`). */
   text: string;
-  /** The overflow row's semantic hue. */
   hue: DisplayHue;
 }
 
-/** The single-line collapsed summary of the whole plan. */
+/** Single-line digest with the current task when open work exists. */
 export interface TodoSummaryLine {
   kind: "summary";
-  /** Closed (completed or abandoned) tasks across the whole plan. */
   done: number;
-  /** Total tasks across the whole plan. */
   total: number;
-  /** The current task content (`in_progress`, else earliest `pending`). */
   current?: string;
-  /** The rendered single-line text. */
   text: string;
-  /** The summary's semantic hue. */
   hue: DisplayHue;
 }
 
-/** Any row the todo view model can emit. */ export type TodoViewLine =
+/** Any row the todo list can render. */
+export type TodoViewLine =
   | TodoHeaderLine
   | TodoTaskViewLine
   | TodoOverflowLine
   | TodoSummaryLine;
 
-/** Whether a task is settled (completed or abandoned). */
 function isClosed(item: TodoItem): boolean {
   return item.status === "completed" || item.status === "abandoned";
 }
 
-/** Whether a task is still open work (pending, in progress, or blocked). */
 function isOpen(item: TodoItem): boolean {
   return (
     item.status === "pending" ||
@@ -140,16 +80,6 @@ function isOpen(item: TodoItem): boolean {
   );
 }
 
-/**
- * The index of the phase currently being worked on.
- *
- * Prefers a phase holding an `in_progress` task; otherwise the phase holding
- * the earliest `pending` task.  Returns `-1` when no phase holds open work
- * (the whole plan is settled).
- *
- * @param phases - Todo phases to scan.
- * @returns The active phase index, or `-1`.
- */
 function activePhaseIndex(phases: readonly TodoPhase[]): number {
   for (let i = 0; i < phases.length; i++) {
     if (phases[i].tasks.some((task) => task.status === "in_progress")) {
@@ -162,7 +92,6 @@ function activePhaseIndex(phases: readonly TodoPhase[]): number {
   return -1;
 }
 
-/** Build a task view row from a task and its canonical presentation. */
 function taskLine(item: TodoItem): TodoTaskViewLine {
   const presentation = STATUS_PRESENTATION[TODO_PRESENTATION[item.status]];
   const blocker =
@@ -176,22 +105,12 @@ function taskLine(item: TodoItem): TodoTaskViewLine {
     glyph: presentation.glyph,
     hue: presentation.hue,
     spinner: presentation.spinner === true,
-    // A settled row's strikethrough is a todo-domain extra: only completed
-    // work is crossed out; the canonical table carries no such flag.
     strikethrough: item.status === "completed",
     ...(blocker !== undefined ? { blocker } : {}),
     text: blocker !== undefined ? `${item.content} — ${blocker}` : item.content,
   };
 }
 
-/**
- * Build a phase header view row.
- *
- * @param phase - The phase the header names.
- * @param index - The one-based phase ordinal within the plan.
- * @param active - Whether the phase currently holds the active work.
- * @param enumerated - Whether the phase's task rows follow the header.
- */
 function headerLine(
   phase: TodoPhase,
   index: number,
@@ -215,48 +134,17 @@ function headerLine(
   };
 }
 
-/**
- * Build a `+N` overflow row summarizing hidden work.
- *
- * The row the todo domain contributes as `makeOverflow` to `fitToBudget`:
- * surfaces that clip the projected lines to a budget pass this builder so
- * dropped work is always discoverable, never silently cut.
- *
- * @param count - How many rows the overflow row stands in for.
- * @returns The `+N` overflow row.
- */
+/** Build the row that counts hidden tasks. */
 export function overflowLine(count: number): TodoOverflowLine {
   return { kind: "overflow", count, text: `+${count} more`, hue: "muted" };
 }
 
-/** Options for {@link todoLines}. */
+/** Fold state per phase name, overriding the default. */
 export interface TodoLinesOptions {
-  /**
-   * Per-phase fold overrides (phase name → whether to enumerate its tasks).
-   *
-   * A phase's fold defaults to its settled status: a phase holding open work
-   * enumerates, a settled phase collapses to its header.  A name in this map
-   * overrides that default for that phase, in either direction.
-   */
   foldOverrides?: ReadonlyMap<string, boolean>;
 }
 
-/**
- * Project a todo plan into its view rows.
- *
- * Every non-empty phase renders its header row.  A phase's fold defaults to
- * its settled status — one holding open work (pending, in progress, or
- * blocked) enumerates every one of its tasks in declaration order (closed
- * rows included, each keeping its `strikethrough` flag), while a settled
- * phase (tasks present, none open) renders its header alone.  A
- * `foldOverrides` entry (name → whether to enumerate) replaces that default
- * in either direction.  Task-less phases are skipped; an empty plan yields
- * no rows.
- *
- * @param phases - Todo phases to project.
- * @param opts - Per-phase fold overrides.
- * @returns The view rows (header / task) in display order.
- */
+/** Render phases as rows; settled phases start folded. */
 export function todoLines(
   phases: readonly TodoPhase[],
   opts: TodoLinesOptions = {},
@@ -277,17 +165,7 @@ export function todoLines(
   return lines;
 }
 
-/**
- * Project a single-line collapsed summary of the whole plan.
- *
- * Layout: `<done>/<total> done` followed by the current open task's content
- * (`in_progress`, else the earliest `pending`).  When no task is open the
- * line shows only the count.  `done` counts closed work (completed or
- * abandoned), mirroring the state machine's summary convention.
- *
- * @param phases - Todo phases to summarize.
- * @returns The single-line summary row.
- */
+/** Render the collapsed digest of the whole list. */
 export function collapsedSummaryLine(
   phases: readonly TodoPhase[],
 ): TodoSummaryLine {

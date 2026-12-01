@@ -1,23 +1,12 @@
-/**
- * Tests for the pi session contexts (`session-contexts.ts`).
- *
- * The store is the one place a session's pi event context is published, so
- * the assertions read what a reader sees after an entry path binds one: the
- * tool host, the fleet widget, the todo scan and the switch / handoff
- * command contexts all ask this store by session id instead of sharing a
- * "latest event" pointer.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PiCommandCtx } from "./handoff-target.js";
 import { createPiSessionContexts } from "./session-contexts.js";
 
-/** A pi event context naming one session. */
 function sessionCtx(id: string): unknown {
   return { sessionManager: { getSessionId: () => id } };
 }
 
-/** A pi command context (the session-replacement API). */
 function commandCtx(): PiCommandCtx {
   return { newSession: async () => ({ cancelled: false }) };
 }
@@ -31,8 +20,6 @@ describe("pi session contexts", () => {
     contexts.bind("sess-1", first);
     contexts.bind("sess-2", second);
 
-    // A reader that names a session gets THAT session's context, whatever
-    // order the events arrived in.
     assert.equal(contexts.forSession("sess-1"), first);
     assert.equal(contexts.forSession("sess-2"), second);
   });
@@ -41,8 +28,6 @@ describe("pi session contexts", () => {
     const contexts = createPiSessionContexts();
     contexts.bind("sess-1", sessionCtx("sess-1"));
 
-    // Fail closed: an unnamed session never falls back to another one's
-    // context.
     assert.equal(contexts.forSession(undefined), undefined);
     assert.equal(contexts.forSession(""), undefined);
     assert.equal(contexts.forSession("   "), undefined);
@@ -65,8 +50,6 @@ describe("pi session contexts", () => {
     const ctx = sessionCtx("sess-1");
     contexts.bind("sess-1", ctx);
 
-    // pi never retracts a context: a bind without one must not blank a live
-    // session.
     contexts.bind("sess-1", undefined);
     contexts.bind("sess-1", null);
 
@@ -80,7 +63,6 @@ describe("pi session contexts", () => {
     contexts.bind("sess-1", first);
     contexts.bind("sess-2", second);
 
-    // A session's next turn re-binds its own entry; the sibling keeps its.
     const again = sessionCtx("sess-1");
     contexts.bind("sess-1", again);
 
@@ -106,8 +88,6 @@ describe("pi session contexts", () => {
     contexts.bind("sess-1", sessionCtx("sess-1"));
     contexts.releaseSession("sess-1");
 
-    // The session scope stopped.  The kernel never hands that id out again,
-    // so a late event of it must not index a context.
     contexts.bind("sess-1", sessionCtx("sess-1"));
 
     assert.equal(contexts.forSession("sess-1"), undefined);
@@ -131,7 +111,6 @@ describe("pi session contexts", () => {
     contexts.bind("sess-1", sessionCtx("sess-1"));
 
     contexts.release();
-    // A late event of the stopped extension must not revive a binding.
     contexts.bind("sess-2", sessionCtx("sess-2"));
 
     assert.equal(contexts.forSession("sess-1"), undefined);
@@ -155,9 +134,6 @@ describe("pi session contexts", () => {
     const event = sessionCtx("sess-1");
 
     contexts.bindCommand("sess-1", command);
-    // Every event re-binds the session's own event context.  The command
-    // the same session was admitted with must survive it, whatever order
-    // the two arrive in.
     contexts.bind("sess-1", event);
 
     assert.equal(contexts.commandForSession("sess-1"), command);
@@ -170,8 +146,6 @@ describe("pi session contexts", () => {
 
     contexts.bind("sess-1", event);
 
-    // An event context is not a command context: the reader must not see
-    // the event surface where it expects the replacement API.
     assert.equal(contexts.commandForSession("sess-1"), undefined);
     assert.equal(contexts.forSession("sess-1"), event);
   });
@@ -208,8 +182,6 @@ describe("pi session contexts", () => {
       contexts.bind(id, ctx);
     }
 
-    // Liveness is decided by a session's own release, never by how many
-    // sessions the runtime has served.
     for (const id of ids) {
       assert.equal(contexts.forSession(id), bound.get(id), id);
     }

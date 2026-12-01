@@ -1,10 +1,3 @@
-/**
- * Tests for the todo type helpers (`types.ts`).
- *
- * Locks the active-status predicate over the five known statuses:
- * `pending` and `in_progress` are active work, while `completed`,
- * `abandoned`, and `blocked` are settled and never active.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isActiveTodoStatus } from "./types.js";

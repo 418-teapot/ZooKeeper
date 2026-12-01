@@ -1,13 +1,3 @@
-/**
- * Tests for the auto-debug hook unit.
- *
- * Locks the descriptor shape, the fail-closed config gate (a missing
- * `[zoo.autodebug]` contributes no settle handler at all), and the
- * `onSettled` handler's judgment-as-read contract through the injected
- * ports: it discovers the workspace Case, re-runs the verification
- * experiment, and returns the strategy's verdict.  Ports and filesystem
- * are fakes — no real binary or disk is touched.
- */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -26,7 +16,6 @@ const WORKSPACE = "/ws";
 const DEBUG_ROOT = join(WORKSPACE, ".zoo", "debug");
 const CASE_DIR = join(DEBUG_ROOT, "CASE-1");
 
-/** A successful `{"ok":true,"result":...}` report as a process result. */
 function ok(result: unknown): ZdebugExecResult {
   return {
     stdout: JSON.stringify({ ok: true, result }),
@@ -35,7 +24,6 @@ function ok(result: unknown): ZdebugExecResult {
   };
 }
 
-/** The OPEN Case status payload. */
 function openStatus(): unknown {
   return {
     case_id: "CASE-1",
@@ -64,7 +52,6 @@ function openStatus(): unknown {
   };
 }
 
-/** A filesystem holding exactly the `CASE-1` Case. */
 function caseFs(): AutoDebugFs {
   const dirs: Record<string, AutoDebugDirEntry[]> = {
     [DEBUG_ROOT]: [{ name: "CASE-1", isDirectory: true }],
@@ -78,7 +65,6 @@ function caseFs(): AutoDebugFs {
   };
 }
 
-/** A recording `zdebug` fake whose run result is configurable. */
 function execFake(exitCode: number): ZdebugExec {
   return async (args) => {
     if (args[0] === "case" && args[1] === "status") return ok(openStatus());
@@ -89,7 +75,6 @@ function execFake(exitCode: number): ZdebugExec {
   };
 }
 
-/** Assemble a partial deps object for unit-level tests. */
 function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
   return {
     limits: {},
@@ -102,7 +87,6 @@ function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
   } as unknown as Partial<Capabilities>;
 }
 
-/** Compose the unit and run its `onSettled` handler. */
 async function settle(deps: Partial<Capabilities>) {
   const composed = unit.create(deps, facts());
   assert.equal(composed.onSettled.length, 1);

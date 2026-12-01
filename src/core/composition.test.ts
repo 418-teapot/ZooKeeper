@@ -1,16 +1,3 @@
-/**
- * Tests for the shared composition service (`composition.ts`).
- *
- * The service is the one assembly seam both hosts run: it reads the
- * scope's snapshot, binds the host capabilities it was handed and returns
- * the host-agnostic `Assembly`.  The expectations below are what a
- * consumer of the activated service observes — the selection, the composed
- * contributions, and the selection the host identity state adopted — never
- * how the factory reaches them.
- *
- * The units are local probes: the suite states the contract of the service,
- * so the real registry (covered by `compose.test.ts`) is not needed here.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -29,15 +16,8 @@ import {
 import type { HostMaterialisation, Selection } from "./selection.js";
 import type { UnitDescriptor } from "./unit.js";
 
-/** The orchestrator role the probes declare. */
 const ROLE = "probe";
 
-/**
- * A probe agent unit that records every factory run.
- *
- * @param runs - Receives one entry per instantiation.
- * @returns The unit descriptor.
- */
 function probeAgent(runs: string[]): UnitDescriptor {
   return {
     name: ROLE,
@@ -52,7 +32,6 @@ function probeAgent(runs: string[]): UnitDescriptor {
   };
 }
 
-/** A probe agent unit whose `needs` name an unbindable key. */
 const NEEDY: UnitDescriptor = {
   name: ROLE,
   kind: "agent",
@@ -64,13 +43,6 @@ const NEEDY: UnitDescriptor = {
   },
 };
 
-/**
- * The snapshot of one profile generation.
- *
- * @param zoo - The `zoo` section; an empty one declares no profile.
- * @param raw - The whole config root (carries the agent mode table).
- * @returns The frozen scope.
- */
 function scopeOf(
   zoo: Record<string, unknown>,
   raw: Record<string, unknown>,
@@ -78,13 +50,10 @@ function scopeOf(
   return createConfigScope(zoo, raw);
 }
 
-/** A zoo section enabling the probe agent. */
 const ZOO = { mode: { poly: { agents: [ROLE], skills: [] } } };
 
-/** The agent table marking the probe as a primary. */
 const RAW = { agent: { [ROLE]: { mode: "primary" } } };
 
-/** A capabilities declaration over a fixed host provision. */
 function capabilitiesOf(provision: HostCapabilities) {
   return defineExtensionService({
     name: "capabilities",
@@ -93,13 +62,6 @@ function capabilitiesOf(provision: HostCapabilities) {
   });
 }
 
-/**
- * Compose one scope through the real service graph.
- *
- * @param provision - The host's capability provision.
- * @param options - The scope, units, and declared orchestrator role.
- * @returns The activated composition service value.
- */
 async function compose(
   provision: HostCapabilities,
   options: {
@@ -174,7 +136,6 @@ describe("composition service — closed selections", () => {
     assert.equal(assembly.selection.status, "disabled");
     assert.deepEqual(assembly.composed.agents, []);
     assert.deepEqual(runs, [], "no factory may run for a disabled profile");
-    // An unresolved role stays undefined, so a consumer fails closed.
     assert.equal(adopted[0].orchestrator, undefined);
   });
 

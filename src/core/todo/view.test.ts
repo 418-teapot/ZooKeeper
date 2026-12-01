@@ -1,14 +1,3 @@
-/**
- * Tests for the todo view model (`src/core/todo/view.ts`).
- *
- * Locks the host-agnostic display projections: the todo-domain mapping onto
- * the canonical presentation table (`../display.ts`), the single
- * enumerate-all view-row projection (phase order, blocked placement,
- * status-derived default folds with per-phase overrides), the `+N` overflow
- * row, and the single-line
- * collapsed summary.  Rows are asserted for their semantic fields (glyph,
- * hue, flags) only — concrete styling is never the model's concern.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { phase } from "../../testkits/todo.js";
@@ -27,11 +16,6 @@ import {
   todoLines,
 } from "./view.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** The set of allowed semantic hues. */
 const HUES: readonly DisplayHue[] = [
   "running",
   "success",
@@ -40,7 +24,6 @@ const HUES: readonly DisplayHue[] = [
   "accent",
 ];
 
-/** The header row of a projected viewport, by phase index. */
 function headerOf(
   lines: TodoViewLine[],
   index: number,
@@ -52,7 +35,6 @@ function headerOf(
   return hit as Extract<TodoViewLine, { kind: "header" }>;
 }
 
-/** The task rows of a projected viewport, in order. */
 function tasksOf(
   lines: TodoViewLine[],
 ): Array<Extract<TodoViewLine, { kind: "task" }>> {
@@ -62,7 +44,6 @@ function tasksOf(
   );
 }
 
-/** The overflow rows of a projected viewport, in order. */
 function overflowsOf(
   lines: TodoViewLine[],
 ): Array<Extract<TodoViewLine, { kind: "overflow" }>> {
@@ -72,7 +53,6 @@ function overflowsOf(
   );
 }
 
-/** The content of a task row, by content text. */
 function taskContent(
   lines: TodoViewLine[],
   content: string,
@@ -80,14 +60,9 @@ function taskContent(
   return tasksOf(lines).find((line) => line.content === content)?.content;
 }
 
-/** The kinds of the projected rows, in emission order. */
 function kindsOf(lines: TodoViewLine[]): TodoViewLine["kind"][] {
   return lines.map((line) => line.kind);
 }
-
-// ---------------------------------------------------------------------------
-// TODO_PRESENTATION → STATUS_PRESENTATION
-// ---------------------------------------------------------------------------
 
 describe("view — status presentation", () => {
   it("maps each todo status onto exactly one canonical presentation status", () => {
@@ -101,8 +76,6 @@ describe("view — status presentation", () => {
   });
 
   it("resolves every status row through the canonical presentation table", () => {
-    // Expected values mirror the canonical STATUS_PRESENTATION table in
-    // ../display.ts — the projection must never fork its own presentation.
     const expected: Record<
       TodoStatus,
       { glyph: string; hue: DisplayHue; spinner: boolean }
@@ -115,9 +88,6 @@ describe("view — status presentation", () => {
     };
     for (const status of Object.keys(expected) as TodoStatus[]) {
       const want = expected[status];
-      // A lone closed/blocked task would leave the phase inactive (no open
-      // work → collapsed header only), so an `in_progress` companion keeps
-      // the phase active and the row under test actually projected.
       const tasks: Array<[string, TodoStatus]> =
         status === "in_progress"
           ? [["a", status]]
@@ -141,8 +111,6 @@ describe("view — status presentation", () => {
   });
 
   it("keeps the completed-row strikethrough as a todo-domain extra", () => {
-    // A closed task is only projected as the active phase's closed-context
-    // lead (the last closed task), so each assertion builds its own phase.
     const done = todoLines([
       phase("Work", ["a", "completed"], ["z", "in_progress"]),
     ]);
@@ -168,14 +136,9 @@ describe("view — status presentation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// todoLines — full-ordered emission
-// ---------------------------------------------------------------------------
-
 describe("view — todoLines ordering", () => {
   it("is empty for an empty plan", () => {
     assert.deepEqual(todoLines([]), []);
-    // A plan of task-less phases has nothing to summarize either.
     assert.deepEqual(todoLines([phase("Empty"), phase("AlsoEmpty")]), []);
   });
 
@@ -193,7 +156,6 @@ describe("view — todoLines ordering", () => {
 
     assert.equal(headerOf(lines, 1).active, true);
     assert.equal(headerOf(lines, 1).fold, FOLD_EXPANDED);
-    // No windowing: all seven open tasks are emitted, no overflow row.
     assert.deepEqual(
       tasksOf(lines).map((line) => line.content),
       ["a", "b", "c", "d", "e", "f", "g"],
@@ -211,7 +173,6 @@ describe("view — todoLines ordering", () => {
         ["b", "pending"],
       ),
     ]);
-    // Closed rows stay in place, struck through, ahead of the open work.
     assert.deepEqual(
       tasksOf(lines).map((line) => line.content),
       ["c1", "c2", "a", "b"],
@@ -227,7 +188,6 @@ describe("view — todoLines ordering", () => {
       phase("Current", ["a", "in_progress"]),
       phase("Later", ["x", "pending"]),
     ]);
-    // Kind sequence pins the layout: each phase's header precedes its rows.
     assert.deepEqual(kindsOf(lines), ["header", "task", "header", "task"]);
     assert.equal(headerOf(lines, 1).name, "Current");
     assert.equal(headerOf(lines, 2).name, "Later");
@@ -242,8 +202,6 @@ describe("view — todoLines ordering", () => {
       phase("Done", ["c", "completed"]),
       phase("Current", ["a", "in_progress"]),
     ]);
-    // The settled phase is not the active one (no open work in it): its
-    // header alone is emitted, the active phase keeps its own position.
     assert.deepEqual(kindsOf(lines), ["header", "header", "task"]);
     assert.equal(headerOf(lines, 1).active, false);
     assert.equal(headerOf(lines, 2).active, true);
@@ -280,8 +238,6 @@ describe("view — todoLines ordering", () => {
       phase("Current", ["a", "in_progress"], ["closed", "completed"]),
       phase("Later", ["done2", "completed"], ["x", "pending"]),
     ]);
-    // Every open phase enumerates all of its rows; no phase gets a special
-    // "closed lead" and no closed row is hidden.
     assert.deepEqual(
       tasksOf(lines).map((line) => line.content),
       ["a", "closed", "done2", "x"],
@@ -328,7 +284,6 @@ describe("view — todoLines ordering", () => {
     const lines = todoLines([
       phase("Done", ["a", "completed"], ["b", "abandoned"]),
     ]);
-    // Settled work collapses to the phase header — never a plan-wide summary.
     assert.deepEqual(kindsOf(lines), ["header"]);
     assert.equal(headerOf(lines, 1).settled, true);
     assert.equal(headerOf(lines, 1).fold, FOLD_COLLAPSED);
@@ -353,8 +308,6 @@ describe("view — todoLines ordering", () => {
   });
 
   it("keeps the multi-row projection for a plan with one pending task", () => {
-    // One pending task among completed ones is open work: the phase stays
-    // active and renders its header, closed lead, and open task as today.
     const lines = todoLines([
       phase("Work", ["c1", "completed"], ["p1", "pending"]),
     ]);
@@ -372,8 +325,6 @@ describe("view — todoLines ordering", () => {
       phase("Current", ["a", "in_progress"]),
     ]);
     assert.deepEqual(kindsOf(lines), ["header", "task"]);
-    // The empty phase is not rendered but still owns ordinal 1 — the
-    // header row keeps its one-based position in the plan.
     assert.equal(
       lines.some((line) => line.kind === "header" && line.index === 1),
       false,
@@ -435,10 +386,6 @@ describe("view — overflow row", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// todoLines — phase fold overrides
-// ---------------------------------------------------------------------------
-
 describe("view — phase fold overrides", () => {
   it("enumerates an open phase by default", () => {
     const lines = todoLines([
@@ -474,7 +421,6 @@ describe("view — phase fold overrides", () => {
     );
     assert.equal(headerOf(lines, 1).settled, true);
     assert.equal(headerOf(lines, 1).fold, FOLD_EXPANDED);
-    // Only completed work is crossed out; abandonment is not.
     assert.deepEqual(
       tasksOf(lines).map((line) => line.strikethrough),
       [true, false],
@@ -513,7 +459,6 @@ describe("view — phase fold overrides", () => {
   });
 
   it("lets an override win over the status default in both directions", () => {
-    // Settled → expanded, open → collapsed.
     const overridden = todoLines(
       [phase("Settled", ["a", "completed"]), phase("Open", ["b", "pending"])],
       {
@@ -528,7 +473,6 @@ describe("view — phase fold overrides", () => {
       tasksOf(overridden).map((line) => line.content),
       ["a"],
     );
-    // The same statuses without overrides fall back to their defaults.
     assert.deepEqual(
       kindsOf(
         todoLines([
@@ -555,10 +499,6 @@ describe("view — phase fold overrides", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// collapsedSummaryLine
-// ---------------------------------------------------------------------------
 
 describe("view — collapsed summary line", () => {
   it("reports done/total plus the in_progress task content", () => {

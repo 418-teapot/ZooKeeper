@@ -1,12 +1,3 @@
-/**
- * Tests for the pi run-fact projection layer (`src/adapters/pi/run-facts.ts`).
- *
- * Boundary: the module's exported projections and fact constructors.  Live
- * session events and replayed session messages both enter here, so these are
- * the single rules that decide what a run's fact log records — the
- * expectations below are the pi shapes these rules must serve, stated as
- * literals rather than recomputed.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {

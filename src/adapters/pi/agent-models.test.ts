@@ -1,18 +1,3 @@
-/**
- * Tests for the pi per-agent model map loader
- * (`src/adapters/pi/agent-models.ts`).
- *
- * The loader reads `~/.pi/agent/agents.json` (materialised by the
- * installer) into an agent → `"provider/model"` map consumed by the
- * subagent tool.  Each entry is a `{provider, model}` pair whose model is
- * the pi registry `id` (which may itself carry a provider prefix); the
- * loader concatenates them into `"provider/model"`.  Fail-closed contract:
- * a missing file, malformed JSON, a non-object root / `agents` table, or
- * entries missing a non-string `provider` / `model` all degrade to an
- * empty map — the error surface is the subagent tool, which reports an
- * actionable error naming agents.json (strict mode: no inheritance, no
- * default fallback).
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,9 +34,6 @@ describe("parseAgentsJson", () => {
         },
       }),
     );
-    // The model half is the full registry id; the map value is the
-    // concatenation, so resolveModel splits on the first `/` back into
-    // (provider, full registry id).
     assert.deepEqual(map, {
       lynx: "Dummy/dummy/prefixed-id",
     });

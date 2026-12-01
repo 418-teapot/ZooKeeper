@@ -1,11 +1,3 @@
-/**
- * Tests for the pi configuration generation (`createPiScope`).
- *
- * The scope is the pi host's one static configuration boundary: it
- * carries the host-independent snapshot plus the pi-only parse results
- * (ask timeout, subagent timeout, agent colors, skill permissions, subagent
- * models), all immutable and parsed once per generation.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
@@ -13,7 +5,6 @@ import { createPiScope } from "./config.js";
 
 afterEach(_resetForTesting);
 
-/** The `zoo` section of one pi generation. */
 const ZOO = {
   ask: { timeout: 1200 },
   subagent: { timeout: 1800 },
@@ -29,7 +20,6 @@ const ZOO = {
   },
 };
 
-/** The config root carrying the agent tables. */
 const RAW = {
   agent: {
     dolphin: {
@@ -41,7 +31,6 @@ const RAW = {
   },
 };
 
-/** The model map the installer materialised into agents.json. */
 const MODELS = { beaver: "OpenCodeGo/deepseek-v4.1-flash" };
 
 describe("createPiScope — pi configuration generation", () => {
@@ -112,9 +101,6 @@ describe("createPiScope — pi configuration generation", () => {
   });
 
   it("parses once per generation", () => {
-    // An invalid section warns once per parse: two generations warn twice,
-    // while the same generation never warns again no matter how many
-    // instances read it.
     const invalid = { ...ZOO, ask: "not-a-table" };
     const first = createPiScope({
       zooConfig: invalid,

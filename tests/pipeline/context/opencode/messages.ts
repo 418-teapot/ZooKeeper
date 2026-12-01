@@ -1,34 +1,15 @@
-/**
- * Message / part builders for the opencode scenarios.
- *
- * Emits the v1 wire shapes the transform handler consumes, matching the
- * construction helpers of the hook test suites
- * (`src/hooks/context-pruning/index.test.ts`).
- *
- * @module
- */
-
 import type {
   ContextMessageEntry,
   ContextTextPart,
   ContextTokenInfo,
 } from "../../../../src/adapters/opencode/types.js";
 
-/** A text part in the wire format. */
 export interface TextPart {
   type: string;
   text: string;
   ignored?: boolean;
 }
 
-/**
- * A tool part as the fixture builder emits it.
- *
- * Keeps `callID` so the `add-mark` action looks up a tool part by
- * call id and resolves its `(ordinal, regionIndex)` key under the
- * v1 adapter's lens mapping.  Matches the v1 wire shape the
- * OpenCode adapter maps to lens `tool-input` / `tool-output` regions.
- */
 export interface ToolPart extends ContextTextPart {
   callID?: string;
   state?: {
@@ -39,17 +20,10 @@ export interface ToolPart extends ContextTextPart {
   tool?: string;
 }
 
-/** Build a text part. */
 export function textPart(text: string, ignored = false): TextPart {
   return { type: "text", text, ...(ignored ? { ignored: true } : {}) };
 }
 
-/**
- * Build a tool part with a callID, output and optional input.
- *
- * `status` defaults to "completed" (the transform treats completed /
- * undefined status as fully done).
- */
 export function toolPart(
   callID: string,
   output: string,
@@ -69,9 +43,6 @@ export function toolPart(
   };
 }
 
-/**
- * Build a message entry with the given role, id and parts.
- */
 export function msg(
   role: string,
   id: string,
@@ -90,10 +61,6 @@ export function msg(
   };
 }
 
-/**
- * Build a message entry carrying a host-side marker (ignored / summary
- * boundary / synthetic) on its info.
- */
 export function msgWithInfo(
   info: Record<string, unknown>,
   parts: unknown[],
@@ -104,10 +71,6 @@ export function msgWithInfo(
   };
 }
 
-/**
- * Build a compaction-boundary summary message (what the host inserts
- * after built-in compaction).
- */
 export function compactionSummaryMsg(
   id: string,
   sessionID: string,
@@ -119,10 +82,6 @@ export function compactionSummaryMsg(
   );
 }
 
-/**
- * Deep-clone a message array (used when a later round must replay an
- * earlier view with fresh object identity).
- */
 export function cloneMessages(
   messages: ContextMessageEntry[],
 ): ContextMessageEntry[] {

@@ -1,13 +1,3 @@
-/**
- * Core scenario 5: SDK sub-session lifecycle.
- *
- * The subagent tool creates a real SDK session inside the pi process.  The
- * parent's tool result carries the child's reply, the child runs its own
- * extension runtime and its own model turn, its session id differs from the
- * parent's, and its tool face comes from the inline extension the driver
- * loads.
- */
-
 import { CHILD_REPLY, MARKERS } from "../harness/constants.js";
 import {
   assertNoExternalProvider,
@@ -88,8 +78,6 @@ export const subagentSdk: ScenarioDefinition = {
       evidence: ["rpc.jsonl", "trace.jsonl"],
     });
 
-    // Ordering evidence from real events: the child session finished its
-    // work before the parent's tool result was produced.
     const parentResult = trace.find(
       (record) => record.event === "tool_result" && record.tool === "subagent",
     );
@@ -113,11 +101,6 @@ export const subagentSdk: ScenarioDefinition = {
       evidence: "trace.jsonl",
     });
 
-    // The child runtime loads ZooKeeper from the driver's inline factory, so
-    // ZooKeeper's own tools register there.  `todo` belongs to ZooKeeper (pi
-    // provides no such builtin), so its presence proves the inline extension
-    // ran in the child; the child runtime's own config rules trim the rest of
-    // its face.
     const childTools: string[] = Array.isArray(childStart?.toolNames)
       ? (childStart.toolNames as string[])
       : [];
@@ -149,8 +132,6 @@ export const subagentSdk: ScenarioDefinition = {
         ? "本次观测到宿主 pi 不为 SDK 子会话发出 session_start；ZooKeeper 在 before_agent_start 内建立会话作用域，因此子会话作用域由父侧 driver stop"
         : `子会话收到 ${childStarts.length} 次 session_start（reasons=${JSON.stringify(childStarts.map((record) => record.reason))}）`,
     );
-    // The child's assistant message never reaches the parent's RPC stream,
-    // so the per-message equality does not apply here.
     assertNoExternalProvider(ctx, { oneToOne: false });
   },
 };

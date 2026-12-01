@@ -1,34 +1,13 @@
-/**
- * Command line of the end-to-end suite.
- *
- * The suite runs every core scenario by default and accepts explicit ids so
- * one scenario can be rerun after a failure.  An unknown id is an error, not
- * a silent skip: a typo must never look like a passing run.  Output is quiet
- * unless the developer asks otherwise, so `--list` and `--help` report the
- * same flags they document.
- */
-
 import { HarnessError } from "./errors.js";
 
-/** Parsed command line. */
 export interface CliOptions {
-  /** Scenarios to run, in registry order. */
   scenarios: string[];
-  /** Keep temporary artefacts even on success. */
   keep: boolean;
-  /** Print the scenario list and exit. */
   list: boolean;
-  /** Expand every scenario instead of only the failures. */
   verbose: boolean;
-  /** Print the usage text and exit. */
   help: boolean;
 }
 
-/**
- * Usage text of the suite.
- *
- * @returns The help text, without a trailing newline.
- */
 export function renderUsage(): string {
   return [
     "用法：bun tests/host/pi/run.ts [选项] [场景 id …]",
@@ -42,14 +21,6 @@ export function renderUsage(): string {
   ].join("\n");
 }
 
-/**
- * Parse the suite arguments.
- *
- * @param argv - Arguments after the script name.
- * @param scenarioIds - Known scenario ids, in registry order.
- * @returns The parsed options.
- * @throws HarnessError on an unknown id, a missing value or an empty registry.
- */
 export function parseArgs(
   argv: string[],
   scenarioIds: readonly string[],
@@ -104,13 +75,6 @@ export function parseArgs(
   return { scenarios, keep, list, verbose, help };
 }
 
-/**
- * Reject an id that is not a registered scenario.
- *
- * @param value - Candidate id.
- * @param scenarioIds - Known ids.
- * @returns The id, unchanged.
- */
 function assertKnown(value: string, scenarioIds: readonly string[]): string {
   if (!scenarioIds.includes(value)) {
     throw new HarnessError(

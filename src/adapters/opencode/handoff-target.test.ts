@@ -1,14 +1,3 @@
-/**
- * Tests for the OpenCode handoff target
- * (`src/adapters/opencode/handoff-target.ts`).
- *
- * The handoff target is exercised through the full handoff protocol
- * (`executeHandoff`) with a fake PlanClient: session creation and the
- * plan-reference `promptAsync` both carry the executor passed to the
- * handoff call, the silent confirmation names that same executor, the
- * reference is delivered BEFORE the plan file is marked `executing`, and
- * a delivery failure leaves the plan file untouched.
- */
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -20,10 +9,6 @@ import {
   createOpenCodeHandoffTarget,
   type PlanClient,
 } from "./handoff-target.js";
-
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
 
 function tmpDir(): string {
   return makeTmpDir("zoo-handoff-target-oc");
@@ -41,15 +26,11 @@ afterEach(() => {
   _resetForTesting();
   try {
     rmSync(_loggerDir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
+  } catch {}
 });
 
-/** Fixture executor — a made-up name, never a real agent. */
 const EXECUTOR = "alpha";
 
-/** A fake OpenCode PlanClient with recorded calls. */
 function makeClient(overrides?: Partial<PlanClient>): {
   client: PlanClient;
   createCalls: any[];
@@ -90,10 +71,6 @@ function makeClient(overrides?: Partial<PlanClient>): {
   };
   return { client, createCalls, promptAsyncCalls, promptCalls };
 }
-
-// ---------------------------------------------------------------------------
-// Session creation
-// ---------------------------------------------------------------------------
 
 describe("OpenCode handoff target — session creation", () => {
   it("creates the session with the handoff executor and the plan-slug title", async () => {
@@ -141,16 +118,11 @@ describe("OpenCode handoff target — session creation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Delivery ordering + atomicity
-// ---------------------------------------------------------------------------
-
 describe("OpenCode handoff target — delivery ordering and atomicity", () => {
   it("promptAsync runs BEFORE the plan is marked executing", async () => {
     const sessionID = `test-order-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
 
-    // Record the plan file content at the moment promptAsync fires.
     let statusAtPrompt: string | undefined;
     const { client } = makeClient({
       session: {
@@ -172,8 +144,6 @@ describe("OpenCode handoff target — delivery ordering and atomicity", () => {
       directory: baseDir,
     });
 
-    // The plan must still be planning-done while the reference is being
-    // delivered — the executing mark happens only after.
     assert.equal(statusAtPrompt, "planning-done");
     assert.ok(readFileSync(planPath, "utf-8").includes("status: executing"));
 
@@ -227,10 +197,8 @@ describe("OpenCode handoff target — delivery ordering and atomicity", () => {
         }),
       /delivery network error/,
     );
-    // Byte-identical plan file — still planning-done.
     assert.equal(readFileSync(planPath, "utf-8"), before);
 
-    // Re-run succeeds and marks the plan.
     const ok = makeClient();
     const okHandoffTarget = createOpenCodeHandoffTarget(ok.client, baseDir);
     await executeHandoff({
@@ -287,10 +255,6 @@ describe("OpenCode handoff target — delivery ordering and atomicity", () => {
     cleanupPlan(planPath);
   });
 });
-
-// ---------------------------------------------------------------------------
-// TUI focus
-// ---------------------------------------------------------------------------
 
 describe("OpenCode handoff target — TUI focus", () => {
   it("navigates home then publishes tui.session.select for the new session", async () => {

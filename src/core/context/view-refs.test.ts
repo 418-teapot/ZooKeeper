@@ -1,23 +1,3 @@
-/**
- * Tests for the view-as-address-space render layer (`view-refs.ts`).
- *
- * Covers: dense per-round numbering (original and summary items alike),
- * the summary label format with title-less degradation, endpoint
- * resolution (original → unit interval, summary → whole block, reversed
- * range rejected with an order error), actionable out-of-view errors,
- * swallowed blocks occupying no line, and restart-free reproducibility
- * (no persistence reconciliation).  The three-branch injection placement
- * and the pure-prefix injection semantics live in the writable-region
- * protocol tests (`writable-regions.test.ts`); the render plan tests
- * (`render-plan.test.ts`) cover the placement over a fold unit, and the
- * host renderer tests (`src/adapters/opencode/render.test.ts`,
- * `src/adapters/pi/render.test.ts`) cover them end to end through the
- * adapters' write-back.  Hidden messages stay visible in
- * the view but occupy
- * no line number and receive no prefix, so the visible numbering stays
- * dense.  Fixtures are built through the lens testkit; the
- * swallowed-block view comes from `fold`.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -39,16 +19,7 @@ import {
   resolveRange,
 } from "./view-refs.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** A view in which no message is hidden. */
 const noneHidden = (): boolean => false;
-
-// ---------------------------------------------------------------------------
-// 1. Dense per-round numbering — ①
-// ---------------------------------------------------------------------------
 
 describe("numberView — dense per-round numbering", () => {
   it("numbers original items 1..N", () => {
@@ -85,10 +56,6 @@ describe("numberView — dense per-round numbering", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// refPrefix — marker + space, no zero padding
-// ---------------------------------------------------------------------------
-
 describe("itemAtOrdinal / refAtOrdinal — ordinal → line lookup", () => {
   it("maps an original item's ordinal back to its own line", () => {
     const history = makeTranscript(6);
@@ -112,8 +79,6 @@ describe("itemAtOrdinal / refAtOrdinal — ordinal → line lookup", () => {
       fold(projectMessages(history), state).items,
       () => false,
     );
-    // The fold renders [2, 6) as one line (the summary item); each of its
-    // four ordinals addresses that same line.
     const refs = [2, 3, 4, 5].map((ordinal) => refAtOrdinal(numbered, ordinal));
     assert.deepEqual(refs, ["m3", "m3", "m3", "m3"]);
     assert.equal(refAtOrdinal(numbered, 6), "m4");
@@ -129,10 +94,8 @@ describe("itemAtOrdinal / refAtOrdinal — ordinal → line lookup", () => {
       })),
       (ordinal) => ordinal === 1,
     );
-    // Hidden message 1 occupies no line, so nothing addresses it.
     assert.equal(itemAtOrdinal(numbered, 1), undefined);
     assert.equal(refAtOrdinal(numbered, 1), undefined);
-    // Ordinals beyond the transcript are unaddressable too.
     assert.equal(refAtOrdinal(numbered, 99), undefined);
   });
 });
@@ -145,10 +108,6 @@ describe("refPrefix", () => {
     assert.equal(refPrefix(123), "[m123] ");
   });
 });
-
-// ---------------------------------------------------------------------------
-// 2. Summary label format — ②
-// ---------------------------------------------------------------------------
 
 describe("formatSummaryLabel", () => {
   it("renders the block header with the covered message count", () => {
@@ -221,10 +180,6 @@ describe("formatSummaryText", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 3. Endpoint resolution — ③
-// ---------------------------------------------------------------------------
-
 describe("resolveEndpoint", () => {
   const items = numberView(
     [
@@ -281,7 +236,6 @@ describe("resolveRange", () => {
     assert.ok(result.error.includes("顺序颠倒"));
     assert.ok(result.error.includes("m5"));
     assert.ok(result.error.includes("m1"));
-    // The forward order resolves to the union interval.
     assert.deepEqual(resolveRange("m1", "m5", items), { start: 0, end: 7 });
   });
 
@@ -294,10 +248,6 @@ describe("resolveRange", () => {
     assert.deepEqual(resolveRange("m4", "m4", items), { start: 5, end: 6 });
   });
 });
-
-// ---------------------------------------------------------------------------
-// 4. Actionable errors — ④
-// ---------------------------------------------------------------------------
 
 describe("actionable errors", () => {
   const items = numberView(
@@ -338,15 +288,8 @@ describe("actionable errors", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 5. Swallowed blocks occupy no line — ⑤
-// ---------------------------------------------------------------------------
-
 describe("swallowed blocks occupy no line", () => {
   it("a view without a summary item for the swallowed block numbers densely", () => {
-    // A swallowing block consumed another block: only the outer block's
-    // summary item is in the view, so the swallowed block has no line
-    // number and the numbering stays dense over what is rendered.
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
       {
@@ -369,8 +312,6 @@ describe("swallowed blocks occupy no line", () => {
     state.blocks.set(1, makeBlock(history, 1, 3));
     state.blocks.set(2, makeBlock(history, 2, 5));
     const { items, expired } = fold(projectMessages(history), state);
-    // One summary item for the first block; the conflicting block
-    // renders nothing and is reported, so the numbering has no gap.
     assert.equal(items.filter((item) => item.type === "summary").length, 1);
     assert.deepEqual(expired, [{ id: 2, reason: "boundary" }]);
     assert.deepEqual(
@@ -384,10 +325,6 @@ describe("swallowed blocks occupy no line", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 6. Restart reproducibility — ⑥
-// ---------------------------------------------------------------------------
-
 describe("restart reproducibility (stateless numbering)", () => {
   it("independent numberView calls on the same view agree", () => {
     const items: ViewItem[] = [
@@ -396,9 +333,6 @@ describe("restart reproducibility (stateless numbering)", () => {
       { type: "original", start: 3, end: 4 },
       { type: "original", start: 4, end: 5 },
     ];
-    // Two "rounds" re-derive identical numbers with no reconciliation:
-    // the numbering is a pure function of the view, which is all a
-    // restart needs.
     assert.deepEqual(
       numberView(items, noneHidden),
       numberView(items, noneHidden),
@@ -410,15 +344,11 @@ describe("restart reproducibility (stateless numbering)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. Hidden messages occupy no line
-// ---------------------------------------------------------------------------
-
 describe("hidden messages occupy no line", () => {
   it("skips hidden originals so the visible numbering stays dense", () => {
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
-      { type: "original", start: 1, end: 2 }, // hidden — occupies no line
+      { type: "original", start: 1, end: 2 },
       { type: "original", start: 2, end: 3 },
     ];
     const numbered = numberView(items, (ordinal) => ordinal === 1);
@@ -453,28 +383,19 @@ describe("hidden messages occupy no line", () => {
     const items = numberView(
       [
         { type: "original", start: 0, end: 1 },
-        { type: "original", start: 1, end: 2 }, // hidden — occupies no line
+        { type: "original", start: 1, end: 2 },
         { type: "original", start: 2, end: 3 },
       ],
       (ordinal) => ordinal === 1,
     );
-    // The dense numbering is m1..m2; a ref beyond it hits the existing
-    // out-of-view error — no hidden-specific error path is needed.
     const result = resolveEndpoint("m3", items);
     assert.ok("error" in result);
     assert.ok(result.error.includes("当轮视图共 2 行，有效 m1..m2"));
   });
 });
 
-// ---------------------------------------------------------------------------
-// 8. Unit hidden semantics
-// ---------------------------------------------------------------------------
-
 describe("unit hidden semantics", () => {
   it("numbers a unit when any of its messages is visible", () => {
-    // The middle unit is a call/result pair where the result message is
-    // hidden; the unit still occupies exactly one line so the call and
-    // its result stay addressable together.
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
       { type: "original", start: 1, end: 3 },
@@ -493,7 +414,6 @@ describe("unit hidden semantics", () => {
       [1, 3],
       [3, 4],
     ]);
-    // Both messages of the unit address the same line.
     assert.equal(refAtOrdinal(numbered, 1), "m2");
     assert.equal(refAtOrdinal(numbered, 2), "m2");
   });
@@ -501,7 +421,7 @@ describe("unit hidden semantics", () => {
   it("skips a unit only when every one of its messages is hidden", () => {
     const items: ViewItem[] = [
       { type: "original", start: 0, end: 1 },
-      { type: "original", start: 1, end: 3 }, // both hidden
+      { type: "original", start: 1, end: 3 },
       { type: "original", start: 3, end: 4 },
     ];
     const numbered = numberView(

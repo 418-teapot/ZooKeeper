@@ -1,35 +1,15 @@
-/**
- * Snapshot serialization and recovery for the todo state machine.
- *
- * `serializeSnapshot` produces the canonical `{ op, phases }` shape persisted
- * after a state change; `restoreFromHistory` recovers the newest usable state
- * from a newest-first list of raw candidate values, repairing what is clearly
- * typed and skipping what is not. Recovery never throws: it falls back to an
- * empty list when nothing is usable.
- *
- * @module
- */
-
 import { isRecord } from "../records.js";
 import { normalizePhases } from "./normalize.js";
 import type { TodoOperation, TodoPhase } from "./types.js";
 import { clonePhases, isTodoStatus } from "./types.js";
 
-/** Canonical serialized shape of a todo state. */
+/** Persisted operation that produced the phases. */
 export interface TodoSnapshot {
-  /** Operation that produced the snapshot. */
   op: TodoOperation;
-  /** The captured phases. */
   phases: TodoPhase[];
 }
 
-/**
- * Serialize a todo state for persistence.
- *
- * @param op - Operation that produced this state.
- * @param phases - Todo phases to serialize.
- * @returns A deep-cloned `{ op, phases }` snapshot.
- */
+/** Copy phases into a history snapshot. */
 export function serializeSnapshot(
   op: TodoOperation,
   phases: readonly TodoPhase[],
@@ -37,22 +17,7 @@ export function serializeSnapshot(
   return { op, phases: clonePhases(phases) };
 }
 
-/**
- * Recover todo phases from candidate snapshots ordered newest first.
- *
- * Each candidate is parsed leniently: unknown fields are ignored, phases and
- * items are checked structurally, and an item with an unknown status is
- * demoted to `pending` — as is a `blocked` item whose reason cannot be
- * recovered, so the restored state never carries a blocked task without a
- * reason. The first structurally valid candidate wins; invalid
- * candidates are skipped in favor of older ones. The recovered phases pass
- * through normalization (single point), so the one-in-progress invariant
- * holds before the state is first rendered. If nothing is usable the
- * explicit empty fallback `[]` is returned — never an exception.
- *
- * @param candidates - Raw snapshot values, newest first.
- * @returns The recovered phases of the newest valid candidate, or `[]`.
- */
+/** Use the newest candidate that parses; return an empty list otherwise. */
 export function restoreFromHistory(
   candidates: readonly unknown[],
 ): TodoPhase[] {
@@ -63,11 +28,6 @@ export function restoreFromHistory(
   return [];
 }
 
-/**
- * Parse a single candidate. Returns `undefined` when any item or phase is
- * structurally invalid — a corrupt snapshot is skipped wholesale rather than
- * silently dropping entries from persisted state.
- */
 function tryParseSnapshot(value: unknown): TodoPhase[] | undefined {
   if (!isRecord(value) || !Array.isArray(value.phases)) return undefined;
 
@@ -86,12 +46,6 @@ function tryParseSnapshot(value: unknown): TodoPhase[] | undefined {
       if (!isRecord(rawTask) || typeof rawTask.content !== "string") {
         return undefined;
       }
-      // A blocker is kept only when it is a string that stays non-empty after
-      // whitespace collapsing; anything else (non-string, empty, blank) is
-      // dropped so a blocked task never carries an empty reason.  A blocked
-      // task whose reason cannot be recovered is demoted to `pending` —
-      // blocked without a reason would violate the blocked-requires-reason
-      // invariant and the task could never be auto-promoted.
       const blocker =
         typeof rawTask.blocker === "string"
           ? rawTask.blocker.replace(/\s+/g, " ").trim()

@@ -1,12 +1,3 @@
-/**
- * Tests for the reply-strip hook unit (`src/hooks/reply-strip/`).
- *
- * Covers the contributed text-finalization handler (exact leading
- * `[mN] ` echo removal, stacked prefixes, clean-text passthrough, and
- * the `reply_ref_stripped` warn log) and the profile gating of the
- * unit through the assembly pipeline against the real registry (enabled
- * profile → one handler, disabled / null profile → none).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import type { ModeProfile } from "../../core/config-types.js";
@@ -30,7 +21,6 @@ const DEPS: Partial<Capabilities> = {
 
 const ACTIVE_SET = facts();
 
-/** A minimal mode profile listing exactly the given hook units. */
 function hookProfile(hooks: string[]): ModeProfile {
   return {
     name: "test",
@@ -43,10 +33,6 @@ function hookProfile(hooks: string[]): ModeProfile {
 }
 
 const HANDLER_INPUT = { sessionID: "s", messageID: "m", partID: "p" };
-
-// ---------------------------------------------------------------------------
-// Handler contribution
-// ---------------------------------------------------------------------------
 
 describe("reply-strip unit — handler contribution", () => {
   it("contributes one textComplete handler and nothing to the other slots", () => {
@@ -96,10 +82,6 @@ describe("reply-strip unit — handler contribution", () => {
     assert.equal(events[0].fragment, "[m3] [m5] hello world");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Profile gating
-// ---------------------------------------------------------------------------
 
 describe("reply-strip unit — profile gating", () => {
   it("enabled profile contributes exactly one textComplete handler", () => {

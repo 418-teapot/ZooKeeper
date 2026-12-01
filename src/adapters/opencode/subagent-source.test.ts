@@ -1,18 +1,3 @@
-/**
- * Tests for the OpenCode subagent fact source (`subagent-source.ts`).
- *
- * The source is the translator between host facts and the core run
- * registry, so every assertion is made through the registry — the single
- * source of truth — rather than through the translator's interior.
- *
- * Boundary: `createSubagentSource(...)` and the pure extraction helpers it
- * re-exports.  The panel view is not involved: it only re-reads the
- * registry.
- *
- * Live events, the historical reconcile scan, and the token poll are all
- * driven through the injected host slices (a fake client and a fake state)
- * so the tests exercise the same translation paths production uses.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
@@ -33,11 +18,8 @@ import {
 
 const PARENT = "ses-parent";
 
-// Each test owns its run registry (and disposes the poll timer a source
-// left behind), so every assertion is deterministic.
 const disposers: Array<() => void> = [];
 
-/** The run records of the panel under test. */
 let runs: RunRegistry = createRunRegistry();
 
 beforeEach(() => {
@@ -48,25 +30,17 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
 });
 
-/** Resolve after `ms` — the poll interval is real time, so tests wait. */
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** The session-messages client slice the source reads tokens through. */
 interface FakeClient {
-  /** Every `session.messages` call, in order. */
   calls: Array<{ sessionID: string; limit?: number }>;
-  /** The v1 client slice the source consumes. */
   session: {
     messages(options: { sessionID: string; limit?: number }): Promise<unknown>;
   };
 }
 
-/**
- * Build a fake client whose token reads yield `reads` in order (the last
- * value repeating) — `[]` when no read is configured.
- */
 function fakeClient(
   reads: Array<number | undefined> = [],
   options: { fail?: boolean; delayMs?: number } = {},
@@ -95,10 +69,6 @@ function fakeClient(
   return client;
 }
 
-/**
- * Build a fake state slice whose `session.get` reports the given parent
- * links (an unknown id yields nothing, like an unsynced session).
- */
 function fakeState(parentOf: Record<string, string | undefined> = {}): unknown {
   return {
     session: {
@@ -108,7 +78,6 @@ function fakeState(parentOf: Record<string, string | undefined> = {}): unknown {
   };
 }
 
-/** Build a source wired to fakes; its dispose runs after each test. */
 function makeSource(
   overrides: Partial<SubagentSourceDeps> & {
     history?: unknown[];
@@ -130,7 +99,6 @@ function makeSource(
   return source;
 }
 
-/** Wrap a task tool part in the host event envelope. */
 function partEvent(
   sessionID: string,
   part: Record<string, unknown>,
@@ -138,17 +106,12 @@ function partEvent(
   return { properties: { sessionID, part } };
 }
 
-/** Build a task tool part with the given state. */
 function taskPart(
   id: string,
   state: Record<string, unknown>,
 ): Record<string, unknown> {
   return { type: "tool", tool: "task", id, state };
 }
-
-// ---------------------------------------------------------------------------
-// Live part events → registry runs
-// ---------------------------------------------------------------------------
 
 describe("subagent source — live part translation", () => {
   it("registers a running task part as a running run", () => {
@@ -305,12 +268,7 @@ describe("subagent source — live part translation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Label enrichment and terminal absorption
-// ---------------------------------------------------------------------------
-
 describe("subagent source — label enrichment", () => {
-  /** Send a running part fact for `partId` with the given tool state. */
   function send(
     source: SubagentSource,
     partId: string,
@@ -357,7 +315,6 @@ describe("subagent source — label enrichment", () => {
     send(source, partId, { title: "宿主标题", input: { prompt: "提示词" } });
     assert.equal(runs.get(partId)?.label, "宿主标题");
 
-    // A later part update that carries only the prompt must not regress it.
     send(source, partId, { input: { prompt: "提示词" } });
     assert.equal(runs.get(partId)?.label, "宿主标题");
   });
@@ -401,8 +358,6 @@ describe("subagent source — monotone enrichment", () => {
       ),
     );
 
-    // The terminal write waits for the final token read, so the run closes a
-    // tick after the part event.
     await wait(10);
     const run = runs.get(partId);
     assert.equal(run?.status, "done");
@@ -453,12 +408,7 @@ describe("subagent source — monotone enrichment", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Token polling and finalization
-// ---------------------------------------------------------------------------
-
 describe("subagent source — token poll", () => {
-  /** A running part whose child session is `childSession`. */
   function childPart(
     partId: string,
     childSession: string,
@@ -519,9 +469,6 @@ describe("subagent source — token poll", () => {
   });
 
   it("commits the final token read with the terminal transition", async () => {
-    // The registry freezes a finished run, so the last read has to land with
-    // the finish.  It must land IN the finish: an update of its own would
-    // publish a token change no consumer can use.
     const client = fakeClient([500, 999]);
     const source = makeSource({
       client: client as SubagentSourceDeps["client"],
@@ -685,11 +632,6 @@ describe("subagent source — token poll", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Reconcile scan (mount + child-session settlement)
-// ---------------------------------------------------------------------------
-
-/** Build a minimal context message entry holding the given parts. */
 function msg(parts: Array<Record<string, unknown>>): Record<string, unknown> {
   return { info: { role: "assistant", id: "msg_1" }, parts };
 }
@@ -818,9 +760,6 @@ describe("subagent source — reconcile", () => {
   });
 
   it("fills the fields of a run another producer registered", async () => {
-    // A run can already exist when the panel mounts (another producer wrote
-    // it into the same process-level registry): the scan fills what that run
-    // is missing instead of starting a second one.
     runs.start({ id: "part_1", agent: "lynx", parentSession: PARENT });
     const source = makeSource({
       history: [
@@ -1021,16 +960,7 @@ describe("subagent source — reconcile", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Terminal history parts (no live events observed them)
-// ---------------------------------------------------------------------------
-
 describe("subagent source — terminal history restoration", () => {
-  /**
-   * Record the run snapshot of every published change.
-   *
-   * @returns The snapshot log and its unsubscribe function.
-   */
   function watch(): {
     snapshots: Array<{ status?: string; tokens?: number; label?: string }>;
     off: () => void;
@@ -1095,8 +1025,6 @@ describe("subagent source — terminal history restoration", () => {
     });
     await source.reconcile();
 
-    // No wait: the part has no child session, so the restore is complete
-    // once the scan returns.
     const run = runs.get("part_done");
     assert.equal(run?.status, "done");
     assert.equal(run?.endedAt, 900);
@@ -1417,14 +1345,6 @@ describe("subagent source — child session settlement", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Pure part-fact extractors (migrated from the retired TUI module)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// extractAgent
-// ---------------------------------------------------------------------------
-
 describe("extractAgent", () => {
   it("returns subagent_type from input", () => {
     const input = { subagent_type: "beaver" };
@@ -1444,10 +1364,6 @@ describe("extractAgent", () => {
     assert.equal(extractAgent(input as Record<string, unknown>), "42");
   });
 });
-
-// ---------------------------------------------------------------------------
-// extractModel
-// ---------------------------------------------------------------------------
 
 describe("extractModel", () => {
   it("extracts modelID from metadata.model", () => {
@@ -1479,10 +1395,6 @@ describe("extractModel", () => {
     assert.equal(extractModel(meta), undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// extractTitle
-// ---------------------------------------------------------------------------
 
 describe("extractTitle", () => {
   it("returns state.title if present", () => {
@@ -1529,7 +1441,6 @@ describe("extractTitle", () => {
     assert.equal(extractTitle(state), "");
   });
 });
-// ---------------------------------------------------------------------------
 
 describe("extractTimes", () => {
   it("extracts startedAt and endedAt from state.time", () => {
@@ -1595,9 +1506,6 @@ describe("extractTimes", () => {
     assert.equal(result.endedAt, undefined);
   });
 });
-// ---------------------------------------------------------------------------
-// extractContextTokens
-// ---------------------------------------------------------------------------
 
 describe("extractContextTokens", () => {
   it("treats non-numeric token fields as 0 (no string concatenation)", () => {
@@ -1615,9 +1523,6 @@ describe("extractContextTokens", () => {
         },
       },
     ];
-    // The newest assistant (last in array) has string input — coerced
-    // to 0, so its sum is 8064 (cache.read only), and it must win
-    // over the older one.
     assert.equal(
       extractContextTokens(messages as Record<string, unknown>[]),
       8064,
@@ -1752,7 +1657,6 @@ describe("extractContextTokens", () => {
   });
 
   it("skips assistant with partial tokens missing both input and cache", () => {
-    // tokens field exists but both input and cache are absent → sum 0 → skip
     const messages = [
       {
         info: {

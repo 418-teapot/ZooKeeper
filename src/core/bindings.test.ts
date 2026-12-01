@@ -1,11 +1,3 @@
-/**
- * Tests for the capability bindings in `src/core/bindings.ts`.
- *
- * The bindings are the single source of the availability set the planner
- * reads and of the capability values the build step hands to factories.
- * The invariant under test is that the declared keys and the bound record
- * can never disagree, and that a key is never bound to `undefined`.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { capabilityBindings } from "./bindings.js";
@@ -56,8 +48,6 @@ describe("capabilityBindings — bind", () => {
   });
 
   it("binds a by-value handoff target", () => {
-    // The `/go` handoff target is a host fact: each handoff call carries
-    // its own executor, so one target serves the whole process.
     const target = {
       create: async () => ({ id: "s", agent: "a" }),
       installAgent: () => {},
@@ -81,7 +71,7 @@ describe("capabilityBindings — bind", () => {
     const bindings = capabilityBindings({ values: { directory: "/tmp/zoo" } });
 
     const bound = bindings.bind();
-    // @ts-expect-error - a declaration need not cover the whole catalog.
+    // @ts-expect-error
     const complete: Capabilities = bound;
 
     assert.equal(complete.directory, "/tmp/zoo");

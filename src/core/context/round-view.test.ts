@@ -1,12 +1,3 @@
-/**
- * Tests for the round-view cache (`src/core/context/round-view.ts`).
- *
- * Covers: freezing (region text, message metadata, the invocation table
- * and its reverse index, and summary view items all become copied data,
- * so later host or state mutations never reach a published view),
- * publish / read / clear per session, overwrite semantics, and the
- * isolation of two registry instances.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { HostMessage, Invocation, Projection } from "./lens.js";
@@ -18,7 +9,6 @@ import {
 } from "./round-view.js";
 import type { NumberedItem } from "./view-refs.js";
 
-/** A live lens message whose single content region reads a mutable field. */
 function liveMsg(
   role: string,
   holder: { text: string },
@@ -31,7 +21,6 @@ function liveMsg(
   };
 }
 
-/** Build a snapshot over live holders so mutation can be observed. */
 function liveProjection(
   holders: Array<{ text: string }>,
   invocations: Invocation[] = [],
@@ -57,7 +46,6 @@ describe("freezeProjection", () => {
       "第一条",
       "the frozen text is a copy, not a live handle",
     );
-    // The source snapshot still reads live — freezing never mutates it.
     assert.equal(snapshot.messages[0]?.regions[0]?.get(), "被改写了");
   });
 

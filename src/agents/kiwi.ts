@@ -1,13 +1,7 @@
 import { envToolsRules } from "./env-tools.js";
 import { MSG_REF_NO_ECHO } from "./parts.js";
 
-/**
- * Lightweight identity shell for the kiwi agent.
- *
- * Workflows (distillation, contradiction detection, etc.) are provided
- * by skills loaded at task-time.  Kiwi loads the appropriate skill
- * based on the task type described in the calling agent's subagent prompt.
- */
+/** Prompt of the read-only kiwi agent: distills and verifies knowledge. */
 export const KIWI_PROMPT = `<Role>
 你是 kiwi，一个只读的知识分析 agent。你的职责是分析和比较各种知识资料（包括源文档、wiki 页面和具体主张），并将结构化的分析结果返回，调用 agent 会根据你的分析负责所有写入操作。你可以搜索网页、获取外部 URL，以收集分析所需的信息。
 </Role>

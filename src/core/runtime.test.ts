@@ -1,13 +1,3 @@
-/**
- * Tests for the shared runtime start protocol (`src/core/runtime.ts`).
- *
- * The boundary is the start itself: the owner is created before any
- * fallible step, then prepare runs, then publish.  Every real host entry
- * (pi main, pi subagent, OpenCode main) starts through this protocol, so
- * this suite pins the guarantees they inherit: the fixed order, the close
- * handle of a successful start, and a failed start that closes the runtime
- * it created while rethrowing its own error.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../utils/logger.js";
@@ -18,7 +8,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** The cleanup failures a report carries, in order. */
 function reportOf(...errors: unknown[]): CleanupReport {
   return {
     errors: errors.map((error, index) => ({
@@ -29,7 +18,6 @@ function reportOf(...errors: unknown[]): CleanupReport {
   };
 }
 
-/** A runtime owner whose phases record into `calls`. */
 function recordingRuntime(
   calls: string[],
   options: {

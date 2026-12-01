@@ -1,14 +1,3 @@
-/**
- * Tests for the OpenCode process owner (`process.ts`).
- *
- * The OpenCode server plugin and the TUI panel are two entries of one
- * process: the plugin writes the session → agent bindings and the subagent
- * run records, and the panel renders them.  One owner must answer both, and
- * two owners must share nothing.
- *
- * Boundary: `openCodeProcessState()` and `_resetOpenCodeProcessStateForTesting()`,
- * the single process-wide seam the entries go through.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { createProcessState } from "../../core/process-state.js";

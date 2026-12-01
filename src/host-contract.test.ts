@@ -1,19 +1,3 @@
-/**
- * Cross-host contract: a disabled or invalid selection on either host.
- *
- * The two hosts spell their registrations differently, so this suite
- * compares semantics only: which profile-driven capabilities each host
- * exposes, the structured reason the assembly recorded (`selection_invalid`
- * carried by the shared logger), and the always-on surface each host keeps.
- * No event key, capability vocabulary or error string is compared across
- * hosts — an empty capability list and an equal reason object are the
- * contract.
- *
- * Boundary: both host entry surfaces driven end to end (`buildPlugin` for
- * OpenCode, the pi start publisher for pi), because the contract is about
- * what a host gets after the wiring step, not about the assembly internals
- * (covered by `core/compose.test.ts`).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { initPluginLogger } from "./core/config-parse.js";
@@ -30,7 +14,6 @@ afterEach(() => {
   resetPiTestState();
 });
 
-/** The profile both hosts are given. */
 const PROFILE = {
   agents: ["mola"],
   skills: ["wiki-query"],
@@ -39,40 +22,22 @@ const PROFILE = {
   commands: ["go"],
 };
 
-/** The zoo config declaring that profile. */
 const ZOO: Record<string, unknown> = { mode: { poly: PROFILE } };
 
-/**
- * The host role table: only mola is primary, so the product's orchestrator
- * (dolphin) is not enabled by the profile.
- */
 const RAW: Record<string, unknown> = { agent: { mola: { mode: "primary" } } };
 
-/** The structured reason of an invalid selection, as both hosts record it. */
 interface Reason {
   readonly orchestrator: unknown;
   readonly cause: unknown;
   readonly primaries: unknown;
 }
 
-/** One host's observable answer to a selection. */
 interface Observed {
-  /** Names of the profile-driven capabilities the host exposed. */
   readonly capabilities: readonly string[];
-  /** Names of the always-on surfaces the host kept. */
   readonly resident: readonly string[];
-  /** The recorded reason, or `null` when the selection was not invalid. */
   readonly reason: Reason | null;
 }
 
-/**
- * Run one host and read its observation back out of the shared log.
- *
- * The log is reset first so the reason read belongs to this host alone.
- *
- * @param body - Drives the host and returns its capability/resident names.
- * @returns The observation including the recorded invalid reason.
- */
 async function observe(
   body: () => Promise<{
     capabilities: readonly string[];
@@ -95,7 +60,6 @@ async function observe(
   return { capabilities, resident, reason };
 }
 
-/** The OpenCode hook keys that carry profile-driven contributions. */
 const OPENCODE_CAPABILITY_KEYS = [
   "tool.definition",
   "tool",
@@ -106,7 +70,6 @@ const OPENCODE_CAPABILITY_KEYS = [
   "command.execute.before",
 ] as const;
 
-/** The OpenCode hook keys that stay regardless of the selection. */
 const OPENCODE_RESIDENT_KEYS = [
   "config",
   "dispose",
@@ -114,13 +77,6 @@ const OPENCODE_RESIDENT_KEYS = [
   "experimental.chat.system.transform",
 ] as const;
 
-/**
- * Observe the OpenCode host for one zoo config.
- *
- * @param zoo - The zoo config; an empty one declares no profile.
- * @param agentTable - The host `config.agent` table served to the pre-read.
- * @returns The OpenCode observation.
- */
 function observeOpenCode(
   zoo: Record<string, unknown>,
   agentTable: Record<string, unknown>,
@@ -144,16 +100,8 @@ function observeOpenCode(
   });
 }
 
-/**
- * Observe the pi host for one zoo config.
- *
- * @param zoo - The zoo config; an empty one declares no profile.
- * @returns The pi observation.
- */
 function observePi(zoo: Record<string, unknown>): Promise<Observed> {
   return observe(async () => {
-    // The pi entry point initialises the logger before composing; mirror it
-    // so the observation reads the same log the real host writes.
     initPluginLogger(zoo, "pi");
     const api = mockApi();
     await startPi(piScope(zoo, RAW), api as any);
@@ -172,10 +120,6 @@ function observePi(zoo: Record<string, unknown>): Promise<Observed> {
 
 describe("host contract — disabled selection", () => {
   it("closes every profile-driven capability on both hosts", async () => {
-    // An empty zoo config declares no profile: the profile-driven surfaces
-    // of both hosts stay closed, while each host keeps its own resident
-    // surface (its infrastructure hooks / its notice renderer and
-    // handlers).
     const openCode = await observeOpenCode({}, {});
     const pi = await observePi({});
 
@@ -187,7 +131,6 @@ describe("host contract — disabled selection", () => {
   });
 
   it("records no invalid reason on either host", async () => {
-    // "Not configured" is not a failure, so neither host logs a reason.
     const openCode = await observeOpenCode({}, {});
     const pi = await observePi({});
 
@@ -216,8 +159,6 @@ describe("host contract — invalid selection (orchestrator not enabled)", () =>
     });
     const pi = await observePi(ZOO);
 
-    // The literal is the independent source: dolphin is the product's
-    // orchestrator, the profile enables only mola.
     const expected: Reason = {
       orchestrator: "dolphin",
       cause: "not-enabled",

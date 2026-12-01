@@ -1,16 +1,3 @@
-/**
- * Tests for the todo-continuation hook unit.
- *
- * Locks the descriptor shape and the `onSettled` contribution's
- * judgment-as-read contract: the handler reads the session's todos
- * through the injected source and returns the todo strategy's verdict —
- * waking on an active list (activity is not the strategy's concern),
- * silencing on an empty list, no active work, or a missing todo source,
- * propagating block reasons into the wake text, and that a missing
- * continuation config contributes no handler at all.  The engine-level
- * interlocks (not-settled, budget-exhausted, awaiting-progress lock) are
- * covered at the core layer (`src/core/loop/engine.test.ts`).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ModeProfile } from "../../core/config-types.js";
@@ -21,7 +8,6 @@ import { storeSource } from "../../testkits/hooks.js";
 import { CONTINUATION_PROMPT } from "./decide.js";
 import { unit } from "./index.js";
 
-/** A todo list with work in flight. */
 const ACTIVE_PHASES: TodoPhase[] = [
   {
     name: "Implement",
@@ -32,12 +18,10 @@ const ACTIVE_PHASES: TodoPhase[] = [
   },
 ];
 
-/** A fully settled todo list (no active work). */
 const DONE_PHASES: TodoPhase[] = [
   { name: "Implement", tasks: [{ content: "Ship it", status: "completed" }] },
 ];
 
-/** An active task alongside one blocked on the user, with its reason. */
 const MIXED_PHASES: TodoPhase[] = [
   {
     name: "Deploy",
@@ -52,7 +36,6 @@ const MIXED_PHASES: TodoPhase[] = [
   },
 ];
 
-/** Assemble a partial deps object for unit-level tests. */
 function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
   return {
     limits: {},
@@ -64,13 +47,6 @@ function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
   } as unknown as Partial<Capabilities>;
 }
 
-/**
- * Compose the unit and run its `onSettled` handler with the given inputs.
- *
- * @param deps - Dependencies handed to `unit.create`.
- * @param hadActivity - Whether the settled turn made any tool call.
- * @returns The handler's decision.
- */
 async function settle(deps: Partial<Capabilities>, hadActivity = true) {
   const composed = unit.create(deps, facts());
   assert.equal(composed.onSettled.length, 1);

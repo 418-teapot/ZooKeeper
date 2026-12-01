@@ -1,15 +1,3 @@
-/**
- * Tests for the pi tool host (`src/adapters/pi/tool-host.ts`).
- *
- * Covers: session id resolution from the tool execution context, the
- * deliberate absence of a host history fallback (pi's context-entry read
- * is not the ordinal space the `context` event projects), best-effort
- * notification via pi's `appendEntry` channel (`zoo-notice` custom
- * entries, including missing appendEntry and thrown appendEntry), and the
- * transient `toast` port through the ui of the session the call names
- * (message rendering, per-session routing, silent drop without a UI
- * surface, and swallowed failures).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
@@ -20,7 +8,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** A session context whose ui records the notices it receives. */
 function sessionCtx(notices: string[]): unknown {
   return {
     ui: {
@@ -33,9 +20,6 @@ function sessionCtx(notices: string[]): unknown {
 
 describe("createPiToolHost", () => {
   it("offers no history fallback (the tools read the transform's round view)", () => {
-    // pi's buildContextEntries channel is a different ordinal space than
-    // the one the context event projects, so the host must not expose it
-    // as a fallback — a regression here silently resurrects the bug.
     const host = createPiToolHost(createPiSessionContexts());
     assert.equal(host.fetchHistory, undefined);
   });
@@ -64,7 +48,7 @@ describe("createPiToolHost", () => {
     const host = createPiToolHost(createPiSessionContexts(), () => {
       throw new Error("session gone");
     });
-    await host.notify("s", "boom"); // must not throw
+    await host.notify("s", "boom");
 
     const logs = _getBufferForTesting().filter(
       (entry) => entry.event === "notify_failed",
@@ -122,7 +106,6 @@ describe("toast (pi ui.notify channel)", () => {
     contexts.bind("sess-1", sessionCtx(notices));
     const host = createPiToolHost(contexts);
 
-    // Fail closed: an unknown session never borrows another session's ui.
     assert.doesNotThrow(() =>
       host.toast?.("sess-2", { source: "x", level: "info", text: "hi" }),
     );
@@ -130,14 +113,12 @@ describe("toast (pi ui.notify channel)", () => {
   });
 
   it("silently drops when the context carries no ui.notify", () => {
-    // ui present, notify absent (print mode).
     const contexts = createPiSessionContexts();
     contexts.bind("s", { ui: {} });
     const host = createPiToolHost(contexts);
     assert.doesNotThrow(() =>
       host.toast?.("s", { source: "x", level: "info", text: "hi" }),
     );
-    // Whole context absent.
     const bare = createPiToolHost(createPiSessionContexts());
     assert.doesNotThrow(() =>
       bare.toast?.("s", { source: "x", level: "info", text: "hi" }),

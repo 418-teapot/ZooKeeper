@@ -1,16 +1,3 @@
-/**
- * Tests for the lens context report producer (`computeContextReportLens`)
- * and the folded transcript materializer (`foldedLensTranscript`).
- *
- * Fixtures are built directly as lens `HostMessage`s (through the core
- * testkit), so the tests no longer depend on the OpenCode v1 adapter.
- * Expected reports are hand-computed literals from the estimator
- * definition (CJK /1.5, other /4, per-region ceil) and the API-usage
- * rules, independent of the producer's own arithmetic.  Covered:
- * multi-turn dialog with cache usage, hidden messages, no completed
- * assistant, compaction boundary, pruned tool placeholder, and the
- * zero-denominator cache case.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -31,11 +18,6 @@ import { buildProtectionMap, type ProtectionMap } from "./protection-map.js";
 import { materializeEffectiveMarks } from "./release.js";
 import { markKey, type SessionState } from "./state.js";
 
-// ---------------------------------------------------------------------------
-// Fixture helper
-// ---------------------------------------------------------------------------
-
-/** Build a host-native compaction summary message. */
 function compactionMsg(text: string): HostMessage {
   return {
     role: "assistant",
@@ -44,10 +26,6 @@ function compactionMsg(text: string): HostMessage {
     compaction: true,
   };
 }
-
-// ---------------------------------------------------------------------------
-// computeContextReportLens
-// ---------------------------------------------------------------------------
 
 describe("computeContextReportLens", () => {
   it("returns an all-zero report for an empty transcript", () => {
@@ -61,8 +39,6 @@ describe("computeContextReportLens", () => {
   });
 
   it("uses the last completed assistant as exact and the tail as heuristic", () => {
-    // user "Hello" (5 → 2); assistant usage {input:200, output:50} (exact
-    // 250) text "OK"; trailing user text lands in the heuristic.
     const messages: HostMessage[] = [
       makeMsg("user", ["Hello"]),
       makeAssistantMsg({ text: "OK", usage: { input: 200, output: 50 } }),
@@ -71,7 +47,7 @@ describe("computeContextReportLens", () => {
       total: 250,
       exact: 250,
       heuristic: 0,
-      cacheHitRate: 0, // read 0 / (input 200 + 0 + 0)
+      cacheHitRate: 0,
       categories: { user: 2, assistant: 50, tool: 0, system: 198 },
     });
   });
@@ -93,8 +69,8 @@ describe("computeContextReportLens", () => {
 
   it("falls back to pure heuristics without a completed assistant", () => {
     const messages: HostMessage[] = [
-      makeMsg("user", ["Hello"]), // ceil(5/4) = 2
-      makeAssistantMsg({ text: "thinking" }), // ceil(8/4) = 2
+      makeMsg("user", ["Hello"]),
+      makeAssistantMsg({ text: "thinking" }),
     ];
     assert.deepEqual(computeContextReportLens(messages), {
       total: 4,
@@ -116,12 +92,6 @@ describe("computeContextReportLens", () => {
   });
 
   it("restricts categories to the last compaction boundary", () => {
-    // Pre-boundary: user "Old question" (12 → 3), assistant
-    // {input:1000, output:200}, both excluded from categories.
-    // Boundary: compaction summary "Previous conversation condensed"
-    // (31 → 8, no API output → heuristic fallback).
-    // Post-boundary: user "New question" (12 → 3), assistant
-    // {input:300, output:60}.  Total = exact 360 (last completed).
     const messages: HostMessage[] = [
       makeMsg("user", ["Old question"]),
       makeAssistantMsg({
@@ -145,10 +115,8 @@ describe("computeContextReportLens", () => {
   });
 
   it("counts a pruned tool output as input plus placeholder", () => {
-    // tool input "echo pruned" (11 → 3); output is the pruned placeholder
-    // (77 chars → 20 tokens).  Assistant API output 100.
     const messages: HostMessage[] = [
-      makeMsg("user", ["Run command"]), // 11 → 3
+      makeMsg("user", ["Run command"]),
       makeToolMsg("bash", "echo pruned", PRUNED_TOOL_OUTPUT_REPLACEMENT, {
         usage: { input: 500, output: 100 },
       }),
@@ -168,21 +136,6 @@ describe("computeContextReportLens", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// effective prune marks over a storage transcript
-// ---------------------------------------------------------------------------
-
-/**
- * The host keeps the pre-prune original text in storage and writes the
- * placeholder only into the model-bound copy, so a report over storage
- * must overlay the effective marks itself.  These tests run the exact
- * caller pipeline (`computeContextReportLens(materializeEffectiveMarks(
- * messages, state, protection))`) and assert the tool category against
- * hand-computed literals: an unprotected pruned call counts `input +
- * placeholder`, a protected one keeps its raw output, pending or absent
- * marks leave the raw output in place, and a region that is already a
- * placeholder is not counted twice.
- */
 describe("computeContextReportLens over a marks-overlaid transcript", () => {
   const reportOver = (
     messages: HostMessage[],
@@ -193,18 +146,15 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
       materializeEffectiveMarks(messages, state, protection),
     );
 
-  /** A user turn plus one tool call whose output is still the original. */
   function rawToolTranscript(): HostMessage[] {
     return [
-      makeMsg("user", ["Run command"]), // 11 → 3
+      makeMsg("user", ["Run command"]),
       makeToolMsg("bash", "echo pruned", "raw output text", {
-        // 11 → 3 (input); 15 → 4 (raw output)
         usage: { input: 500, output: 100 },
       }),
     ];
   }
 
-  /** Both protection windows disabled: ordinal 1 is outside the tail. */
   function emptyWindow(messages: HostMessage[]): ProtectionMap {
     return buildProtectionMap(messages, 0, 0);
   }
@@ -224,9 +174,7 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
     const messages = rawToolTranscript();
     const report = reportOver(messages, state, emptyWindow(messages));
 
-    // tool = input "echo pruned" (3) + placeholder (77 → 20) = 23
     assert.equal(report.categories.tool, 23);
-    // total is exact only (the tool message is the last completed assistant).
     assert.equal(report.total, 600);
   });
 
@@ -245,7 +193,6 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
     const messages = rawToolTranscript();
     const report = reportOver(messages, state, emptyWindow(messages));
 
-    // tool = input "echo pruned" (3) + raw output (15 → 4) = 7
     assert.equal(report.categories.tool, 7);
   });
 
@@ -268,15 +215,12 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
       }),
     );
 
-    // The last message is the active tail, so release writes no
-    // placeholder there and the mark's raw output stays visible.
     const report = reportOver(
       messages,
       state,
       buildProtectionMap(messages, 1, 0),
     );
 
-    // tool = input "echo pruned" (3) + raw output (15 → 4) = 7
     assert.equal(report.categories.tool, 7);
   });
 
@@ -295,7 +239,6 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
 
     const report = reportOver(messages, state, emptyWindow(messages));
 
-    // tool = input "echo pruned" (3) + placeholder (77 → 20) = 23
     assert.equal(report.categories.tool, 23);
   });
 
@@ -313,7 +256,6 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
 
     const report = reportOver(rawToolTranscript(), state, undefined);
 
-    // No map means no known write target: the stored original stands.
     assert.equal(report.categories.tool, 7);
   });
 
@@ -337,14 +279,9 @@ describe("computeContextReportLens over a marks-overlaid transcript", () => {
 
     const report = reportOver(messages, state, emptyWindow(messages));
 
-    // placeholder counted once: input 3 + placeholder 20 = 23 (not 40).
     assert.equal(report.categories.tool, 23);
   });
 });
-
-// ---------------------------------------------------------------------------
-// foldedLensTranscript — folded view materialization
-// ---------------------------------------------------------------------------
 
 describe("foldedLensTranscript", () => {
   it("returns undefined when no item is a summary", () => {
@@ -381,7 +318,6 @@ describe("foldedLensTranscript", () => {
       folded[0].regions[0].get(),
       "[Block b7 · 1 条]\nsummary [0, 1)",
     );
-    // Original items copy by ordinal reference; a unit may span messages.
     assert.equal(folded[1], messages[1]);
     assert.equal(folded[2], messages[2]);
   });

@@ -1,19 +1,3 @@
-/**
- * Unit tests for the pi lane host seam (`host.ts`).
- *
- * Covers the seam methods that the smoke scenario does not drive:
- * call-id → mark-target resolution under the pi lens mapping (linked
- * toolResult, bare toolCall fallback, unknown id), plan
- * landing over the pi transcript (span hashing, absent-id no-op, empty
- * transcript no-op), and the tool path through the REAL pi tool host
- * (compress / decompress dispatch with their loud Chinese guidance
- * errors).  The production-entry transform and the model-limit nudge
- * flow are covered by the PI-SMOKE-01 scenario and the smoke tests in
- * `snapshots.test.ts`.
- *
- * @module
- */
-
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import type { PiAgentMessage } from "../../../../src/adapters/pi/types.js";
 import type { RuntimeFlaggedState } from "../../../../src/core/context/runtime.js";
@@ -30,7 +14,6 @@ import {
   userMsg,
 } from "./messages.js";
 
-/** Test-owned storage root the tool path and plan landing write into. */
 const SANDBOX = createPipelineSandbox("pi-host");
 
 beforeEach(() => {
@@ -41,14 +24,12 @@ afterAll(() => {
   SANDBOX.dispose();
 });
 
-/** The committed state of a session in the sandbox instance. */
 function stateOf(sessionID: string): RuntimeFlaggedState {
   const state = SANDBOX.runtime.read(permitFor(sessionID), (draft) => draft);
   if (state === undefined) throw new Error(`no committed state: ${sessionID}`);
   return state;
 }
 
-/** A small view: user, assistant toolCall, linked toolResult, assistant. */
 function toolView(): PiAgentMessage[] {
   return [
     userMsg("hello"),
@@ -64,7 +45,6 @@ describe("pi host — resolveMarkTarget", () => {
   test("resolves a call id to its linked toolResult's tool-output region", () => {
     const host = createPiPipelineHost(SANDBOX);
     const target = host.resolveMarkTarget(toolView(), "c1");
-    // The region's current text is the mark's content snapshot.
     expect(target).toEqual({ ordinal: 2, regionIndex: 0, text: "total 12" });
   });
 
@@ -77,8 +57,6 @@ describe("pi host — resolveMarkTarget", () => {
         toolCallPart("c9", "bash", { cmd: "ls" }),
       ]),
     ];
-    // The thinking block occupies region 0; the toolCall block is the
-    // second content block → tool-input region index 1.
     const target = host.resolveMarkTarget(messages, "c9");
     expect(target).toEqual({
       ordinal: 1,

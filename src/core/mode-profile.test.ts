@@ -1,13 +1,3 @@
-/**
- * Tests for `parseModeProfile` in `src/core/config-parse.ts`.
- *
- * Covers: absent / empty / ambiguous / non-object `zoo.mode`, valid
- * single-profile parsing with all five category lists, absent categories
- * (empty lists — no defaults), invalid categories (whole-profile discard
- * with exactly one warn), unknown-key tolerance, empty arrays, and
- * multi-profile selection from the mode state file (`~/.zoo/mode.json`,
- * overridable via `ZOO_MODE_FILE`).
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -22,7 +12,6 @@ afterEach(() => {
   delete process.env.ZOO_MODE_FILE;
 });
 
-/** The poly profile with every category populated. */
 const POLY_PROFILE = {
   agents: ["dolphin", "mola", "beaver", "lynx", "spider", "eagle", "kiwi"],
   skills: [
@@ -52,10 +41,6 @@ const POLY_PROFILE = {
 function warnsOf(event: string): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter((e) => e.event === event);
 }
-
-// ---------------------------------------------------------------------------
-// Absent / malformed zoo.mode
-// ---------------------------------------------------------------------------
 
 describe("parseModeProfile — absent or malformed zoo.mode", () => {
   it("returns null when zoo.mode is absent", () => {
@@ -115,10 +100,6 @@ describe("parseModeProfile — absent or malformed zoo.mode", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Valid profiles
-// ---------------------------------------------------------------------------
-
 describe("parseModeProfile — valid profiles", () => {
   it("parses a full profile with all five category lists", () => {
     const result = parseModeProfile({ mode: { poly: POLY_PROFILE } });
@@ -163,12 +144,7 @@ describe("parseModeProfile — valid profiles", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Multi-profile selection from the mode state file
-// ---------------------------------------------------------------------------
-
 describe("parseModeProfile — multi-profile selection", () => {
-  /** Two declared profiles: the full poly one and a slim mono one. */
   const TWO_PROFILES = {
     poly: POLY_PROFILE,
     mono: {
@@ -271,9 +247,6 @@ describe("parseModeProfile — multi-profile selection", () => {
     };
     const result = parseModeProfile({ mode: profiles });
 
-    // Mirror the parser's reading of the default file so the assertion
-    // is deterministic on any machine: a present valid file selects the
-    // profile it names; a missing/malformed one fails closed with a warn.
     let expected: string | null = null;
     try {
       const parsed = JSON.parse(
@@ -296,10 +269,6 @@ describe("parseModeProfile — multi-profile selection", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Invalid categories — whole-profile discard
-// ---------------------------------------------------------------------------
 
 describe("parseModeProfile — invalid categories", () => {
   it("returns null + warn when a category is not an array", () => {

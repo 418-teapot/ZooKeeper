@@ -1,12 +1,3 @@
-/**
- * Self-tests for the result model: checks, scenario timing, the suite exit
- * code and artifact retention.
- *
- * A harness that cannot fail is worthless, so the negative paths are
- * asserted directly: a failed check must fail the suite, must name the
- * artifacts to keep, and must be visible in the report.
- */
-
 import { describe, expect, test } from "bun:test";
 import type { ScenarioReport, SuiteHost } from "./checks.js";
 import {
@@ -18,12 +9,10 @@ import {
   summarize,
 } from "./checks.js";
 
-/** Host marker used in the report banner. */
 const HOST: SuiteHost = {
   piBinary: "/usr/local/bin/pi",
 };
 
-/** Build one scenario report with the given checks. */
 function scenario(
   id: string,
   checks: ScenarioReport["checks"],
@@ -127,7 +116,6 @@ describe("suiteExitCode", () => {
   });
 });
 
-/** Passing scenario whose checks carry a detail and an evidence file. */
 function passingScenario(id: string): ScenarioReport {
   const sink = new CheckSink(id);
   sink.add({
@@ -141,7 +129,6 @@ function passingScenario(id: string): ScenarioReport {
   return scenario(id, sink.checks);
 }
 
-/** Failing scenario whose check carries a detail and an evidence file. */
 function failingScenario(
   id: string,
   overrides: Partial<ScenarioReport> = {},
@@ -303,7 +290,6 @@ describe("shouldRetainArtifacts", () => {
 });
 
 describe("renderArtifactNotice", () => {
-  /** Summary path used in the notices. */
   const SUMMARY = "/tmp/suite/summary.json";
 
   test("stays silent once a successful default run deleted its root", () => {

@@ -1,22 +1,3 @@
-/**
- * Tests for the loop engine (`engine.ts`).
- *
- * Locks the cause interlock (a non-settled turn returns `null` before any
- * strategy runs with its own logged reason), the per-strategy budget
- * interlock (a strategy whose allowance is spent is logged
- * `budget-exhausted` with its name and skipped so later strategies may
- * still win), the per-(session, strategy) awaiting-progress lock (a
- * delivered wake skips that strategy's later no-activity settles
- * without spending budget while other strategies are still consulted;
- * any tool activity releases every lock of the session), the
- * first-wake selection, per-handler crash isolation, the fail-closed
- * `null` for an all-silent or empty strategy list, and the per-session
- * bookkeeping (`record` / `reset` / `used`) of the session handles.
- *
- * The engine holds the strategies only: a session handle owns its
- * session's counters and lock, so two handles never observe each other's
- * state and a dropped handle takes its state with it.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { restoreEnv, saveEnv } from "../../testkits/env.js";
@@ -36,14 +17,12 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** A settled request whose turn made a tool call. */
 const REQUEST: SettleRequest = {
   cause: "settled",
   hadActivity: true,
   signal: new AbortController().signal,
 };
 
-/** Build a named contribution from a judging function. */
 function handler(
   name: string,
   fn: (input: { sessionID: string; hadActivity: boolean }) => Promise<Decision>,
@@ -52,7 +31,6 @@ function handler(
   return { name, maxWakes, handle: fn };
 }
 
-/** The interlock reason logged for the last `settle_interlock` entry. */
 function interlockReason(): unknown {
   const entries = _getBufferForTesting().filter(
     (entry) => entry.event === "settle_interlock",
@@ -119,10 +97,6 @@ describe("createLoopEngine — budget interlock", () => {
   });
 
   it("reports budget-exhausted before the strategy handler runs", async () => {
-    // The budget interlock runs before the strategy, so an exhausted
-    // budget is the logged reason even when the strategy would silence
-    // with its own gate reason.  The activity releases the lock, so the
-    // budget is the only gate left.
     let consulted = false;
     const engine = createLoopEngine([
       handler(
@@ -153,7 +127,6 @@ describe("createLoopEngine — budget interlock", () => {
   });
 
   it("cards each strategy's budget separately", async () => {
-    // `spent` is out of budget; `fresh` still has an allowance and wins.
     let spentConsulted = false;
     const engine = createLoopEngine([
       handler(
@@ -263,7 +236,6 @@ describe("createLoopEngine — convergence", () => {
 });
 
 describe("createLoopEngine — awaiting-progress lock", () => {
-  /** A waker engine with a consultation counter that can be re-zeroed. */
   function wakerEngine(): {
     session: ReturnType<ReturnType<typeof createLoopEngine>["createSession"]>;
     consulted: () => number;
@@ -309,8 +281,6 @@ describe("createLoopEngine — awaiting-progress lock", () => {
   });
 
   it("skips only the locked strategy and still consults unlocked ones", async () => {
-    // The collateral-damage case: a text-only reply to A's wake must
-    // not silence B's legitimate wake on the same session.
     const consulted: string[] = [];
     const engine = createLoopEngine([
       handler("locked-a", async () => {
@@ -472,9 +442,6 @@ describe("createLoopEngine — session isolation", () => {
     released.record("a");
     assert.equal(released.used("a"), 2);
 
-    // A new session scope of the same id builds a new handle: the released
-    // scope's counters are unreachable, so no cap or disposer has to clear
-    // them.
     const reopened = engine.createSession("s1");
     assert.equal(reopened.used("a"), 0);
     assert.equal(released.used("a"), 2, "the dropped handle stays inert");
@@ -529,8 +496,6 @@ describe("createLoopEngine — cancelled settle", () => {
   });
 
   it("records no strategy silence when the stop lands before the verdict", async () => {
-    // A strategy that answers after the stop reached it reports nothing:
-    // its silence belongs to a cancelled settle, not to the strategy.
     const controller = new AbortController();
     let secondConsulted = false;
     const engine = createLoopEngine([
@@ -561,7 +526,6 @@ describe("createLoopEngine — cancelled settle", () => {
   });
 
   it("logs no handler crash when the stop rejects the strategy", async () => {
-    // The abort reason is the strategy abandoning its work, not a crash.
     const controller = new AbortController();
     const engine = createLoopEngine([
       handler("aborter", async () => {

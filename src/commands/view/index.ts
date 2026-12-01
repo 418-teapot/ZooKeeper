@@ -1,34 +1,8 @@
-/**
- * `/view` command unit barrel export.
- *
- * Contributes the `/view` command: it reads the session's current
- * conversation, runs the context transform's own phases over a copy of the
- * session state, and presents the resulting message view — the `mN` lines
- * the next transform will send.  Nothing is required from an earlier
- * round, and nothing is written: no state, no store, no published view, no
- * notice.
- *
- * The unit needs the view host, which only a host with a width-aware
- * client renders (pi).  A host that cannot bind it contributes no command,
- * so the command never registers where it could not be drawn (fail-closed,
- * the same rule the other host-only units follow).
- *
- * @module
- */
-
 import { previewRound } from "../../core/context/pipeline.js";
 import { formatViewPage } from "../../core/context/view-page.js";
 import { defineCommand } from "../../core/unit.js";
 
-/**
- * `/view` command unit descriptor.
- *
- * The command contribution previews the transform's output and hands the
- * composed page's complete logical lines to the view host, which owns the
- * final width.  A session whose host cannot name its conversation, or one
- * that holds no message, presents the formatter's hint instead of an empty
- * page.
- */
+/** Registry unit of the /view command, which prints the round view page. */
 export const unit = defineCommand({
   name: "view",
   needs: ["adapter", "contextConfig", "contextRuntime", "viewHost"],
@@ -49,6 +23,7 @@ export const unit = defineCommand({
             caps.viewHost.present(
               input.sessionID,
               formatViewPage(
+                // Runs on a cloned state and publishes nothing.
                 previewRound({
                   runtime: caps.contextRuntime,
                   sessionId: input.sessionID,

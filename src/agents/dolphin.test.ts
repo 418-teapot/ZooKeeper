@@ -1,10 +1,3 @@
-/**
- * Tests for the mode-conditional dolphin prompt builder.
- *
- * Covers the poly/mono mode gate, the prompt sections that must remain
- * available in each mode, shared Chinese communication guidance, continuation
- * handling, and the unit descriptor's `uses` projection.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ORCHESTRATOR_AGENT_NAME } from "../core/orchestrator.js";
@@ -16,7 +9,6 @@ import {
   unit,
 } from "./dolphin.js";
 
-/** Minimal deps for unit descriptor instantiation. */
 const DEPS: Partial<Capabilities> = {
   limits: {},
   contextConfig: {},
@@ -24,7 +16,6 @@ const DEPS: Partial<Capabilities> = {
   resolveAgent: () => undefined,
 };
 
-/** Poly selection: beaver + lynx + spider present. */
 const POLY_AGENTS: readonly string[] = [
   "dolphin",
   "mola",
@@ -35,21 +26,17 @@ const POLY_AGENTS: readonly string[] = [
   "kiwi",
 ];
 
-/** Mono selection: no beaver / lynx / spider. */
 const MONO_AGENTS: readonly string[] = ["dolphin", "mola"];
 
-/** The continuation note shared by both prompt variants. */
 const CONTINUATION_NOTE =
   "- 本轮结束时仍有未完成的待办事项，系统会自动唤醒你继续工作，并受有限的提醒次数约束。不要为了结束本轮而仓促收尾。如需用户作出决定才能继续，请使用结构化的 ask/question 工具提问；直接以纯文本提问可能无法暂停自动续写。";
 
-/** Extract one <Tag>...</Tag> section verbatim from a prompt. */
 function section(text: string, name: string): string {
   const match = new RegExp(`<${name}>[\\s\\S]*?</${name}>`).exec(text);
   assert.ok(match, `<${name}> section must exist`);
   return match[0];
 }
 
-/** Assert that top-level prompt sections appear in the expected order. */
 function assertSectionOrder(text: string, names: string[]): void {
   let previous = -1;
   for (const name of names) {
@@ -208,7 +195,6 @@ describe("buildDolphinPrompt", () => {
 });
 
 describe("dolphin prompt variant defaults", () => {
-  /** Base and gpt wordings, written out independently of the constants. */
   const BASE_WORKFLOW = "- 获取新证据：委派给职责匹配的可用 agent；";
   const BASE_CONTRACT =
     "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";

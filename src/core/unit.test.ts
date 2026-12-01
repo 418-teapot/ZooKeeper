@@ -1,16 +1,3 @@
-/**
- * Tests for the `define*` unit helpers in `src/core/unit.ts`.
- *
- * The helpers are the boundary every unit registration goes through: a
- * factory names only what it contributes and the descriptor returns the
- * complete contribution set.  Each case therefore asserts the
- * descriptor's `create` output — the shape the composition engine reads —
- * rather than the factory body.
- *
- * The `UnitCaps` and `define*` cases are compile-time contracts: their
- * `@ts-expect-error` directives are the assertions, so `tsc --noEmit`
- * fails when a declaration becomes more permissive than stated.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { facts } from "../testkits/compose.js";
@@ -26,16 +13,12 @@ import {
   type UnitCaps,
 } from "./unit.js";
 
-/** The capability bag the factories see; the units below declare none. */
 const CAPS: Partial<Capabilities> = {};
 
-/** An empty selection-facts projection. */
 const ACTIVE_SET = facts();
 
-/** A selection with one selected tool — the facts the cases below read. */
 const USES = facts({ tools: ["compress"] });
 
-/** A read-only todo source passed into the capability cases below. */
 const TODO_SOURCE: TodoSource = async () => [];
 
 describe("defineHook", () => {
@@ -237,29 +220,20 @@ describe("definePromptAgent", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Compile-time capability contracts
-// ---------------------------------------------------------------------------
-
 describe("UnitCaps", () => {
   it("makes every needs key required", () => {
-    // The annotation is the assertion: the slice that omits the declared
-    // need must not compile, and the slice that carries it must.
-    const withoutNeed = (): UnitCaps<["directory"], []> =>
-      // @ts-expect-error - a declared need is a required property.
+    const _withoutNeed = (): UnitCaps<["directory"], []> =>
+      // @ts-expect-error
       ({});
     const withNeed = (): UnitCaps<["directory"], []> => ({
       directory: "/tmp/zoo",
     });
 
-    assert.equal(typeof withoutNeed, "function");
     assert.deepEqual(withNeed(), { directory: "/tmp/zoo" });
   });
 
   it("leaves every wants key optional", () => {
     const withoutWant: UnitCaps<[], ["toolHost"]> = {};
-    // A `wants` key stays absent even though the catalog requires the
-    // field.
     const withoutWantPort: UnitCaps<[], ["todoSource"]> = {};
 
     assert.deepEqual(withoutWant, {});
@@ -267,13 +241,11 @@ describe("UnitCaps", () => {
   });
 
   it("excludes a capability key the unit did not declare", () => {
-    const withUndeclaredPort = (): UnitCaps<["directory"], []> => ({
+    const _withUndeclaredPort = (): UnitCaps<["directory"], []> => ({
       directory: "/tmp/zoo",
-      // @ts-expect-error - the slice carries only the declared keys.
+      // @ts-expect-error
       toolHost: {},
     });
-
-    assert.equal(typeof withUndeclaredPort, "function");
   });
 });
 
@@ -283,7 +255,6 @@ describe("define* — needs declaration", () => {
       name: "probe",
       needs: ["todoSource"],
       create: (caps) => {
-        // The assignment is the assertion: `undefined` does not fit here.
         const source: TodoSource = caps.todoSource;
         return {
           afterExec: [
@@ -304,22 +275,21 @@ describe("define* — needs declaration", () => {
   });
 
   it("rejects a definition that omits needs", () => {
-    // Every helper requires the list; each directive below is the assertion.
     const definitions = [
       () =>
-        // @ts-expect-error - needs is required.
+        // @ts-expect-error
         defineAgent({ name: "a", create: () => ({ prompt: "p" }) }),
       () =>
-        // @ts-expect-error - needs is required.
+        // @ts-expect-error
         defineSkill({
           name: "s",
           create: () => ({ kind: "skill", skills: [] }),
         }),
       () =>
-        // @ts-expect-error - needs is required.
+        // @ts-expect-error
         defineHook({ name: "h", create: () => ({}) }),
       () =>
-        // @ts-expect-error - needs is required.
+        // @ts-expect-error
         defineTool({
           name: "t",
           create: () => ({
@@ -328,44 +298,36 @@ describe("define* — needs declaration", () => {
           }),
         }),
       () =>
-        // @ts-expect-error - needs is required.
+        // @ts-expect-error
         defineCommand({
           name: "c",
           create: () => ({ kind: "command", commands: [] }),
         }),
     ];
 
-    // One thunk per helper: all five must stay covered.
     assert.equal(definitions.length, 5);
   });
 });
 
 describe("capability ports — consumer surface", () => {
   it("exposes only the run operations the subagent tool writes", () => {
-    // The factory body never runs: the directives are the assertion, so a
-    // port that widened back to the whole registry fails `tsc --noEmit`.
-    const consume = (runs: Capabilities["runs"]): void => {
+    const _consumeRuns = (runs: Capabilities["runs"]): void => {
       runs.start({ id: "run-1", agent: "lynx", parentSession: "s1" });
       runs.update("run-1", { currentTool: "read" });
       runs.finish("run-1", { status: "done" });
-      // @ts-expect-error - creating a scope is assembly work, not a
-      // consumer operation.
+      // @ts-expect-error
       runs.createScope();
     };
-
-    assert.equal(typeof consume, "function");
   });
 
   it("exposes only the todo-store operations the todo tool calls", () => {
-    const consume = (store: Capabilities["todoStore"]): void => {
+    const _consumeTodoStore = (store: Capabilities["todoStore"]): void => {
       void store.serialize(async () => {
         const phases = await store.get("s1");
         store.set("s1", phases);
       });
-      // @ts-expect-error - cache invalidation belongs to the host adapter.
+      // @ts-expect-error
       store.invalidate("s1");
     };
-
-    assert.equal(typeof consume, "function");
   });
 });

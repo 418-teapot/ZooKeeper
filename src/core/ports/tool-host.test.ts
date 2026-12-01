@@ -1,11 +1,3 @@
-/**
- * Tests for the host tool-services port (`tool-host.ts`).
- *
- * Boundary: the toast message formatter both host adapters render into
- * their UI surface — the `[zoo][source]` tag and the payload text.  The
- * host ports that deliver the rendered string are the adapters' concern
- * and stay covered by their own tool-host tests.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { formatToastMessage } from "./tool-host.js";

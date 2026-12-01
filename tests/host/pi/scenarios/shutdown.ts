@@ -1,21 +1,8 @@
-/**
- * Core scenario 6: ordered shutdown and no leftover state.
- *
- * Closing stdin is the documented orderly shutdown.  This scenario asserts
- * it from the filesystem after the process is gone: the session file is
- * finalized under the isolated session directory, the plugin log stays
- * inside the isolated HOME, `session_shutdown(quit)` is the last extension
- * event, and no process survives.  Locating product state inside the
- * scenario root is also what proves the isolation of session, log and
- * storage paths.
- */
-
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { MARKERS, PLAN_EMPTY_TEXT } from "../harness/constants.js";
 import type { ScenarioDefinition } from "../harness/scenario-runtime.js";
 
-/** Session file observed during the run, used by the post-shutdown checks. */
 let sessionFilePath: string | null = null;
 
 export const shutdown: ScenarioDefinition = {

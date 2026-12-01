@@ -1,10 +1,3 @@
-/**
- * Direct unit tests for core/ask.ts.
- *
- * Covers the three pure functions of the ask protocol: `normalizeQuestion`
- * (defaults + enforcement rules), `validateAnswer` (answered-slot legality),
- * and `formatResultForModel` (model-facing single-line text).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -15,11 +8,6 @@ import {
   validateAnswer,
 } from "./ask.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Two-option question, fully normalized. */
 function normalizedTwoOption(
   overrides?: Partial<ReturnType<typeof normalizeQuestion>>,
 ) {
@@ -31,10 +19,6 @@ function normalizedTwoOption(
     ...overrides,
   };
 }
-
-// ---------------------------------------------------------------------------
-// normalizeQuestion — defaults
-// ---------------------------------------------------------------------------
 
 describe("normalizeQuestion defaults", () => {
   it("fills in multiple=false and allowFreeform=true for a bare question", () => {
@@ -65,10 +49,6 @@ describe("normalizeQuestion defaults", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// normalizeQuestion — enforcement rules
-// ---------------------------------------------------------------------------
-
 describe("normalizeQuestion enforcement", () => {
   it("forces allowFreeform=true when options are missing", () => {
     const n = normalizeQuestion({ question: "How?", allowFreeform: false });
@@ -93,10 +73,6 @@ describe("normalizeQuestion enforcement", () => {
     assert.equal(n.allowFreeform, false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// validateAnswer — answered slot, single-select
-// ---------------------------------------------------------------------------
 
 describe("validateAnswer single-select", () => {
   it("accepts exactly one picked label", () => {
@@ -150,10 +126,6 @@ describe("validateAnswer single-select", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// validateAnswer — option membership
-// ---------------------------------------------------------------------------
-
 describe("validateAnswer option membership", () => {
   it("rejects a non-custom answer not among the option labels", () => {
     const r: AskResult = {
@@ -187,10 +159,6 @@ describe("validateAnswer option membership", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// validateAnswer — custom answers
-// ---------------------------------------------------------------------------
-
 describe("validateAnswer custom answers", () => {
   it("accepts a custom answer when allowFreeform is true", () => {
     const r: AskResult = {
@@ -213,10 +181,6 @@ describe("validateAnswer custom answers", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// validateAnswer — non-answered slots
-// ---------------------------------------------------------------------------
-
 describe("validateAnswer non-answered slots", () => {
   it("treats declined as valid", () => {
     assert.equal(
@@ -230,10 +194,6 @@ describe("validateAnswer non-answered slots", () => {
     assert.equal(validateAnswer(normalizedTwoOption(), r).valid, true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// formatResultForModel
-// ---------------------------------------------------------------------------
 
 describe("formatResultForModel", () => {
   const q = normalizedTwoOption();
@@ -299,7 +259,6 @@ describe("formatResultForModel", () => {
       answer: ["multi\nline\nanswer"],
       wasCustom: true,
     };
-    // Freeform text is passed through verbatim; hosts must sanitize input.
     assert.match(formatResultForModel(q, r), /^User wrote: /);
   });
 });

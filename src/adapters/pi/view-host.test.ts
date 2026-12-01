@@ -1,17 +1,8 @@
-/**
- * Tests for the pi view host (`src/adapters/pi/view-host.ts`).
- *
- * The host posts the `/view` page as a `zoo-view` custom entry through
- * pi's `appendEntry` channel: persistent in the session, drawn by the
- * registered entry renderer, and never part of the LLM context.  Missing
- * and throwing bindings drop the page without failing the command.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../../utils/logger.js";
 import { createPiViewHost } from "./view-host.js";
 
-/** The page a command hands over: complete logical lines. */
 const PAGE = ["   4 tokens  user:      │ [m9]  第一条消息"];
 
 afterEach(() => {

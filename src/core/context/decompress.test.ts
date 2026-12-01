@@ -1,18 +1,3 @@
-/**
- * Tests for the decompress core (`decompress.ts`).
- *
- * Covers: loud Chinese errors for invalid `b<N>` formats and
- * nonexistent blocks (the not-found error lists the currently available
- * block numbers), restore vs recall resolution with idempotent recall,
- * the restore context-limit gate three states — allowed at/below the
- * threshold (boundary passes), rejected above with delta + fill-rate
- * guidance, skipped when the model limit or the fill ceiling is
- * unset/zero — applyDecompress semantics (active flip, restore data
- * accounting, missing-block and duplicate-restore rejection, no
- * transcript mutation, next-round view expansion via fold), the stale
- * status (record kept readable, restore refused with guidance, recall
- * labelled), and recall summary truncation.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -32,11 +17,6 @@ import type { HostMessage } from "./lens.js";
 import { computeSpanHash } from "./spanhash.js";
 import { type Block, findActiveOverlap, RECALL_MAX_CHARS } from "./state.js";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** An active block over `[start, end)` with the current span hash. */
 function makeBlock(
   history: HostMessage[],
   start: number,
@@ -55,10 +35,6 @@ function makeBlock(
     ...overrides,
   };
 }
-
-// ===========================================================================
-// resolveTarget
-// ===========================================================================
 
 describe("resolveTarget", () => {
   it("throws a loud Chinese format error for invalid ids", () => {
@@ -134,10 +110,6 @@ describe("resolveTarget", () => {
   });
 });
 
-// ===========================================================================
-// evaluateGate
-// ===========================================================================
-
 describe("evaluateGate", () => {
   it("allows when the estimated after equals the threshold (boundary passes)", () => {
     const history = makeTranscript(6);
@@ -145,7 +117,6 @@ describe("evaluateGate", () => {
       compressedTokens: 1000,
       summaryTokens: 500,
     });
-    // after = 0 + (1000 - 500) = 500; threshold = 1000 * 50 / 100 = 500.
     assert.deepEqual(evaluateGate(0, block, 1, 1000, 50), { allowed: true });
   });
 
@@ -155,7 +126,6 @@ describe("evaluateGate", () => {
       compressedTokens: 400,
       summaryTokens: 200,
     });
-    // after = 0 + 200 = 200 < threshold 500.
     assert.deepEqual(evaluateGate(0, block, 1, 1000, 50), { allowed: true });
   });
 
@@ -165,7 +135,6 @@ describe("evaluateGate", () => {
       compressedTokens: 1000,
       summaryTokens: 500,
     });
-    // after = 100 + 500 = 600 > threshold 500; fill 10% → 60%.
     const result = evaluateGate(100, block, 1, 1000, 50);
     assert.equal(result.allowed, false);
     assert.ok(result.reason.includes("600"));
@@ -212,10 +181,6 @@ describe("evaluateGate", () => {
   });
 });
 
-// ===========================================================================
-// applyDecompress
-// ===========================================================================
-
 describe("applyDecompress", () => {
   it("moves an active block to consumed and returns the restore data accounting", () => {
     const history = makeTranscript(8);
@@ -246,9 +211,6 @@ describe("applyDecompress", () => {
   it("counts only the covered messages actually present in the transcript", () => {
     const history = makeTranscript(3);
     const state = makeState();
-    // Block span [1, 5) — the transcript was truncated to 3 messages, so
-    // only ordinals 1..2 still exist (the span hash is not consulted by
-    // applyDecompress and is deliberately stale).
     state.blocks.set(1, {
       start: 1,
       end: 5,
@@ -286,7 +248,6 @@ describe("applyDecompress", () => {
         /已不能恢复原文/.test(err.message) &&
         /本次不会恢复原文/.test(err.message),
     );
-    // The refusal changes nothing — the record keeps its status.
     assert.equal(state.blocks.get(1)?.status, "consumed");
   });
 
@@ -308,7 +269,6 @@ describe("applyDecompress", () => {
     const history = makeTranscript(6);
     const state = makeState();
     state.blocks.set(1, makeBlock(history, 1, 4));
-    // While active, the block folds its interval into one summary item.
     const folded = fold(projectMessages(history), state);
     assert.equal(folded.items[1].type, "summary");
 
@@ -324,10 +284,6 @@ describe("applyDecompress", () => {
     ]);
   });
 });
-
-// ===========================================================================
-// Stale blocks — readable but no longer restorable
-// ===========================================================================
 
 describe("stale blocks", () => {
   it("stay addressable and resolve to recall", () => {
@@ -372,7 +328,6 @@ describe("stale blocks", () => {
         /原文无法取回/.test(err.message) &&
         /只能读取仍保存的摘要/.test(err.message),
     );
-    // The refusal changes nothing — the record keeps its status.
     assert.equal(state.blocks.get(1)?.status, "stale");
   });
 
@@ -393,14 +348,9 @@ describe("stale blocks", () => {
     const state = makeState();
     state.blocks.set(1, makeBlock(history, 1, 4, { status: "stale" }));
 
-    // A stale block folds no interval, so a new block may cover it.
     assert.equal(findActiveOverlap(state, 2, 3), undefined);
   });
 });
-
-// ===========================================================================
-// recallOutput
-// ===========================================================================
 
 describe("recallOutput", () => {
   it("frames a consumed recall as read-only with the summary body", () => {
@@ -413,7 +363,6 @@ describe("recallOutput", () => {
     const output = recallOutput(block, 7);
 
     assert.ok(output.includes("b7"), output);
-    // The framing must rule out the "the original text is back" reading.
     assert.ok(output.includes("未恢复原文"), output);
     assert.ok(output.endsWith("普通摘要正文"), output);
     assert.ok(!output.includes("[1, 4)"), output);
@@ -459,14 +408,9 @@ describe("recallOutput", () => {
       output.includes("[摘要过长已截断：省略 10 字符，省略部分无法取回]"),
       output,
     );
-    // The truncation note stays inside the body, below the status note.
     assert.ok(output.startsWith("【只读召回 · 未恢复原文】"), output);
   });
 });
-
-// ===========================================================================
-// truncateRecallSummary
-// ===========================================================================
 
 describe("truncateRecallSummary", () => {
   it("truncates an over-cap summary with a Chinese tail note", () => {

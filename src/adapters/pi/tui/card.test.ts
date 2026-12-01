@@ -1,18 +1,3 @@
-/**
- * Tests for the pi subagent transcript card (`card.ts`).
- *
- * Boundary: the card's two pi-facing entry points (`renderCall` /
- * `renderResult`) observed at their rendered component output
- * (`component.render(width)` strings).  This is the pi-facing translation
- * surface: everything below it (registry, fact log, projection) is
- * exercised through the component tree exactly the way the real host
- * drives it — via tool-call-id context, partial/terminal options, and
- * shared renderer state — and no card-internal function is reached into.
- *
- * The expected line texts are independent literals of the documented
- * view-model formats (e.g. `→ $ ls -la`, `● subagent(lynx)`, `⟳ 1 turn ·
- * 2 tools`), asserted against the projection the card delegates to.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,16 +12,12 @@ import { resetHydration, waitForHydration } from "../hydrate.js";
 import { type PiRenderContextLike, renderCall, renderResult } from "./card.js";
 import { hueToPiColor } from "./theme.js";
 
-/**
- * A `Component`-shaped object: anything with `render(width): string[]`.
- */
 interface Renderable {
   render(width: number): string[];
 }
 
 const THEME = makeTheme();
 
-/** Render a component tree at width 80 and strip the test theme tags. */
 function renderComponent(component: unknown, width: number): string[] {
   const c = component as Renderable;
   return c.render(width).map(stripTags);
@@ -52,7 +33,6 @@ function streamed(text: string): {
   return { content: [{ type: "text", text }] };
 }
 
-/** Write a minimal pi session jsonl (header + one given message record). */
 async function writeSessionFile(message: unknown): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "zoo-card-"));
   const path = join(dir, "child.jsonl");
@@ -79,7 +59,6 @@ async function writeSessionFile(message: unknown): Promise<string> {
   return path;
 }
 
-/** A text render context carrying a stable tool-call id. */
 function toolContext(
   toolCallId: string,
   extra?: Partial<PiRenderContextLike>,
@@ -267,7 +246,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       80,
     ).filter((l) => l.includes("→"));
     assert.equal(collapsed.length, 3, `collapsed: ${collapsed.join(" | ")}`);
-    // The recency window keeps the LAST three calls (independent literals).
     assert.ok(collapsed.some((l) => l.includes("$ cmd3")));
     assert.ok(collapsed.some((l) => l.includes("$ cmd4")));
     assert.ok(collapsed.some((l) => l.includes("$ cmd5")));
@@ -288,9 +266,6 @@ describe("pi renderResult — structured projection from the run log", () => {
   });
 
   it("renders terminal state ● with stats badge and preview of the final text", async () => {
-    // The run finished LIVE: the registry released its in-memory log, so the
-    // terminal card rebuilds the transcript from the persisted sub-session
-    // file (the shared hydration cache) around the run's own lifecycle meta.
     const sessionPath = await writeSessionFile({
       role: "assistant",
       content: [{ type: "text", text: "line one\nline two" }],
@@ -309,8 +284,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       details: { sessionPath },
     };
 
-    // First paint: the released log is empty, so the placeholder shows while
-    // the persisted file parses.
     const first = renderComponent(
       renderResult(
         result,
@@ -343,7 +316,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       ),
       `terminal title with stats expected: ${lines.join(" | ")}`,
     );
-    // Collapsed previews the FIRST non-empty line of the final message.
     assert.ok(lines.some((l) => l.includes("line one")));
     assert.ok(
       !lines.some((l) => l.includes("line two")),
@@ -451,9 +423,6 @@ describe("pi renderResult — structured projection from the run log", () => {
   });
 
   it("colors the terminal title's status dot, never the body", () => {
-    // The status hue lives ONLY on the title's marker segment: the raw
-    // (unstripped) render shows the theme wrap around the dot alone, while
-    // every body line (error reason, final-output preview) stays uncolored.
     const run = runs.start({
       id: "tc-hue",
       agent: "beaver",
@@ -479,8 +448,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       title.includes(">■</error> subagent(beaver)"),
       `the rest of the title must stay default-colored: ${title}`,
     );
-    // Body discipline: the error reason and the final-output preview are
-    // never theme-wrapped.
     const body = raw.filter((l) => l !== title && l.trim().length > 0);
     assert.ok(
       body.some((l) => l.includes("provider exploded")),
@@ -635,15 +602,11 @@ describe("pi renderResult — structured projection from the run log", () => {
     const context = toolContext("tc-backfill", {
       args: { agent: "beaver", description: "实现" },
     });
-    // First paint: no registry run yet, so the card cold-start hydrates.
     renderComponent(
       renderResult(result, { isPartial: false }, THEME, context, runs),
       80,
     );
     await waitForHydration("tc-backfill");
-    // The layout is built while the registry has NOT rebuilt the run yet: the
-    // projection closure must resolve the live run at RENDER time, so a later
-    // rebuild still contributes its subtree.
     const component = renderResult(
       result,
       { isPartial: false },
@@ -725,8 +688,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       ].join("\n"),
       "utf-8",
     );
-    // The history scanner rebuilt the run (terminal, real lifecycle) but
-    // never filled its fact log.
     runs.start({
       id: "tc-scanned",
       agent: "spider",
@@ -739,7 +700,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       content: [{ type: "text", text: "delivered" }],
       details: { sessionPath },
     };
-    // First paint: placeholder (log empty, hydration not settled).
     const first = renderComponent(
       renderResult(result, { isPartial: false }, THEME, context, runs),
       80,
@@ -766,11 +726,6 @@ describe("pi renderResult — structured projection from the run log", () => {
   });
 
   it("hydrates a terminal run from run.sessionPath on a partial render racing the finish", async () => {
-    // A content-free partial repaint arrives after the terminal result
-    // finished the run: the registry log is already released (empty) and a
-    // partial result carries no `details`, so only the run's own
-    // `sessionPath` can source the hydrate — and it must, so the empty
-    // "(no output)" projection never flashes.
     const sessionPath = await writeSessionFile({
       role: "assistant",
       content: [{ type: "text", text: "the final answer" }],
@@ -936,7 +891,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       details: { sessionPath },
     };
 
-    // First paint: placeholder while the session file parses asynchronously.
     const first = renderComponent(
       renderResult(result, { isPartial: false }, THEME, context, runs),
       80,
@@ -946,9 +900,6 @@ describe("pi renderResult — structured projection from the run log", () => {
       `placeholder expected, got: ${first.join(" | ")}`,
     );
 
-    // Once hydration settles, the card projects the rebuilt log: the
-    // terminal title, the tool-call history, and the final answer — and
-    // the renderer was asked to repaint.
     await waitForHydration("tc-restored");
     assert.ok(invalidations >= 1, "hydration must invalidate the card");
     const second = renderComponent(
@@ -977,11 +928,6 @@ describe("pi renderResult — structured projection from the run log", () => {
   });
 
   it("restored outcome=aborted colors the status square with the muted hue", async () => {
-    // The terminal result's persisted `details.outcome` is the only
-    // channel that lets a restored render distinguish an aborted run
-    // (a cancellation, muted) from a clean done (green): the bare
-    // `isError` is false on both.  The status hue lives on the title's
-    // status-symbol segment alone, exactly like the live-path coloring.
     const sessionPath = await writeSessionFile({
       role: "assistant",
       content: [{ type: "text", text: "interrupted answer" }],
@@ -1019,9 +965,6 @@ describe("pi renderResult — structured projection from the run log", () => {
   });
 
   it("restored result without outcome falls back to the isError binary", async () => {
-    // Legacy persisted results carry no `details.outcome`: the restore
-    // path keeps the isError binary (locked behavior) — a non-failed
-    // result still restores as done (green).
     const sessionPath = await writeSessionFile({
       role: "assistant",
       content: [{ type: "text", text: "legacy answer" }],

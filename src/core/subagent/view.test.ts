@@ -1,15 +1,3 @@
-/**
- * Tests for the subagent transcript projections (`src/core/subagent/view.ts`).
- *
- * The view model is pure: it projects a run's append-only fact log
- * (`run-log.ts`) plus run metadata into the display lines of the pi TUI
- * card.  Every line carries a semantic hue (`running` / `success` /
- * `error` / `muted` / `accent`) that the pi adapter later maps to a
- * concrete theme color — core stays host-free.  This suite locks the
- * projection rules: the collapsed recency window vs full expanded
- * output, render-width truncation (never a baked-in character cap),
- * per-tool-kind one-line summaries, and counters derived from facts.
- */
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { afterEach, describe, it } from "node:test";
@@ -34,10 +22,6 @@ import {
   summarizeToolCall,
 } from "./view.js";
 
-// ---------------------------------------------------------------------------
-// RUN_PRESENTATION → STATUS_PRESENTATION
-// ---------------------------------------------------------------------------
-
 describe("view — run status presentation", () => {
   it("maps each run status onto exactly one canonical presentation status", () => {
     assert.deepEqual(RUN_PRESENTATION, {
@@ -49,11 +33,6 @@ describe("view — run status presentation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-/** A running-run card metadata fixture. */
 function runningMeta(overrides: Partial<CardMeta> = {}): CardMeta {
   return {
     agent: "beaver",
@@ -64,7 +43,6 @@ function runningMeta(overrides: Partial<CardMeta> = {}): CardMeta {
   };
 }
 
-/** A terminal-run card metadata fixture (done unless overridden). */
 function terminalMeta(overrides: Partial<CardMeta> = {}): CardMeta {
   return {
     agent: "beaver",
@@ -75,7 +53,6 @@ function terminalMeta(overrides: Partial<CardMeta> = {}): CardMeta {
   };
 }
 
-/** The card projection options with the test defaults filled in. */
 function cardOpts(overrides: Partial<CardOptions> = {}): CardOptions {
   return {
     width: 80,
@@ -87,21 +64,18 @@ function cardOpts(overrides: Partial<CardOptions> = {}): CardOptions {
   };
 }
 
-/** A log with `n` tool-start facts (bash echo 0..n-1), newest last. */
 function toolStarts(log: RunLog, n: number): void {
   for (let i = 0; i < n; i++) {
     log.appendToolStart("bash", { command: `echo ${i}` }, i);
   }
 }
 
-/** A log with `n` assistant message facts ("line of message i"). */
 function messageEnds(log: RunLog, n: number): void {
   for (let i = 0; i < n; i++) {
     log.appendMessage([{ type: "text", text: `msg ${i} body` }], undefined, i);
   }
 }
 
-/** Assert every line carries one of the documented semantic hues. */
 function assertValidLines(lines: CardLine[]): void {
   const hues = new Set(["running", "success", "error", "muted", "accent"]);
   for (const line of lines) {
@@ -110,31 +84,19 @@ function assertValidLines(lines: CardLine[]): void {
   }
 }
 
-/** The tool-call (`→ ...`) line texts of a projected card. */
 function toolTexts(lines: CardLine[]): string[] {
   return lines.filter((l) => l.text.startsWith("\u2192")).map((l) => l.text);
 }
 
-/** The nested-child rows (`├─`/`└─`, any indent) of a projected card. */
 function childRows(lines: CardLine[]): CardLine[] {
   return lines.filter((l) => /^[│ ]*[├└]─/.test(l.text));
 }
 
-/**
- * The card's explicit child index: parent run id → its child runs.
- *
- * Written as an object literal so a multi-generation tree reads as the tree
- * it describes.
- */
 function childIndex(
   groups: Record<string, RunSnapshot[]>,
 ): ReadonlyMap<string, RunSnapshot[]> {
   return new Map(Object.entries(groups));
 }
-
-// ---------------------------------------------------------------------------
-// SPINNER_FRAMES
-// ---------------------------------------------------------------------------
 
 describe("view — spinner frames", () => {
   it("exposes the canonical ten-frame braille spinner", () => {
@@ -152,10 +114,6 @@ describe("view — spinner frames", () => {
     ]);
   });
 });
-// ---------------------------------------------------------------------------
-// renderProgressTitle / renderTitle (the tool-call card's single title line)
-// ---------------------------------------------------------------------------
-
 describe("renderProgressTitle", () => {
   it("renders the running title with a frame-indexed spinner and task label", () => {
     const line = renderProgressTitle("beaver", "实现功能", 0);
@@ -176,16 +134,11 @@ describe("renderProgressTitle", () => {
   it("omits the model badge when absent (defensive-only branch)", () => {
     const line = renderProgressTitle("lynx", "research", 0);
     assert.ok(line.text.includes("subagent(lynx)"), line.text);
-    // Strict mode guarantees a configured model, so this branch is
-    // unreachable in the real flow — the view model still renders
-    // defensively when called without one.
     assert.ok(!line.text.includes("dummy-small"), line.text);
     assert.ok(line.text.includes("subagent(lynx) · research"), line.text);
   });
 
   it("advances the spinner frame with the shared frame sequence", () => {
-    // Consecutive frames resolve to different spinner glyphs, so a card
-    // rebuilt on each invalidation visibly animates.
     const f0 = renderProgressTitle("beaver", "实现功能", 0).text;
     const f1 = renderProgressTitle("beaver", "实现功能", 1).text;
     assert.notEqual(f0, f1, "consecutive frames must differ");
@@ -241,9 +194,6 @@ describe("renderTitle", () => {
   });
 
   it("carries the status hue on the marker segment only", () => {
-    // The terminal marker is its own segment with the title's hue; the rest
-    // of the title stays uncolored so card and widget colorize exactly the
-    // dot.  The flat text remains the segment concatenation.
     const done = renderTitle("●", "beaver", "实现功能", "success", "m1", "⟳ 1");
     assert.ok(done.segments !== undefined, "segments must be present");
     assert.deepEqual(done.segments, [
@@ -260,19 +210,12 @@ describe("renderTitle", () => {
   });
 
   it("keeps the running card title line and terminal card title in sync", () => {
-    // The running and terminal titles share the same structural layout so
-    // the terminal renderResult title (which takes over from renderCall)
-    // reads as the same line, just with a static marker.
     const run = renderProgressTitle("beaver", "实现功能", 0).text;
     const done = renderTitle("●", "beaver", "实现功能").text;
     assert.ok(run.includes("subagent(beaver) · 实现功能"), run);
     assert.ok(done.includes("subagent(beaver) · 实现功能"), done);
   });
 });
-
-// ---------------------------------------------------------------------------
-// projectCard — running body
-// ---------------------------------------------------------------------------
 
 describe("projectCard (running)", () => {
   it("renders the current tool, tool lines, output lines, and stats", () => {
@@ -287,9 +230,6 @@ describe("projectCard (running)", () => {
     assertValidLines(lines);
 
     const texts = lines.map((l) => l.text);
-    // The running card has no title line: the title is owned by the
-    // tool-call card (`renderCall`), which the tool-execution component
-    // stacks above this body.  A title here would duplicate it.
     const titleLine = texts.find((t) =>
       SPINNER_FRAMES.some((f) => t.startsWith(f)),
     );
@@ -298,24 +238,20 @@ describe("projectCard (running)", () => {
       `running card must not render a spinner title: ${texts.join(" | ")}`,
     );
 
-    // Current tool line is present and accent-hued.
     const toolLine = lines.find(
       (l) => l.hue === "accent" && !l.text.startsWith("→"),
     );
     assert.ok(toolLine, "expected an accent current-tool line");
     assert.equal(toolLine.text, "bash");
 
-    // The tool-call summary line is projected from the tool-start fact.
     assert.deepEqual(toolTexts(lines), ["→ $ npm run build"]);
 
-    // Recent output line (muted), derived from the message fact.
     const outputLine = lines.find(
       (l) => l.hue === "muted" && !l.text.startsWith("⟳"),
     );
     assert.ok(outputLine, "expected a muted output line");
     assert.ok(outputLine.text.includes("compiling the agent"));
 
-    // Stats line carries turn / tool / elapsed — counters derived from facts.
     const stats = lines[lines.length - 1];
     assert.ok(stats.text.includes("1 turn"), `missing turns: ${stats.text}`);
     assert.ok(stats.text.includes("1 tool"), `missing tools: ${stats.text}`);
@@ -338,8 +274,6 @@ describe("projectCard (running)", () => {
       runningMeta({ currentTool: undefined }),
       cardOpts({ width: 200 }),
     );
-    // The summary is self-contained (`read <path>` / `$ <cmd>`): the view
-    // renders it verbatim after the arrow, never re-prefixing the name.
     assert.deepEqual(toolTexts(lines), [
       "→ read /home/u/x/src/core/slots.ts",
       "→ $ npm run build",
@@ -370,7 +304,6 @@ describe("projectCard (running)", () => {
       outputs.map((l) => l.text),
       ["msg 7 body", "msg 8 body", "msg 9 body"],
     );
-    // Newest last within each region.
     assert.equal(tools[tools.length - 1], "→ $ echo 9");
   });
 
@@ -426,8 +359,6 @@ describe("projectCard (running)", () => {
     assert.ok(line.startsWith("→ $ xxx"), line);
     assert.equal(line.length, 40, `width-clipped line: ${line.length}`);
     assert.ok(line.endsWith("…"), `missing ellipsis: ${line}`);
-    // A wider render keeps more of the same fact — proof the cap is the
-    // passed width, not a constant.
     const wide = projectCard(
       log,
       runningMeta({ currentTool: undefined }),
@@ -438,8 +369,6 @@ describe("projectCard (running)", () => {
 
   it("appends the context length to the stats line when facts report it", () => {
     const log = createRunLog();
-    // Every turn reports the same prompt size: the displayed number is the
-    // newest report, not a sum over turns.
     for (let i = 0; i < 3; i++) {
       log.appendMessage(
         [{ type: "text", text: `t${i}` }],
@@ -455,7 +384,6 @@ describe("projectCard (running)", () => {
       cardOpts(),
     );
     const stats = lines[lines.length - 1].text;
-    // `3 turns · 5 tools · 12.3k token · <elapsed>`
     assert.ok(
       stats.includes("12.3k token"),
       `missing context length: ${stats}`,
@@ -478,8 +406,6 @@ describe("projectCard (running)", () => {
     const log = createRunLog();
     const lines = projectCard(log, runningMeta(), cardOpts());
     const texts = lines.map((l) => l.text);
-    // The label is owned by the tool-call card title; the running body
-    // never leaks it (and never renders a spinner title either).
     assert.ok(!texts.some((t) => t.includes("subagent(beaver)")));
     assert.ok(
       !texts.some((t) => t.includes("undefined")),
@@ -538,8 +464,6 @@ describe("deriveCounters", () => {
       { input: 100, cacheRead: 1 },
       0,
     );
-    // A generated-only report describes no prompt: it must not replace the
-    // context length, and neither does a placeholder zero.
     log.appendMessage([{ type: "text", text: "b" }], { output: 40 }, 1);
     log.appendMessage([{ type: "text", text: "c" }], { input: 0 }, 2);
     log.appendMessage([{ type: "text", text: "d" }], undefined, 3);
@@ -600,9 +524,6 @@ describe("user_message facts — never projected as agent output", () => {
   });
 
   it("keeps the last assistant message as the terminal card's final text when a later user fact exists", () => {
-    // A run steered mid-flight ends with a user fact; the final-text scan
-    // must walk past it to the assistant message rather than reporting "no
-    // output" (or the instruction).
     const log = createRunLog();
     log.appendUserMessage("the delegation prompt", 0);
     log.appendMessage([{ type: "text", text: "the answer" }], undefined, 1);
@@ -636,8 +557,6 @@ describe("summarizeToolCall", () => {
   });
 
   it("renders read/write/edit as `<name> <path>` with $HOME collapsed to ~", () => {
-    // Match the product's home source (os.homedir()) so the assertion does
-    // not depend on how HOME is set in the test environment.
     const home = homedir();
     assert.equal(
       summarizeToolCall("read", { file_path: `${home}/src/a.ts` }, 80),
@@ -666,7 +585,6 @@ describe("summarizeToolCall", () => {
     const summary = summarizeToolCall("bash", { command: long }, 30);
     assert.equal(summary.length, 30, `width-capped summary: ${summary.length}`);
     assert.ok(summary.endsWith("…"), summary);
-    // The same fact with a wider render keeps everything.
     assert.equal(
       summarizeToolCall("bash", { command: "ls -la" }, 30).length,
       8,
@@ -674,11 +592,6 @@ describe("summarizeToolCall", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Fleet widget — renderFleetCollapsed
-// ---------------------------------------------------------------------------
-
-/** A minimal subagent run fixture for the fleet view tests. */
 function fleetRun(
   id: string,
   overrides: Partial<RunSnapshot> = {},
@@ -703,8 +616,6 @@ describe("renderFleetCollapsed", () => {
       [{ agent: "lynx", label: "research", elapsedMs: 5000 }],
       0,
     );
-    // The line's hue follows the dominant live status: running > error >
-    // success > muted, so the single-line widget's color IS the status.
     assert.equal(line.hue, "running");
     assert.equal(
       line.text,
@@ -723,16 +634,10 @@ describe("renderFleetCollapsed", () => {
       ],
       0,
     );
-    // Both running runs appear in order, each as its own
-    // ` · <spinner> <agent> <m:ss>` group.
     assert.equal(
       line.text,
       `◆ dolphin · ${SPINNER_FRAMES[0]} beaver 1:23 · ${SPINNER_FRAMES[0]} lynx 0:34 · ● 2`,
     );
-    // Each running run yields three segments: an uncolored separator, a
-    // colored spinner, and an uncolored agent + elapsed — so both spinners
-    // carry the running hue while the agent names / durations / separators
-    // stay default.
     assert.ok(line.segments !== undefined, "segments must be present");
     assert.deepEqual(
       line.segments.slice(1, 7).map((s) => s.hue),
@@ -740,9 +645,6 @@ describe("renderFleetCollapsed", () => {
     );
     assert.equal(line.segments[2].text, SPINNER_FRAMES[0]);
     assert.equal(line.segments[7].text, SPINNER_FRAMES[0]);
-    // Each running group splits into five segments — ` · `, the spinner, a
-    // space, the bare agent name (marked with its `agent` for the adapter to
-    // colorize via the configured `[agent.<name>].color`), and the elapsed.
     assert.equal(line.segments[3].text, " ");
     assert.equal(line.segments[4].text, "beaver");
     assert.equal(line.segments[4].agent, "beaver");
@@ -751,7 +653,6 @@ describe("renderFleetCollapsed", () => {
     assert.equal(line.segments[9].text, "lynx");
     assert.equal(line.segments[9].agent, "lynx");
     assert.equal(line.segments[10].text, " 0:34");
-    // The flat `text` stays the segment concatenation (backward compatible).
     assert.equal(line.text, line.segments.map((s) => s.text).join(""));
   });
 
@@ -779,8 +680,6 @@ describe("renderFleetCollapsed", () => {
       failed: 1,
       aborted: 2,
     });
-    // The aborted count renders the cancelled presentation (muted gray
-    // square), separate from the red failure square.
     assert.equal(line.text, "◆ dolphin · ● 1 ■ 1 ■ 2");
     assert.ok(line.segments !== undefined, "segments must be present");
     const glyphs = line.segments.filter((s) => s.hue !== undefined);
@@ -792,7 +691,6 @@ describe("renderFleetCollapsed", () => {
         ["■", "muted"],
       ],
     );
-    // Aborted only: the segment still appears and the line falls to muted.
     const only = renderFleetCollapsed("dolphin", undefined, {
       running: 0,
       done: 0,
@@ -821,7 +719,6 @@ describe("renderFleetCollapsed", () => {
       [{ agent: "lynx", label: "research", elapsedMs: 5000 }],
       0,
     );
-    // The collapsed one-liner stays compact: `<spinner> <agent> <elapsed>`.
     assert.equal(line.text, `◆ dolphin · ${SPINNER_FRAMES[0]} lynx 0:05 · ■ 1`);
     assert.ok(!line.text.includes("research"), line.text);
   });
@@ -908,14 +805,8 @@ describe("renderFleetCollapsed", () => {
     );
     assert.ok(line.segments !== undefined, "segments must be present");
     assert.equal(line.segments.length, 12);
-    // The primary segment is pre-colorized by the host and carries no hue.
     assert.equal(line.segments[0].hue, undefined);
     assert.equal(line.segments[0].text, `◆ ${colorized}`);
-    // The running group splits into five segments — the ` · ` separator, the
-    // bare spinner, a space, the bare agent name (marked with `agent` so the
-    // adapter colorizes it with the configured `[agent.<name>].color`), and
-    // the elapsed.  Only the spinner carries the running hue; the separator,
-    // the agent name and the elapsed stay default.
     assert.equal(line.segments[1].hue, undefined);
     assert.equal(line.segments[1].text, " · ");
     assert.equal(line.segments[2].hue, "running");
@@ -927,30 +818,22 @@ describe("renderFleetCollapsed", () => {
     assert.equal(line.segments[4].agent, "lynx");
     assert.equal(line.segments[5].hue, undefined);
     assert.equal(line.segments[5].text, " 0:05");
-    // Each done/failed count splits into three segments — the ` · `
-    // separator, the dot, and the number.  Only the bare dot carries the
-    // status hue; the separator and the number stay default.
     assert.equal(line.segments[6].hue, undefined);
     assert.equal(line.segments[6].text, " · ");
     assert.equal(line.segments[7].hue, "success");
     assert.equal(line.segments[7].text, "●");
     assert.equal(line.segments[8].hue, undefined);
     assert.equal(line.segments[8].text, " 2");
-    // The second (failed) square is separated by a single space — the
-    // leading ` · ` already belongs to the first count.
     assert.equal(line.segments[9].hue, undefined);
     assert.equal(line.segments[9].text, " ");
     assert.equal(line.segments[10].hue, "error");
     assert.equal(line.segments[10].text, "■");
     assert.equal(line.segments[11].hue, undefined);
     assert.equal(line.segments[11].text, " 1");
-    // The flat `text` stays the concatenation (backward compatible with the
-    // card, which renders plain text).
     assert.equal(line.text, line.segments.map((s) => s.text).join(""));
   });
 
   it("keeps the segments aligned with the flat text for each collapsed form", () => {
-    // No activity: just the undecorated primary.
     const idle = renderFleetCollapsed("dolphin", undefined, {
       running: 0,
       done: 0,
@@ -962,7 +845,6 @@ describe("renderFleetCollapsed", () => {
       [undefined],
     );
     assert.equal(idle.text, "◆ dolphin");
-    // Done only.
     const done = renderFleetCollapsed("dolphin", undefined, {
       running: 0,
       done: 2,
@@ -974,7 +856,6 @@ describe("renderFleetCollapsed", () => {
       [undefined, undefined, "success", undefined],
     );
     assert.equal(done.text, "◆ dolphin · ● 2");
-    // Failed only.
     const failed = renderFleetCollapsed("dolphin", undefined, {
       running: 0,
       done: 0,
@@ -988,10 +869,6 @@ describe("renderFleetCollapsed", () => {
     assert.equal(failed.text, "◆ dolphin · ■ 1");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fleet widget — renderFleetRows
-// ---------------------------------------------------------------------------
 
 describe("renderFleetRows", () => {
   it("renders a spinner on running rows and ● on done rows, with hues", () => {
@@ -1013,8 +890,6 @@ describe("renderFleetRows", () => {
       fleetRun("r2", { status: "aborted", startedAt: 2000 }),
     ];
     const lines = renderFleetRows(entries, new Map(), undefined, 0, 3000);
-    // Error is a failure (red square); aborted is a cancellation, not a
-    // failure (muted square).
     assert.equal(lines[0].hue, "error");
     assert.equal(lines[1].hue, "muted");
     assert.equal(lines[0].text, "■ lynx · 0:02");
@@ -1027,9 +902,6 @@ describe("renderFleetRows", () => {
       fleetRun("r2", { status: "done", startedAt: 2000 }),
     ];
     const lines = renderFleetRows(entries, new Map(), "r2", 0, 5000);
-    // No text marker is emitted — the row text starts directly with the
-    // status glyph; the selection is only the boolean flag (the adapter
-    // renders it in reverse video).
     assert.equal(lines[0].text, "● lynx · 0:04");
     assert.equal(lines[1].text, "● lynx · 0:03");
     assert.equal(lines[0].selected, false);
@@ -1130,9 +1002,6 @@ describe("renderFleetRows", () => {
       ],
     ]);
     const lines = renderFleetRows(entries, children, "g1", 0, 10000);
-    // c1 is not the last child, so the vertical pipe keeps the grandchild
-    // aligned one level deeper; the grandchild itself closes with └─ and is
-    // selectable at that depth.
     assert.deepEqual(
       lines.map((l) => l.text),
       [
@@ -1154,7 +1023,6 @@ describe("renderFleetRows", () => {
       ["p1", [fleetRun("c1", { status: "done", startedAt: 2000 })]],
     ]);
     const lines = renderFleetRows(entries, children, "c1", 0, 5000);
-    // Neither row emits marker text; only the flag distinguishes them.
     assert.ok(!lines[0].text.startsWith(" "), lines[0].text);
     assert.ok(!lines[1].text.startsWith(" "), lines[1].text);
     assert.equal(lines[0].selected, false);
@@ -1173,15 +1041,11 @@ describe("renderFleetRows", () => {
       fleetRun("r2", { status: "done", startedAt: 2000 }),
     ];
     const lines = renderFleetRows(entries, new Map(), "r2", 0, 5000);
-    // Running row: prefix hue absent, spinner carries running.
     assert.equal(lines[0].segments?.length, 5);
     assert.equal(lines[0].segments?.[0].hue, undefined);
     assert.equal(lines[0].segments?.[0].text, "");
     assert.equal(lines[0].segments?.[1].hue, "running");
     assert.ok(lines[0].segments?.[1].text.startsWith(SPINNER_FRAMES[0]));
-    // The row body splits into the bare agent name (marked for the adapter
-    // to colorize with the configured color) and the plain ` · label ·
-    // duration` remainder.
     assert.equal(lines[0].segments?.[2].hue, undefined);
     assert.equal(lines[0].segments?.[2].text, " ");
     assert.equal(lines[0].segments?.[3].hue, undefined);
@@ -1189,8 +1053,6 @@ describe("renderFleetRows", () => {
     assert.equal(lines[0].segments?.[3].agent, "lynx");
     assert.equal(lines[0].segments?.[4].hue, undefined);
     assert.equal(lines[0].segments?.[4].text, " · 0:04");
-    // Done row: prefix hue absent, ● carries success, body plain, and the
-    // selection is carried by the flag (never as segment text).
     assert.equal(lines[1].selected, true);
     assert.equal(lines[1].segments?.[0].text, "");
     assert.equal(lines[1].segments?.[0].hue, undefined);
@@ -1203,7 +1065,6 @@ describe("renderFleetRows", () => {
     assert.equal(lines[1].segments?.[3].hue, undefined);
     assert.equal(lines[1].segments?.[4].hue, undefined);
     assert.equal(lines[1].segments?.[4].text, " · 0:03");
-    // Flat text stays the segment concatenation.
     for (const line of lines) {
       assert.equal(
         line.text,
@@ -1236,7 +1097,6 @@ describe("renderFleetRows", () => {
       fleetRun("r1", { status: "done", startedAt: 1000, endedAt: 6000 }),
       fleetRun("r2", { status: "error", startedAt: 2000, endedAt: 5000 }),
     ];
-    // `now` is far in the future — a terminal row must not keep counting.
     const lines = renderFleetRows(entries, new Map(), undefined, 0, 1_000_000);
     assert.equal(lines[0].text, "● lynx · 0:05");
     assert.equal(lines[1].text, "■ lynx · 0:03");
@@ -1245,11 +1105,6 @@ describe("renderFleetRows", () => {
   });
 
   it("omits the duration for an aborted run whose endedAt equals startedAt", () => {
-    // Regression: a session-restored aborted run has `endedAt === startedAt`
-    // (the interruption timestamp is unknown), which rendered a misleading
-    // `0:00` that implied the run completed instantly.  The duration segment
-    // must be omitted for such runs — the interruption time is simply
-    // unknown — while the rest of the row stays intact.
     const entries = [
       fleetRun("r1", {
         status: "done",
@@ -1268,13 +1123,9 @@ describe("renderFleetRows", () => {
       }),
     ];
     const lines = renderFleetRows(entries, new Map(), undefined, 0, 1_000_000);
-    // Done row keeps its duration.
     assert.equal(lines[0].text, "● lynx · 0:05");
-    // Aborted with unknown duration: no `· 0:00` and no trailing ` ·`.
     assert.equal(lines[1].text, "■ lynx");
-    // Aborted with a known duration still shows it.
     assert.equal(lines[2].text, "■ lynx · 0:06");
-    // The flat text and the body segment agree for the duration-less row.
     assert.ok(!lines[1].text.includes("0:00"), lines[1].text);
     assert.ok(!lines[1].text.includes(" · "), lines[1].text);
     assert.equal(
@@ -1284,12 +1135,7 @@ describe("renderFleetRows", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// projectCard — terminal states
-// ---------------------------------------------------------------------------
-
 describe("projectCard (terminal)", () => {
-  /** A finished log: two tool calls, then a final assistant message. */
   function finishedLog(text = "all tests pass"): RunLog {
     const log = createRunLog();
     log.appendToolStart("bash", { command: "bun test" }, 0);
@@ -1311,12 +1157,9 @@ describe("projectCard (terminal)", () => {
     assertValidLines(lines);
     assert.ok(lines[0].text.startsWith("● subagent(beaver)"), lines[0].text);
     assert.equal(lines[0].hue, "success");
-    // The terminal card shows no tool-call lines: the statistics badge
-    // already summarizes the run's tools.
     assert.deepEqual(toolTexts(lines), []);
     const finalLine = lines[lines.length - 1];
     assert.equal(finalLine.text, "all tests pass");
-    // Collapsed previews carry the render-boundary flag, not a cap.
     assert.equal(finalLine.truncateToWidth, true);
     assert.equal(finalLine.markdown, undefined);
   });
@@ -1327,7 +1170,6 @@ describe("projectCard (terminal)", () => {
       terminalMeta(),
       cardOpts({ now: 0 }),
     );
-    // startedAt 0 means "unknown" -> the elapsed segment degrades to -:--.
     assert.ok(
       lines[0].text.includes("⟳ 1 turn · 1 tool · 500 token · -:--"),
       lines[0].text,
@@ -1357,9 +1199,6 @@ describe("projectCard (terminal)", () => {
       terminalMeta({ status: "aborted" }),
       cardOpts(),
     );
-    // Aborted maps onto the canonical `cancelled` status — a muted square,
-    // distinct from the red error square, per the unified presentation
-    // table (matching the todo domain's treatment of abandoned work).
     assert.ok(lines[0].text.startsWith("■ subagent(beaver)"), lines[0].text);
     assert.equal(lines[0].hue, "muted");
   });
@@ -1383,8 +1222,6 @@ describe("projectCard (terminal)", () => {
     const preview = lines[lines.length - 1];
     assert.equal(preview.text, "first line");
     assert.equal(preview.truncateToWidth, true);
-    // The preview is not character-capped even past the old 60/80 marks:
-    // clipping is the adapter's render-boundary job.
     const longWord = "y".repeat(500);
     const wide = projectCard(finishedLog(longWord), terminalMeta(), cardOpts());
     assert.equal(wide[wide.length - 1].text, longWord);
@@ -1420,10 +1257,6 @@ describe("projectCard (terminal)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Card children — projectCard nested run lines
-// ---------------------------------------------------------------------------
-
 describe("projectCard (running) — children", () => {
   it("appends nested run lines after the tool-call region when children exist", () => {
     const children = [
@@ -1445,14 +1278,11 @@ describe("projectCard (running) — children", () => {
         `${TREE_LAST} ${SPINNER_FRAMES[0]} subagent(spider) · fetch`,
       ],
     );
-    // Running child carries the running hue; done child the success hue.
     assert.equal(childLines[0].hue, "success");
     assert.equal(childLines[1].hue, "running");
   });
 
   it("advances the running child spinner with the shared frame", () => {
-    // Regression: the child glyph must follow the card's frame sequence so
-    // a running nested child's spinner animates on each rebuild.
     const children = [
       fleetRun("c1", { agent: "lynx", label: "search", status: "running" }),
     ];
@@ -1533,10 +1363,6 @@ describe("projectCard (terminal) — children", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Card children — recursive tree, activity, anchoring, dedup, badges
-// ---------------------------------------------------------------------------
-
 describe("projectCard — recursive subagent tree", () => {
   let runs: RunRegistry = createRunRegistry();
 
@@ -1545,9 +1371,6 @@ describe("projectCard — recursive subagent tree", () => {
   });
 
   it("renders every generation below a child from the explicit map", () => {
-    // Four levels: root → child → grandchild → great-grandchild.  Only the
-    // map carries levels two and three down, so a projection that read the
-    // registry per level would drop them.
     const child = fleetRun("tree-c1", {
       agent: "lynx",
       label: "search",
@@ -1590,8 +1413,6 @@ describe("projectCard — recursive subagent tree", () => {
   });
 
   it("takes the whole tree from the map alone, never from the registry", () => {
-    // A registered grandchild that the map omits must not render: the card
-    // consumes exactly the explicit data the caller hands it.
     runs.start({
       id: "tree-reg-child",
       agent: "lynx",
@@ -1797,9 +1618,6 @@ describe("projectCard — time-anchored child rows", () => {
   });
 
   it("anchors the current-tool line after a child the parent outlived", () => {
-    // The parent delegates, then resumes its own work: the live current tool
-    // must render below the child row (the child started first), and it must
-    // follow the `→ tool` fact line that records the resumed work.
     const log = createRunLog();
     log.appendToolStart("bash", { command: "before" }, 100);
     log.appendToolStart("bash", { command: "after" }, 300);

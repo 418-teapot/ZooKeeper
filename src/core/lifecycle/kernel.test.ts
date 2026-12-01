@@ -1,18 +1,3 @@
-/**
- * Tests for the host-agnostic lifecycle kernel (`kernel.ts`).
- *
- * The kernel owns resource lifetime only: extension services start once,
- * every session nests inside that extension, session creation is lazy and
- * idempotent, and stopping disposes in reverse dependency order while
- * reporting every cleanup failure.  Real session starts are a separate
- * notification path so a first-use `ensureSession` can never fabricate a
- * start reason.  A session stop carries its reason (diagnostics) and its
- * mode (what the stop does); an extension stop releases the runtime of the
- * sessions nested in it.
- *
- * The expectations below are literal event sequences and factory counts,
- * never a replay of the kernel's own ordering logic.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -24,7 +9,6 @@ import {
   type WorkPermit,
 } from "./index.js";
 
-/** A promise plus its resolvers, used to hold a factory mid-creation. */
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   let reject!: (reason?: unknown) => void;
@@ -203,7 +187,6 @@ describe("lifecycle kernel", () => {
       "top:s1:session.start:1",
     ]);
 
-    // A repeated real start notifies again without rebuilding the session.
     assert.equal(await kernel.notifySessionStart("s1", "session.resume"), true);
     assert.equal(createCount, 1);
     assert.deepEqual(events, [
@@ -438,7 +421,6 @@ describe("lifecycle kernel", () => {
     assert.deepEqual(report.errors, []);
     assert.equal(createCount, 1);
 
-    // A late activation cannot resurrect the stopped session.
     assert.equal(await kernel.ensureSession("s1"), null);
     assert.equal(await kernel.notifySessionStart("s1", "late"), false);
     assert.equal(createCount, 1);
@@ -595,7 +577,6 @@ describe("lifecycle kernel", () => {
     assert.deepEqual(report.errors, []);
     assert.deepEqual(events, [
       "session:session.idle:delete-session",
-      // An extension stop releases the runtime; it never ends a session.
       "session:host.shutdown:release-runtime",
       "ext:host.shutdown",
     ]);
@@ -626,7 +607,6 @@ describe("lifecycle kernel", () => {
     );
     await entered.promise;
 
-    // The plugin dispose joins the deletion it must not downgrade.
     const disposing = kernel.stopExtension("dispose");
     gate.resolve();
 
@@ -837,8 +817,6 @@ describe("lifecycle kernel", () => {
       "the failed scope's signal is aborted for every service it built",
     );
 
-    // The start that failed closes the runtime: a later ensure must not
-    // rebuild the scope it already gave up on.
     assert.deepEqual(await kernel.stopExtension("start.failed"), {
       errors: [],
     });
@@ -948,7 +926,6 @@ describe("lifecycle kernel", () => {
       deps: [cycleA],
       create: () => ({}),
     });
-    // Build the back edge after both declarations exist.
     (cycleA.deps as unknown[]).push(cycleB);
 
     assert.throws(
@@ -1078,7 +1055,6 @@ describe("lifecycle work permits", () => {
       "release-runtime",
     );
 
-    // The stop invalidates the permit before the work can return.
     assert.deepEqual(
       { active: permit?.isActive(), aborted: permit?.signal.aborted },
       { active: false, aborted: true },
@@ -1095,9 +1071,6 @@ describe("lifecycle work permits", () => {
   });
 
   it("does not wait for a control operation to finish at stop", async () => {
-    // The operation that STOPS a session cannot be waited on by that same
-    // stop: waiting would deadlock the caller.  A control operation is
-    // therefore admitted like session work, but no stop waits for it.
     const events: string[] = [];
     const entered = deferred<void>();
     const gate = deferred<void>();
@@ -1123,7 +1096,6 @@ describe("lifecycle work permits", () => {
     });
 
     await entered.promise;
-    // The stop returns while the control operation is still running.
     const report = await kernel.stopSession(
       "s1",
       "session.stop",
@@ -1132,7 +1104,6 @@ describe("lifecycle work permits", () => {
 
     assert.deepEqual(report.errors, []);
     assert.deepEqual(events, ["work", "dispose"]);
-    // The permit was revoked at once, like every other permit.
     assert.deepEqual(
       { active: permit?.isActive(), aborted: permit?.signal.aborted },
       { active: false, aborted: true },

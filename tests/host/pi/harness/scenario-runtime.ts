@@ -1,14 +1,3 @@
-/**
- * Scenario runtime: one fresh pi process and one fresh temporary root per
- * scenario, with shutdown and leftover-process assertions that every
- * scenario shares.
- *
- * The runner owns the process lifecycle so a scenario body cannot leak one:
- * the child is started before the body runs and is always closed in
- * `finally`, its exit and descendant state are recorded as checks, and the
- * temporary root survives only when the scenario failed (or `--keep`).
- */
-
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CheckSink, type ScenarioReport } from "./checks.js";
@@ -29,16 +18,12 @@ import {
 import { descendantPids, isAlive, waitForGone } from "./process.js";
 import { RpcClient, type RpcExit, type RpcRecord } from "./rpc-client.js";
 
-/** Last-resort deadline for one prompt run. */
 export const RUN_TIMEOUT_MS = 240_000;
 
-/** Deadline for the subagent run, which starts a second session. */
 export const SUBAGENT_TIMEOUT_MS = 600_000;
 
-/** Deadline for the orderly shutdown after stdin is closed. */
 const CLOSE_TIMEOUT_MS = 120_000;
 
-/** One trace record written by the harness extension. */
 export interface TraceRecord {
   ts?: string;
   pid?: number;
@@ -48,7 +33,6 @@ export interface TraceRecord {
   [key: string]: any;
 }
 
-/** Tool execution recorded by the RPC stream. */
 export interface ToolExecution {
   tool: string;
   toolCallId: string | undefined;
@@ -57,7 +41,6 @@ export interface ToolExecution {
   args: Record<string, any>;
 }
 
-/** Result of one prompt step. */
 export interface PromptStep {
   response: RpcRecord;
   disposition: string | null;
@@ -67,7 +50,6 @@ export interface PromptStep {
   toolResults: ToolExecution[];
 }
 
-/** Session identity from `get_state`. */
 export interface SessionState {
   sessionId: string | null;
   sessionFile: string | null;
@@ -75,46 +57,20 @@ export interface SessionState {
   messageCount: number;
 }
 
-/**
- * One message of a model request, as the deterministic provider received it.
- *
- * `ref` and `header` are written by the production pruning pipeline (the
- * `[mN] ` line prefix and the `[Block bN · K 条]` label), and `tags` names
- * which harness sentinel strings survived into the message text.
- */
 export interface ViewMessageRecord {
-  /** Position in the request. */
   i: number;
-  /** Message role. */
   role: string;
-  /** Injected line ref, when the message was addressed this round. */
   ref?: string;
-  /** Block label, when the message is a folded summary. */
   header?: string;
-  /** Harness sentinels found in the text. */
   tags?: string[];
 }
 
-/** One model request recorded by the deterministic provider. */
 export interface ProviderRequest {
-  /** Trace sequence number of the record. */
   seq: number;
-  /** `tool:<name>` or `text`. */
   decision: string;
-  /** Messages the model received, in request order. */
   view: ViewMessageRecord[];
 }
 
-/**
- * Model requests the provider recorded, in order.
- *
- * The deterministic provider writes one record per request carrying the
- * messages it received, so this is the model-input boundary the context
- * scenarios assert on.
- *
- * @param session - Running pi session.
- * @returns The recorded requests.
- */
 export function providerRequests(session: PiSession): ProviderRequest[] {
   return session
     .trace()
@@ -128,12 +84,6 @@ export function providerRequests(session: PiSession): ProviderRequest[] {
     }));
 }
 
-/**
- * Line refs of the conversation messages of a request, in view order.
- *
- * @param view - Messages of one request.
- * @returns The refs, `null` for a message the round left unaddressed.
- */
 export function viewRefs(
   view: readonly ViewMessageRecord[],
 ): (string | null)[] {
@@ -142,28 +92,11 @@ export function viewRefs(
     .map((message) => message.ref ?? null);
 }
 
-/**
- * Whether a request numbered every fold unit densely from `m1`.
- *
- * A unit that spans two messages (a tool call and its result) carries its
- * ref on one member only, so unaddressed members are skipped before the
- * density check.
- *
- * @param view - Messages of one request.
- * @returns True when the distinct refs are `m1..mN` without gaps.
- */
 export function refsAreDense(view: readonly ViewMessageRecord[]): boolean {
   const refs = viewRefs(view).filter((ref): ref is string => ref !== null);
   return refs.length > 0 && refs.every((ref, index) => ref === `m${index + 1}`);
 }
 
-/**
- * Indices of the messages carrying a harness sentinel.
- *
- * @param view - Messages of one request.
- * @param tag - Sentinel to look for.
- * @returns Request indices of the matching messages.
- */
 export function taggedIndices(
   view: readonly ViewMessageRecord[],
   tag: string,
@@ -173,54 +106,32 @@ export function taggedIndices(
     .map((message) => message.i);
 }
 
-/**
- * Block labels a request carries (`[Block bN · K 条] title`).
- *
- * @param view - Messages of one request.
- * @returns The labels, in view order.
- */
 export function viewHeaders(view: readonly ViewMessageRecord[]): string[] {
   return view
     .map((message) => message.header)
     .filter((header): header is string => typeof header === "string");
 }
 
-/** A scenario the suite can run on its own. */
 export interface ScenarioDefinition {
   id: string;
   title: string;
-  /** Risk this scenario covers (printed in the report). */
   risk: string;
-  /**
-   * Optional overrides for this scenario's isolated ZooKeeper copy.
-   *
-   * A scenario that needs a config.toml value the repository does not
-   * carry runs against a copy.  Every other scenario loads the repository
-   * entry directly, so the repository config.toml stays the source of truth.
-   */
   isolatedZoo?: {
-    /** `[zoo.subagent].timeout` of the copy, in seconds. */
     subagentTimeoutSeconds: number;
   };
   run(ctx: ScenarioContext): Promise<void>;
-  /**
-   * Optional assertions that need the process to be gone (ordered shutdown,
-   * finalized session file).  Called after the runner closed the process.
-   */
   verifyAfterShutdown?(
     ctx: ScenarioContext,
     facts: { exit: RpcExit; trace: TraceRecord[] },
   ): void;
 }
 
-/** What a scenario body receives. */
 export interface ScenarioContext {
   checks: CheckSink;
   isolated: IsolatedRoot;
   pi: PiSession;
 }
 
-/** Plain text of a message content value. */
 export function contentText(value: unknown): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
@@ -235,7 +146,6 @@ export function contentText(value: unknown): string {
     .join("");
 }
 
-/** Read a JSONL file into records (a missing file yields `[]`). */
 export function readJsonl(path: string): TraceRecord[] {
   try {
     return readFileSync(path, "utf8")
@@ -247,17 +157,10 @@ export function readJsonl(path: string): TraceRecord[] {
   }
 }
 
-/**
- * One pi RPC process plus the helpers a scenario needs.
- */
 export class PiSession {
   readonly client: RpcClient;
   readonly isolated: IsolatedRoot;
 
-  /**
-   * @param isolated - The scenario root the process runs in.
-   * @param binary - Host pi executable resolved from PATH.
-   */
   constructor(isolated: IsolatedRoot, binary: string) {
     this.isolated = isolated;
     this.client = new RpcClient({
@@ -287,39 +190,27 @@ export class PiSession {
     });
   }
 
-  /** Spawn the process. */
   start(): this {
     this.client.start();
     return this;
   }
 
-  /** Every record received so far. */
   get records(): RpcRecord[] {
     return this.client.records;
   }
 
-  /** Process id, once started. */
   get pid(): number | undefined {
     return this.client.pid;
   }
 
-  /** Trace records written by the extension so far. */
   trace(): TraceRecord[] {
     return readJsonl(this.isolated.tracePath);
   }
 
-  /**
-   * Send one command and await its response.
-   *
-   * @param command - Command payload.
-   * @param timeoutMs - Response deadline.
-   * @returns The response record.
-   */
   send(command: Record<string, unknown>, timeoutMs = RUN_TIMEOUT_MS) {
     return this.client.send(command, timeoutMs);
   }
 
-  /** Current session state. */
   async state(): Promise<SessionState> {
     const response = await this.send({ type: "get_state" });
     const data = (response.data ?? {}) as Record<string, any>;
@@ -336,16 +227,6 @@ export class PiSession {
     };
   }
 
-  /**
-   * Send a prompt and wait until pi settles again.
-   *
-   * A `handled` disposition means an extension consumed the prompt (a slash
-   * command), so no run starts and no settle is awaited.
-   *
-   * @param message - Prompt text.
-   * @param timeoutMs - Deadline for the run.
-   * @returns The step records and their analysis.
-   */
   async prompt(
     message: string,
     timeoutMs = RUN_TIMEOUT_MS,
@@ -363,29 +244,24 @@ export class PiSession {
     return analyze(response, disposition, this.client.since(mark));
   }
 
-  /** JSON of the active session's entries. */
   async entriesJson(): Promise<string> {
     const response = await this.send({ type: "get_entries" });
     if (response.success !== true) return "";
     return JSON.stringify(response.data?.entries ?? []);
   }
 
-  /** Create a new (empty) session. */
   newSession() {
     return this.send({ type: "new_session" });
   }
 
-  /** Switch to a stored session file. */
   switchSession(sessionPath: string) {
     return this.send({ type: "switch_session", sessionPath });
   }
 
-  /** Fork from one stored user message. */
   fork(entryId: string) {
     return this.send({ type: "fork", entryId });
   }
 
-  /** Messages the active session can fork from. */
   async forkMessages(): Promise<{ entryId: string; text: string }[]> {
     const response = await this.send({ type: "get_fork_messages" });
     const messages = response.data?.messages;
@@ -394,13 +270,11 @@ export class PiSession {
       : [];
   }
 
-  /** Close stdin and wait for pi to exit. */
   close() {
     return this.client.close({ timeoutMs: CLOSE_TIMEOUT_MS });
   }
 }
 
-/** Analyze the records of one prompt step. */
 function analyze(
   response: RpcRecord,
   disposition: string | null,
@@ -454,19 +328,6 @@ function analyze(
   };
 }
 
-/**
- * Wait for a trace record to appear.
- *
- * The extension writes its trace asynchronously from the harness's point of
- * view (the process emits `session_start` independently of the RPC
- * commands), so a check that reads the trace right after spawn would race.
- * This waits for the last matching record instead of sampling once.
- *
- * @param session - Running pi session.
- * @param predicate - Match test.
- * @param options - Maximum wait and the number of occurrences to await.
- * @returns The last matching record, or `undefined` on timeout.
- */
 export async function waitForTrace(
   session: PiSession,
   predicate: (record: TraceRecord) => boolean,
@@ -483,17 +344,6 @@ export async function waitForTrace(
   }
 }
 
-/**
- * Assert the tool inventory after one session_start reason: every required
- * tool present exactly once.  A duplicated `session_start` must not
- * duplicate registrations, so the idempotency claim is checked here rather
- * than the event count.
- *
- * @param ctx - Scenario context.
- * @param reason - Session start reason to inspect.
- * @param options - `occurrences` waits for a repeated reason (second
- *   reload); `label` keeps the check id unique across those repeats.
- */
 export async function assertToolInventory(
   ctx: ScenarioContext,
   reason: string,
@@ -526,11 +376,6 @@ export async function assertToolInventory(
   });
 }
 
-/**
- * Create the alpha plan and complete every task in one run.
- *
- * @param ctx - Scenario context.
- */
 export async function createCompletedPlan(ctx: ScenarioContext): Promise<void> {
   const step = await ctx.pi.prompt(MARKERS.todo);
   const ops = step.toolStarts
@@ -565,15 +410,6 @@ export async function createCompletedPlan(ctx: ScenarioContext): Promise<void> {
   });
 }
 
-/**
- * Assert every model response came from the in-process deterministic
- * provider: no foreign model, and one provider call per assistant message
- * unless the scenario runs a child session (whose messages never reach the
- * parent's RPC stream).
- *
- * @param ctx - Scenario context.
- * @param options - `oneToOne: false` relaxes the per-message equality.
- */
 export function assertNoExternalProvider(
   ctx: ScenarioContext,
   options: { oneToOne?: boolean } = {},
@@ -600,13 +436,6 @@ export function assertNoExternalProvider(
   });
 }
 
-/**
- * Run one scenario with its own process, root and cleanup assertions.
- *
- * @param definition - Scenario to run.
- * @param options - Suite options (repo root, host binary, retention).
- * @returns The scenario report.
- */
 export async function runScenario(
   definition: ScenarioDefinition,
   options: {

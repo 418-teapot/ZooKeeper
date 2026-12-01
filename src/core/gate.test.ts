@@ -1,17 +1,8 @@
-/**
- * Tests for `composeGate` in `src/core/gate.ts`.
- *
- * Covers the pure judge composition: judge execution order, first-refusal
- * wins (later judges never run), allow-through (all judges pass), and the
- * empty-chain composition (`null`, i.e. allow — the fail-open strategy
- * state for a profile that enables no delegation judges).
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { DelegationJudgeContribution, DelegationRequest } from "./gate.js";
 import { composeGate } from "./gate.js";
 
-/** A judge that refuses exactly when `target` equals the given name. */
 function targetJudge(
   name: string,
   reason = `refused-${name}`,
@@ -105,7 +96,6 @@ describe("composeGate", () => {
       reason: "refused-a",
       cause: "not-selected",
     });
-    // The gate never invents a cause for a judge that reports none.
     assert.deepEqual(gate({ caller: "beaver", target: "b" }), {
       judge: "target",
       reason: "refused-b",
@@ -115,15 +105,10 @@ describe("composeGate", () => {
   it("is a pure function of the request — missing fields flow through", () => {
     const gate = composeGate([targetJudge("kiwi")]);
     assert.ok(gate !== null);
-    // A missing prompt does not stop the delegation judge: each judge
-    // skips only the judgment it depends on, and the request's other
-    // fields still flow through.
     assert.deepEqual(
       gate?.({ caller: "beaver", target: "kiwi", prompt: undefined }),
       { judge: "judge-kiwi", reason: "refused-kiwi" },
     );
-    // And a missing caller does not stop the prompt judge at the gate
-    // level — the decision is a pure function of the request fields.
     const promptGate = composeGate([
       {
         name: "prompt",

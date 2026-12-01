@@ -1,26 +1,3 @@
-/**
- * Scenarios — range-mode compress gates and lifecycle, pi lane.
- *
- * pi represents each tool exchange as two messages (a `toolCall` block
- * and its `toolResult`), which the fold layer merges into one unit; see
- * `conversation.ts` for the index → line mapping and the protection
- * boundary the ranges resolve against.
- *
- * - G-COMP-01: full lifecycle — the compress tool creates a block, the
- *   same turn's transform folds it, decompress restores it.
- * - G-COMP-02: batch compress — atomic rejection paths (cross-range
- *   overlap, same-call consumption, indexed range failure, reversed
- *   order) with zero state change, then a disjoint batch that lands one
- *   block per range.
- * - G-COMP-03: nested consumption — a wider range consumes an active
- *   block (index line + net token arithmetic), then a third generation
- *   re-absorbs the second.
- * - G-COMP-04: every validation gate's negative path, each with its
- *   captured error text and zero state change.
- *
- * @module
- */
-
 import type { Scenario } from "../types.js";
 import {
   longConversation,
@@ -31,7 +8,6 @@ import {
 
 const SID = "golden-pi-g-comp-01";
 
-/** Shared compress/decompress config for the compress scenarios. */
 export function compressConfig() {
   return {
     activeMessages: 20,
@@ -47,14 +23,6 @@ export function compressConfig() {
   };
 }
 
-/**
- * G-COMP-01 — compression lifecycle.
- *
- * Round 1 compresses [1, 19) via the tool (block b1, ToolResult + chat
- * notification captured); the same round's transform folds the new
- * block, since a tool call arms the next release.  Round 2 restores b1
- * via the decompress tool and the same turn's transform un-folds it.
- */
 export const G_COMP_01: Scenario = {
   id: "G-COMP-01",
   sessionID: SID,
@@ -69,7 +37,6 @@ export const G_COMP_01: Scenario = {
       messages: longConversation(SID),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 9) → [1, 19): 18 messages (9 tool pairs).
         ranges: [makeRange(1, 9, "执行命令主题")],
       },
     },
@@ -81,13 +48,6 @@ export const G_COMP_01: Scenario = {
   ],
 };
 
-/**
- * G-COMP-02 — batch compress: atomic rejections and a disjoint success.
- *
- * Every rejection round runs while no block exists, so its
- * zero-state-change property is directly observable.  The disjoint batch
- * runs last and lands one block per range.
- */
 export const G_COMP_02: Scenario = {
   id: "G-COMP-02",
   sessionID: "golden-pi-g-comp-02",
@@ -102,7 +62,6 @@ export const G_COMP_02: Scenario = {
       messages: longConversation("golden-pi-g-comp-02"),
       action: {
         kind: "compress-tool",
-        // pi [1, 9) + [5, 14): overlap on [5, 9).
         ranges: [makeRange(1, 4, "A"), makeRange(3, 6, "B")],
       },
     },
@@ -111,7 +70,6 @@ export const G_COMP_02: Scenario = {
       messages: longConversation("golden-pi-g-comp-02"),
       action: {
         kind: "compress-tool",
-        // pi [1, 9) + [1, 17): the second range covers the first.
         ranges: [makeRange(1, 4, "A"), makeRange(1, 8, "B")],
       },
     },
@@ -120,7 +78,6 @@ export const G_COMP_02: Scenario = {
       messages: longConversation("golden-pi-g-comp-02"),
       action: {
         kind: "compress-tool",
-        // m0101 is far beyond the 59-line pi view.
         ranges: [makeRange(1, 3, "ok"), makeRange(50, 55, "phantom")],
       },
     },
@@ -131,8 +88,6 @@ export const G_COMP_02: Scenario = {
         kind: "compress-tool",
         ranges: [
           {
-            // index 6 (m7) comes after index 2 (m3): the from ref
-            // addresses a later line than the to ref.
             fromRef: refFor(6),
             toRef: refFor(2),
             title: "reversed",
@@ -146,8 +101,6 @@ export const G_COMP_02: Scenario = {
       messages: longConversation("golden-pi-g-comp-02"),
       action: {
         kind: "compress-tool",
-        // pi [1, 13) + [11, 21): the ranges overlap on [11, 13), so the
-        // whole batch is rejected.
         ranges: [makeRange(1, 6, "主题一"), makeRange(6, 10, "主题二")],
       },
     },
@@ -156,27 +109,12 @@ export const G_COMP_02: Scenario = {
       messages: longConversation("golden-pi-g-comp-02"),
       action: {
         kind: "compress-tool",
-        // pi [1, 7) + [7, 13): disjoint, both inside the protection
-        // boundary (38), so each range lands its own block.
         ranges: [makeRange(1, 3, "主题一"), makeRange(4, 6, "主题二")],
       },
     },
   ],
 };
 
-/**
- * G-COMP-03 — nested consumption (three generations).
- *
- * b1 = [1, 13).  A wider range [1, 31) consumes b1 (index line
- * `--- b1: 第一段 ---`, net token header, b1 moved to consumed).  A third
- * range [1, 33) re-absorbs the retained consumed b1 together with b2
- * into b3.
- *
- * The absorbed-record netting branch is live here: a block that stopped
- * folding keeps its record, so the third generation sees b1 still in the
- * map and nets it (its tokens were taken out of b2's figure) while
- * giving it an index line.
- */
 export const G_COMP_03: Scenario = {
   id: "G-COMP-03",
   sessionID: "golden-pi-g-comp-03",
@@ -191,7 +129,6 @@ export const G_COMP_03: Scenario = {
       messages: longConversation("golden-pi-g-comp-03"),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 6) → [1, 13): 12 messages (6 tool pairs).
         ranges: [makeRange(1, 6, "第一段")],
       },
     },
@@ -200,10 +137,6 @@ export const G_COMP_03: Scenario = {
       messages: longConversation("golden-pi-g-comp-03"),
       action: {
         kind: "compress-tool",
-        // b1 = [1, 13) is active, so the folded view puts its summary
-        // at m2 and numbers the following units from m3.  fromRef m2
-        // (the b1 summary → [1, 13)) + toRef m11 (the a15/tr15 unit
-        // over [29, 31)) resolve to [1, 31), which swallows b1 → b2.
         ranges: [
           {
             fromRef: "m0002",
@@ -219,9 +152,6 @@ export const G_COMP_03: Scenario = {
       messages: longConversation("golden-pi-g-comp-03"),
       action: {
         kind: "compress-tool",
-        // After b2 = [1, 31) the folded view puts its summary at m2
-        // and the next unit (a16 + tr16 over [31, 33)) at m3, so
-        // fromRef m2 + toRef m3 → [1, 33) swallows b2 → b3.
         ranges: [
           {
             fromRef: "m0002",
@@ -235,15 +165,6 @@ export const G_COMP_03: Scenario = {
   ],
 };
 
-/**
- * G-COMP-04 — every validation gate's negative path.
- *
- * Uses a short-output conversation so the phantom gate and the
- * negative-benefit gate fire on small ranges.  Rounds 1-5 reject with
- * zero state change; round 6 creates b1; rounds 7-11 reject against
- * the existing block (partial overlap, no-new-content, stale-ref,
- * unknown-ref) or consume it.
- */
 export const G_COMP_04: Scenario = {
   id: "G-COMP-04",
   sessionID: "golden-pi-g-comp-04",
@@ -254,11 +175,6 @@ export const G_COMP_04: Scenario = {
     dedup: {},
     purgeErrors: {},
     compress: {
-      // Short-output conversation (~28 tokens/exchange): a 300-token
-      // budget still protects the tail while keeping the token boundary
-      // well above the token boundary (36).  The 80-token
-      // phantom threshold sits between [1, 8) (~84, phantom passes) and
-      // smaller ranges.
       thresholdTokens: 80,
       maxRanges: 8,
     },
@@ -276,8 +192,6 @@ export const G_COMP_04: Scenario = {
         kind: "compress-tool",
         ranges: [
           {
-            // index 13 (m14) comes after index 2 (m3): the from ref
-            // addresses a later line than the to ref.
             fromRef: refFor(13),
             toRef: refFor(2),
             title: "reversed",
@@ -291,8 +205,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 29) resolves to [1, 58): the end ordinal 58
-        // exceeds the protection boundary, so the gate rejects.
         ranges: [makeRange(1, 29, "protected")],
       },
     },
@@ -301,7 +213,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // makeRange(0, 4) → [0, 9): contains the user instruction.
         ranges: [makeRange(0, 4, "user-instruction")],
       },
     },
@@ -310,8 +221,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // makeRange(1, 3) resolves to [1, 7): 3 tool pairs ≈ 84 tokens
-        // ≥ 80 → the phantom gate passes and b1 is created.
         ranges: [makeRange(1, 3, "phantom")],
       },
     },
@@ -320,11 +229,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // b1 = [1, 7) is active: fromRef m2 (the b1 summary →
-        // [1, 7)) + toRef m8 (the a9/tr9 unit over [17, 19)) resolve to
-        // [1, 19); the 2000-char summary (~512 tokens with the
-        // superseded index line) is not below the net content
-        // (~168 tokens), so the negative-benefit gate fires.
         ranges: [
           {
             fromRef: "m0002",
@@ -340,9 +244,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // fromRef m2 + toRef m2 resolve to b1's whole interval [1, 7):
-        // re-covering a plain block nets zero new content, so the
-        // no-new-content gate rejects.
         ranges: [
           {
             fromRef: "m0002",
@@ -358,8 +259,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // fromRef m2 (the folded b1 summary → [1, 7)) + toRef m8 (the
-        // a9/tr9 unit over [17, 19)) consume b1 and create b2 = [1, 19).
         ranges: [
           {
             fromRef: "m0002",
@@ -375,13 +274,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // fromRef m2 (the folded b2 summary → its whole interval
-        // [1, 19)) + toRef m23 (the a30 line, last of the folded view)
-        // → [1, 59): the protection gate rejects with zero state
-        // change.  The ref-based partial-overlap gate itself is
-        // unreachable — a block's summary line resolves to its whole
-        // interval and covered ordinals occupy no lines, so a range can
-        // never stop inside a block.
         ranges: [
           {
             fromRef: "m0002",
@@ -397,9 +289,6 @@ export const G_COMP_04: Scenario = {
       messages: shortConversation("golden-pi-g-comp-04"),
       action: {
         kind: "compress-tool",
-        // fromRef m2 (the folded b2 summary → [1, 19)) + toRef m10 (the
-        // a17/tr17 unit over [33, 35)) resolve to [1, 35), which
-        // swallows b2 → b3.
         ranges: [
           {
             fromRef: "m0002",
@@ -417,8 +306,6 @@ export const G_COMP_04: Scenario = {
         kind: "compress-tool",
         ranges: [
           {
-            // m0043 is beyond the 15-line folded view (b3 covers
-            // [1, 35)); the error names b3 as the covered-content hint.
             fromRef: "m0043",
             toRef: refFor(6),
             title: "stale",

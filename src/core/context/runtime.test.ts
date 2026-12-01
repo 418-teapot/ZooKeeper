@@ -1,13 +1,3 @@
-/**
- * Tests for the per-instance context runtime (`runtime.ts`).
- *
- * Boundary: `createContextRuntime` — the object every unit reads through
- * after the composition root injects it.  Covers the permit contract (a
- * commit and a runtime-only write land only while the permit is active),
- * the state-record stop semantics (a release writes back and drops the
- * cache, a deletion removes the file, an eviction never writes back), and
- * the isolation of two instances in one process.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +9,6 @@ import { createContextRuntime } from "./runtime.js";
 import type { Block } from "./state.js";
 import { createStateStore } from "./store.js";
 
-/** Scratch store directories the current test created. */
 const tmpDirs: string[] = [];
 
 afterEach(() => {
@@ -28,7 +17,6 @@ afterEach(() => {
   }
 });
 
-/** The block a commit stages for the stop-semantics assertions. */
 const BLOCK: Block = {
   start: 0,
   end: 3,
@@ -40,11 +28,6 @@ const BLOCK: Block = {
   createdAt: 1000,
 };
 
-/**
- * Create a runtime over a fresh scratch store.
- *
- * @returns The runtime and the store it reads and writes.
- */
 function sandboxRuntime() {
   const dir = makeTmpDir("zoo-runtime");
   tmpDirs.push(dir);
@@ -185,7 +168,6 @@ describe("pending view change", () => {
       state.pendingViewChange = true;
     });
 
-    // Block the atomic write: the temp path becomes a directory.
     mkdirSync(join(store.dir, ".sess-flag-fail.json.tmp"));
     await assert.rejects(() =>
       runtime.commit(permit, (state) => {
@@ -245,9 +227,6 @@ describe("state records at a session stop", () => {
     await runtime.commit(permit, (state) => {
       state.blocks.set(1, { ...BLOCK });
     });
-    // Diverge the cache from the store to observe the missing write-back:
-    // the read hands out the committed object, which is mutated here
-    // without a commit.
     runtime.read(permit, (state) => {
       const block = state.blocks.get(1);
       if (block !== undefined) block.summary = "cache-only";

@@ -1,13 +1,3 @@
-/**
- * Tests for the pi event handlers (`src/adapters/pi/handlers.ts`).
- *
- * The handlers are exercised through the production start
- * (`startPi`), which is how pi reaches them: identity-dispatch
- * prompt injection, `resources_discover` skill filtering by the active
- * primary's permission rules, the compose-driven `tool_result` /
- * `context` chains, the todo tool's cache invalidation on
- * `session_tree`, and the widget cache refresh triggers.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
@@ -51,10 +41,6 @@ import {
 } from "./session-contexts.js";
 import type { PiHistoryEntry } from "./subagent-scan.js";
 
-/**
- * The pi process this test file drives: one owner per test, so a runtime and
- * the assertions that read its writes share it.
- */
 let piProcess: PiProcessState = createPiProcessState();
 
 beforeEach(() => {
@@ -63,15 +49,8 @@ beforeEach(() => {
 
 afterEach(resetPiTestState);
 
-/** The session id `SESSION_CTX` names, for binding its identity. */
 const SESSION_ID = "sess-1";
 
-/**
- * Bind one session to an agent.
- *
- * Identity is per session: a test states which agent drives which session.
- */
-/** Start one pi instance over this test's process state. */
 function startInstance(
   scope: Parameters<typeof startPi>[0],
   pi?: unknown,
@@ -84,18 +63,9 @@ function bindAgent(sessionID: string, name: string): void {
   piProcess.sessionAgents.bind(sessionID, name);
 }
 
-// The official transcript message components render through the coding-agent
-// module-level theme singleton; the built-in dark theme ships with the
-// package and needs no configuration.  Bun runs each test file in its own
-// worker, so the initialization never leaks into other files.
 initTheme();
 
-// ---------------------------------------------------------------------------
-// Todo cache invalidation (session_tree)
-// ---------------------------------------------------------------------------
-
 describe("session_tree — todo cache invalidation", () => {
-  /** The poly profile plus the todo tool, so the unit registers it. */
   const TODO_ZOO = {
     ...POLY_ZOO,
     mode: {
@@ -103,10 +73,6 @@ describe("session_tree — todo cache invalidation", () => {
     },
   };
 
-  /**
-   * Build a session context whose history scan counts invocations, so the
-   * store's cache behaviour is observable through the registered tool.
-   */
   function scanCtx(sessionId: string) {
     const scans: { count: number } = { count: 0 };
     const ctx = {
@@ -140,10 +106,6 @@ describe("session_tree — todo cache invalidation", () => {
     assert.ok(todo, "the todo tool must register when the profile lists it");
 
     const { ctx, scans } = scanCtx("sess-tree");
-    // Publish this session to the shared holder: the scan reads the
-    // latest handled event's session manager through it.  This seeding path
-    // does not refresh the widget, so the scan count below only reflects
-    // the tool's cache behaviour.
     await handlers.beforeAgentStart(
       { messageType: "user", systemPrompt: "base" },
       ctx,
@@ -154,9 +116,6 @@ describe("session_tree — todo cache invalidation", () => {
     await todo.execute("call-2", { op: "view" }, undefined, undefined, ctx);
     assert.equal(scans.count, 1, "a cached read must not re-scan");
 
-    // Tree navigation drops the cache; the widget refresh then re-reads the
-    // transcript eagerly, so the next tool call is served from the restored
-    // cache instead of scanning again.
     await handlers.sessionTree(undefined, ctx);
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(
@@ -188,8 +147,6 @@ describe("session_tree — todo cache invalidation", () => {
   });
 
   it("piApi absent → no store owned → the handler is a no-op", async () => {
-    // Without a real pi API the entry point owns no todo store (the tool
-    // never registers, fail-closed): the handler must not crash over it.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -203,12 +160,7 @@ describe("session_tree — todo cache invalidation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Todo view — widget cache refresh
-// ---------------------------------------------------------------------------
-
 describe("todo view — widget cache refresh triggers", () => {
-  /** The poly profile plus the todo tool, so the unit registers it. */
   const TODO_ZOO = {
     ...POLY_ZOO,
     mode: {
@@ -216,12 +168,10 @@ describe("todo view — widget cache refresh triggers", () => {
     },
   };
 
-  /** Let a fire-and-forget cache refresh settle before asserting. */
   async function flush(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  /** A widget-recording ui ctx whose session resolves to `sessionId`. */
   function todoWidgetCtx(sessionId: string) {
     const calls: Array<[string, unknown]> = [];
     const ctx = {
@@ -254,7 +204,6 @@ describe("todo view — widget cache refresh triggers", () => {
       ctx,
     );
 
-    // Writing the store alone does not touch the widget's todo cache.
     const before = renderZooWidget(calls);
     try {
       assert.ok(!before.lines.join("\n").includes("Wire widget"));
@@ -300,8 +249,6 @@ describe("todo view — widget cache refresh triggers", () => {
       ctx,
     );
 
-    // A non-todo result and a failed todo result must both leave the cache
-    // untouched, so the task never reaches the widget.
     await handlers.toolResult(
       {
         type: "tool_result",
@@ -368,8 +315,6 @@ describe("todo view — widget cache refresh triggers", () => {
       piScope(TODO_ZOO, MODES_RAW),
       api as any,
     );
-    // Each widget needs its own session's primary: the fleet line is
-    // primary-driven, and a session without one renders nothing.
     bindAgent("sess-widget-a", "dolphin");
     bindAgent("sess-widget-b", "dolphin");
     const a = todoWidgetCtx("sess-widget-a");
@@ -393,8 +338,6 @@ describe("todo view — widget cache refresh triggers", () => {
       b.ctx,
     );
 
-    // Only session A's tool result refreshes a todo column: it may refresh
-    // A's, and must leave B's untouched.
     await handlers.toolResult(
       {
         type: "tool_result",
@@ -423,7 +366,6 @@ describe("todo view — widget cache refresh triggers", () => {
       renderedB.dispose();
     }
 
-    // A second session's own result refreshes its own column only.
     await handlers.toolResult(
       {
         type: "tool_result",
@@ -444,9 +386,6 @@ describe("todo view — widget cache refresh triggers", () => {
   });
 
   it("no store → the three triggers stay harmless", async () => {
-    // Without a pi API the factory owns no todo store; the cache then stays
-    // empty, so the widget's todo column resolves to no phases.  All three
-    // refresh triggers must remain silent no-ops.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -470,10 +409,6 @@ describe("todo view — widget cache refresh triggers", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Prompt injection + skill discovery handlers
-// ---------------------------------------------------------------------------
-
 describe("startPi — prompt injection + skill discovery", () => {
   it("poly full → default primary prompt prepended, all 11 skill dirs discovered", async () => {
     const handlers = await startInstance(
@@ -491,8 +426,6 @@ describe("startPi — prompt injection + skill discovery", () => {
     assert.ok(result.systemPrompt.startsWith("<Role>"));
     assert.ok(result.systemPrompt.endsWith("base"));
 
-    // The default primary (first in profile array order) is dolphin:
-    // its orchestrator prompt is the prepended one.
     assert.ok(result.systemPrompt.includes("对最终交付负责"));
 
     const resources = await handlers.resourcesDiscover(undefined, SESSION_CTX);
@@ -525,9 +458,6 @@ describe("startPi — prompt injection + skill discovery", () => {
   });
 
   it("profile without the orchestrator → prompt untouched; no skill paths", async () => {
-    // The profile omits the orchestrator, so the selection is invalid and
-    // nothing composes.  Bind a sentinel name outside the profile so the
-    // assertion is order-independent.
     bindAgent(SESSION_ID, "ghost");
     const zoo = {
       mode: {
@@ -551,12 +481,7 @@ describe("startPi — prompt injection + skill discovery", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Skill discovery filtering by the primary's permission.skill rules
-// ---------------------------------------------------------------------------
-
 describe("startPi — resourcesDiscover skill filtering", () => {
-  /** Raw config with skill rules mirroring config.toml's [agent.mola]. */
   const MOLA_SKILLS_RAW = {
     agent: {
       dolphin: { mode: "primary" },
@@ -575,7 +500,6 @@ describe("startPi — resourcesDiscover skill filtering", () => {
     },
   };
 
-  /** Raw config with skill rules mirroring config.toml's [agent.dolphin]. */
   const DOLPHIN_SKILLS_RAW = {
     agent: {
       dolphin: {
@@ -596,9 +520,6 @@ describe("startPi — resourcesDiscover skill filtering", () => {
       piScope(POLY_ZOO, MOLA_SKILLS_RAW),
       undefined,
     );
-    // The session resolves dolphin (the poly profile's orchestrator) by
-    // default, but only mola declares skill rules — so a session bound to
-    // mola filters by his ruleset.
     bindAgent(SESSION_ID, "mola");
     const resources = await handlers.resourcesDiscover(undefined, SESSION_CTX);
     assert.ok(resources);
@@ -615,7 +536,6 @@ describe("startPi — resourcesDiscover skill filtering", () => {
       piScope(POLY_ZOO, DOLPHIN_SKILLS_RAW),
       undefined,
     );
-    // The session resolves dolphin, the poly profile's orchestrator.
     const resources = await handlers.resourcesDiscover(undefined, SESSION_CTX);
     assert.ok(resources);
     const names = resources.skillPaths.map((p) => p.split("/").pop() ?? "");
@@ -628,9 +548,6 @@ describe("startPi — resourcesDiscover skill filtering", () => {
   });
 
   it("no skill rules for the seeded primary → full profile list unfiltered", async () => {
-    // A sentinel primary with no `permission.skill` rules means no
-    // filtering applies, so the handler contributes exactly as before the
-    // filtering change.
     bindAgent(SESSION_ID, "ghost");
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
@@ -642,8 +559,6 @@ describe("startPi — resourcesDiscover skill filtering", () => {
   });
 
   it("primary without a skill rules entry → unfiltered (machinery-off)", async () => {
-    // The session resolves dolphin, which has no `permission.skill` rules
-    // in the raw config → no filtering applies, matching default-allow.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -684,14 +599,8 @@ describe("startPi — resourcesDiscover skill filtering", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Identity-dispatch prompt injection
-// ---------------------------------------------------------------------------
-
 describe("startPi — identity-dispatch prompt injection", () => {
   it("default primary prompt is prepended", async () => {
-    // The main runtime resolves the orchestrator the selection resolved
-    // (dolphin) for a session no other source answers.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -714,8 +623,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
   });
 
   it("selects the gpt prompt variant from the context model", async () => {
-    // Independent wordings: the base line every model gets and the gpt
-    // line the gpt family gets.
     const BASE = "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
     const GPT =
       "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
@@ -749,9 +656,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
   });
 
   it("a session bound to the other primary gets that prompt", async () => {
-    // The session resolves dolphin by default; a binding written after
-    // composition (what a switch does) must be reflected by the next
-    // before_agent_start: the second primary (mola) prompt is injected.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -774,8 +678,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
   });
 
   it("a sub-session runtime injects its fixed agent's prompt", async () => {
-    // The inline factory a delegation loads fixes the agent, so every
-    // session of that runtime is that delegation — no ambient scope.
     const { publication: handlers } = await startPiRuntime(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -814,9 +716,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
   });
 
   it("invalid profile → zero injection; resolveAgent stays unresolved", async () => {
-    // Bind a primary that is not in the profile: an invalid profile must
-    // fail closed (nothing composed, no orchestrator) even when a session
-    // binding exists.
     bindAgent(SESSION_ID, "ghost");
     const zoo = {
       mode: {
@@ -834,8 +733,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
     });
     const { composed } = await composePi(scope);
     assert.deepEqual(scope.snapshot.agentModes, { beaver: "subagent" });
-    // beaver is not the orchestrator and the orchestrator is absent, so the
-    // selection is invalid: no agent is composed.
     assert.deepEqual(composed.agents, []);
     assert.deepEqual(composed.report.invalid, {
       orchestrator: "dolphin",
@@ -849,8 +746,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
       }),
       undefined,
     );
-    // The session resolves the bound sentinel, which is not in the
-    // profile — zero injection.
     const promptResult = await handlers.beforeAgentStart(
       {
         messageType: "user",
@@ -861,8 +756,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
     assert.ok(promptResult);
     assert.equal(promptResult.systemPrompt, "base");
 
-    // No orchestrator resolves, so the direct-work nudge gate never
-    // matches — zero output change.
     const toolResult = await handlers.toolResult(
       {
         type: "tool_result",
@@ -876,10 +769,6 @@ describe("startPi — identity-dispatch prompt injection", () => {
     assert.equal(toolResult, undefined);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Compose-driven tool_result handler
-// ---------------------------------------------------------------------------
 
 describe("startPi — compose-driven tool_result", () => {
   it("json-error-nudge in hooks → JSON reminder appended to error output", async () => {
@@ -929,9 +818,6 @@ describe("startPi — compose-driven tool_result", () => {
   });
 
   it("direct-work-nudge in hooks + primary agent → edit nudge appended", async () => {
-    // The root session resolves (and binds) to the config-derived default
-    // primary (dolphin here), which satisfies the direct-work nudge's
-    // gate.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -973,8 +859,6 @@ describe("startPi — compose-driven tool_result", () => {
   });
 
   it("subagent tool_result → post-subagent nudge fires on the canonical name", async () => {
-    // pi registers the delegation tool as "subagent" (the canonical name
-    // the core hooks gate on), so the post-subagent nudge fires here.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -997,9 +881,6 @@ describe("startPi — compose-driven tool_result", () => {
   });
 
   it("subagent tool_result with JSON error prose → no JSON reminder", async () => {
-    // "subagent" is in the JSON-recovery exclude list: subagent output
-    // may legitimately mention JSON errors without the orchestrator
-    // having sent invalid JSON arguments.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -1047,12 +928,8 @@ describe("startPi — compose-driven tool_result", () => {
   });
 });
 
-describe("pi regression — subagent child session must not get the direct-work nudge", () => {
+describe("subagent child session must not get the direct-work nudge", () => {
   it("edit in a beaver child session is untouched; the root session still nudges", async () => {
-    // A pi child AgentSession's tool_result resolves through the
-    // run-registry-backed resolver, so it maps to the child's own agent
-    // ("beaver") and the dolphin-only nudge never leaks into subagent
-    // sessions.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       undefined,
@@ -1084,8 +961,6 @@ describe("pi regression — subagent child session must not get the direct-work 
       "the subagent session must not receive the delegation nudge",
     );
 
-    // Same handlers, same tool: the root session still satisfies the
-    // gate (resolved to the default primary dolphin).
     const rootResult = await handlers.toolResult(
       {
         type: "tool_result",
@@ -1104,10 +979,6 @@ describe("pi regression — subagent child session must not get the direct-work 
   });
 });
 
-// ---------------------------------------------------------------------------
-// Compose-driven context handler
-// ---------------------------------------------------------------------------
-
 describe("startPi — compose-driven context handler", () => {
   it("returns the native pi messages, possibly modified by pruning", async () => {
     const handlers = await startInstance(
@@ -1123,7 +994,6 @@ describe("startPi — compose-driven context handler", () => {
     )) as { messages: Array<{ role: string; content: string }> } | undefined;
     assert.ok(result, "context handler must return a result");
     assert.equal(result.messages.length, 1);
-    // The pruning pipeline injects the per-round line-number prefix on pi.
     assert.equal(result.messages[0].content, "[m1] hello");
   });
 
@@ -1141,18 +1011,12 @@ describe("startPi — compose-driven context handler", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// tool_call — delegation gate
-// ---------------------------------------------------------------------------
-
 describe("startPi — tool_call delegation gate", () => {
-  /** The canonical, well-formed delegation prompt. */
   const PROMPT =
     "**SUMMARY:** implement the thing.\n\n" +
     "**CONTEXT:** all the facts needed.\n\n" +
     "**ACCEPTANCE:** verify it.";
 
-  /** A `subagent` tool_call event delegating to the given target. */
   function subagentCall(agent: string) {
     return {
       type: "tool_call" as const,
@@ -1166,8 +1030,6 @@ describe("startPi — tool_call delegation gate", () => {
     const gated = await startInstance(piScope(POLY_ZOO, MODES_RAW), undefined);
     assert.equal(gated.hasGateHandlers, true);
 
-    // Neither judge-contributing hook is composed → the gate is null and
-    // the key is not registered; a direct call stays inert.
     const ungated = await startInstance(
       piScope(
         {
@@ -1199,7 +1061,6 @@ describe("startPi — tool_call delegation gate", () => {
     );
     bindAgent(SESSION_ID, "beaver");
 
-    // A non-subagent tool passes through untouched.
     assert.equal(
       await handlers.toolCall(
         {
@@ -1213,7 +1074,6 @@ describe("startPi — tool_call delegation gate", () => {
       undefined,
     );
 
-    // beaver may delegate to lynx; mola is blocked by the allowlist judge.
     assert.equal(
       await handlers.toolCall(subagentCall("lynx"), SESSION_CTX),
       undefined,
@@ -1226,8 +1086,6 @@ describe("startPi — tool_call delegation gate", () => {
   });
 
   it("refuses an unselected subagent and a primary target", async () => {
-    // The profile leaves lynx out, so a delegation to it would run an
-    // agent whose role prompt was never composed.
     const agents = POLY_PROFILE.agents.filter((name) => name !== "lynx");
     const handlers = await startInstance(
       piScope(
@@ -1247,14 +1105,11 @@ describe("startPi — tool_call delegation gate", () => {
       (unselected?.reason ?? "").includes("未在当前 profile 的 agents 中启用"),
     );
 
-    // A selected, allowlisted subagent still passes.
     assert.equal(
       await handlers.toolCall(subagentCall("spider"), SESSION_CTX),
       undefined,
     );
 
-    // A selected primary is refused by its role, whatever the caller may
-    // delegate to.
     bindAgent(SESSION_ID, "dolphin");
     const primary = await handlers.toolCall(subagentCall("mola"), SESSION_CTX);
     assert.equal(primary?.block, true);
@@ -1262,12 +1117,7 @@ describe("startPi — tool_call delegation gate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Lifecycle scope (ensure / start / shutdown)
-// ---------------------------------------------------------------------------
-
 describe("lifecycle scope", () => {
-  /** The poly profile plus the todo tool, so the tool bridge is exercised. */
   const TODO_ZOO = {
     ...POLY_ZOO,
     mode: {
@@ -1275,7 +1125,6 @@ describe("lifecycle scope", () => {
     },
   };
 
-  /** A ui ctx that records widget registration and terminal-input binds. */
   function lifecycleCtx(sessionId: string) {
     const state = { widgets: 0, binds: 0, unsubscribes: 0 };
     const ctx = {
@@ -1330,15 +1179,10 @@ describe("lifecycle scope", () => {
   });
 
   it("repaints the fleet for each restored run through the run-change feed", async () => {
-    // The history restore owns no notification of its own: every run it
-    // creates publishes one run change, and the fleet subscription repaints
-    // that run's session.  The start handler therefore adds no repaint of
-    // its own — a start with nothing to restore measures the baseline.
     const handlers = await startInstance(
       piScope(POLY_ZOO, MODES_RAW),
       mockApi() as any,
     );
-    /** One finished delegation in a pi message history. */
     const delegation = (id: string, timestamp: number): PiHistoryEntry[] => [
       {
         type: "message",
@@ -1368,7 +1212,6 @@ describe("lifecycle scope", () => {
       },
     ];
 
-    /** A start ctx whose history is `entries`, with its widget repaint count. */
     const startCtx = (sessionId: string, entries: PiHistoryEntry[]) => {
       const calls: Array<[string, unknown]> = [];
       const state = { renders: 0 };
@@ -1397,11 +1240,9 @@ describe("lifecycle scope", () => {
       };
     };
 
-    /** Repaints one start causes once the session's widget is attached. */
     const startRepaints = async (
       session: ReturnType<typeof startCtx>,
     ): Promise<number> => {
-      // The previous-turn fallback registers the widget without restoring.
       await handlers.beforeAgentStart(
         { messageType: "user", systemPrompt: "base" },
         session.ctx,
@@ -1488,7 +1329,6 @@ describe("lifecycle scope", () => {
 
     assert.equal(state.unsubscribes, 1, "the listener is released");
 
-    // A late event during teardown must not write to the stopped scope.
     await handlers.beforeAgentStart(
       { messageType: "user", systemPrompt: "base" },
       ctx,
@@ -1522,8 +1362,6 @@ describe("lifecycle scope", () => {
       ctx,
     );
 
-    // Both calls ran through the bridge under the same session scope, so the
-    // second reads back the plan the first wrote.
     assert.ok(joinedText(view).includes("Overall: 0/1 done, 1 open."));
   });
 
@@ -1531,10 +1369,6 @@ describe("lifecycle scope", () => {
     const api = mockApi();
     await startInstance(piScope(TODO_ZOO, MODES_RAW), api as any);
     const todo = api.tools.find((tool: any) => tool.name === "todo") as any;
-    // A tool call may be the FIRST event a session produces (flows without a
-    // `session_start`).  Its context must be published before the session
-    // scope is ensured, so the todo restore already resolves this session's
-    // transcript instead of finding no context at all.
     const ctx = {
       sessionManager: {
         getSessionId: () => "sess-tool-plan",
@@ -1620,8 +1454,6 @@ describe("lifecycle scope", () => {
       second,
     );
 
-    // The latest handled session is `sess-b`; a read for `sess-a` must still
-    // restore a's plan.
     const viewA = await todo.execute(
       "call-a",
       { op: "view" },
@@ -1666,9 +1498,6 @@ describe("lifecycle scope", () => {
       ctx.ctx,
     );
 
-    // A tool call that arrives during teardown must not reach the stopped
-    // session's state: the plan belonged to the scope that just stopped, so
-    // the late call sees an empty list instead of a resurrected one.
     const view = await todo.execute(
       "call-view",
       { op: "view" },
@@ -1697,19 +1526,12 @@ describe("lifecycle scope", () => {
       ui: { notify: () => {} },
     });
 
-    // The admitted command body ran: with no plan to hand off it posts
-    // its failure notice into the session chat.
     assert.equal(api.appendedEntries.length - before, 1);
     assert.equal(api.appendedEntries.at(-1)?.customType, "zoo-notice");
   });
 });
 
-// ---------------------------------------------------------------------------
-// Event admission (runSession)
-// ---------------------------------------------------------------------------
-
 describe("startPi — event admission", () => {
-  /** An empty composition: the admitted business paths need no contribution. */
   const EMPTY_COMPOSED: ComposedResult = {
     agents: [],
     skills: [],
@@ -1732,23 +1554,16 @@ describe("startPi — event admission", () => {
     },
   };
 
-  /** The session id an event context names. */
   function idOf(ctx: unknown): string | undefined {
     return (
       ctx as { sessionManager?: { getSessionId(): string } } | undefined
     )?.sessionManager?.getSessionId();
   }
 
-  /** A pi event context whose session resolves to `sessionID`. */
   function ctxOf(sessionID: string) {
     return { sessionManager: { getSessionId: () => sessionID } };
   }
 
-  /**
-   * Build the handlers over a real lifecycle wiring and recording business
-   * callbacks, so a handler's admission is observable without the composed
-   * profile.
-   */
   function harness(
     options: { composed?: ComposedResult; holdCaller?: Promise<void> } = {},
   ) {
@@ -1759,11 +1574,7 @@ describe("startPi — event admission", () => {
     const wiring = createPiLifecycleWiring({
       extensionServices: [],
       sessionServices: [
-        // The handlers' settle bookkeeping: each session's prompt depth and
-        // last run's messages.
         piSettleStateService,
-        // These handlers compose no settle strategy, so the session serves
-        // no loop handle.
         defineSessionService({
           name: "loopSession",
           deps: [],
@@ -1841,7 +1652,6 @@ describe("startPi — event admission", () => {
     };
   }
 
-  /** Let an admitted call reach its work. */
   async function tick(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
@@ -1860,8 +1670,6 @@ describe("startPi — event admission", () => {
 
     assert.deepEqual(first, { systemPrompt: "base" });
     assert.deepEqual(second, { systemPrompt: "base" });
-    // Each call binds its own context: no event falls back to whichever
-    // session was handled last.
     assert.deepEqual(
       h.permits.map((permit) => permit.sessionID),
       ["s1", "s2"],
@@ -1894,8 +1702,6 @@ describe("startPi — event admission", () => {
       ctxOf("s2"),
     );
 
-    // The transform addresses the session the event was admitted for, so a
-    // second session's context transform never reads the first one's state.
     assert.deepEqual(seen, ["s1", "s2"]);
   });
 
@@ -1911,10 +1717,6 @@ describe("startPi — event admission", () => {
       ctxOf("s2"),
     );
 
-    // Interleaved sessions never share a surface: each bind, claim, widget
-    // write and todo refresh carries the id of the event that caused it.
-    // The post-restore repaint is the fleet subscription's, not the
-    // handler's.
     assert.deepEqual(h.log, [
       "start",
       "bind:s1",
@@ -2034,8 +1836,6 @@ describe("startPi — event admission", () => {
       undefined,
     );
 
-    // The control path keeps its own entry: no business follows it, and
-    // nothing is bound.
     assert.deepEqual(h.log, ["start"]);
     assert.deepEqual(h.bound, []);
   });
@@ -2089,8 +1889,6 @@ describe("startPi — event admission", () => {
     );
     await tick();
 
-    // The permit is revoked at once, and the scope is not disposed while
-    // the admitted work still runs.
     assert.equal(permit.signal.aborted, true);
     assert.ok(!h.log.includes("dispose:s1:quit"));
 

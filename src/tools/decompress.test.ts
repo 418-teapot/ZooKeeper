@@ -1,18 +1,3 @@
-/**
- * Integration tests for the decompress tool adapter.
- *
- * Covers: the restore flow (block active → consumed, pending
- * view-change flag, persist, notify, single-line ToolResult), the recall
- * flow (summary body framed as a read-only recall, zero state change, no
- * notification, RECALL_MAX_CHARS truncation with the Chinese tail note),
- * the context-limit gate rejection (state untouched), the not-found error
- * listing the available block numbers, the loud config-guidance error
- * when the `[zoo.context.decompress]` section is absent, the
- * history-source rule (restore measures the published round view, host
- * read only as a fallback, guidance error when neither exists), and the
- * registration gate (absent section → no tool key, primary_tools
- * untouched).
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -50,18 +35,11 @@ import { makeTmpDir } from "../testkits/tmp.js";
 import { _resetForTesting } from "../utils/logger.js";
 import { createDecompressTool, unit as decompressUnit } from "./decompress.js";
 
-// ---------------------------------------------------------------------------
-// Session ids & teardown
-// ---------------------------------------------------------------------------
-
 const TEST_SESSION_ID = "sess-decompress-tool";
 
-/** Sandbox store directory of this suite. */
 const storeDir = makeTmpDir("zoo-decompress-tool");
 const store = createStateStore(storeDir);
-/** The plugin instance under test. */
 let runtime: ContextRuntime = createContextRuntime(store);
-/** The permit a tool call is admitted under. */
 let permit = permitFor(TEST_SESSION_ID);
 
 beforeEach(() => {
@@ -78,16 +56,11 @@ after(() => {
   rmSync(storeDir, { recursive: true, force: true });
 });
 
-/** The committed state of the tool's session. */
 function stateOf(): RuntimeFlaggedState {
   const state = runtime.read(permitFor(TEST_SESSION_ID), (draft) => draft);
   if (state === undefined) throw new Error("no committed state");
   return state;
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 const ORIGINAL_CONTENT = "这是需要恢复的原始消息正文，不得出现在 ToolResult 中";
 
@@ -107,7 +80,6 @@ function makeAssistantLensMsg(text: string): HostMessage {
   };
 }
 
-/** A 3-message conversation whose restore would reveal the original content. */
 function makeMessages(): HostMessage[] {
   return [
     makeUserLensMsg("开场问题"),
@@ -116,7 +88,6 @@ function makeMessages(): HostMessage[] {
   ];
 }
 
-/** Build a fake ToolHost over the given lens messages. */
 function fakeHost(messages: HostMessage[]): {
   host: ToolHost;
   notifyCalls: Array<{ sessionID: string; text: string }>;
@@ -133,10 +104,8 @@ function fakeHost(messages: HostMessage[]): {
   return { host, notifyCalls };
 }
 
-/** Parsed context config from POLY_ZOO. */
 const PARSED_CONFIG = parseContextConfig(POLY_ZOO);
 
-/** Mock OpenCode client for plugin-level integration tests. */
 function mockClient(messages: any[]): {
   client: any;
   promptCalls: Array<{
@@ -174,15 +143,10 @@ function mockClient(messages: any[]): {
   return { client, promptCalls };
 }
 
-/**
- * The call context a decompress call receives, admitted under the current
- * permit unless a case overrides it.
- */
 function call(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   return callFor(TEST_SESSION_ID, { permit, ...overrides });
 }
 
-/** Valid decompress config (mirrors the parsed config.toml). */
 const ENABLED_CONFIG: ContextPruningConfig = {
   dedup: {},
   purgeErrors: {},
@@ -190,16 +154,6 @@ const ENABLED_CONFIG: ContextPruningConfig = {
   decompress: { maxFillPercent: 90 },
 };
 
-/**
- * Seed a block in the instance's session state (b1 by default).
- *
- * The default span [0, 3) covers the 3-message transcript, with
- * compressedTokens 20000 / summaryTokens 500 (net delta 19500) — the
- * accounting the gate tests measure against.
- *
- * @param overrides - Block field overrides.
- * @returns The seeded block id.
- */
 function seedBlock(overrides: Partial<Block> = {}): number {
   const state = stateOf();
   const id = allocateBlockId(state);
@@ -219,16 +173,10 @@ function seedBlock(overrides: Partial<Block> = {}): number {
   return id;
 }
 
-/** Seed an active block b1 with the default span. */
 function seedActiveBlock(): number {
   return seedBlock();
 }
 
-// ---------------------------------------------------------------------------
-// History source — the single snapshot published by the transform
-// ---------------------------------------------------------------------------
-
-/** A host that records (or withholds) the optional history read. */
 function sourceHost(options: {
   history?: HostMessage[];
   calls?: number[];
@@ -251,7 +199,6 @@ describe("decompress tool execute — permit lapses after the commit", () => {
     const { host } = fakeHost(makeMessages());
     seedActiveBlock();
     const controller = new AbortController();
-    // The session stops right after the commit succeeded.
     const stopping: ContextRuntime = {
       ...runtime,
       commit: async (p, change) => {
@@ -267,12 +214,8 @@ describe("decompress tool execute — permit lapses after the commit", () => {
       call({ permit: permitFor(TEST_SESSION_ID, controller.signal) }),
     );
 
-    // The committed restore stands.
     assert.equal(stateOf().blocks.get(1)?.status, "consumed");
     assert.ok(result.includes("3 条原始消息"));
-    // The view-change flag committed with the status: the commit is the
-    // point of no return, so a permit that lapsed afterwards changes
-    // nothing.
     assert.equal(
       stateOf().pendingViewChange,
       true,
@@ -286,7 +229,6 @@ describe("decompress tool execute — one commit for state and view change", () 
     const { host, notifyCalls } = fakeHost(makeMessages());
     seedActiveBlock();
     const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
-    // Block the atomic write: the temp path becomes a directory.
     const blocked = join(storeDir, `.${TEST_SESSION_ID}.json.tmp`);
     mkdirSync(blocked);
 
@@ -316,8 +258,6 @@ describe("decompress tool execute — one commit for state and view change", () 
 
 describe("decompress tool execute — history source", () => {
   it("restores against the published round view without reading the host", async () => {
-    // The seeded block spans [0, 3): the round view says 3 messages, the
-    // host read would answer with an empty transcript (0 messages).
     seedActiveBlock();
     runtime.publishRoundView(TEST_SESSION_ID, {
       projection: projectMessages(makeMessages()),
@@ -359,10 +299,6 @@ describe("decompress tool execute — history source", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Restore happy path
-// ---------------------------------------------------------------------------
-
 describe("decompress tool execute — restore happy path", () => {
   it("consumes the block, flags the view change, persists, and notifies", async () => {
     const messages = makeMessages();
@@ -373,19 +309,16 @@ describe("decompress tool execute — restore happy path", () => {
 
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
 
-    // (1) Block moved to consumed in the instance's session state.
     const state = stateOf();
     const block = state.blocks.get(1);
     assert.ok(block !== undefined);
     assert.equal(block.status, "consumed");
     assert.equal(state.pendingViewChange, true);
 
-    // (2) State persisted to disk by the commit.
     const persisted = store.load(TEST_SESSION_ID);
     assert.equal(persisted.blocks.size, 1);
     assert.equal(persisted.blocks.get(1)?.status, "consumed");
 
-    // (3) Ignored notification sent.
     assert.equal(notifyCalls.length, 1);
     assert.equal(notifyCalls[0].sessionID, TEST_SESSION_ID);
     assert.ok(
@@ -393,8 +326,6 @@ describe("decompress tool execute — restore happy path", () => {
       `expected "上下文解压：" prefix in prompt, got: ${notifyCalls[0].text}`,
     );
 
-    // ToolResult: single-line confirmation with the expansion amount,
-    // never the original content.
     assert.equal(typeof result, "string");
     assert.ok(!result.includes("\n"), "ToolResult must be a single line");
     assert.ok(result.includes("b1"), "ToolResult should include the block id");
@@ -417,15 +348,10 @@ describe("decompress tool execute — restore happy path", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Recall path
-// ---------------------------------------------------------------------------
-
 describe("decompress tool execute — recall path", () => {
   it("returns the summary body framed as a read-only recall, with zero state change and no notification", async () => {
     const { host, notifyCalls } = fakeHost([]);
 
-    // Build a consumed block (as if swallowed by a wider recompression).
     seedBlock({
       status: "consumed",
       summary: "被消费旧块的完整摘要正文",
@@ -435,9 +361,6 @@ describe("decompress tool execute — recall path", () => {
     const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
 
-    // The body is always framed by a note naming the block id and saying
-    // out loud that no original text is restored — a bare body would read
-    // like a completed restore.
     assert.ok(result.startsWith("【仅返回摘要，未恢复原文】压缩块 b1 "));
     assert.ok(result.includes("本次调用不改变状态"));
     assert.ok(!result.includes("已失效"), "a consumed block is not stale");
@@ -446,12 +369,10 @@ describe("decompress tool execute — recall path", () => {
       "被消费旧块的完整摘要正文",
     );
 
-    // Zero state change.
     const after = stateOf();
     assert.equal(after.blocks.get(1)?.status, "consumed");
     assert.equal(after.pendingViewChange, undefined);
 
-    // No persistence, no notification.
     const persisted = store.load(TEST_SESSION_ID);
     assert.equal(persisted.blocks.size, 0);
     assert.equal(notifyCalls.length, 0);
@@ -469,7 +390,6 @@ describe("decompress tool execute — recall path", () => {
     const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
 
-    // The recall note is one line; the truncated body follows it.
     assert.ok(result.startsWith("【仅返回摘要，未恢复原文】"));
     const body = result.slice(result.indexOf("\n") + 1);
     assert.ok(body.length <= RECALL_MAX_CHARS + 32);
@@ -484,15 +404,10 @@ describe("decompress tool execute — recall path", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Gate rejection
-// ---------------------------------------------------------------------------
-
 describe("decompress tool execute — gate rejection", () => {
   it("rejects a restore that would exceed maxFillPercent, state untouched", async () => {
     const { host, notifyCalls } = fakeHost([]);
     seedActiveBlock();
-    // Tiny window: after = 0 + 19500 > 1000 × 90% = 900 → rejected.
     runtime.setModelLimit(permit, 1000, "test-model");
 
     const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
@@ -504,7 +419,6 @@ describe("decompress tool execute — gate rejection", () => {
         /19500/.test(err.message),
     );
 
-    // State untouched: block still active, nothing saved, no notification.
     const state = stateOf();
     assert.equal(state.blocks.get(1)?.status, "active");
     assert.equal(state.pendingViewChange, undefined);
@@ -516,7 +430,6 @@ describe("decompress tool execute — gate rejection", () => {
     const messages = makeMessages();
     const { host, notifyCalls } = fakeHost(messages);
     seedActiveBlock();
-    // No setModelLimit call → getModelLimit returns undefined → gate skipped.
 
     const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
@@ -528,10 +441,6 @@ describe("decompress tool execute — gate rejection", () => {
     assert.equal(notifyCalls.length, 1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Target resolution errors (available block listing)
-// ---------------------------------------------------------------------------
 
 describe("decompress tool execute — target resolution errors", () => {
   it("throws a not-found error listing the available block numbers", async () => {
@@ -579,10 +488,6 @@ describe("decompress tool execute — target resolution errors", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Config guidance error
-// ---------------------------------------------------------------------------
-
 describe("decompress tool execute — config guidance error", () => {
   it("throws a loud config-guidance error when the decompress section is absent", async () => {
     const { host } = fakeHost([]);
@@ -600,7 +505,6 @@ describe("decompress tool execute — config guidance error", () => {
         /max_fill_percent/.test(err.message),
     );
 
-    // No state was touched.
     const state = stateOf();
     assert.equal(state.blocks.size, 0);
   });
@@ -620,10 +524,6 @@ describe("decompress tool execute — config guidance error", () => {
     assert.equal(state.blocks.size, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Registration gate (profile tools list)
-// ---------------------------------------------------------------------------
 
 describe("decompress tool registration gate", () => {
   it("decompress absent from the profile tools list → no decompress tool", () => {
@@ -720,10 +620,6 @@ describe("decompress tool registration gate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Config hook — primary_tools
-// ---------------------------------------------------------------------------
-
 describe("config hook — primary_tools", () => {
   it("decompress absent from the profile tools list → primary_tools untouched", async () => {
     const config = { experimental: { primary_tools: ["bash"] } };
@@ -771,10 +667,6 @@ describe("config hook — primary_tools", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Unsupported host
-// ---------------------------------------------------------------------------
-
 describe("decompress tool unsupported host", () => {
   it("is skipped by the composition when the host has no tool services", () => {
     const profile: ModeProfile = {
@@ -795,8 +687,6 @@ describe("decompress tool unsupported host", () => {
       toolHost: undefined,
     });
 
-    // A host without tool services never registers the tool: the unit is
-    // skipped before its factory runs and the missing port is reported.
     assert.deepEqual(result.tools, {});
     assert.deepEqual(result.report.skipped, [
       { name: "decompress", missing: ["toolHost"] },

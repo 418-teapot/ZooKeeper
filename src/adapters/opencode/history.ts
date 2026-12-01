@@ -1,70 +1,3 @@
-/**
- * OpenCode v1 adapter — maps v1 message entries to host-agnostic lens
- * messages.
- *
- * This is the only layer allowed to know both the v1 message shape
- * (`ContextMessageEntry { info, parts }`) and the core lens types
- * (`HostMessage`, `TextRegion`).  Every v1 part type maps to lens
- * regions with lossless text round-tripping: the adapter's writable
- * regions (see `createWritableRegion`), so edit application and
- * line-prefix injection mutate the host structure through the lens
- * while the core never unpacks it.
- *
- * Mapping table (v1 part → region kind):
- *
- * - `text` → one `content` region per part (order preserved).
- * - `reasoning` → one `thinking` region.
- * - `tool` with `state` → `tool-input` + `tool-output` regions; the
- *   input/output values are serialized with `JSON.stringify` when not
- *   already strings, so estimation counts the serialized text.  The
- *   part is paired into the invocation table at projection time — both
- *   halves of a v1 call live in one message, so the entry's input and
- *   output addresses are the two adjacent region indices, its name the
- *   part's tool name, and its status the part's verbatim `state.status`.
- * - any other type with a string `text` field (`step-start`,
- *   `step-finish`, `snapshot`, `file`, ...) → `content`, so its text is
- *   counted like any other content text.
- * - parts without text or tool state contribute no region.
- *
- * Message-level mapping: `info.role` → `role`, `info.tokens` → `usage`
- * (the nested `cache.read`/`cache.write` flatten to `cacheRead`/
- * `cacheWrite`), "ignored" (see `isHidden`) → `hidden` (the message
- * still occupies an ordinal but is skipped by estimation and numbering),
- * `info.summary === true` → `compaction` (the report's category-boundary
- * signal).  `info.synthetic` — ZooKeeper's own fold-block summary — is
- * a distinct concept and is deliberately not mapped.
- *
- * Null and undefined entries map to a hidden empty message: the ordinal
- * is preserved while every core path stays safe — hidden skips
- * estimation, numbering, injection, and the first-user search, and the
- * empty region list lets `canon`/`computeSpanHash`/`fold` project it
- * normally.  The mapped transcript therefore never contains null
- * entries (the core's canon/span-hash/fold/view-refs layers assume
- * non-null messages; only `measure` tolerates nulls defensively).
- *
- * Write-back semantics of the adapter's writable regions:
- *
- * - content / thinking → rewrites `part.text`.
- * - tool-output → rewrites `part.state.output` as a plain string (the
- *   prune path always writes the placeholder string).
- * - tool-input → string inputs are rewritten verbatim; object inputs
- *   are `JSON.parse`d back to an object when the new text parses, and
- *   wrapped into a `{ pruned }` object when it does not (prune
- *   placeholders never parse) — a bare string input would make the
- *   outbound `tool_use.input` schema-invalid, so the input field must
- *   always stay an object.
- *
- * Injection provenance: every region records how it was derived from
- * the v1 message (`text` / `reasoning` / `tool` / `other`).  Ref
- * injection writes only text parts and tool outputs, so
- * `isInjectableRegion` marks exactly the text-derived content regions
- * and the tool-output regions; the line-number renderer filters by it.
- * Parts mapped to content only for estimation parity
- * (step-start/snapshot/file text) are never injection targets.
- *
- * @module
- */
-
 import type {
   HostMessage,
   Invocation,
@@ -77,10 +10,6 @@ import { serializeMeasuredValue } from "../../core/context/measure.js";
 import { createWritableRegion } from "../../core/context/writable-regions.js";
 import type { ContextMessageEntry, ContextTokenInfo } from "./types.js";
 
-/**
- * Tool-part shape beyond the minimal `ContextTextPart`: v1 tool parts
- * carry a name, call identifiers, and a mutable state object.
- */
 interface V1ToolPart {
   type: string;
   text?: string;
@@ -92,13 +21,6 @@ interface V1ToolPart {
   };
 }
 
-/**
- * Map a message-level `info.tokens` object to lens `usage`, flattening
- * the nested `cache.read`/`cache.write` into flat components.
- *
- * @param tokens - The v1 token report.
- * @returns The flat usage report, or undefined when absent.
- */
 function mapUsage(tokens?: ContextTokenInfo): TokenUsage | undefined {
   if (!tokens) return undefined;
   return {
@@ -110,20 +32,6 @@ function mapUsage(tokens?: ContextTokenInfo): TokenUsage | undefined {
   };
 }
 
-/**
- * Write text back into a tool part's input.
- *
- * String inputs are rewritten verbatim.  Object inputs are `JSON.parse`d
- * back to an object when the text parses; non-parsing text (prune
- * placeholders never parse) is wrapped into a `{ pruned }` object
- * instead of being stored as a bare string, so the outbound
- * `tool_use.input` stays a schema-valid object.  Re-writing the same
- * placeholder is idempotent: the wrapped object is stored again
- * unchanged.
- *
- * @param state - The tool part's state object.
- * @param text - The new input text.
- */
 function writeInputBack(
   state: NonNullable<V1ToolPart["state"]>,
   text: string,
@@ -136,22 +44,10 @@ function writeInputBack(
   try {
     state.input = JSON.parse(text) as unknown;
   } catch {
-    // Non-JSON text: keep the input an object and preserve the
-    // placeholder semantics verbatim under the `pruned` key.
     state.input = { pruned: text };
   }
 }
 
-/**
- * Determine whether a v1 message is "ignored" and maps to `hidden`.
- *
- * Mirrors `isMessageIgnored` semantics — `info.ignored`
- * truthy, or every part carrying `ignored: true` — but tolerates null
- * part entries (`isMessageIgnored` throws on them).
- *
- * @param entry - The v1 message entry.
- * @returns True when the message should be hidden from estimation.
- */
 function isHidden(entry: ContextMessageEntry): boolean {
   const info = entry.info as unknown as Record<string, unknown> | undefined;
   if (info?.ignored) return true;
@@ -162,20 +58,6 @@ function isHidden(entry: ContextMessageEntry): boolean {
   );
 }
 
-/**
- * Map one v1 message entry to a lens message.
- *
- * Each tool part's input/output regions are emitted adjacent to each
- * other and paired into the invocation table in the same step — the
- * v1 layout keeps both halves of a call in one message, so the pairing
- * needs no host ids beyond the part's own identity.
- *
- * @param entry - The v1 message entry (never null here).
- * @param ordinal - Transcript position of this message (address basis).
- * @param invocations - Output parameter: entries are appended in
- *   message order.
- * @returns The mapped host-agnostic message.
- */
 function toHostMessage(
   entry: ContextMessageEntry,
   ordinal: number,
@@ -242,28 +124,11 @@ function toHostMessage(
     hidden: isHidden(entry),
     regions,
     usage: mapUsage(entry.info?.tokens),
-    // `info.summary === true` marks a host-native compaction summary
-    // message (the report's category-boundary signal).  `info.synthetic`
-    // — ZooKeeper's own fold-block summary — is a distinct concept and
-    // is deliberately not mapped.
     ...(entry.info?.summary === true ? { compaction: true } : {}),
   };
 }
 
-/**
- * Map a v1 messages array to the host-agnostic transcript.
- *
- * Null and undefined entries map to a hidden empty message instead of
- * being preserved as null — every core path (canon, span hashing, fold,
- * line-number injection, first-user search) assumes non-null messages,
- * while hidden + empty is safe everywhere: hidden skips estimation,
- * numbering, and injection, and the empty region list projects normally.
- * A nullish input maps to an empty transcript.
- *
- * @param entries - The v1 message entries from the transform output.
- * @returns The projection snapshot (region view, free of null entries,
- *   plus the invocation table paired in the same pass).
- */
+/** Projects OpenCode entries for the lens; absent input yields empty view. */
 export function history(
   entries: ContextMessageEntry[] | null | undefined,
 ): Projection {

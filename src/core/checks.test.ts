@@ -1,11 +1,3 @@
-/**
- * Tests for src/core/checks.ts — plan progress and todo progress check
- * functions.
- *
- * Filesystem operations use temporary directories under os.tmpdir() and
- * clean up afterwards, following the same pattern as the plan.test.ts tests.
- */
-
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -17,23 +9,11 @@ import { checkPlanProgress, checkTodoProgress } from "./checks.js";
 import type { TodoSource } from "./todo/source.js";
 import type { TodoItemView } from "./todo/types.js";
 
-// ---------------------------------------------------------------------------
-// Counters for unique session IDs
-// ---------------------------------------------------------------------------
-
 let _counter = 0;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function tmpDir(): string {
   return makeTmpDir("zoo-checks-test");
 }
-
-// ---------------------------------------------------------------------------
-// checkPlanProgress
-// ---------------------------------------------------------------------------
 
 describe("checkPlanProgress", () => {
   it("returns null when no plan directory exists", () => {
@@ -113,9 +93,6 @@ describe("checkPlanProgress", () => {
     const dir = join(baseDir, ".zoo", "plans");
     try {
       mkdirSync(dir, { recursive: true });
-      // Create a *directory* named plan.md — readdirSync includes it
-      // (it ends with ".md"), but readFileSync on a directory throws,
-      // triggering the catch block.
       mkdirSync(join(dir, "plan.md"));
       const result = checkPlanProgress(sessionID, baseDir);
       assert.equal(result, null);
@@ -125,11 +102,6 @@ describe("checkPlanProgress", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// checkTodoProgress
-// ---------------------------------------------------------------------------
-
-/** A TodoSource that always resolves the given items. */
 function sourceWith(items: TodoItemView[]): TodoSource {
   return async () => items;
 }

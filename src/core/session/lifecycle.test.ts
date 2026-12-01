@@ -1,13 +1,3 @@
-/**
- * Tests for the session lifecycle coordinator (`lifecycle.ts`).
- *
- * The coordinator is the surface a host drives: it ensures, starts,
- * admits work for, deletes and releases the runtimes of sessions, and it
- * never exposes a stop mode or a scope handle to do so.  The expectations
- * below are the kernel's observable effects — creation, start and disposer
- * calls with their mode, the record steps of a deletion — plus the values
- * the coordinator returns, never a replay of its own forwarding.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -22,7 +12,6 @@ import {
   type SessionResource,
 } from "./resources.js";
 
-/** A promise plus its resolvers, used to hold work mid-call. */
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
   const promise = new Promise<T>((res) => {
@@ -31,17 +20,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/**
- * Build a coordinator over a kernel and a catalog that record every step.
- *
- * A session named `boom` fails its disposer and its retained record, so
- * the failure reporting of a deletion is observable; `records` logs every
- * step the catalog applies.
- *
- * @param log - Receives one entry per creation, start, disposal and record
- *   step.
- * @returns The coordinator under test.
- */
 function buildWithRecords(log: string[]) {
   const extension = defineExtensionService({
     name: "ext",
@@ -156,7 +134,6 @@ describe("session lifecycle coordinator", () => {
 
     assert.equal(value, "done");
     assert.deepEqual(seen, ["s1:true"]);
-    // A refused call runs no work and creates no scope.
     assert.equal(await lifecycle.runSession("", () => "never"), undefined);
     assert.deepEqual(log, ["create:worker:s1"]);
   });
@@ -173,8 +150,6 @@ describe("session lifecycle coordinator", () => {
       seen.push(services.worker.sessionID);
     });
 
-    // Each call reads the services built for the session it named, so a
-    // sibling session's state is never reachable from the work.
     assert.deepEqual(seen, ["s1", "s2"]);
   });
 
@@ -234,7 +209,6 @@ describe("session lifecycle coordinator", () => {
     await lifecycle.ensureSession("s1");
 
     const report = await lifecycle.deleteSession("s1", "session.deleted");
-    // A blank id names no session and deletes nothing.
     const blank = await lifecycle.deleteSession("  ", "session.deleted");
 
     assert.deepEqual(report.errors, []);

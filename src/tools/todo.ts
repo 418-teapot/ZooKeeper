@@ -1,52 +1,3 @@
-/**
- * Todo list tool adapter.
- *
- * Exposes the host-agnostic todo state machine (`src/core/todo/`) as a host
- * tool so the orchestrator can keep a multi-phase task ledger across a long
- * turn: `init` / `start` / `done` / `drop` / `rm` / `block` / `unblock` /
- * `append` / `view`.
- *
- * The arguments are flat: one call carries one `op` plus that op's payload
- * fields directly at the top level (`list` / `tasks` / `phase` / `task` /
- * `reason`), never a nested batch array.  A call therefore always describes
- * exactly one state transition, and a target-less `done` / `drop` / `rm`
- * (which the core reads as "every task") cannot be produced by accident —
- * every one of them requires an explicit target at this boundary.
- *
- * The transcript is the single source of truth.  Every successful mutating
- * call returns a fresh `{ op, phases }` snapshot as the result's structured
- * `data` (a host persists it with the tool result), so a restart, a branch,
- * or a compaction restores exactly the state that was in effect at that
- * point — and nothing is ever written to a file.  The in-memory store is only
- * a cache; it is the host-owned `Capabilities.todoStore` instance, fed
- * through the store's own single restore path.
- *
- * A call is one read-modify-write cycle over that cache, so the whole cycle
- * runs inside the store's gate (`store.serialize`): concurrent calls cannot
- * lose updates, and the tool asks nothing of the host's scheduler, leaving
- * unrelated calls in the same turn concurrent.
- *
- * The unit contributes the `todo` tool ONLY when the host supplies a todo
- * state store (`todoStore`).  A host without one (OpenCode) gets zero tools —
- * the tool never registers there (fail-closed, the subagent precedent).
- *
- * Each execution:
- * 1. Parses the raw arguments (op vocabulary, per-op field whitelist, field
- *    types, empty content) with loud Chinese guidance; every rejection names
- *    the offending field and ends with a copy-ready example call, and a
- *    rejected call never touches the state.
- * 2. Reads the call's session ID from the host-neutral call context.
- * 3. Reads the session's state from the host-owned store (restoring from
- *    the transcript on a cache miss).
- * 4. Applies the parsed entry — the parser produces exactly one entry per
- *    call, so the whole state transition is a single atomic step.
- * 5. On a clean mutating call, stores the new state, returns the model-facing
- *    summary and the snapshot as the result's `data`.  `view` is read-only:
- *    it neither stores nor returns data, because nothing changed to record.
- *
- * @module
- */
-
 import type { TodoStateAccess } from "../core/ports/index.js";
 import { isRecord } from "../core/records.js";
 import { applyEntries } from "../core/todo/apply.js";
@@ -66,7 +17,6 @@ import {
 } from "../core/unit.js";
 import { log } from "../utils/logger.js";
 
-/** The nine operations accepted by the state machine. */
 const TODO_OPS: readonly TodoOperation[] = [
   "init",
   "start",
@@ -79,7 +29,6 @@ const TODO_OPS: readonly TodoOperation[] = [
   "view",
 ];
 
-/** Payload fields the flat arguments may carry at all (`op` is separate). */
 const ARG_FIELDS: readonly string[] = [
   "list",
   "tasks",
@@ -88,16 +37,6 @@ const ARG_FIELDS: readonly string[] = [
   "reason",
 ];
 
-/**
- * Payload fields each op accepts at the top level.
- *
- * The global `ARG_FIELDS` whitelist alone is not enough: a field that is
- * valid for some other op is silently ignored by the state machine, and an
- * ignored target means "no target", which the core reads as "every task" —
- * one mistyped field would then wipe the whole list.  So every field outside
- * an op's own set is rejected at the argument boundary.  `view` carries no
- * payload at all.
- */
 const ALLOWED_FIELDS: Record<TodoOperation, readonly string[]> = {
   init: ["list", "tasks", "phase"],
   start: ["task"],
@@ -110,14 +49,8 @@ const ALLOWED_FIELDS: Record<TodoOperation, readonly string[]> = {
   view: [],
 };
 
-/** The whole vocabulary, spelled out for error messages. */
 const OP_VOCABULARY = TODO_OPS.join("/");
 
-/**
- * The smallest legal call for each op, used verbatim as the example tail of
- * every rejection and as the example section of the tool description — so
- * what the model is shown can never drift from what is accepted.
- */
 const OP_EXAMPLE: Record<TodoOperation, string> = {
   init: '{"op":"init","list":[{"phase":"实现","tasks":["改 schema","补测试"]}]}',
   start: '{"op":"start","task":"改 schema"}',
@@ -130,7 +63,6 @@ const OP_EXAMPLE: Record<TodoOperation, string> = {
   view: '{"op":"view"}',
 };
 
-/** How an op's accepted fields are spelled out in an error message. */
 function fieldsHint(op: TodoOperation): string {
   const allowed = ALLOWED_FIELDS[op];
   return allowed.length === 0
@@ -138,16 +70,7 @@ function fieldsHint(op: TodoOperation): string {
     : `${op} 只接受 ${allowed.join("/")}`;
 }
 
-/**
- * Corrective guidance for a field the op does not accept.
- *
- * `done`/`rm` only ever carry a single `task`, so a batch-shaped payload
- * (`tasks`/`list`) is pointed at repeated single-task calls rather than at a
- * field that would widen the blast radius.
- */
 function fieldGuidance(op: TodoOperation, field: string): string {
-  // A field outside the whole schema has no per-op reading of it; the generic
-  // unknown-field error already names the fields the op accepts.
   if (!ARG_FIELDS.includes(field)) {
     return "";
   }
@@ -182,11 +105,7 @@ function fieldGuidance(op: TodoOperation, field: string): string {
       return `"${field}" 对 ${op} 没有语义，请去掉该字段后重试。`;
   }
 }
-// ---------------------------------------------------------------------------
-// Description manual
-// ---------------------------------------------------------------------------
 
-/** The nine-op table: fields and effect of every operation. */
 const OP_TABLE = `每行列出该 op 要带的字段："或"表示只带其一，"可配"表示可选，表外字段一律不带。
 - init     重建整个清单：list=[{phase, tasks}]，或 tasks（可配 phase）
 - start    开始任务：task
@@ -198,16 +117,8 @@ const OP_TABLE = `每行列出该 op 要带的字段："或"表示只带其一�
 - append   往 phase 追加新任务（phase 不存在则创建）：phase + tasks
 - view     只读查看当前清单：不带字段`;
 
-/** One copy-ready call per op, derived from the rejection examples. */
 const EXAMPLE_BLOCK = TODO_OPS.map((op) => OP_EXAMPLE[op]).join("\n");
 
-/**
- * The tool's own operation manual, shown to the model as `description`.
- *
- * Flat argument shape (one op per call), the auto-promote postcondition, the
- * 9-op table, the content-phrasing anatomy, the per-item commitment rules,
- * and a copy-ready example per op.
- */
 const TODO_DESCRIPTION = `维护一份分阶段的 todo 清单，用于跟踪跨多步骤的工作。每次调用提交一个 op 和一个目标。
 
 op:
@@ -229,22 +140,10 @@ ${OP_TABLE}
 示例：
 ${EXAMPLE_BLOCK}`;
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
-
-/**
- * Reject with the Chinese guidance prefix.
- *
- * Every rejection ends with a copy-ready example call for the op in play: a
- * rule without an example has proven unable to steer a model that is already
- * failing, so the example is mandatory rather than best-effort.
- */
 function fail(message: string, example: string): never {
   throw new Error(`todo 工具参数格式错误：${message}\n正确示例：${example}`);
 }
 
-/** Read a required string field, rejecting a missing / empty value. */
 function stringField(
   source: Record<string, unknown>,
   name: string,
@@ -261,7 +160,6 @@ function stringField(
   return value;
 }
 
-/** Read an optional string field. */
 function optionalStringField(
   source: Record<string, unknown>,
   name: string,
@@ -272,7 +170,6 @@ function optionalStringField(
   return stringField(source, name, desc, example);
 }
 
-/** Read a required array of non-empty strings. */
 function stringArrayField(
   source: Record<string, unknown>,
   name: string,
@@ -297,12 +194,6 @@ function stringArrayField(
   });
 }
 
-/**
- * Read the canonical `init` list: an array of `{ phase, tasks }`.
- *
- * Every rejection here is an `init` shape problem, so the example is always
- * the `init` one regardless of which caller reached it.
- */
 function initListField(source: Record<string, unknown>): TodoInitPhase[] {
   const value = source.list;
   if (!Array.isArray(value)) {
@@ -334,14 +225,6 @@ function initListField(source: Record<string, unknown>): TodoInitPhase[] {
   });
 }
 
-/**
- * Determine the operation.
- *
- * An explicit `op` wins and is never second-guessed.  When it is absent the
- * shape is inferred only while it stays unambiguous: a `list` or a bare
- * `tasks` means `init`, `tasks` together with `phase` means `append`.
- * Anything else is refused with the vocabulary spelled out.
- */
 function resolveOp(args: Record<string, unknown>): TodoOperation {
   const raw = args.op;
   if (raw !== undefined) {
@@ -365,7 +248,6 @@ function resolveOp(args: Record<string, unknown>): TodoOperation {
   );
 }
 
-/** Reject any field outside the op's whitelist, naming the right fields. */
 function rejectForeignFields(
   args: Record<string, unknown>,
   op: TodoOperation,
@@ -388,7 +270,6 @@ function rejectForeignFields(
   }
 }
 
-/** Read the exactly-one-of `task` / `phase` target shared by drop/block/unblock. */
 function readTarget(
   args: Record<string, unknown>,
   op: TodoOperation,
@@ -413,7 +294,6 @@ function readTarget(
   return { phase: stringField(args, "phase", "phase 名", example) };
 }
 
-/** Read the op's payload into a state-machine entry body. */
 function readPayload(
   args: Record<string, unknown>,
   op: TodoOperation,
@@ -423,9 +303,6 @@ function readPayload(
     case "init": {
       const hasList = args.list !== undefined;
       const hasTasks = args.tasks !== undefined;
-      // Two payloads cannot both take effect (the core reads `list` first and
-      // would discard `tasks` silently), so the ambiguity is refused rather
-      // than resolved by precedence.
       if (hasList && hasTasks) {
         fail(
           "init 不能同时带 list 和 tasks：两者都是完整清单，只会生效一个——请任选其一后重试。",
@@ -439,9 +316,6 @@ function readPayload(
         );
       }
       if (hasList) {
-        // `phase` only pairs with the flat `tasks` payload; a phased `list`
-        // carries its own phase names, so a top-level `phase` beside `list`
-        // would have no effect — refuse rather than ignore it.
         if (args.phase !== undefined) {
           fail(
             "init 带 list 时不能带 phase：phase 只与 tasks（扁平清单）搭配使用，list 的每个 phase 各自带 phase 名。",
@@ -501,16 +375,7 @@ function readPayload(
   }
 }
 
-/**
- * Parse raw tool arguments into the entries to apply.
- *
- * @param args - The flat raw tool arguments (`{ op, ...payload }`).
- * @returns The entries to hand the state machine — always exactly one, since
- *   one call is one operation.
- * @throws A loud Chinese error (always with an example) for an unknown op, an
- *   unresolvable missing op, a field the op does not accept, or a missing or
- *   malformed payload.
- */
+/** Parses the flat todo argument object into a single operation entry. */
 export function parseTodoArgs(args: unknown): TodoEntry[] {
   if (!isRecord(args)) {
     fail(
@@ -525,16 +390,7 @@ export function parseTodoArgs(args: unknown): TodoEntry[] {
   return [{ op, ...readPayload(args, op, example) }];
 }
 
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
-
-/**
- * Build the `todo` tool contribution over the host's todo store.
- *
- * @param store - The host-owned todo state store (this session's cache).
- * @returns The todo tool definition.
- */
+/** Builds the todo tool; only the store mutation persists the edits. */
 export function createTodoTool(store: TodoStateAccess): ToolDefinition {
   return {
     description: TODO_DESCRIPTION,
@@ -567,16 +423,8 @@ export function createTodoTool(store: TodoStateAccess): ToolDefinition {
         description: "阻塞原因（block）。",
       },
     },
-    // Schema stays fully permissive: every field is optional so a
-    // missing-`op` call reaches the runtime, where the shape inference
-    // and the example-carrying errors live — a harness-level required
-    // rejection would make that unreachable.
     required: [],
     async execute(args, call: ToolCallContext): Promise<ToolResult> {
-      // Every todo call is a read-modify-write cycle over the store cache,
-      // so the cycle runs through the store's own gate: one call at a time
-      // per store, with no host-level restriction on what else may run in
-      // the same turn.
       return store.serialize(async () => {
         if (call.signal.aborted) {
           throw new Error("todo 调用在排队期间已被中断。");
@@ -587,9 +435,6 @@ export function createTodoTool(store: TodoStateAccess): ToolDefinition {
         const state: TodoPhase[] = await store.get(sessionID);
         const result = applyEntries(state, entries);
 
-        // The core returned the input state untouched, so nothing is stored
-        // and no snapshot is returned — the transcript keeps pointing at the
-        // last state that actually took effect.
         if (result.errors.length > 0) {
           log.info({
             hook: "todo-tool",
@@ -601,11 +446,6 @@ export function createTodoTool(store: TodoStateAccess): ToolDefinition {
           return { text: formatSummary(state, result.errors) };
         }
 
-        // `view` is read-only by contract: the state is echoed back
-        // verbatim, so there is no change to record and no snapshot to
-        // return.  Skipping it keeps the transcript's snapshot chain equal
-        // to the mutating calls only (which is also what the restore scan
-        // walks back through).
         if (op === "view") {
           log.info({
             hook: "todo-tool",
@@ -632,14 +472,7 @@ export function createTodoTool(store: TodoStateAccess): ToolDefinition {
   };
 }
 
-/**
- * Todo tool unit descriptor.
- *
- * `name` doubles as the registry key and the tool key.  The unit is
- * fail-closed: without the host's todo state store it contributes no tools,
- * so the `todo` tool never registers on a host that cannot restore todo
- * state from its transcript.
- */
+/** Registry unit of the todo tool and its state store. */
 export const unit = defineTool({
   name: "todo",
   needs: ["todoStore"],

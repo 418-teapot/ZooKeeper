@@ -1,10 +1,3 @@
-/**
- * Tests for the composition-time infrastructure: the isolated
- * contribution runners (`src/core/compose.ts`).
- *
- * Covers crash isolation of the runners; the `define*` helpers whose
- * output they consume are covered by `src/core/unit.test.ts`.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { _getBufferForTesting, _resetForTesting } from "../utils/logger.js";
@@ -14,7 +7,6 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** Count the buffered `handler_crashed` entries. */
 function crashedEntries(): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter(
     (entry) => entry.event === "handler_crashed",
@@ -165,11 +157,9 @@ describe("runIsolatedSync", () => {
       { sessionID: "s", callId: "0" },
     );
 
-    // The synchronous loop returns before the rejection settles.
     assert.deepEqual(order, ["async-boom", "ok"]);
     assert.deepEqual(crashedEntries(), []);
 
-    // Let the rejected promise settle so its `.catch` fires.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const crashed = crashedEntries();
     assert.equal(crashed.length, 1);

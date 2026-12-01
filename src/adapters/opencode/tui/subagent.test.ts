@@ -1,18 +1,7 @@
-/**
- * Tests for the retained pure display helpers of the OpenCode TUI.
- *
- * The subagent state machine this module used to own now lives in the core
- * run registry (see `src/adapters/opencode/subagent-source.ts` and its
- * suite), so only the panel-level display helpers are covered here.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { formatDuration } from "./subagent.js";
-
-// ---------------------------------------------------------------------------
-// formatDuration
-// ---------------------------------------------------------------------------
 
 describe("formatDuration", () => {
   it("formats seconds (< 60)", () => {
@@ -28,10 +17,6 @@ describe("formatDuration", () => {
   });
 
   it("zero-pads seconds in minute format", () => {
-    assert.equal(formatDuration(60_000), "1m00s");
-  });
-
-  it("formats exact minute boundary", () => {
     assert.equal(formatDuration(60_000), "1m00s");
   });
 

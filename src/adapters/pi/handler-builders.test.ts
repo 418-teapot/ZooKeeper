@@ -1,13 +1,3 @@
-/**
- * Tests for the pi handler builders (`src/adapters/pi/handlers.ts`).
- *
- * Covers: `buildPiToolResultHandler` (delta appending and rewrite
- * branches, chained contributions, per-handler crash isolation, image
- * preservation, missing sessionManager), `buildPiContextHandler`
- * (native pi messages passed to transforms, result replacement, model
- * limit capture, empty array, crash isolation), and
- * `buildPiMessageEndHandler` (ref-echo stripping, immutability).
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { createContextRuntime } from "../../core/context/runtime.js";
@@ -35,15 +25,10 @@ afterEach(() => {
   _resetForTesting();
 });
 
-/** Session context shared by the handler tests. */
 const SESSION_CTX = { sessionManager: { getSessionId: () => "sess-1" } };
 
-/** The plugin instance's context records. */
 const runtime = createContextRuntime();
 
-/**
- * Build a minimal after-exec contribution that appends a suffix line.
- */
 function appendSuffix(suffix: string): AfterExecContribution {
   return {
     name: `append-${suffix}`,
@@ -53,9 +38,6 @@ function appendSuffix(suffix: string): AfterExecContribution {
   };
 }
 
-/**
- * Build a minimal pi `tool_result` event for the `bash` tool.
- */
 function toolEvent(
   content: PiContentPart[],
   input?: Record<string, unknown>,
@@ -70,16 +52,11 @@ function toolEvent(
   };
 }
 
-/** Count the buffered `handler_crashed` entries. */
 function crashedEntries(): Array<Record<string, unknown>> {
   return _getBufferForTesting().filter(
     (entry) => entry.event === "handler_crashed",
   );
 }
-
-// ---------------------------------------------------------------------------
-// buildPiToolResultHandler
-// ---------------------------------------------------------------------------
 
 describe("buildPiToolResultHandler", () => {
   it("appends the delta as one text part for a single contribution", async () => {
@@ -298,8 +275,6 @@ describe("buildPiToolResultHandler", () => {
         },
       },
     ]);
-    // `content` is required by the pi contract; the cast simulates a
-    // structurally older event so the handler's defensive fallback runs.
     const bareEvent = {
       type: "tool_result",
       toolName: "bash",
@@ -321,10 +296,6 @@ describe("buildPiToolResultHandler", () => {
         },
       },
     ]);
-    // A contribution that inserts text before the seed does not extend
-    // it (the final text does not start with the seed), so the text is
-    // rewritten: the content becomes a single full text part carrying
-    // the entire final text, and the image part is preserved.
     const result = await handler(
       toolEvent([
         { type: "text", text: "world" },
@@ -349,9 +320,6 @@ describe("buildPiToolResultHandler", () => {
         },
       },
     ]);
-    // The contribution neither extends nor prefixes the seed, so the
-    // text was rewritten: the original text part is replaced by the
-    // full final text and the image part is preserved.
     const result = await handler(
       toolEvent([
         { type: "text", text: "original text" },
@@ -403,10 +371,6 @@ describe("buildPiToolResultHandler", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildPiContextHandler
-// ---------------------------------------------------------------------------
 
 describe("buildPiContextHandler", () => {
   it("passes native pi messages to transform contributions", async () => {
@@ -522,10 +486,6 @@ describe("buildPiContextHandler", () => {
     assert.equal(crashed[0].handler, "boom");
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildPiMessageEndHandler
-// ---------------------------------------------------------------------------
 
 function messageEndEvent(message: PiAgentMessage) {
   return { type: "message_end" as const, message };

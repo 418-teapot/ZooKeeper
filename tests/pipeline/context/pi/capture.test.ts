@@ -1,15 +1,3 @@
-/**
- * Unit tests for the pi message projection in `capture.ts`.
- *
- * Covers the projection rules: text blocks joined with "\n" (user string
- * / user parts / assistant blocks), thinking blocks excluded, toolCall
- * input previews, toolResult output previews with placeholder
- * classification (line-start `[mN] ` prefix stripped via the shared
- * capture-core helper), and the pi-specific `isError` / boundary flags.
- *
- * @module
- */
-
 import { describe, expect, test } from "bun:test";
 import {
   PRUNED_TOOL_ERROR_INPUT_REPLACEMENT,
@@ -93,10 +81,6 @@ describe("captureMessage — tool parts", () => {
   });
 
   test("a pruned toolResult output (with [mN] prefix) is classified as pruned", () => {
-    // The renderer's injectLinePrefix prepends `[mN] ` to the injectable
-    // tool-output region, so the placeholder arrives with the prefix in
-    // front; captureToolOutput strips one line-start prefix as snapshot
-    // hygiene and keeps the full string in the pruned branch.
     const message = toolResultMsg("c1", "bash", [
       textPart(`[m3] ${PRUNED_TOOL_OUTPUT_REPLACEMENT}`),
     ]);

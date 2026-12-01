@@ -1,17 +1,3 @@
-/**
- * Tests for the cold-start hydration module (`src/adapters/pi/hydrate.ts`).
- *
- * Boundary: the module's public surface — `factsFromContextMessages`
- * (pure message→fact conversion), `loadRunLog` (session file → RunLog),
- * and the toolCallId-keyed cache orchestration (`beginHydration` /
- * `hydrationState` / `waitForHydration` / `resetHydration`).  Chosen
- * because the whole restore behaviour lives here and it never touches the
- * pi TUI, so the card can be tested against ready logs separately.
- *
- * Expected fact values are independent literals mirroring the driver's
- * append rules (`src/adapters/pi/subagent.ts` `appendRunFact`), not
- * recomputations of the conversion code.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +14,6 @@ import {
   waitForHydration,
 } from "./hydrate.js";
 
-/** A finite-number `at` is asserted loosely (clock-dependent fallbacks). */
 function hasAt(fact: RunFact): void {
   assert.equal(typeof fact.at, "number");
   assert.ok(Number.isFinite(fact.at));
@@ -135,8 +120,6 @@ describe("factsFromContextMessages", () => {
         ],
         timestamp: 1,
       },
-      // A blank user message renders as an empty box — the overlay drops it,
-      // so hydration must not create the fact.
       { role: "user", content: "   ", timestamp: 2 },
     ]);
     assert.deepEqual(facts, [
@@ -166,9 +149,6 @@ describe("factsFromContextMessages", () => {
   });
 
   it("emits a message_end for a tool-call-only assistant message (driver parity)", () => {
-    // The live driver appends one message_end per assistant message_end
-    // event regardless of content, so hydration must not drop the empty
-    // turn: turn counters have to match for live and hydrated runs.
     const facts = factsFromContextMessages([
       {
         role: "assistant",
@@ -198,7 +178,6 @@ describe("factsFromContextMessages", () => {
   it("emits one message_end per persisted assistant message", () => {
     const facts = factsFromContextMessages([
       { role: "user", content: "go", timestamp: 1 },
-      // Empty assistant turn (no parts, no usage).
       { role: "assistant", content: [], timestamp: 2 },
       {
         role: "assistant",
@@ -222,7 +201,6 @@ describe("factsFromContextMessages", () => {
       [2, 3, 4],
       "every assistant message contributes exactly one message_end",
     );
-    // The id-less tool call still yields a tool_start (paired by name FIFO).
     assert.equal(
       facts.filter((f) => f.type === "tool_start").length,
       1,
@@ -248,8 +226,6 @@ describe("factsFromContextMessages", () => {
   });
 
   it("keeps cacheRead so a restored card shows the prompt-side token count", () => {
-    // The stats line reads `input` + `cacheRead` of the newest report: a
-    // hydration that dropped cacheRead would understate the context.
     const facts = factsFromContextMessages([
       {
         role: "assistant",
@@ -272,7 +248,6 @@ describe("factsFromContextMessages", () => {
   });
 });
 
-/** One `message` line of a pi session jsonl. */
 function line(message: unknown): string {
   return JSON.stringify({
     type: "message",
@@ -283,7 +258,6 @@ function line(message: unknown): string {
   });
 }
 
-/** Write a minimal pi session jsonl (header + given message records). */
 async function writeSession(messages: unknown[]): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "zoo-hydrate-"));
   const path = join(dir, "session.jsonl");
@@ -334,9 +308,6 @@ describe("loadRunLog", () => {
     const log = await loadRunLog(path);
     assert.ok(log, "the fixture must load");
     const kinds = log.facts().map((f) => f.type);
-    // The user message contributes its instruction fact; each assistant
-    // message contributes its message fact plus one tool_start per toolCall
-    // block, interleaved in message order.
     assert.deepEqual(kinds, [
       "user_message",
       "message_end",
@@ -412,7 +383,6 @@ describe("hydration cache orchestration", () => {
     beginHydration("call-C", "/nonexistent/zoo-hydrate/none.jsonl");
     await waitForHydration("call-C");
     assert.equal(hydrationState("call-C").kind, "failed");
-    // A later begin for a failed id must not restart the load.
     beginHydration("call-C", "/nonexistent/zoo-hydrate/none.jsonl");
     assert.equal(hydrationState("call-C").kind, "failed");
   });
@@ -423,8 +393,6 @@ describe("hydration cache orchestration", () => {
   });
 
   it("evicts settled hydrations when the cache exceeds its 8-entry capacity", async () => {
-    // The settled cache is bounded (FIFO): filling it past 8 evicts the
-    // oldest entry so resident memory cannot grow with finished-run views.
     const paths: string[] = [];
     for (let i = 0; i < 9; i++) {
       const path = await writeSession([
@@ -452,8 +420,6 @@ describe("hydration cache orchestration", () => {
         `entry ${i} must remain in the cache`,
       );
     }
-    // An evicted id hydrates again on demand (a later begin is not blocked),
-    // and the re-settle evicts the then-oldest entry in turn.
     beginHydration("call-0", paths[0]);
     await waitForHydration("call-0");
     assert.equal(hydrationState("call-0").kind, "ready");
