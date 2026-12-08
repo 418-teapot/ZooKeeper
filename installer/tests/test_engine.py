@@ -235,3 +235,45 @@ def test_backups_rotated_and_applied_for_overwritten_files(
     backups = list((home / ".zoo" / "backups" / "demo").glob("cfg.json.bak.*"))
     assert len(backups) == 1
     assert json.loads(backups[0].read_text(encoding="utf-8")) == {"v": 1}
+
+
+def test_apply_plan_copies_directories_and_files(tmp_path) -> None:
+    src_dir = tmp_path / "src_skill"
+    scripts = src_dir / "scripts"
+    scripts.mkdir(parents=True)
+    (src_dir / "SKILL.md").write_text("skill-body", encoding="utf-8")
+    script = scripts / "run.sh"
+    script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    os.chmod(script, 0o755)
+
+    src_file = tmp_path / "single.txt"
+    src_file.write_text("hello", encoding="utf-8")
+
+    dest_dir = tmp_path / "plugin" / "skills" / "demo"
+    dest_dir.mkdir(parents=True)
+    (dest_dir / "stale.txt").write_text("old", encoding="utf-8")
+    dest_single = tmp_path / "plugin" / "copied.txt"
+
+    plan = InstallPlan(
+        host="demo",
+        writes={},
+        copies={
+            str(dest_dir): str(src_dir),
+            str(dest_single): str(src_file),
+        },
+    )
+
+    assert apply_plan(plan) is None
+    assert dest_dir.is_dir() and not dest_dir.is_symlink()
+    assert (dest_dir / "SKILL.md").read_text(encoding="utf-8") == "skill-body"
+    assert not (dest_dir / "stale.txt").exists()
+    assert os.stat(dest_dir / "scripts" / "run.sh").st_mode & 0o111
+    assert dest_single.read_text(encoding="utf-8") == "hello"
+
+    bad_plan = InstallPlan(
+        host="demo",
+        writes={},
+        copies={str(tmp_path / "out"): str(tmp_path / "missing-src")},
+    )
+    err = apply_plan(bad_plan)
+    assert err is not None and "复制源路径不存在" in err

@@ -36,6 +36,9 @@ def collect_backup_paths(plan: InstallPlan) -> list[str]:
     for target_path in plan.writes:
         _add(target_path)
 
+    for copy_dest in plan.copies:
+        _add(copy_dest)
+
     for rule in plan.clean_rules:
         if not rule.backup or not os.path.isdir(rule.directory):
             continue
@@ -51,14 +54,23 @@ def collect_backup_paths(plan: InstallPlan) -> list[str]:
     return paths
 
 
+def _remove_existing(path: str) -> None:
+    if os.path.islink(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+    elif os.path.exists(path):
+        os.remove(path)
+
+
 def apply_plan(plan: InstallPlan) -> str | None:
-    """Apply *plan*'s clean rules and file writes to disk.
+    """Apply *plan*'s clean rules, file writes, and file/directory copies.
 
     Args:
         plan: Declarative file plan to execute.
 
     Returns:
-        ``None`` on success, or a Chinese error description on ``OSError``.
+        ``None`` on success, or a Chinese error description on failure.
     """
     try:
         for rule in plan.clean_rules:
@@ -82,6 +94,18 @@ def apply_plan(plan: InstallPlan) -> str | None:
                 os.makedirs(parent, exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(content)
+
+        for dest_path, source_path in plan.copies.items():
+            parent = os.path.dirname(dest_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            _remove_existing(dest_path)
+            if os.path.isdir(source_path):
+                shutil.copytree(source_path, dest_path)
+            elif os.path.isfile(source_path):
+                shutil.copy2(source_path, dest_path)
+            else:
+                return f"写入 {plan.host} 配置失败: 复制源路径不存在: {source_path}"
     except OSError as exc:
         return f"写入 {plan.host} 配置失败: {exc}"
     return None
@@ -188,7 +212,11 @@ def run_install(
         if isinstance(outcome, Skip):
             warn(f"{outcome.host}: {outcome.reason}，跳过")
             continue
-        if not outcome.writes and not outcome.clean_rules:
+        if (
+            not outcome.writes
+            and not outcome.copies
+            and not outcome.clean_rules
+        ):
             warn(f"{outcome.host}: 无可写入内容，跳过")
             continue
         for notice in outcome.notices:
@@ -224,7 +252,11 @@ def run_install(
             for line in plan.written_summary:
                 info(f"✅ {line}")
         else:
-            info(f"✅ 配置已写入: {', '.join(plan.writes)}")
+            targets_list = [*plan.writes, *plan.copies]
+            if targets_list:
+                info(f"✅ 配置已写入: {', '.join(targets_list)}")
+            else:
+                info(f"✅ 已完成 {plan.host} 配置清理")
 
     install_wiki_bundle(spec.project_dir, spec.home_dir)
     install_tools_symlink(spec.project_dir, spec.home_dir)

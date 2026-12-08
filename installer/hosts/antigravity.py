@@ -1,4 +1,4 @@
-"""Antigravity host target bridging InstallSpec to src/antigravity.ts."""
+"""Component-blind Antigravity host target bridging InstallSpec to TS."""
 
 from __future__ import annotations
 
@@ -24,16 +24,23 @@ _COMPILER_ENTRY_REL = os.path.join("src", "antigravity.ts")
 
 
 @dataclass(frozen=True)
-class CompiledPlugin:
-    """Output returned by the TS Antigravity compiler."""
+class CleanSpec:
+    dir: str
+    suffix: str | None
+    backup: bool
 
-    files: dict[str, str]
+
+@dataclass(frozen=True)
+class CompiledBundle:
+    writes: dict[str, str]
+    copies: dict[str, str]
+    cleans: tuple[CleanSpec, ...]
     warnings: tuple[str, ...]
-    agent_count: int
+    notices: tuple[str, ...]
 
 
-PluginCompiler = Callable[
-    [str, dict[str, Any]], tuple[CompiledPlugin | None, str | None]
+BundleCompiler = Callable[
+    [str, dict[str, Any]], tuple[CompiledBundle | None, str | None]
 ]
 VersionResolver = Callable[[str], tuple[str | None, str | None]]
 PluginValidator = Callable[[str], str | None]
@@ -73,11 +80,87 @@ def resolve_plugin_version(project_dir: str) -> tuple[str | None, str | None]:
     return version, None
 
 
-def compile_plugin_via_bun(
+def _is_str_dict(value: object) -> bool:
+    return isinstance(value, dict) and all(
+        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    )
+
+
+def _is_str_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _parse_cleans(raw: object) -> tuple[CleanSpec, ...] | None:
+    if not isinstance(raw, list):
+        return None
+    specs: list[CleanSpec] = []
+    for item in raw:
+        if (
+            not isinstance(item, dict)
+            or "dir" not in item
+            or "suffix" not in item
+            or "backup" not in item
+        ):
+            return None
+        rel_dir = item["dir"]
+        suffix = item["suffix"]
+        backup = item["backup"]
+        if (
+            not isinstance(rel_dir, str)
+            or not rel_dir
+            or (
+                suffix is not None
+                and (not isinstance(suffix, str) or not suffix)
+            )
+            or not isinstance(backup, bool)
+        ):
+            return None
+        specs.append(CleanSpec(dir=rel_dir, suffix=suffix, backup=backup))
+    return tuple(specs)
+
+
+def _parse_bundle(parsed: object) -> CompiledBundle | None:
+    if not isinstance(parsed, dict):
+        return None
+    writes = parsed.get("writes")
+    copies = parsed.get("copies")
+    cleans = _parse_cleans(parsed.get("cleans"))
+    warnings = parsed.get("warnings")
+    notices = parsed.get("notices")
+    if (
+        not _is_str_dict(writes)
+        or not _is_str_dict(copies)
+        or cleans is None
+        or not _is_str_list(warnings)
+        or not _is_str_list(notices)
+    ):
+        return None
+    assert isinstance(writes, dict)
+    assert isinstance(copies, dict)
+    assert isinstance(warnings, list)
+    assert isinstance(notices, list)
+    return CompiledBundle(
+        writes=writes,
+        copies=copies,
+        cleans=cleans,
+        warnings=tuple(warnings),
+        notices=tuple(notices),
+    )
+
+
+def compile_bundle_via_bun(
     project_dir: str,
     payload: dict[str, Any],
-) -> tuple[CompiledPlugin | None, str | None]:
-    """Invoke ``src/antigravity.ts`` via ``bun`` with JSON on stdin."""
+) -> tuple[CompiledBundle | None, str | None]:
+    """Invoke ``src/antigravity.ts`` via ``bun`` with JSON on stdin.
+
+    Args:
+        project_dir: Repository root directory containing ``src/antigravity.ts``.
+        payload: JSON-serializable compiler input payload.
+
+    Returns:
+        ``(bundle, error)`` where *bundle* is ``None`` on failure.
+    """
     bun_bin = shutil.which("bun")
     if bun_bin is None:
         return None, "未检测到 bun，跳过 Antigravity 插件编译"
@@ -101,31 +184,21 @@ def compile_plugin_via_bun(
     except json.JSONDecodeError as exc:
         return None, f"Antigravity 编译输出不是合法 JSON: {exc}"
 
-    if (
-        not isinstance(parsed, dict)
-        or not isinstance(parsed.get("files"), dict)
-        or not isinstance(parsed.get("warnings"), list)
-        or not isinstance(parsed.get("agentCount"), int)
-        or not all(
-            isinstance(k, str) and isinstance(v, str)
-            for k, v in parsed["files"].items()
-        )
-        or not all(isinstance(w, str) for w in parsed["warnings"])
-    ):
+    bundle = _parse_bundle(parsed)
+    if bundle is None:
         return None, "Antigravity 编译输出格式无效"
-
-    return (
-        CompiledPlugin(
-            files=parsed["files"],
-            warnings=tuple(parsed["warnings"]),
-            agent_count=parsed["agentCount"],
-        ),
-        None,
-    )
+    return bundle, None
 
 
 def validate_plugin_dir(plugin_dir: str) -> str | None:
-    """Validate *plugin_dir* with ``agy plugin validate``."""
+    """Validate *plugin_dir* with ``agy plugin validate``.
+
+    Args:
+        plugin_dir: Installed Antigravity plugin directory.
+
+    Returns:
+        ``None`` when validation passes, or a Chinese error description.
+    """
     result = subprocess.run(
         ["agy", "plugin", "validate", plugin_dir],
         capture_output=True,
@@ -142,6 +215,7 @@ def _build_compile_payload(
     version: str | None,
 ) -> dict[str, Any]:
     return {
+        "projectDir": spec.project_dir,
         "profile": {
             "name": spec.profile.name,
             "agents": list(spec.profile.agents),
@@ -170,7 +244,7 @@ def _build_compile_payload(
 
 
 class AntigravityTarget:
-    """Thin HostTarget bridge delegating plugin compilation to TS."""
+    """Component-blind HostTarget delegating plugin compilation to TS."""
 
     name = "antigravity"
     binary = "agy"
@@ -178,7 +252,7 @@ class AntigravityTarget:
     def __init__(
         self,
         *,
-        compiler: PluginCompiler = compile_plugin_via_bun,
+        compiler: BundleCompiler = compile_bundle_via_bun,
         version_resolver: VersionResolver = resolve_plugin_version,
         plugin_validator: PluginValidator = validate_plugin_dir,
     ) -> None:
@@ -191,54 +265,62 @@ class AntigravityTarget:
         return shutil.which(self.binary) is not None
 
     def plan(self, spec: InstallSpec) -> PlanOutcome:
-        """Compile the Antigravity plugin via TS and wrap into InstallPlan."""
+        """Compile the Antigravity bundle via TS and wrap into InstallPlan."""
         warnings: list[str] = []
         version, ver_warning = self._version_resolver(spec.project_dir)
         if ver_warning is not None:
             warnings.append(ver_warning)
 
         payload = _build_compile_payload(spec, version)
-        compiled, err = self._compiler(spec.project_dir, payload)
-        if compiled is None:
+        bundle, err = self._compiler(spec.project_dir, payload)
+        if bundle is None:
             return Skip(
                 host=self.name,
                 reason=err or "Antigravity 插件编译失败",
                 warnings=tuple(warnings),
             )
 
-        warnings.extend(compiled.warnings)
-        if compiled.agent_count == 0 or not compiled.files:
+        warnings.extend(bundle.warnings)
+        if not bundle.writes and not bundle.copies:
             return Skip(
                 host=self.name,
-                reason="没有可导出的 Antigravity agent",
+                reason="没有可导出的 Antigravity 插件内容",
                 warnings=tuple(warnings),
             )
 
         plugin_dir = os.path.join(
             spec.home_dir, ".gemini", "config", "plugins", PLUGIN_NAME
         )
-        agents_dir = os.path.join(plugin_dir, "agents")
         writes = {
             os.path.join(plugin_dir, rel_path): content
-            for rel_path, content in compiled.files.items()
+            for rel_path, content in bundle.writes.items()
         }
+        copies = {
+            os.path.join(plugin_dir, rel_path): source
+            for rel_path, source in bundle.copies.items()
+        }
+        clean_rules = tuple(
+            CleanRule(
+                directory=os.path.join(plugin_dir, clean.dir),
+                suffix=clean.suffix,
+                backup=clean.backup,
+            )
+            for clean in bundle.cleans
+        )
 
         validator = self._plugin_validator
         return InstallPlan(
             host=self.name,
             writes=writes,
-            clean_rules=(
-                CleanRule(directory=agents_dir, suffix=".md", backup=True),
-            ),
+            copies=copies,
+            clean_rules=clean_rules,
             checks=(
                 Check(
                     label="Antigravity 插件校验",
                     run=lambda: validator(plugin_dir),
                 ),
             ),
-            notices=(
-                f"Antigravity 插件: 已导出 {compiled.agent_count} 个 agent",
-            ),
+            notices=bundle.notices,
             warnings=tuple(warnings),
             tips=(
                 f"{bold('验证:')}  agy agents",

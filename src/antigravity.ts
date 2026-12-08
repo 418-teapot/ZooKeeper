@@ -1,20 +1,22 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  type AntigravityCompileInput,
-  type AntigravityCompileOutput,
-  compileAntigravityPlugin,
-} from "./adapters/antigravity/compile.js";
+import { compileAntigravityBundle } from "./adapters/antigravity/compile.js";
+import type {
+  AntigravityCompileInput,
+  BundlePlan,
+} from "./adapters/antigravity/types.js";
 
+export { compileAntigravityBundle } from "./adapters/antigravity/compile.js";
 export type {
   AntigravityAgentConfig,
   AntigravityCompileInput,
-  AntigravityCompileOutput,
-} from "./adapters/antigravity/compile.js";
-export { compileAntigravityPlugin } from "./adapters/antigravity/compile.js";
+  BundleDelta,
+  BundlePlan,
+  CleanSpec,
+  PluginComponent,
+} from "./adapters/antigravity/types.js";
 
-/** Returns true when this module is executed directly as a CLI entrypoint. */
 export function isDirectEntrypoint(
   metaUrl: string,
   argv1: string | undefined,
@@ -23,12 +25,9 @@ export function isDirectEntrypoint(
   return resolve(fileURLToPath(metaUrl)) === resolve(argv1);
 }
 
-/** Parses JSON compile input and runs the pure Antigravity compiler. */
-export function runAntigravityCompileJson(
-  rawJson: string,
-): AntigravityCompileOutput {
+export function runAntigravityCompileJson(rawJson: string): BundlePlan {
   const input = JSON.parse(rawJson) as AntigravityCompileInput;
-  return compileAntigravityPlugin(input);
+  return compileAntigravityBundle(input);
 }
 
 if (isDirectEntrypoint(import.meta.url, process.argv[1])) {

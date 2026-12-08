@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 from installer.spec import InstallSpec
@@ -90,6 +90,7 @@ class InstallPlan:
 
     host: str
     writes: dict[str, str]
+    copies: dict[str, str] = field(default_factory=dict)
     clean_rules: tuple[CleanRule, ...] = ()
     checks: tuple[Check, ...] = ()
     notices: tuple[str, ...] = ()

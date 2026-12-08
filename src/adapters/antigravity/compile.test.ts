@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -7,25 +8,25 @@ import {
   runAntigravityCompileJson,
 } from "../../antigravity.js";
 import { definePromptAgent } from "../../core/unit.js";
-import {
-  type AntigravityCompileInput,
-  compileAntigravityPlugin,
-  PLUGIN_SCHEMA,
-  renderAgentMarkdown,
-  resolveAntigravityTools,
-} from "./compile.js";
+import { renderAgentMarkdown, resolveAntigravityTools } from "./agents.js";
+import { compileAntigravityBundle } from "./compile.js";
+import { PLUGIN_SCHEMA } from "./manifest.js";
+import type { AntigravityCompileInput, BundlePlan } from "./types.js";
+
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 function polyInput(
   overrides: Partial<AntigravityCompileInput> = {},
 ): AntigravityCompileInput {
   return {
+    projectDir: REPO_ROOT,
     profile: {
       name: "poly",
       agents: ["dolphin", "mola", "beaver", "lynx", "spider", "eagle", "kiwi"],
-      skills: [],
-      hooks: [],
-      tools: [],
-      commands: [],
+      skills: ["git-commit", "mola-plan"],
+      hooks: ["auto-debug", "context-pruning", "json-error-nudge"],
+      tools: ["todo", "compress"],
+      commands: ["go", "debug"],
     },
     agents: {
       dolphin: {
@@ -146,13 +147,24 @@ describe("renderAgentMarkdown", () => {
   });
 });
 
-describe("compileAntigravityPlugin", () => {
-  it("compiles all 7 poly agents and manifest via core assemble()", () => {
-    const out = compileAntigravityPlugin(polyInput());
-    assert.equal(out.agentCount, 7);
+describe("compileAntigravityBundle", () => {
+  it("compiles all 7 poly agents, skill copies, cleans, notices, and manifest", () => {
+    const out = compileAntigravityBundle(polyInput());
     assert.deepEqual(out.warnings, []);
+    assert.deepEqual(out.notices, [
+      "Antigravity agents: 已导出 7 个",
+      "Antigravity skills: 已导出 2 个",
+    ]);
+    assert.deepEqual(out.copies, {
+      "skills/git-commit": resolve(REPO_ROOT, "skills", "git-commit"),
+      "skills/mola-plan": resolve(REPO_ROOT, "skills", "mola-plan"),
+    });
+    assert.deepEqual(out.cleans, [
+      { dir: "agents", suffix: ".md", backup: true },
+      { dir: "skills", suffix: null, backup: false },
+    ]);
 
-    const manifest = JSON.parse(out.files["plugin.json"]) as Record<
+    const manifest = JSON.parse(out.writes["plugin.json"]) as Record<
       string,
       string
     >;
@@ -160,47 +172,63 @@ describe("compileAntigravityPlugin", () => {
     assert.equal(manifest.name, "zookeeper");
     assert.equal(manifest.version, "0.2.21");
 
-    const dolphinMd = out.files["agents/dolphin.md"];
+    const dolphinMd = out.writes["agents/dolphin.md"];
     assert.ok(dolphinMd.includes("<Agents>"));
     assert.ok(dolphinMd.includes("model: pro"));
     assert.ok(dolphinMd.includes("主编排代理"));
 
-    const molaMd = out.files["agents/mola.md"];
+    const molaMd = out.writes["agents/mola.md"];
     assert.ok(molaMd.includes("<Agents>"));
     assert.ok(!molaMd.includes("tools:"));
+
+    const spiderMd = out.writes["agents/spider.md"];
+    assert.ok(spiderMd.includes("mainAgent: false\nsubagent: true"));
+    assert.ok(spiderMd.includes("model: flash"));
+    assert.ok(
+      spiderMd.includes(
+        "tools:\n  - read_file\n  - search_web\n  - send_message",
+      ),
+    );
   });
 
-  it("compiles mono profile without delegation sections", () => {
+  it("compiles mono profile without delegation sections or version field", () => {
     const base = polyInput();
-    const out = compileAntigravityPlugin({
+    const out = compileAntigravityBundle({
       ...base,
       profile: {
         ...base.profile,
         name: "mono",
         agents: ["dolphin", "mola"],
+        skills: [],
       },
       version: null,
     });
-    assert.equal(out.agentCount, 2);
-    assert.deepEqual(Object.keys(out.files).sort(), [
+    assert.deepEqual(Object.keys(out.writes).sort(), [
       "agents/dolphin.md",
       "agents/mola.md",
       "plugin.json",
     ]);
-    assert.ok(!out.files["agents/dolphin.md"].includes("<Agents>"));
-    assert.ok(out.files["agents/dolphin.md"].includes("独立交付代理"));
-    assert.ok(!out.files["agents/mola.md"].includes("<Agents>"));
+    assert.deepEqual(out.copies, {});
+    assert.deepEqual(out.cleans, [
+      { dir: "agents", suffix: ".md", backup: true },
+      { dir: "skills", suffix: null, backup: false },
+    ]);
+    assert.deepEqual(out.notices, ["Antigravity agents: 已导出 2 个"]);
+    assert.ok(!out.writes["agents/dolphin.md"].includes("<Agents>"));
+    assert.ok(out.writes["agents/dolphin.md"].includes("独立交付代理"));
+    assert.ok(!out.writes["agents/mola.md"].includes("<Agents>"));
 
-    const manifest = JSON.parse(out.files["plugin.json"]) as Record<
+    const manifest = JSON.parse(out.writes["plugin.json"]) as Record<
       string,
       string
     >;
     assert.equal(manifest.version, undefined);
   });
 
-  it("warns and skips invalid configs, bad tiers, and missing descriptions", () => {
+  it("warns and skips invalid configs, bad tiers, missing descriptions, and null modelRaw", () => {
     const units = [
       definePromptAgent("good", "Good prompt", "Good role"),
+      definePromptAgent("no-model", "No model prompt", "No model"),
       definePromptAgent("no-desc", "No description prompt"),
       definePromptAgent("bad-mode", "Bad mode prompt", "Bad mode"),
       definePromptAgent("disabled", "Disabled prompt", "Disabled"),
@@ -208,18 +236,21 @@ describe("compileAntigravityPlugin", () => {
       definePromptAgent("literal-model", "Literal prompt", "Literal"),
       definePromptAgent("unmapped-tier", "Unmapped prompt", "Unmapped"),
     ];
-    const out = compileAntigravityPlugin(
+    const out = compileAntigravityBundle(
       {
+        projectDir: ".",
         profile: {
           name: "poly",
           agents: [
             "good",
+            "no-model",
             "no-desc",
             "bad-mode",
             "disabled",
             "missing-cfg",
             "literal-model",
             "unmapped-tier",
+            "unknown-agent",
           ],
           skills: [],
           hooks: [],
@@ -232,6 +263,13 @@ describe("compileAntigravityPlugin", () => {
             disable: false,
             modelRaw: "{env:BAD_TIER}",
             modelEnvVar: "BAD_TIER",
+            permission: {},
+          },
+          "no-model": {
+            mode: "subagent",
+            disable: false,
+            modelRaw: null,
+            modelEnvVar: null,
             permission: {},
           },
           "no-desc": {
@@ -273,25 +311,34 @@ describe("compileAntigravityPlugin", () => {
         modelTiers: { BAD_TIER: "ultra" },
         version: "1.0.0",
       },
-      units,
+      { units },
     );
 
-    assert.equal(out.agentCount, 3);
-    assert.ok(!out.files["agents/good.md"].includes("model:"));
+    assert.deepEqual(Object.keys(out.writes).sort(), [
+      "agents/good.md",
+      "agents/literal-model.md",
+      "agents/no-model.md",
+      "agents/unmapped-tier.md",
+      "plugin.json",
+    ]);
+    assert.ok(!out.writes["agents/good.md"].includes("model:"));
+    assert.ok(!out.writes["agents/no-model.md"].includes("model:"));
     assert.ok(out.warnings.some((w) => w.includes("ultra")));
     assert.ok(out.warnings.some((w) => w.includes("no-desc")));
     assert.ok(out.warnings.some((w) => w.includes("bad-mode")));
     assert.ok(out.warnings.some((w) => w.includes("missing-cfg")));
     assert.ok(out.warnings.some((w) => w.includes("Provider/m")));
     assert.ok(out.warnings.some((w) => w.includes("UNKNOWN_VAR")));
+    assert.ok(out.warnings.some((w) => w.includes("unknown-agent")));
   });
 
-  it("returns empty files and warning when modelTiers is null and no agents remain", () => {
-    const out = compileAntigravityPlugin({
+  it("omits plugin.json and cleans when no component emits any output", () => {
+    const out = compileAntigravityBundle({
+      projectDir: REPO_ROOT,
       profile: {
         name: "poly",
         agents: ["dolphin"],
-        skills: [],
+        skills: ["nonexistent-skill"],
         hooks: [],
         tools: [],
         commands: [],
@@ -300,35 +347,54 @@ describe("compileAntigravityPlugin", () => {
       modelTiers: null,
       version: null,
     });
-    assert.equal(out.agentCount, 0);
-    assert.deepEqual(out.files, {});
+    assert.deepEqual(out.writes, {});
+    assert.deepEqual(out.copies, {});
+    assert.deepEqual(out.cleans, []);
     assert.ok(out.warnings.some((w) => w.includes("model_tiers")));
+    assert.ok(out.warnings.some((w) => w.includes("nonexistent-skill")));
   });
 });
 
 describe("src/antigravity.ts entrypoint", () => {
-  it("detects direct execution and compiles JSON via stdin/stdout", () => {
+  it("detects direct execution and compiles JSON via stdin/stdout without stderr noise", () => {
     const selfPath = fileURLToPath(import.meta.url);
     assert.equal(isDirectEntrypoint(import.meta.url, selfPath), true);
     assert.equal(isDirectEntrypoint(import.meta.url, undefined), false);
     assert.equal(isDirectEntrypoint(import.meta.url, ""), false);
 
-    const base = polyInput();
+    const realBase = polyInput();
     const mono: AntigravityCompileInput = {
-      ...base,
-      profile: { ...base.profile, name: "mono", agents: ["dolphin", "mola"] },
+      ...realBase,
+      profile: {
+        ...realBase.profile,
+        name: "mono",
+        agents: ["dolphin", "mola"],
+        skills: ["git-commit"],
+      },
     };
     const inProc = runAntigravityCompileJson(JSON.stringify(mono));
-    assert.equal(inProc.agentCount, 2);
+    assert.deepEqual(Object.keys(inProc.writes).sort(), [
+      "agents/dolphin.md",
+      "agents/mola.md",
+      "plugin.json",
+    ]);
+    assert.deepEqual(Object.keys(inProc.copies), ["skills/git-commit"]);
 
     const entryPath = fileURLToPath(
       new URL("../../antigravity.ts", import.meta.url),
     );
-    const stdout = execFileSync("bun", ["run", entryPath], {
-      input: JSON.stringify(mono),
+    const result = spawnSync("bun", ["run", entryPath], {
+      input: JSON.stringify(realBase),
       encoding: "utf-8",
     });
-    const parsed = JSON.parse(stdout) as { agentCount: number };
-    assert.equal(parsed.agentCount, 2);
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr, "");
+    const parsed = JSON.parse(result.stdout) as BundlePlan;
+    assert.equal(Object.keys(parsed.writes).length, 8);
+    assert.deepEqual(Object.keys(parsed.copies).sort(), [
+      "skills/git-commit",
+      "skills/mola-plan",
+    ]);
+    assert.equal(parsed.cleans.length, 2);
   });
 });
