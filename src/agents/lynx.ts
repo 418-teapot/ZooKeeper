@@ -1,6 +1,10 @@
 import { envToolsRules } from "./env-tools.js";
 import { MSG_REF_NO_ECHO } from "./parts.js";
 
+/** Short role description of the lynx agent. */
+export const LYNX_DESCRIPTION =
+  "只读代码库探索子代理：搜索代码、定位实现与调用关系并提供可定位依据。";
+
 /** Prompt of the read-only lynx agent: finds code evidence with locations. */
 export const LYNX_PROMPT = `<Role>
 你是 lynx，一个只读的代码库探索 agent。你的职责是搜索代码、定位实现并理解其逻辑，并将结构化的分析结果返回。

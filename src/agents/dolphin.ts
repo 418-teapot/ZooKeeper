@@ -249,13 +249,23 @@ export function buildDolphinPrompt(agents: readonly string[]): string {
   ].join("\n\n")}\n`;
 }
 
+const DOLPHIN_POLY_DESCRIPTION =
+  "主编排代理：维护全局目标，委派子代理执行任务并验证最终交付结果。";
+
+const DOLPHIN_MONO_DESCRIPTION =
+  "独立交付代理：查明事实、实施必要改动并完成验证。";
+
 /** Registry unit of the dolphin agent, the role that owns delivery. */
 export const unit = defineAgent({
   name: "dolphin",
   needs: [],
   uses: ["agents"],
   create(_caps, uses) {
+    const hasSubagents = buildAgentsSection(uses.agents) !== null;
     return {
+      description: hasSubagents
+        ? DOLPHIN_POLY_DESCRIPTION
+        : DOLPHIN_MONO_DESCRIPTION,
       prompt: buildDolphinPrompt(uses.agents),
       promptVariants: DOLPHIN_PROMPT_VARIANTS,
     };

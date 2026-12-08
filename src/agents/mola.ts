@@ -52,12 +52,18 @@ export function buildMolaPrompt(agents: readonly string[]): string {
   return `${sections.join("\n\n")}\n`;
 }
 
+const MOLA_DESCRIPTION =
+  "方案规划代理：核实需求与现状，输出可供决策的方案和可执行计划，不实施代码改动。";
+
 /** Registry unit of the mola agent, the read-only planning role. */
 export const unit = defineAgent({
   name: "mola",
   needs: [],
   uses: ["agents"],
   create(_caps, uses) {
-    return { prompt: buildMolaPrompt(uses.agents) };
+    return {
+      description: MOLA_DESCRIPTION,
+      prompt: buildMolaPrompt(uses.agents),
+    };
   },
 });

@@ -148,6 +148,7 @@ export interface CommandContribution {
 /** Agent prompt a unit contributes; variants swap wording for GPT models. */
 export interface AgentContribution {
   name: string;
+  description?: string;
   prompt: string;
   readonly promptVariants?: readonly PromptVariantPair[];
 }
@@ -353,6 +354,7 @@ function projectFacts(
 
 /** Prompt an agent unit builds once selection succeeds. */
 export interface AgentDefinition {
+  description?: string;
   prompt: string;
   promptVariants?: readonly PromptVariantPair[];
 }
@@ -375,12 +377,13 @@ export function defineAgent<
     wants: d.wants,
     uses: d.uses,
     create(caps, uses) {
-      const { prompt, promptVariants } = d.create(caps, uses);
+      const { description, prompt, promptVariants } = d.create(caps, uses);
       return {
         kind: "agent" as const,
         agents: [
           {
             name: d.name,
+            ...(description !== undefined ? { description } : {}),
             prompt,
             ...(promptVariants !== undefined ? { promptVariants } : {}),
           },
@@ -394,12 +397,16 @@ export function defineAgent<
 export function definePromptAgent(
   name: string,
   prompt: string,
+  description?: string,
 ): AgentUnitDescriptor {
   return defineAgent({
     name,
     needs: [],
     create() {
-      return { prompt };
+      return {
+        ...(description !== undefined ? { description } : {}),
+        prompt,
+      };
     },
   });
 }

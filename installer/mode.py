@@ -13,13 +13,17 @@ from typing import Optional
 from installer.output import warn
 
 
-def mode_state_path() -> str:
+def mode_state_path(home: Optional[str] = None) -> str:
     """Return the default mode-state file path (``~/.zoo/mode.json``).
+
+    Args:
+        home: Override for the user's home directory; defaults to ``~``.
 
     Returns:
         The absolute path of the mode-state file under the user's home.
     """
-    return os.path.join(os.path.expanduser("~"), ".zoo", "mode.json")
+    base = home if home is not None else os.path.expanduser("~")
+    return os.path.join(base, ".zoo", "mode.json")
 
 
 def write_mode_state(mode: str, path: Optional[str] = None) -> bool:

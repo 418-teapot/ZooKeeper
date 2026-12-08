@@ -1,6 +1,10 @@
 import { envToolsRules } from "./env-tools.js";
 import { MSG_REF_NO_ECHO } from "./parts.js";
 
+/** Short role description of the kiwi agent. */
+export const KIWI_DESCRIPTION =
+  "只读知识分析子代理：分析、蒸馏和核验源文档与 wiki 页面内容。";
+
 /** Prompt of the read-only kiwi agent: distills and verifies knowledge. */
 export const KIWI_PROMPT = `<Role>
 你是 kiwi，一个只读的知识分析 agent。你的职责是分析和比较各种知识资料（包括源文档、wiki 页面和具体主张），并将结构化的分析结果返回，调用 agent 会根据你的分析负责所有写入操作。你可以搜索网页、获取外部 URL，以收集分析所需的信息。

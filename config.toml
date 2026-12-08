@@ -629,6 +629,13 @@ defaultThinkingLevel = "high"
 [pi.retry]
 maxRetries = 10
 
+# ── Antigravity ───────────────────────────────────────────────────────────────
+
+[antigravity.model_tiers]
+ZOO_WHALE_MODEL = "pro"
+ZOO_HIPPO_MODEL = "pro"
+ZOO_ANT_MODEL   = "flash"
+
 # ── MCP ───────────────────────────────────────────────────────────────────────
 [mcp.gitlab]
 type = "remote"

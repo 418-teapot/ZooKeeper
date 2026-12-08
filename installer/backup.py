@@ -17,13 +17,17 @@ from installer.output import warn
 BACKUP_KEEP = 10
 
 
-def backups_root() -> str:
+def backups_root(home: Optional[str] = None) -> str:
     """Return the default backup root directory (``~/.zoo/backups``).
+
+    Args:
+        home: Override for the user's home directory; defaults to ``~``.
 
     Returns:
         The absolute path of the backup root under the user's home.
     """
-    return os.path.join(os.path.expanduser("~"), ".zoo", "backups")
+    base = home if home is not None else os.path.expanduser("~")
+    return os.path.join(base, ".zoo", "backups")
 
 
 def _host_backup_dir(host: str, root: Optional[str] = None) -> str:
