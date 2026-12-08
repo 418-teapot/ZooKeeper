@@ -7,7 +7,6 @@ import type { UnitDescriptor } from "../../core/unit.js";
 import { discoverSkillUnits, REGISTRY } from "../../registry.js";
 import { agentsComponent } from "./agents.js";
 import { renderPluginManifest } from "./manifest.js";
-import { skillsComponent } from "./skills.js";
 import type {
   AntigravityAgentConfig,
   AntigravityCompileInput,
@@ -18,7 +17,6 @@ import type {
 
 export const ANTIGRAVITY_COMPONENTS: readonly PluginComponent[] = [
   agentsComponent,
-  skillsComponent,
 ];
 
 const NON_SKILL_UNITS: readonly UnitDescriptor[] = REGISTRY.filter(
@@ -43,8 +41,8 @@ function scopeProfileToComponents(
 ): ModeProfile {
   const categories = new Set<SelectionCategory>();
   for (const component of components) {
-    if (component.category !== undefined) {
-      categories.add(component.category);
+    for (const category of component.categories ?? []) {
+      categories.add(category);
     }
   }
   return {

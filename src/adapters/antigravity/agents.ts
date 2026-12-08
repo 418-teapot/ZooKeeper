@@ -1,9 +1,20 @@
+import { resolve } from "node:path";
+import { isDelegationAllowed } from "../../core/delegation.js";
+import {
+  filterAllowedSkills,
+  parseAgentSkillRules,
+} from "../../core/permissions/skill-permissions.js";
+import { isRecord } from "../../core/records.js";
 import type {
   AntigravityAgentConfig,
   BundleDelta,
   CompileContext,
   PluginComponent,
 } from "./types.js";
+
+const AGENTS_DIR = "agents";
+const SUBAGENTS_DIR = "subagents";
+const AGENT_SKILLS_DIR = "agent-skills";
 
 export const VALID_MODEL_TIERS: ReadonlySet<string> = new Set([
   "inherit",
@@ -12,17 +23,13 @@ export const VALID_MODEL_TIERS: ReadonlySet<string> = new Set([
   "pro",
 ]);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function resolveModelTier(
   name: string,
   cfg: AntigravityAgentConfig,
   modelTiers: Record<string, unknown> | null,
   warnings: string[],
 ): string | null {
-  if (!isPlainRecord(modelTiers) || cfg.modelRaw === null) {
+  if (!isRecord(modelTiers) || cfg.modelRaw === null) {
     return null;
   }
   if (cfg.modelEnvVar === null) {
@@ -53,30 +60,23 @@ function resolveModelTier(
 }
 
 /**
- * Derives an Antigravity built-in tool allowlist from top-level permission
- * denials. Returns null when no tool category is denied so the host grants
- * its full built-in toolset.
+ * Derives an explicit Antigravity built-in tool allowlist from agent mode and
+ * permission denials. Always returns an explicit list because omitting `tools`
+ * falls back to Antigravity's read-only default toolset.
  */
 export function resolveAntigravityTools(
   mode: "primary" | "subagent",
   permission: Record<string, unknown>,
-): string[] | null {
-  const denyEdit = permission.edit === "deny";
-  const denyBash = permission.bash === "deny";
-  const denyWebsearch = permission.websearch === "deny";
-  const denySubagent = permission.subagent === "deny";
-  const denyAsk = permission.ask === "deny";
-
-  if (!denyEdit && !denyBash && !denyWebsearch && !denySubagent && !denyAsk) {
-    return null;
-  }
-
+  allowSubagents = true,
+): string[] {
   const tools: string[] = ["read_file"];
-  if (!denyEdit) tools.push("write_file", "edit_file");
-  if (!denyBash) tools.push("run_command", "manage_task");
-  if (!denyWebsearch) tools.push("search_web");
-  if (!denySubagent) tools.push("invoke_subagent", "manage_subagents");
-  if (!denyAsk) tools.push("ask_question");
+  if (permission.edit !== "deny") tools.push("write_file", "edit_file");
+  if (permission.bash !== "deny") tools.push("run_command", "manage_task");
+  if (permission.websearch !== "deny") tools.push("search_web");
+  if (allowSubagents && permission.subagent !== "deny") {
+    tools.push("invoke_subagent", "manage_subagents");
+  }
+  if (permission.ask !== "deny") tools.push("ask_question");
   if (mode === "primary") tools.push("update_steps");
   tools.push("send_message");
   return tools;
@@ -89,7 +89,9 @@ export function renderAgentMarkdown(params: {
   readonly subagent: boolean;
   readonly prompt: string;
   readonly model: string | null;
-  readonly tools: readonly string[] | null;
+  readonly tools: readonly string[];
+  readonly agents?: readonly string[];
+  readonly skills?: readonly string[];
 }): string {
   const lines = [
     "---",
@@ -101,23 +103,43 @@ export function renderAgentMarkdown(params: {
   if (params.model !== null) {
     lines.push(`model: ${params.model}`);
   }
-  if (params.tools !== null) {
+  if (params.tools.length > 0) {
     lines.push("tools:");
     for (const tool of params.tools) {
       lines.push(`  - ${tool}`);
+    }
+  }
+  if (params.agents && params.agents.length > 0) {
+    lines.push("agents:");
+    for (const agentPath of params.agents) {
+      lines.push(`  - ${agentPath}`);
+    }
+  }
+  if (params.skills && params.skills.length > 0) {
+    lines.push("skills:");
+    for (const skillPath of params.skills) {
+      lines.push(`  - ${skillPath}`);
     }
   }
   lines.push("---");
   return `${lines.join("\n")}\n\n${params.prompt.replace(/\n+$/, "")}\n`;
 }
 
+interface ExportableAgent {
+  readonly name: string;
+  readonly mode: "primary" | "subagent";
+  readonly description: string;
+  readonly prompt: string;
+  readonly cfg: AntigravityAgentConfig;
+}
+
 export const agentsComponent: PluginComponent = {
   name: "agents",
-  category: "agents",
+  categories: ["agents", "skills"],
   compile(ctx: CompileContext): BundleDelta {
     const warnings: string[] = [];
     const { agents: agentConfigs, modelTiers } = ctx.input;
-    const validTiers = isPlainRecord(modelTiers) ? modelTiers : null;
+    const validTiers = isRecord(modelTiers) ? modelTiers : null;
     if (validTiers === null && ctx.selection.agents.length > 0) {
       warnings.push(
         "[antigravity.model_tiers] 未配置，跳过 agent 的 model 档位写入",
@@ -127,8 +149,7 @@ export const agentsComponent: PluginComponent = {
     const byName = new Map(
       ctx.composed.agents.map((agent) => [agent.name, agent]),
     );
-    const writes: Record<string, string> = {};
-    let count = 0;
+    const exportable: ExportableAgent[] = [];
 
     for (const name of ctx.selection.agents) {
       const contribution = byName.get(name);
@@ -156,30 +177,88 @@ export const agentsComponent: PluginComponent = {
         continue;
       }
 
-      const model = resolveModelTier(name, cfg, validTiers, warnings);
-      const tools = resolveAntigravityTools(cfg.mode, cfg.permission);
-      writes[`agents/${name}.md`] = renderAgentMarkdown({
+      exportable.push({
         name,
+        mode: cfg.mode,
         description,
-        mainAgent: cfg.mode === "primary",
-        subagent: cfg.mode === "subagent",
         prompt: contribution.prompt,
-        model,
-        tools,
+        cfg,
       });
-      count += 1;
     }
 
-    const cleans = [{ dir: "agents", suffix: ".md", backup: true }] as const;
-    if (count === 0) {
+    const cleans = [
+      { dir: AGENTS_DIR, suffix: ".md", backup: true },
+      { dir: SUBAGENTS_DIR, suffix: ".md", backup: true },
+      { dir: AGENT_SKILLS_DIR, suffix: null, backup: false },
+    ] as const;
+
+    if (exportable.length === 0) {
       return { cleans, warnings };
     }
 
-    return {
-      writes,
-      cleans,
-      warnings,
-      notices: [`Antigravity agents: 已导出 ${count} 个`],
-    };
+    const exportedSubagents = exportable
+      .filter((entry) => entry.mode === "subagent")
+      .map((entry) => entry.name);
+    const selectedSkills = ctx.composed.skills.map((skill) => skill.name);
+    const referencedSkills = new Set<string>();
+    const writes: Record<string, string> = {};
+
+    for (const entry of exportable) {
+      const { name, mode, description, prompt, cfg } = entry;
+      const delegated =
+        cfg.permission.subagent === "deny"
+          ? []
+          : exportedSubagents.filter(
+              (target) =>
+                target !== name && isDelegationAllowed(name, target).allowed,
+            );
+      const agentPaths = delegated.map((target) =>
+        mode === "primary"
+          ? `../${SUBAGENTS_DIR}/${target}.md`
+          : `./${target}.md`,
+      );
+      const skillRules = parseAgentSkillRules(cfg.permission, (key) => {
+        warnings.push(`[agent.${name}.permission.skill].${key} 的值无效，跳过`);
+      });
+      const allowedSkills = filterAllowedSkills(selectedSkills, skillRules);
+      for (const skill of allowedSkills) referencedSkills.add(skill);
+      const skillPaths = allowedSkills.map(
+        (skill) => `../${AGENT_SKILLS_DIR}/${skill}`,
+      );
+
+      const model = resolveModelTier(name, cfg, validTiers, warnings);
+      const tools = resolveAntigravityTools(
+        mode,
+        cfg.permission,
+        agentPaths.length > 0,
+      );
+      const dir = mode === "primary" ? AGENTS_DIR : SUBAGENTS_DIR;
+      writes[`${dir}/${name}.md`] = renderAgentMarkdown({
+        name,
+        description,
+        mainAgent: mode === "primary",
+        subagent: mode === "subagent",
+        prompt,
+        model,
+        tools,
+        agents: agentPaths,
+        skills: skillPaths,
+      });
+    }
+
+    const copies: Record<string, string> = {};
+    const skillsRoot = resolve(ctx.input.projectDir, "skills");
+    for (const skill of selectedSkills) {
+      if (referencedSkills.has(skill)) {
+        copies[`${AGENT_SKILLS_DIR}/${skill}`] = resolve(skillsRoot, skill);
+      }
+    }
+
+    const notices = [`Antigravity agents: 已导出 ${exportable.length} 个`];
+    if (referencedSkills.size > 0) {
+      notices.push(`Antigravity skills: 已导出 ${referencedSkills.size} 个`);
+    }
+
+    return { writes, copies, cleans, warnings, notices };
   },
 };

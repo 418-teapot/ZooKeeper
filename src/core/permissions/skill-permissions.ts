@@ -1,4 +1,5 @@
 import { log } from "../../utils/logger.js";
+import { isRecord } from "../records.js";
 
 /** One skill pattern and its action; `*` matches any character run. */
 export type SkillPermissionRule = {
@@ -9,46 +10,56 @@ export type SkillPermissionRule = {
 /** Skill rules per agent name; an absent agent is unrestricted. */
 export type SkillPermissionMap = Record<string, SkillPermissionRule[]>;
 
+/** Parses one agent's `permission.skill`; invalid non-tables fail closed. */
+export function parseAgentSkillRules(
+  permission: unknown,
+  onInvalid?: (key: string, value: unknown) => void,
+): SkillPermissionRule[] | undefined {
+  if (!isRecord(permission) || permission.skill === undefined) {
+    return undefined;
+  }
+  const skill = permission.skill;
+  if (typeof skill === "string") {
+    return skill === "allow" ? [] : [{ pattern: "*", action: "deny" }];
+  }
+  if (!isRecord(skill)) {
+    onInvalid?.("*", skill);
+    return [{ pattern: "*", action: "deny" }];
+  }
+
+  const rules: SkillPermissionRule[] = [];
+  for (const [pattern, value] of Object.entries(skill)) {
+    if (value !== "allow" && value !== "deny") {
+      if (typeof value !== "string") {
+        onInvalid?.(pattern, value);
+        continue;
+      }
+      rules.push({ pattern, action: "deny" });
+      continue;
+    }
+    rules.push({ pattern, action: value });
+  }
+  return rules;
+}
+
 /** Reads skill rules from raw config; an unknown string denies the skill. */
 export function parseSkillPermissions(rawConfig: any): SkillPermissionMap {
-  const agents = rawConfig?.agent as Record<string, unknown> | undefined;
-  if (agents == null || typeof agents !== "object" || Array.isArray(agents)) {
-    return {};
-  }
+  const agents = rawConfig?.agent;
+  if (!isRecord(agents)) return {};
 
   const permissions: SkillPermissionMap = {};
   for (const [name, entry] of Object.entries(agents)) {
-    if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
-      continue;
-    }
-    const permission = (entry as Record<string, unknown>).permission;
-    if (permission == null || typeof permission !== "object") continue;
-    const skill = (permission as Record<string, unknown>).skill;
-    if (skill == null || typeof skill !== "object" || Array.isArray(skill)) {
-      continue;
-    }
-
-    const rules: SkillPermissionRule[] = [];
-    for (const [pattern, value] of Object.entries(
-      skill as Record<string, unknown>,
-    )) {
-      if (value !== "allow" && value !== "deny") {
-        if (typeof value !== "string") {
-          log.warn({
-            hook: "config",
-            event: "skill_permission_invalid",
-            agent: name,
-            key: pattern,
-            value,
-          });
-          continue;
-        }
-        rules.push({ pattern, action: "deny" });
-        continue;
-      }
-      rules.push({ pattern, action: value });
-    }
-    permissions[name] = rules;
+    if (!isRecord(entry)) continue;
+    const rules = parseAgentSkillRules(entry.permission, (key, value) => {
+      log.warn({
+        hook: "config",
+        event: "skill_permission_invalid",
+        agent: name,
+        key,
+        value,
+      });
+    });
+    if (rules !== undefined) permissions[name] = rules;
   }
   return permissions;
 }

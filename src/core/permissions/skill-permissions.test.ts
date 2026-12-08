@@ -125,6 +125,20 @@ describe("parseSkillPermissions", () => {
     });
     assert.deepEqual(result.mola, []);
   });
+
+  it("handles scalar skill strings and fails closed on non-record values", () => {
+    const result = parseSkillPermissions({
+      agent: {
+        a: { permission: { skill: "deny" } },
+        b: { permission: { skill: "allow" } },
+        c: { permission: { skill: 123 } },
+      },
+    });
+    assert.deepEqual(result.a, [{ pattern: "*", action: "deny" }]);
+    assert.deepEqual(result.b, []);
+    assert.deepEqual(result.c, [{ pattern: "*", action: "deny" }]);
+    assert.equal(warnsOf("skill_permission_invalid").length, 1);
+  });
 });
 
 describe("isSkillAllowed — most-specific-wins", () => {

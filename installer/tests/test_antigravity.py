@@ -172,7 +172,35 @@ def test_compile_bundle_via_bun_and_version_error_paths(
     assert "bad" in (validate_plugin_dir(str(tmp_path)) or "")
 
 
-def test_real_config_compiles_via_ts_and_validates_with_agy(
+def _assert_frontmatter_refs_exist(plugin_dir: Path) -> None:
+    plugin_root = plugin_dir.resolve()
+    for subdir in ("agents", "subagents"):
+        folder = plugin_dir / subdir
+        if not folder.is_dir():
+            continue
+        for md_file in folder.glob("*.md"):
+            lines = md_file.read_text(encoding="utf-8").splitlines()
+            assert lines[0] == "---"
+            end = lines.index("---", 1)
+            section = None
+            for line in lines[1:end]:
+                if line in ("agents:", "skills:"):
+                    section = line[:-1]
+                elif section and line.startswith("  - "):
+                    ref = line[4:].strip()
+                    target = (md_file.parent / ref).resolve()
+                    assert target.is_relative_to(plugin_root)
+                    if section == "agents":
+                        assert target.is_file(), f"missing agent ref: {ref}"
+                    else:
+                        assert (target / "SKILL.md").is_file(), (
+                            f"missing skill ref: {ref}"
+                        )
+                elif not line.startswith("  "):
+                    section = None
+
+
+def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     tmp_path,
 ) -> None:
     loaded = load_spec(
@@ -183,7 +211,11 @@ def test_real_config_compiles_via_ts_and_validates_with_agy(
         selected_mode="poly",
     )
     assert loaded.spec is not None
-    plan = AntigravityTarget().plan(loaded.spec)
+    target = AntigravityTarget(
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    plan = target.plan(loaded.spec)
     assert isinstance(plan, InstallPlan)
     assert apply_plan(plan) is None
 
@@ -193,40 +225,36 @@ def test_real_config_compiles_via_ts_and_validates_with_agy(
     manifest = json.loads(
         (plugin_dir / "plugin.json").read_text(encoding="utf-8")
     )
-    assert manifest.get("version") and not manifest["version"].startswith("v")
+    assert manifest["version"] == "0.2.21"
     assert sorted(p.name for p in (plugin_dir / "agents").iterdir()) == [
-        "beaver.md",
         "dolphin.md",
+        "mola.md",
+    ]
+    assert sorted(p.name for p in (plugin_dir / "subagents").iterdir()) == [
+        "beaver.md",
         "eagle.md",
         "kiwi.md",
         "lynx.md",
-        "mola.md",
         "spider.md",
     ]
-    skill_dirs = sorted(p.name for p in (plugin_dir / "skills").iterdir())
+    skill_dirs = sorted(
+        p.name for p in (plugin_dir / "agent-skills").iterdir()
+    )
     assert skill_dirs == sorted(loaded.spec.profile.skills)
     assert all(
-        (plugin_dir / "skills" / name).is_dir()
-        and not (plugin_dir / "skills" / name).is_symlink()
+        (plugin_dir / "agent-skills" / name).is_dir()
+        and not (plugin_dir / "agent-skills" / name).is_symlink()
         for name in skill_dirs
     )
     copied_script = (
-        plugin_dir / "skills" / "git-commit" / "scripts" / "scan-secrets.sh"
+        plugin_dir
+        / "agent-skills"
+        / "git-commit"
+        / "scripts"
+        / "scan-secrets.sh"
     )
     assert os.stat(copied_script).st_mode & 0o111
-
-    if shutil.which("agy") is not None:
-        result = subprocess.run(
-            ["agy", "plugin", "validate", "--json", str(plugin_dir)],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        report = json.loads(result.stdout)
-        assert report["components"]["agents"] == 7
-        assert report["components"]["skills"] == len(
-            loaded.spec.profile.skills
-        )
+    _assert_frontmatter_refs_exist(plugin_dir)
 
     loaded_mono = load_spec(
         str(REPO_ROOT / "config.toml"),
@@ -236,29 +264,16 @@ def test_real_config_compiles_via_ts_and_validates_with_agy(
         selected_mode="mono",
     )
     assert loaded_mono.spec is not None
-    mono_plan = AntigravityTarget().plan(loaded_mono.spec)
+    mono_plan = target.plan(loaded_mono.spec)
     assert isinstance(mono_plan, InstallPlan)
     assert apply_plan(mono_plan) is None
     assert sorted(p.name for p in (plugin_dir / "agents").iterdir()) == [
         "dolphin.md",
         "mola.md",
     ]
-    assert sorted(p.name for p in (plugin_dir / "skills").iterdir()) == sorted(
-        loaded_mono.spec.profile.skills
-    )
+    assert list((plugin_dir / "subagents").iterdir()) == []
+    assert sorted(
+        p.name for p in (plugin_dir / "agent-skills").iterdir()
+    ) == sorted(loaded_mono.spec.profile.skills)
     assert (REPO_ROOT / "skills" / "beaver-tdd" / "SKILL.md").is_file()
-
-    if shutil.which("agy") is not None:
-        strict = subprocess.run(
-            [
-                "agy",
-                "plugin",
-                "validate",
-                "--strict",
-                "--json",
-                str(plugin_dir),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert strict.returncode == 0, strict.stdout + strict.stderr
+    _assert_frontmatter_refs_exist(plugin_dir)

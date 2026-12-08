@@ -48,6 +48,6 @@ export interface CompileContext {
 
 export interface PluginComponent {
   readonly name: string;
-  readonly category?: SelectionCategory;
+  readonly categories?: readonly SelectionCategory[];
   compile(ctx: CompileContext): BundleDelta;
 }

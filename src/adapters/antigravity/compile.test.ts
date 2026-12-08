@@ -7,13 +7,21 @@ import {
   isDirectEntrypoint,
   runAntigravityCompileJson,
 } from "../../antigravity.js";
-import { definePromptAgent } from "../../core/unit.js";
+import { definePromptAgent, defineSkill } from "../../core/unit.js";
 import { renderAgentMarkdown, resolveAntigravityTools } from "./agents.js";
 import { compileAntigravityBundle } from "./compile.js";
 import { PLUGIN_SCHEMA } from "./manifest.js";
 import type { AntigravityCompileInput, BundlePlan } from "./types.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+
+function makeSkillUnit(name: string) {
+  return defineSkill({
+    name,
+    needs: [],
+    create: () => ({ kind: "skill", skills: [{ name }] }),
+  });
+}
 
 function polyInput(
   overrides: Partial<AntigravityCompileInput> = {},
@@ -23,7 +31,13 @@ function polyInput(
     profile: {
       name: "poly",
       agents: ["dolphin", "mola", "beaver", "lynx", "spider", "eagle", "kiwi"],
-      skills: ["git-commit", "mola-plan"],
+      skills: [
+        "beaver-tdd",
+        "git-commit",
+        "kiwi-distill",
+        "mola-plan",
+        "wiki-query",
+      ],
       hooks: ["auto-debug", "context-pruning", "json-error-nudge"],
       tools: ["todo", "compress"],
       commands: ["go", "debug"],
@@ -34,28 +48,49 @@ function polyInput(
         disable: false,
         modelRaw: "{env:ZOO_WHALE_MODEL}",
         modelEnvVar: "ZOO_WHALE_MODEL",
-        permission: { websearch: "deny" },
+        permission: {
+          websearch: "deny",
+          skill: { "beaver-*": "deny", "kiwi-*": "deny", "mola-*": "deny" },
+        },
       },
       mola: {
         mode: "primary",
         disable: false,
         modelRaw: "{env:ZOO_WHALE_MODEL}",
         modelEnvVar: "ZOO_WHALE_MODEL",
-        permission: { edit: { "*": "deny", "**/*.md": "allow" } },
+        permission: {
+          edit: { "*": "deny", "**/*.md": "allow" },
+          skill: { "*": "deny", "mola-plan": "allow", "wiki-query": "allow" },
+        },
       },
       beaver: {
         mode: "subagent",
         disable: false,
         modelRaw: "{env:ZOO_ANT_MODEL}",
         modelEnvVar: "ZOO_ANT_MODEL",
-        permission: { fetch: "deny", websearch: "deny", ask: "deny" },
+        permission: {
+          fetch: "deny",
+          websearch: "deny",
+          ask: "deny",
+          skill: {
+            "*": "deny",
+            "beaver-tdd": "allow",
+            "git-commit": "allow",
+            "wiki-query": "allow",
+          },
+        },
       },
       lynx: {
         mode: "subagent",
         disable: false,
         modelRaw: "{env:ZOO_ANT_MODEL}",
         modelEnvVar: "ZOO_ANT_MODEL",
-        permission: { edit: "deny", subagent: "deny", ask: "deny" },
+        permission: {
+          edit: "deny",
+          subagent: "deny",
+          ask: "deny",
+          skill: { "*": "deny", "wiki-query": "allow" },
+        },
       },
       spider: {
         mode: "subagent",
@@ -67,6 +102,7 @@ function polyInput(
           bash: "deny",
           subagent: "deny",
           ask: "deny",
+          skill: { "*": "deny", "wiki-query": "allow" },
         },
       },
       eagle: {
@@ -79,6 +115,7 @@ function polyInput(
           subagent: "deny",
           websearch: "deny",
           ask: "deny",
+          skill: { "*": "deny", "wiki-query": "allow" },
         },
       },
       kiwi: {
@@ -86,7 +123,12 @@ function polyInput(
         disable: false,
         modelRaw: "{env:ZOO_WHALE_MODEL}",
         modelEnvVar: "ZOO_WHALE_MODEL",
-        permission: { edit: "deny", subagent: "deny", ask: "deny" },
+        permission: {
+          edit: "deny",
+          subagent: "deny",
+          ask: "deny",
+          skill: { "*": "deny", "kiwi-*": "allow" },
+        },
       },
     },
     modelTiers: {
@@ -100,24 +142,25 @@ function polyInput(
 }
 
 describe("resolveAntigravityTools", () => {
-  it("returns null when no top-level tool category is denied", () => {
-    assert.equal(resolveAntigravityTools("primary", {}), null);
-    assert.equal(
-      resolveAntigravityTools("primary", {
-        edit: { "*": "deny", "**/*.md": "allow" },
-      }),
-      null,
-    );
-  });
-
-  it("maps permission denials to exact Antigravity tool allowlists", () => {
-    const dolphinTools = resolveAntigravityTools("primary", {
-      websearch: "deny",
+  it("always returns an explicit tool allowlist and gates subagent tools", () => {
+    const fullPrimary = resolveAntigravityTools("primary", {
+      edit: { "*": "deny", "**/*.md": "allow" },
     });
-    assert.ok(dolphinTools !== null);
-    assert.ok(!dolphinTools.includes("search_web"));
-    assert.ok(dolphinTools.includes("update_steps"));
-    assert.ok(dolphinTools.includes("invoke_subagent"));
+    assert.ok(fullPrimary.includes("write_file"));
+    assert.ok(fullPrimary.includes("run_command"));
+    assert.ok(fullPrimary.includes("search_web"));
+    assert.ok(fullPrimary.includes("invoke_subagent"));
+    assert.ok(fullPrimary.includes("update_steps"));
+
+    const noSearchPrimary = resolveAntigravityTools(
+      "primary",
+      { websearch: "deny" },
+      false,
+    );
+    assert.ok(!noSearchPrimary.includes("search_web"));
+    assert.ok(!noSearchPrimary.includes("invoke_subagent"));
+    assert.ok(!noSearchPrimary.includes("manage_subagents"));
+    assert.ok(noSearchPrimary.includes("write_file"));
 
     const spiderTools = resolveAntigravityTools("subagent", {
       edit: "deny",
@@ -130,38 +173,56 @@ describe("resolveAntigravityTools", () => {
 });
 
 describe("renderAgentMarkdown", () => {
-  it("serializes frontmatter fields and prompt body cleanly", () => {
+  it("serializes frontmatter fields, agents, skills, and prompt body", () => {
     const md = renderAgentMarkdown({
-      name: "lynx",
-      description: "只读：代码探索",
+      name: "beaver",
+      description: "代码实现",
       mainAgent: false,
       subagent: true,
       prompt: "Body text\n\n",
       model: "flash",
-      tools: ["read_file", "send_message"],
+      tools: ["read_file", "invoke_subagent"],
+      agents: ["./lynx.md", "./spider.md"],
+      skills: ["../agent-skills/beaver-tdd"],
     });
-    assert.ok(md.includes('description: "只读：代码探索"'));
+    assert.ok(md.includes('description: "代码实现"'));
     assert.ok(md.includes("mainAgent: false\nsubagent: true\nmodel: flash"));
-    assert.ok(md.includes("tools:\n  - read_file\n  - send_message"));
+    assert.ok(md.includes("tools:\n  - read_file\n  - invoke_subagent"));
+    assert.ok(md.includes("agents:\n  - ./lynx.md\n  - ./spider.md"));
+    assert.ok(md.includes("skills:\n  - ../agent-skills/beaver-tdd"));
     assert.ok(md.endsWith("Body text\n"));
   });
 });
 
 describe("compileAntigravityBundle", () => {
-  it("compiles all 7 poly agents, skill copies, cleans, notices, and manifest", () => {
+  it("splits primary agents and subagents with isolated delegation and skills", () => {
     const out = compileAntigravityBundle(polyInput());
     assert.deepEqual(out.warnings, []);
     assert.deepEqual(out.notices, [
       "Antigravity agents: 已导出 7 个",
-      "Antigravity skills: 已导出 2 个",
+      "Antigravity skills: 已导出 5 个",
+    ]);
+    assert.deepEqual(Object.keys(out.writes).sort(), [
+      "agents/dolphin.md",
+      "agents/mola.md",
+      "plugin.json",
+      "subagents/beaver.md",
+      "subagents/eagle.md",
+      "subagents/kiwi.md",
+      "subagents/lynx.md",
+      "subagents/spider.md",
     ]);
     assert.deepEqual(out.copies, {
-      "skills/git-commit": resolve(REPO_ROOT, "skills", "git-commit"),
-      "skills/mola-plan": resolve(REPO_ROOT, "skills", "mola-plan"),
+      "agent-skills/beaver-tdd": resolve(REPO_ROOT, "skills", "beaver-tdd"),
+      "agent-skills/git-commit": resolve(REPO_ROOT, "skills", "git-commit"),
+      "agent-skills/kiwi-distill": resolve(REPO_ROOT, "skills", "kiwi-distill"),
+      "agent-skills/mola-plan": resolve(REPO_ROOT, "skills", "mola-plan"),
+      "agent-skills/wiki-query": resolve(REPO_ROOT, "skills", "wiki-query"),
     });
     assert.deepEqual(out.cleans, [
       { dir: "agents", suffix: ".md", backup: true },
-      { dir: "skills", suffix: null, backup: false },
+      { dir: "subagents", suffix: ".md", backup: true },
+      { dir: "agent-skills", suffix: null, backup: false },
     ]);
 
     const manifest = JSON.parse(out.writes["plugin.json"]) as Record<
@@ -173,25 +234,49 @@ describe("compileAntigravityBundle", () => {
     assert.equal(manifest.version, "0.2.21");
 
     const dolphinMd = out.writes["agents/dolphin.md"];
-    assert.ok(dolphinMd.includes("<Agents>"));
-    assert.ok(dolphinMd.includes("model: pro"));
-    assert.ok(dolphinMd.includes("主编排代理"));
+    assert.ok(!dolphinMd.includes("search_web"));
+    assert.ok(dolphinMd.includes("  - ../subagents/beaver.md"));
+    assert.ok(dolphinMd.includes("  - ../subagents/kiwi.md"));
+    assert.ok(dolphinMd.includes("  - ../agent-skills/git-commit"));
+    assert.ok(!dolphinMd.includes("beaver-tdd"));
+    assert.ok(!dolphinMd.includes("kiwi-distill"));
+    assert.ok(!dolphinMd.includes("mola-plan"));
 
     const molaMd = out.writes["agents/mola.md"];
-    assert.ok(molaMd.includes("<Agents>"));
-    assert.ok(!molaMd.includes("tools:"));
+    assert.ok(molaMd.includes("tools:\n  - read_file\n  - write_file"));
+    assert.ok(
+      molaMd.includes(
+        "agents:\n  - ../subagents/lynx.md\n  - ../subagents/spider.md",
+      ),
+    );
+    assert.ok(!molaMd.includes("../subagents/beaver.md"));
+    assert.ok(
+      molaMd.includes(
+        "skills:\n  - ../agent-skills/mola-plan\n  - ../agent-skills/wiki-query",
+      ),
+    );
 
-    const spiderMd = out.writes["agents/spider.md"];
-    assert.ok(spiderMd.includes("mainAgent: false\nsubagent: true"));
-    assert.ok(spiderMd.includes("model: flash"));
+    const beaverMd = out.writes["subagents/beaver.md"];
+    assert.ok(beaverMd.includes("agents:\n  - ./lynx.md\n  - ./spider.md"));
+    assert.ok(!beaverMd.includes("beaver.md"));
+    assert.ok(!beaverMd.includes("eagle.md"));
+    assert.ok(beaverMd.includes("  - ../agent-skills/beaver-tdd"));
+    assert.ok(!beaverMd.includes("kiwi-distill"));
+
+    const spiderMd = out.writes["subagents/spider.md"];
+    assert.ok(!spiderMd.includes("agents:"));
+    assert.ok(spiderMd.includes("skills:\n  - ../agent-skills/wiki-query"));
     assert.ok(
       spiderMd.includes(
         "tools:\n  - read_file\n  - search_web\n  - send_message",
       ),
     );
+
+    const kiwiMd = out.writes["subagents/kiwi.md"];
+    assert.ok(kiwiMd.includes("skills:\n  - ../agent-skills/kiwi-distill"));
   });
 
-  it("compiles mono profile without delegation sections or version field", () => {
+  it("compiles mono profile without subagents, agents list, or invoke_subagent", () => {
     const base = polyInput();
     const out = compileAntigravityBundle({
       ...base,
@@ -211,12 +296,18 @@ describe("compileAntigravityBundle", () => {
     assert.deepEqual(out.copies, {});
     assert.deepEqual(out.cleans, [
       { dir: "agents", suffix: ".md", backup: true },
-      { dir: "skills", suffix: null, backup: false },
+      { dir: "subagents", suffix: ".md", backup: true },
+      { dir: "agent-skills", suffix: null, backup: false },
     ]);
     assert.deepEqual(out.notices, ["Antigravity agents: 已导出 2 个"]);
     assert.ok(!out.writes["agents/dolphin.md"].includes("<Agents>"));
     assert.ok(out.writes["agents/dolphin.md"].includes("独立交付代理"));
+    assert.ok(!out.writes["agents/dolphin.md"].includes("invoke_subagent"));
+    assert.ok(!out.writes["agents/dolphin.md"].includes("agents:"));
+    assert.ok(!out.writes["agents/dolphin.md"].includes("skills:"));
     assert.ok(!out.writes["agents/mola.md"].includes("<Agents>"));
+    assert.ok(!out.writes["agents/mola.md"].includes("invoke_subagent"));
+    assert.ok(out.writes["agents/mola.md"].includes("write_file"));
 
     const manifest = JSON.parse(out.writes["plugin.json"]) as Record<
       string,
@@ -225,16 +316,21 @@ describe("compileAntigravityBundle", () => {
     assert.equal(manifest.version, undefined);
   });
 
-  it("warns and skips invalid configs, bad tiers, missing descriptions, and null modelRaw", () => {
+  it("warns and skips invalid configs, fails closed on bad skill rules, and copies only referenced skills", () => {
     const units = [
       definePromptAgent("good", "Good prompt", "Good role"),
       definePromptAgent("no-model", "No model prompt", "No model"),
+      definePromptAgent("deny-all", "Deny all prompt", "Deny all"),
+      definePromptAgent("bad-skill", "Bad skill prompt", "Bad skill"),
       definePromptAgent("no-desc", "No description prompt"),
       definePromptAgent("bad-mode", "Bad mode prompt", "Bad mode"),
       definePromptAgent("disabled", "Disabled prompt", "Disabled"),
       definePromptAgent("missing-cfg", "Missing cfg prompt", "Missing"),
       definePromptAgent("literal-model", "Literal prompt", "Literal"),
       definePromptAgent("unmapped-tier", "Unmapped prompt", "Unmapped"),
+      makeSkillUnit("s-allow"),
+      makeSkillUnit("s-ask"),
+      makeSkillUnit("s-unused"),
     ];
     const out = compileAntigravityBundle(
       {
@@ -244,6 +340,8 @@ describe("compileAntigravityBundle", () => {
           agents: [
             "good",
             "no-model",
+            "deny-all",
+            "bad-skill",
             "no-desc",
             "bad-mode",
             "disabled",
@@ -252,7 +350,7 @@ describe("compileAntigravityBundle", () => {
             "unmapped-tier",
             "unknown-agent",
           ],
-          skills: [],
+          skills: ["s-allow", "s-ask", "s-unused"],
           hooks: [],
           tools: [],
           commands: [],
@@ -263,14 +361,30 @@ describe("compileAntigravityBundle", () => {
             disable: false,
             modelRaw: "{env:BAD_TIER}",
             modelEnvVar: "BAD_TIER",
-            permission: {},
+            permission: {
+              skill: { bad: 123, "s-ask": "ask", "s-unused": "deny" },
+            },
           },
           "no-model": {
             mode: "subagent",
             disable: false,
             modelRaw: null,
             modelEnvVar: null,
-            permission: {},
+            permission: { skill: { "s-unused": "deny" } },
+          },
+          "deny-all": {
+            mode: "subagent",
+            disable: false,
+            modelRaw: null,
+            modelEnvVar: null,
+            permission: { skill: "deny" },
+          },
+          "bad-skill": {
+            mode: "subagent",
+            disable: false,
+            modelRaw: null,
+            modelEnvVar: null,
+            permission: { skill: 123 },
           },
           "no-desc": {
             mode: "subagent",
@@ -298,14 +412,14 @@ describe("compileAntigravityBundle", () => {
             disable: false,
             modelRaw: "Provider/m",
             modelEnvVar: null,
-            permission: {},
+            permission: { skill: "deny" },
           },
           "unmapped-tier": {
             mode: "subagent",
             disable: false,
             modelRaw: "{env:UNKNOWN_VAR}",
             modelEnvVar: "UNKNOWN_VAR",
-            permission: {},
+            permission: { skill: "deny" },
           },
         },
         modelTiers: { BAD_TIER: "ultra" },
@@ -316,14 +430,35 @@ describe("compileAntigravityBundle", () => {
 
     assert.deepEqual(Object.keys(out.writes).sort(), [
       "agents/good.md",
-      "agents/literal-model.md",
-      "agents/no-model.md",
-      "agents/unmapped-tier.md",
       "plugin.json",
+      "subagents/bad-skill.md",
+      "subagents/deny-all.md",
+      "subagents/literal-model.md",
+      "subagents/no-model.md",
+      "subagents/unmapped-tier.md",
+    ]);
+    assert.deepEqual(Object.keys(out.copies).sort(), [
+      "agent-skills/s-allow",
+      "agent-skills/s-ask",
     ]);
     assert.ok(!out.writes["agents/good.md"].includes("model:"));
-    assert.ok(!out.writes["agents/no-model.md"].includes("model:"));
+    assert.ok(out.writes["agents/good.md"].includes("../agent-skills/s-allow"));
+    assert.ok(!out.writes["agents/good.md"].includes("s-ask"));
+    assert.ok(!out.writes["subagents/no-model.md"].includes("model:"));
+    assert.ok(
+      out.writes["subagents/no-model.md"].includes("../agent-skills/s-ask"),
+    );
+    assert.ok(!out.writes["subagents/deny-all.md"].includes("skills:"));
+    assert.ok(!out.writes["subagents/bad-skill.md"].includes("skills:"));
     assert.ok(out.warnings.some((w) => w.includes("ultra")));
+    assert.ok(
+      out.warnings.some((w) => w.includes("[agent.good.permission.skill]")),
+    );
+    assert.ok(
+      out.warnings.some((w) =>
+        w.includes("[agent.bad-skill.permission.skill]"),
+      ),
+    );
     assert.ok(out.warnings.some((w) => w.includes("no-desc")));
     assert.ok(out.warnings.some((w) => w.includes("bad-mode")));
     assert.ok(out.warnings.some((w) => w.includes("missing-cfg")));
@@ -332,13 +467,13 @@ describe("compileAntigravityBundle", () => {
     assert.ok(out.warnings.some((w) => w.includes("unknown-agent")));
   });
 
-  it("omits plugin.json and cleans when no component emits any output", () => {
+  it("omits plugin.json, copies, and cleans when no agents are exported", () => {
     const out = compileAntigravityBundle({
       projectDir: REPO_ROOT,
       profile: {
         name: "poly",
         agents: ["dolphin"],
-        skills: ["nonexistent-skill"],
+        skills: ["git-commit", "nonexistent-skill"],
         hooks: [],
         tools: [],
         commands: [],
@@ -378,7 +513,7 @@ describe("src/antigravity.ts entrypoint", () => {
       "agents/mola.md",
       "plugin.json",
     ]);
-    assert.deepEqual(Object.keys(inProc.copies), ["skills/git-commit"]);
+    assert.deepEqual(Object.keys(inProc.copies), ["agent-skills/git-commit"]);
 
     const entryPath = fileURLToPath(
       new URL("../../antigravity.ts", import.meta.url),
@@ -392,9 +527,12 @@ describe("src/antigravity.ts entrypoint", () => {
     const parsed = JSON.parse(result.stdout) as BundlePlan;
     assert.equal(Object.keys(parsed.writes).length, 8);
     assert.deepEqual(Object.keys(parsed.copies).sort(), [
-      "skills/git-commit",
-      "skills/mola-plan",
+      "agent-skills/beaver-tdd",
+      "agent-skills/git-commit",
+      "agent-skills/kiwi-distill",
+      "agent-skills/mola-plan",
+      "agent-skills/wiki-query",
     ]);
-    assert.equal(parsed.cleans.length, 2);
+    assert.equal(parsed.cleans.length, 3);
   });
 });
