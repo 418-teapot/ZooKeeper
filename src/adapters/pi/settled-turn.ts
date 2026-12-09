@@ -53,12 +53,3 @@ export function boundaryEntries(
     ? (entries as NonNullable<PiBoundaryResult["entries"]>)
     : [];
 }
-
-/** Model id of a context handler context; undefined when pi hides it. */
-export function resolveContextModelId(ctx: unknown): string | undefined {
-  if (!ctx || typeof ctx !== "object") return undefined;
-  const model = (ctx as { model?: unknown }).model;
-  if (!model || typeof model !== "object") return undefined;
-  const id = (model as { id?: unknown }).id;
-  return typeof id === "string" ? id : undefined;
-}

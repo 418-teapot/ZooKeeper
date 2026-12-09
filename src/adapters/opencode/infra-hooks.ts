@@ -1,10 +1,6 @@
 import type { ContextRuntime } from "../../core/context/runtime.js";
 import type { WorkPermit } from "../../core/lifecycle/index.js";
 import { commitSettle } from "../../core/loop/index.js";
-import {
-  applyModelVariant,
-  type PromptVariantPair,
-} from "../../core/prompt-variant.js";
 import type { SessionAgentRegistry } from "../../core/session/agent.js";
 import { log } from "../../utils/logger.js";
 import { ABORT_ERROR_NAMES, newInjectedMessageID } from "./message-shape.js";
@@ -24,13 +20,12 @@ export interface InfraHookDeps {
   client: any;
   sessionAgents: SessionAgentRegistry;
   resolveAgent(sessionID: string): string | undefined;
-  promptVariants: readonly PromptVariantPair[];
   orchestrator?: string;
   sessions: InfraSessionLifecycle;
   contextRuntime: ContextRuntime;
 }
 
-/** Builds the event and system-prompt hooks for loop settling and variants. */
+/** Builds the event and system-prompt hooks for loop settling and limits. */
 export function buildInfraHooks(deps: InfraHookDeps) {
   const {
     client,
@@ -170,7 +165,7 @@ export function buildInfraHooks(deps: InfraHookDeps) {
         sessionID?: string;
         model: { id: string; limit: { context: number; output: number } };
       },
-      output: { system: string[] },
+      _output: { system: string[] },
       permit?: WorkPermit,
     ) {
       if (input.model?.limit?.context !== undefined) {
@@ -182,13 +177,6 @@ export function buildInfraHooks(deps: InfraHookDeps) {
             input.model.id,
           );
         }
-      }
-      for (let i = 0; i < output.system.length; i += 1) {
-        output.system[i] = applyModelVariant(
-          output.system[i],
-          input.model?.id,
-          deps.promptVariants,
-        );
       }
     },
   };

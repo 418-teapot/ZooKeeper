@@ -107,7 +107,6 @@ async function makeHooks(
     client,
     sessionAgents: process.sessionAgents,
     resolveAgent: (sessionID) => agents[sessionID],
-    promptVariants: [],
     orchestrator: services.composition.selection.orchestrator,
     contextRuntime,
     sessions: {

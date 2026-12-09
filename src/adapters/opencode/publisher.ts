@@ -9,7 +9,6 @@ import { createContextRuntime } from "../../core/context/runtime.js";
 import type { CleanupReport } from "../../core/lifecycle/index.js";
 import type { Capabilities } from "../../core/ports/index.js";
 import type { ProcessState } from "../../core/process-state.js";
-import { filterDisjointVariants } from "../../core/prompt-variant.js";
 import type { RuntimeOwner } from "../../core/runtime.js";
 import { createSessionAgentResource } from "../../core/session/agent.js";
 import {
@@ -17,7 +16,6 @@ import {
   createSessionResourceCatalog,
 } from "../../core/session/resources.js";
 import { scanSkillDirectories } from "../../core/skills.js";
-import { log } from "../../utils/logger.js";
 import { buildInfraHooks } from "./infra-hooks.js";
 import {
   createOpenCodeLifecycleWiring,
@@ -148,29 +146,6 @@ async function prepareOpenCodeStart(
     skillPaths,
   );
 
-  const contributedVariants = composed.agents.flatMap((agent) =>
-    (agent.promptVariants ?? []).map((pair) => ({ agent: agent.name, pair })),
-  );
-  const { kept: promptVariants, dropped } = filterDisjointVariants(
-    contributedVariants.map((item) => item.pair),
-  );
-  if (dropped.length > 0) {
-    const droppedPairs = new Set(dropped);
-    const sources = [
-      ...new Set(
-        contributedVariants
-          .filter((item) => droppedPairs.has(item.pair))
-          .map((item) => item.agent),
-      ),
-    ];
-    log.warn({
-      hook: "prompt-variant",
-      event: "conflict_dropped",
-      dropped: dropped.length,
-      sources,
-    });
-  }
-
   const sessions = {
     sessionState: async (sessionID: string | null | undefined) =>
       sessionScopeState(await lifecycle.ensureSession(sessionID)),
@@ -182,7 +157,6 @@ async function prepareOpenCodeStart(
       client,
       sessionAgents: process.sessionAgents,
       resolveAgent,
-      promptVariants,
       orchestrator: selection.orchestrator,
       sessions,
       contextRuntime,

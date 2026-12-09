@@ -1303,145 +1303,22 @@ describe("null profile — skip profile-driven registration", () => {
   });
 });
 
-describe("experimental.chat.system.transform — model prompt variant", () => {
+describe("experimental.chat.system.transform — system prompt stability", () => {
   const BASE = "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
-  const GPT =
-    "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
 
-  function input(modelId: string) {
-    return {
-      sessionID: "sess-variant",
-      model: { id: modelId, limit: { context: 1000, output: 100 } },
-    };
-  }
-
-  it("swaps system entries to the gpt variant and back", async () => {
+  it("leaves system entries untouched regardless of model id", async () => {
     const plugin = await makePlugin();
-    const output = { system: [`<Contract>\n${BASE}\n</Contract>`] };
-
-    await plugin["experimental.chat.system.transform"](
-      input("openai/gpt-5.5"),
-      output,
-    );
-    assert.ok(output.system[0].includes(GPT));
-    assert.ok(!output.system[0].includes(BASE));
-
-    await plugin["experimental.chat.system.transform"](
-      input("claude-x"),
-      output,
-    );
-    assert.ok(output.system[0].includes(BASE));
-    assert.ok(!output.system[0].includes(GPT));
-  });
-
-  it("swaps the wording when the transform names no session", async () => {
-    const plugin = await makePlugin();
-    const output = { system: [`<Contract>\n${BASE}\n</Contract>`] };
+    const text = `<Contract>\n${BASE}\n</Contract>`;
+    const output = { system: [text] };
 
     await plugin["experimental.chat.system.transform"](
       {
+        sessionID: "sess-system",
         model: { id: "openai/gpt-5.5", limit: { context: 1000, output: 100 } },
       },
       output,
     );
 
-    assert.ok(output.system[0].includes(GPT));
-    assert.ok(!output.system[0].includes(BASE));
-  });
-
-  it("leaves entries without the variant lines untouched", async () => {
-    const plugin = await makePlugin();
-    const output = { system: ["plain system prompt"] };
-    await plugin["experimental.chat.system.transform"](
-      input("gpt-5.5"),
-      output,
-    );
-    assert.deepEqual(output.system, ["plain system prompt"]);
-  });
-
-  it("swaps nothing when no enabled agent ships variants", async () => {
-    const plugin = await makePlugin({});
-    const text = `<Contract>\n${BASE}\n</Contract>`;
-    const output = { system: [text] };
-    await plugin["experimental.chat.system.transform"](
-      input("openai/gpt-5.5"),
-      output,
-    );
     assert.deepEqual(output.system, [text]);
-  });
-});
-
-describe("experimental.chat.system.transform — variant conflict filtering", () => {
-  const DOLPHIN_BASE =
-    "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
-  const DOLPHIN_GPT =
-    "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
-  const conflictUnit: AgentUnitDescriptor = {
-    name: "conflict-agent",
-    kind: "agent",
-    needs: [],
-    wants: [],
-    uses: [],
-    create() {
-      return {
-        kind: "agent",
-        agents: [
-          {
-            name: "conflict-agent",
-            prompt: "",
-            promptVariants: [{ base: DOLPHIN_GPT, gpt: "CONFLICT_MARKER" }],
-          },
-        ],
-      };
-    },
-  };
-
-  it("drops a later overlapping variant and logs its source", async () => {
-    REGISTRY.push(conflictUnit);
-    try {
-      const withConflict = {
-        ...POLY_ZOO,
-        mode: {
-          poly: {
-            ...POLY_PROFILE,
-            agents: [...POLY_PROFILE.agents, "conflict-agent"],
-          },
-        },
-      };
-      const plugin = await makePlugin(withConflict, {
-        client: hostClient({
-          config: {
-            get: async () => ({
-              data: {
-                agent: {
-                  ...hostConfig().agent,
-                  "conflict-agent": { mode: "subagent" },
-                },
-              },
-            }),
-          },
-        }),
-      });
-      const output = { system: [`<Contract>\n${DOLPHIN_BASE}\n</Contract>`] };
-      await plugin["experimental.chat.system.transform"](
-        {
-          sessionID: "sess-conflict",
-          model: { id: "gpt-5.5", limit: { context: 1000, output: 100 } },
-        },
-        output,
-      );
-      assert.ok(output.system[0].includes(DOLPHIN_GPT));
-      assert.ok(!output.system[0].includes("CONFLICT_MARKER"));
-
-      const conflicts = _getBufferForTesting().filter(
-        (entry) => entry.event === "conflict_dropped",
-      );
-      assert.equal(conflicts.length, 1);
-      assert.equal(conflicts[0].level, "warn");
-      assert.equal(conflicts[0].dropped, 1);
-      assert.deepEqual(conflicts[0].sources, ["conflict-agent"]);
-    } finally {
-      REGISTRY.pop();
-    }
   });
 });

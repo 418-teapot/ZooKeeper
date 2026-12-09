@@ -3,11 +3,7 @@ import { describe, it } from "node:test";
 import { ORCHESTRATOR_AGENT_NAME } from "../core/orchestrator.js";
 import type { Capabilities } from "../core/ports/index.js";
 import { facts } from "../testkits/compose.js";
-import {
-  buildDolphinPrompt,
-  DOLPHIN_PROMPT_VARIANTS,
-  unit,
-} from "./dolphin.js";
+import { buildDolphinPrompt, unit } from "./dolphin.js";
 
 const DEPS: Partial<Capabilities> = {
   limits: {},
@@ -185,16 +181,20 @@ describe("buildDolphinPrompt", () => {
     );
   });
 
-  it("unit descriptor ships the prompt variants with the contribution", () => {
+  it("unit descriptor contributes only name, description, and prompt", () => {
     const [contribution] = unit.create(
       DEPS,
       facts({ agents: POLY_AGENTS }),
     ).agents;
-    assert.deepEqual(contribution.promptVariants, DOLPHIN_PROMPT_VARIANTS);
+    assert.deepEqual(Object.keys(contribution).sort(), [
+      "description",
+      "name",
+      "prompt",
+    ]);
   });
 });
 
-describe("dolphin prompt variant defaults", () => {
+describe("dolphin base wording", () => {
   const BASE_WORKFLOW = "- 获取新证据：委派给职责匹配的可用 agent；";
   const BASE_CONTRACT =
     "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
@@ -208,16 +208,6 @@ describe("dolphin prompt variant defaults", () => {
     assert.ok(poly.includes(BASE_CONTRACT));
     assert.ok(!poly.includes(GPT_WORKFLOW));
     assert.ok(!poly.includes(GPT_CONTRACT));
-  });
-
-  it("exports one variant pair per swapped line", () => {
-    assert.equal(DOLPHIN_PROMPT_VARIANTS.length, 2);
-    for (const pair of DOLPHIN_PROMPT_VARIANTS) {
-      assert.ok(pair.base.length > 0);
-      assert.ok(pair.gpt.length > 0);
-      assert.ok(!pair.base.includes(pair.gpt));
-      assert.ok(!pair.gpt.includes(pair.base));
-    }
   });
 });
 

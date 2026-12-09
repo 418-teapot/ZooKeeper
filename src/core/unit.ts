@@ -3,7 +3,6 @@ import type { DelegationJudgeContribution } from "./gate.js";
 import type { WorkPermit } from "./lifecycle/index.js";
 import type { SettledContribution } from "./loop/settle.js";
 import type { Capabilities } from "./ports/index.js";
-import type { PromptVariantPair } from "./prompt-variant.js";
 import type { SelectionFacts } from "./selection.js";
 
 /** Name of one selection fact a unit may read. */
@@ -145,12 +144,11 @@ export interface CommandContribution {
   handle(input: CommandInput, permit?: WorkPermit): Promise<void>;
 }
 
-/** Agent prompt a unit contributes; variants swap wording for GPT models. */
+/** Agent prompt a unit contributes. */
 export interface AgentContribution {
   name: string;
   description?: string;
   prompt: string;
-  readonly promptVariants?: readonly PromptVariantPair[];
 }
 
 /** Skill a unit exposes by name. */
@@ -356,7 +354,6 @@ function projectFacts(
 export interface AgentDefinition {
   description?: string;
   prompt: string;
-  promptVariants?: readonly PromptVariantPair[];
 }
 
 /** Declares an agent unit; the unit name is shared with the agent. */
@@ -377,7 +374,7 @@ export function defineAgent<
     wants: d.wants,
     uses: d.uses,
     create(caps, uses) {
-      const { description, prompt, promptVariants } = d.create(caps, uses);
+      const { description, prompt } = d.create(caps, uses);
       return {
         kind: "agent" as const,
         agents: [
@@ -385,7 +382,6 @@ export function defineAgent<
             name: d.name,
             ...(description !== undefined ? { description } : {}),
             prompt,
-            ...(promptVariants !== undefined ? { promptVariants } : {}),
           },
         ],
       };

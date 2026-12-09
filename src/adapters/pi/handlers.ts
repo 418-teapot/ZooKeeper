@@ -5,7 +5,6 @@ import type { CleanupReport, WorkPermit } from "../../core/lifecycle/index.js";
 import { commitSettle, type StopCause } from "../../core/loop/index.js";
 import type { SkillPermissionMap } from "../../core/permissions/skill-permissions.js";
 import { filterAllowedSkills } from "../../core/permissions/skill-permissions.js";
-import { applyModelVariant } from "../../core/prompt-variant.js";
 import type { RunRegistry } from "../../core/subagent/registry.js";
 import type {
   AfterExecInput,
@@ -24,7 +23,6 @@ import {
   boundaryEntries,
   countTurnToolCalls,
   readActivityOutcome,
-  resolveContextModelId,
   settledTurnMessages,
 } from "./settled-turn.js";
 import { type PiHistoryEntry, rebuildSubagentRuns } from "./subagent-scan.js";
@@ -296,7 +294,7 @@ export function createPiEventHandlers(
           systemPrompt:
             agent === undefined
               ? evt.systemPrompt
-              : `${applyModelVariant(agent.prompt, resolveContextModelId(ctx), agent.promptVariants)}\n\n${evt.systemPrompt}`,
+              : `${agent.prompt}\n\n${evt.systemPrompt}`,
         };
       });
     },

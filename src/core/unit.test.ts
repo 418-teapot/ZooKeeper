@@ -190,19 +190,6 @@ describe("defineAgent", () => {
       agents: [{ name: "dolphin", prompt: "PROMPT" }],
     });
   });
-
-  it("carries the prompt variants through to the contribution", () => {
-    const variants = [{ base: "b", gpt: "g" }];
-    const unit = defineAgent({
-      name: "dolphin",
-      needs: [],
-      create: () => ({ prompt: "PROMPT", promptVariants: variants }),
-    });
-
-    assert.deepEqual(unit.create(CAPS, ACTIVE_SET).agents[0]?.promptVariants, [
-      { base: "b", gpt: "g" },
-    ]);
-  });
 });
 
 describe("definePromptAgent", () => {
