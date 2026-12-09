@@ -65,6 +65,7 @@ cp -r src               "$STAGING/zookeeper/"
 cp -r vendor            "$STAGING/zookeeper/"
 cp -r skills            "$STAGING/zookeeper/"
 cp -r wiki              "$STAGING/zookeeper/"
+printf '%s\n' "${VERSION#v}" > "$STAGING/zookeeper/VERSION"
 
 # ── Step 4: Package tarball ───────────────────────────────────────────────
 echo "━━━ 步骤 4/4：打包发布包 ━━━"

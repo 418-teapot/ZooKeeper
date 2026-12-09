@@ -47,14 +47,29 @@ PluginValidator = Callable[[str], str | None]
 
 
 def resolve_plugin_version(project_dir: str) -> tuple[str | None, str | None]:
-    """Read the plugin version from the nearest git tag in *project_dir*.
+    """Read the plugin version from ``VERSION`` or the nearest git tag.
 
     Args:
-        project_dir: Repository root directory.
+        project_dir: Project or unpacked release root directory.
 
     Returns:
         ``(version, warning)``. Strips a leading ``v`` prefix when present.
+        Does not fall back to git when ``VERSION`` exists.
     """
+    version_path = os.path.join(project_dir, "VERSION")
+    if os.path.isfile(version_path):
+        try:
+            with open(version_path, encoding="utf-8") as handle:
+                version = handle.read().strip().removeprefix("v")
+        except OSError:
+            return (
+                None,
+                "读取 VERSION 文件失败，跳过 plugin.json 的 version 字段",
+            )
+        if not version:
+            return None, "VERSION 文件为空，跳过 plugin.json 的 version 字段"
+        return version, None
+
     git_bin = shutil.which("git")
     if git_bin is None:
         return None, "未检测到 git，跳过 plugin.json 的 version 字段"

@@ -227,6 +227,97 @@ def test_compile_bundle_via_bun_and_version_error_paths(
     assert "bad" in (validate_plugin_dir(str(tmp_path)) or "")
 
 
+def test_resolve_plugin_version_prefers_version_file(
+    tmp_path, monkeypatch
+) -> None:
+    version_file = tmp_path / "VERSION"
+    version_file.write_text("1.2.3\n", encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    assert resolve_plugin_version(str(tmp_path)) == ("1.2.3", None)
+
+    version_file.write_text("  v2.0.0 \n", encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/git")
+
+    def _fail_if_git_called(*_args, **_kwargs):
+        raise AssertionError("git should not be called when VERSION exists")
+
+    monkeypatch.setattr(subprocess, "run", _fail_if_git_called)
+    assert resolve_plugin_version(str(tmp_path)) == ("2.0.0", None)
+
+
+def test_resolve_plugin_version_invalid_version_file_does_not_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/git")
+
+    def _fail_if_git_called(*_args, **_kwargs):
+        raise AssertionError("git should not be called when VERSION exists")
+
+    monkeypatch.setattr(subprocess, "run", _fail_if_git_called)
+
+    version_file = tmp_path / "VERSION"
+    for raw in ("", "   \n\t ", "v", " v \n"):
+        version_file.write_text(raw, encoding="utf-8")
+        ver, warn = resolve_plugin_version(str(tmp_path))
+        assert ver is None
+        assert warn is not None and "VERSION" in warn
+
+    def _raise_oserror(*_args, **_kwargs):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("builtins.open", _raise_oserror)
+    ver, warn = resolve_plugin_version(str(tmp_path))
+    assert ver is None
+    assert warn is not None and "VERSION" in warn
+
+
+def test_resolve_plugin_version_falls_back_to_git_tag(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/git")
+
+    class _Proc:
+        def __init__(self, rc: int, out: str = "") -> None:
+            self.returncode = rc
+            self.stdout = out
+
+    seen_cmds: list[list[str]] = []
+
+    def _run_tag_ok(cmd, **_kwargs):
+        seen_cmds.append(cmd)
+        return _Proc(0, out="v0.3.1\n")
+
+    monkeypatch.setattr(subprocess, "run", _run_tag_ok)
+    assert resolve_plugin_version(str(tmp_path)) == ("0.3.1", None)
+    assert seen_cmds == [
+        [
+            "/usr/bin/git",
+            "-C",
+            str(tmp_path),
+            "describe",
+            "--tags",
+            "--abbrev=0",
+        ]
+    ]
+
+    (tmp_path / "VERSION").mkdir()
+    assert resolve_plugin_version(str(tmp_path)) == ("0.3.1", None)
+
+    monkeypatch.setattr(
+        subprocess, "run", lambda *_a, **_k: _Proc(128, out="")
+    )
+    ver, warn = resolve_plugin_version(str(tmp_path))
+    assert ver is None
+    assert warn is not None and "Git 标签" in warn
+
+    monkeypatch.setattr(
+        subprocess, "run", lambda *_a, **_k: _Proc(0, out="v\n")
+    )
+    ver, warn = resolve_plugin_version(str(tmp_path))
+    assert ver is None
+    assert warn is not None and "Git 标签" in warn
+
+
 def _assert_frontmatter_refs_exist(plugin_dir: Path) -> None:
     plugin_root = plugin_dir.resolve()
     for subdir in ("agents", "subagents"):
