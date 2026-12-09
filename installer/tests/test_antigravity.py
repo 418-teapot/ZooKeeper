@@ -6,9 +6,13 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
+from datetime import datetime
 from pathlib import Path
 
-from installer.engine import apply_plan
+import installer.backup as backup_mod
+from installer.backup import BACKUP_KEEP
+from installer.engine import apply_plan, run_install
 from installer.hosts.antigravity import (
     AntigravityTarget,
     CleanSpec,
@@ -27,7 +31,18 @@ def _make_spec(tmp_path: Path):
     spec, _warnings, err = build_spec(
         {
             "antigravity": {"model_tiers": {"ZOO_WHALE_MODEL": "pro"}},
-            "zoo": {"mode": {"poly": {"agents": ["dolphin"]}}},
+            "zoo": {
+                "mode": {
+                    "poly": {
+                        "agents": ["dolphin"],
+                        "hooks": ["subagent-prompt"],
+                    }
+                },
+                "validation": {
+                    "context_word_limit": 200,
+                    "prompt_word_limit": 500,
+                },
+            },
             "agent": {
                 "dolphin": {
                     "mode": "primary",
@@ -61,9 +76,11 @@ def test_antigravity_target_maps_bundle_into_install_plan(tmp_path) -> None:
                 cleans=(
                     CleanSpec(dir="agents", suffix=".md", backup=True),
                     CleanSpec(dir="skills", suffix=None, backup=False),
+                    CleanSpec(dir=".", suffix="hooks.json", backup=True),
+                    CleanSpec(dir="hooks", suffix=None, backup=False),
                 ),
                 warnings=("compiler note",),
-                notices=("Antigravity agents: 已导出 1 个",),
+                notices=("Antigravity 插件: 1 agent",),
             ),
             None,
         )
@@ -78,6 +95,20 @@ def test_antigravity_target_maps_bundle_into_install_plan(tmp_path) -> None:
     assert captured_payload["projectDir"] == str(tmp_path / "repo")
     assert captured_payload["version"] == "0.2.21"
     assert captured_payload["profile"]["agents"] == ["dolphin"]
+    assert captured_payload["profile"]["hooks"] == ["subagent-prompt"]
+    assert "validation" not in captured_payload
+    assert captured_payload["zoo"] == {
+        "mode": {
+            "poly": {
+                "agents": ["dolphin"],
+                "hooks": ["subagent-prompt"],
+            }
+        },
+        "validation": {
+            "context_word_limit": 200,
+            "prompt_word_limit": 500,
+        },
+    }
     assert captured_payload["agents"]["dolphin"]["modelEnvVar"] == (
         "ZOO_WHALE_MODEL"
     )
@@ -92,9 +123,14 @@ def test_antigravity_target_maps_bundle_into_install_plan(tmp_path) -> None:
     assert plan.copies == {
         str(plugin_dir / "skills" / "git-commit"): "/repo/skills/git-commit",
     }
-    assert plan.notices == ("Antigravity agents: 已导出 1 个",)
+    assert plan.notices == ("Antigravity 插件: 1 agent",)
     assert plan.warnings == ("compiler note",)
-    assert len(plan.clean_rules) == 2
+    assert len(plan.clean_rules) == 4
+    assert plan.clean_rules[2].directory == str(plugin_dir)
+    assert plan.clean_rules[2].suffix == "hooks.json"
+    assert plan.clean_rules[3].directory == str(plugin_dir / "hooks")
+    assert plan.clean_rules[3].suffix is None
+    assert not hasattr(plan, "backup_dirs")
     assert plan.checks[0].run() is None
 
 
@@ -164,6 +200,25 @@ def test_compile_bundle_via_bun_and_version_error_paths(
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc(0, out="{}"))
     assert compile_bundle_via_bun(str(tmp_path), {})[0] is None
+
+    for bad_clean in [
+        {"dir": "..", "suffix": None, "backup": False},
+        {"dir": "/tmp", "suffix": ".json", "backup": False},
+        {"dir": ".", "suffix": None, "backup": False},
+    ]:
+        bad_payload = json.dumps(
+            {
+                "writes": {},
+                "copies": {},
+                "cleans": [bad_clean],
+                "warnings": [],
+                "notices": [],
+            }
+        )
+        monkeypatch.setattr(
+            subprocess, "run", lambda *a, **k: _Proc(0, out=bad_payload)
+        )
+        assert compile_bundle_via_bun(str(tmp_path), {})[0] is None
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc(0))
     assert validate_plugin_dir(str(tmp_path)) is None
@@ -256,6 +311,34 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     assert os.stat(copied_script).st_mode & 0o111
     _assert_frontmatter_refs_exist(plugin_dir)
 
+    assert (plugin_dir / "hooks.json").is_file()
+    assert (plugin_dir / "hooks" / "zoo-hook.js").is_file()
+    hooks_cfg = json.loads(
+        (plugin_dir / "hooks.json").read_text(encoding="utf-8")
+    )
+    assert hooks_cfg["zookeeper"]["enabled"] is True
+    assert hooks_cfg["zookeeper"]["PreToolUse"][0]["matcher"] == (
+        "^invoke_subagent$"
+    )
+    hook_cmd_res = subprocess.run(
+        ["bun", "./hooks/zoo-hook.js"],
+        cwd=str(plugin_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PreToolUse",
+                "toolCall": {
+                    "id": "1",
+                    "name": "invoke_subagent",
+                    "args": {"Prompt": "Missing sections"},
+                },
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert hook_cmd_res.returncode == 0
+    assert json.loads(hook_cmd_res.stdout)["decision"] == "deny"
+
     loaded_mono = load_spec(
         str(REPO_ROOT / "config.toml"),
         str(tmp_path / "empty.env"),
@@ -267,6 +350,9 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     mono_plan = target.plan(loaded_mono.spec)
     assert isinstance(mono_plan, InstallPlan)
     assert apply_plan(mono_plan) is None
+    assert (plugin_dir / "plugin.json").is_file()
+    assert not (plugin_dir / "hooks.json").exists()
+    assert not (plugin_dir / "hooks").exists()
     assert sorted(p.name for p in (plugin_dir / "agents").iterdir()) == [
         "dolphin.md",
         "mola.md",
@@ -277,3 +363,104 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     ) == sorted(loaded_mono.spec.profile.skills)
     assert (REPO_ROOT / "skills" / "beaver-tdd" / "SKILL.md").is_file()
     _assert_frontmatter_refs_exist(plugin_dir)
+
+
+def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Antigravity install archives full tree, rotates, and backs up poly->mono."""
+    home = tmp_path / "home"
+    plugin_dir = home / ".gemini" / "config" / "plugins" / "zookeeper"
+    for rel, body in {
+        "plugin.json": '{"name":"zookeeper","version":"0.1.0"}\n',
+        "hooks.json": '{"zookeeper":{"enabled":true}}\n',
+        "agents/old-agent.md": "old-agent",
+        "subagents/old-sub.md": "old-sub",
+        "hooks/old-hook.js": "console.log('old');\n",
+        "agent-skills/old-skill/SKILL.md": "old-skill",
+    }.items():
+        path = plugin_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+
+    backup_root = home / ".zoo" / "backups" / "antigravity"
+    backup_root.mkdir(parents=True)
+    for i in range(BACKUP_KEEP):
+        (backup_root / f"202601010000{i:02d}.tar.gz").write_bytes(b"old")
+    legacy_dir = backup_root / "zookeeper.bak.20260101000000"
+    legacy_dir.mkdir()
+
+    target = AntigravityTarget(
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    monkeypatch.setattr(target, "detect", lambda: True)
+
+    stamps = iter(["20261209010101", "20261209010102"])
+
+    class _FakeDatetime:
+        @staticmethod
+        def now() -> datetime:
+            return datetime.strptime(next(stamps), "%Y%m%d%H%M%S")
+
+    monkeypatch.setattr(backup_mod, "datetime", _FakeDatetime)
+
+    ok = run_install(
+        toml_path=str(REPO_ROOT / "config.toml"),
+        env_path=str(tmp_path / "empty.env"),
+        project_dir=str(REPO_ROOT),
+        home_dir=str(home),
+        selected_mode="poly",
+        targets=[target],
+    )
+    assert ok is True
+
+    out = capsys.readouterr().out
+    assert "✓ 已备份 antigravity → " in out
+    assert "✓ 已备份: plugin.json" not in out
+    assert "✓ 已备份: hooks.json" not in out
+
+    snaps = sorted(p.name for p in backup_root.glob("*.tar.gz"))
+    assert len(snaps) == BACKUP_KEEP
+    assert "20260101000000.tar.gz" not in snaps
+    assert snaps[-1] == "20261209010101.tar.gz"
+    assert legacy_dir.is_dir()
+
+    prefix = ".gemini/config/plugins/zookeeper"
+    with tarfile.open(backup_root / "20261209010101.tar.gz", "r:gz") as tar:
+        names = tar.getnames()
+        assert len(names) == len(set(names))
+        assert f"{prefix}/plugin.json" in names
+        assert f"{prefix}/hooks.json" in names
+        assert f"{prefix}/agents/old-agent.md" in names
+        assert f"{prefix}/subagents/old-sub.md" in names
+        assert f"{prefix}/hooks/old-hook.js" in names
+        assert f"{prefix}/agent-skills/old-skill/SKILL.md" in names
+        assert (
+            tar.extractfile(f"{prefix}/plugin.json").read().decode("utf-8")
+            == '{"name":"zookeeper","version":"0.1.0"}\n'
+        )
+
+    ok_mono = run_install(
+        toml_path=str(REPO_ROOT / "config.toml"),
+        env_path=str(tmp_path / "empty.env"),
+        project_dir=str(REPO_ROOT),
+        home_dir=str(home),
+        selected_mode="mono",
+        targets=[target],
+    )
+    assert ok_mono is True
+    assert not (plugin_dir / "hooks.json").exists()
+    assert not (plugin_dir / "hooks").exists()
+
+    mono_snap = backup_root / "20261209010102.tar.gz"
+    assert mono_snap.is_file()
+    with tarfile.open(mono_snap, "r:gz") as tar:
+        names = tar.getnames()
+        assert len(names) == len(set(names))
+        assert f"{prefix}/plugin.json" in names
+        assert f"{prefix}/hooks.json" in names
+        assert f"{prefix}/hooks/zoo-hook.js" in names
+        assert f"{prefix}/agents/dolphin.md" in names
+        assert f"{prefix}/subagents/beaver.md" in names
+        assert f"{prefix}/agent-skills/beaver-tdd/SKILL.md" in names

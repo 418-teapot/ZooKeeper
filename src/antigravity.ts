@@ -15,6 +15,7 @@ export type {
   BundlePlan,
   CleanSpec,
   PluginComponent,
+  SummaryItem,
 } from "./adapters/antigravity/types.js";
 
 export function isDirectEntrypoint(
@@ -25,13 +26,15 @@ export function isDirectEntrypoint(
   return resolve(fileURLToPath(metaUrl)) === resolve(argv1);
 }
 
-export function runAntigravityCompileJson(rawJson: string): BundlePlan {
+export async function runAntigravityCompileJson(
+  rawJson: string,
+): Promise<BundlePlan> {
   const input = JSON.parse(rawJson) as AntigravityCompileInput;
   return compileAntigravityBundle(input);
 }
 
 if (isDirectEntrypoint(import.meta.url, process.argv[1])) {
   const raw = readFileSync(0, "utf-8");
-  const output = runAntigravityCompileJson(raw);
+  const output = await runAntigravityCompileJson(raw);
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }

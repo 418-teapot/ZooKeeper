@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tarfile
 
+from installer.backup import BACKUP_KEEP
 from installer.engine import apply_plan, collect_backup_paths, run_install
 from installer.plan import (
     Check,
@@ -55,38 +57,52 @@ def _write_minimal_toml(tmp_path) -> str:
 
 
 def test_collect_backup_paths_and_apply_plan(tmp_path) -> None:
-    """Backs up overwritten and cleaned files, skips backup=False caches."""
+    """Backs up overwritten, copied, and cleaned targets; skips cache dirs."""
     out_dir = tmp_path / "plugin"
     agents_dir = out_dir / "agents"
+    skills_dir = out_dir / "agent-skills"
+    old_skill = skills_dir / "demo"
     cache_dir = tmp_path / "cache"
     agents_dir.mkdir(parents=True)
+    old_skill.mkdir(parents=True)
     cache_dir.mkdir(parents=True)
 
     keep = agents_dir / "dolphin.md"
     stale = agents_dir / "lynx.md"
     other = agents_dir / "notes.txt"
+    skill_md = old_skill / "SKILL.md"
     cached = cache_dir / "state.json"
     keep.write_text("old dolphin", encoding="utf-8")
     stale.write_text("old lynx", encoding="utf-8")
     other.write_text("leave me alone", encoding="utf-8")
+    skill_md.write_text("old skill", encoding="utf-8")
     cached.write_text("{}", encoding="utf-8")
 
     plan = InstallPlan(
         host="demo",
         writes={str(keep): "new dolphin"},
+        copies={str(old_skill): str(tmp_path / "missing-src")},
         clean_rules=(
             CleanRule(directory=str(agents_dir), suffix=".md", backup=True),
+            CleanRule(directory=str(skills_dir), suffix=None, backup=True),
             CleanRule(directory=str(cache_dir), suffix=None, backup=False),
         ),
     )
 
     to_backup = collect_backup_paths(plan)
-    assert to_backup == [str(keep), str(stale)]
+    assert to_backup == sorted([str(skills_dir), str(keep), str(stale)])
 
-    assert apply_plan(plan) is None
+    # Verify apply_plan with writes + suffix clean (drop failing copy).
+    apply_only = InstallPlan(
+        host="demo",
+        writes={str(keep): "new dolphin"},
+        clean_rules=plan.clean_rules,
+    )
+    assert apply_plan(apply_only) is None
     assert keep.read_text(encoding="utf-8") == "new dolphin"
     assert not stale.exists()
     assert other.exists()
+    assert not skills_dir.exists()
     assert not cache_dir.exists()
 
 
@@ -204,20 +220,38 @@ def test_missing_mode_profile_aborts_before_detecting_or_planning(
 
 
 def test_backups_rotated_and_applied_for_overwritten_files(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capsys
 ) -> None:
-    """Existing files are backed up before apply_plan overwrites them."""
+    """Existing configs are archived into one .tar.gz while caches skip."""
     home = tmp_path / "home"
-    out_file = home / "cfg.json"
-    out_file.parent.mkdir(parents=True)
+    cfg_dir = home / ".config" / "opencode"
+    cfg_dir.mkdir(parents=True)
+    out_file = cfg_dir / "opencode.json"
     out_file.write_text('{"v": 1}\n', encoding="utf-8")
+    tui_file = cfg_dir / "tui.jsonc"
+    tui_file.write_text('{"plugin": []}\n', encoding="utf-8")
+    state_dir = home / ".local" / "state" / "opencode"
+    state_dir.mkdir(parents=True)
+    (state_dir / "cache.json").write_text(
+        '{"cached": true}\n', encoding="utf-8"
+    )
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _OkProc())
     target = _StubTarget(
-        "demo",
+        "opencode",
         outcome_fn=lambda spec: InstallPlan(
-            host="demo",
-            writes={os.path.join(spec.home_dir, "cfg.json"): '{"v": 2}\n'},
+            host="opencode",
+            writes={
+                os.path.join(
+                    spec.home_dir, ".config", "opencode", "opencode.json"
+                ): '{"v": 2}\n',
+                os.path.join(
+                    spec.home_dir, ".config", "opencode", "tui.jsonc"
+                ): '{"plugin": ["x"]}\n',
+            },
+            clean_rules=(
+                CleanRule(directory=str(state_dir), suffix=None, backup=False),
+            ),
             checks=(Check("cfg", lambda: None),),
         ),
     )
@@ -232,9 +266,19 @@ def test_backups_rotated_and_applied_for_overwritten_files(
     )
     assert ok is True
     assert json.loads(out_file.read_text(encoding="utf-8")) == {"v": 2}
-    backups = list((home / ".zoo" / "backups" / "demo").glob("cfg.json.bak.*"))
+    out = capsys.readouterr().out
+    assert "✓ 已备份 opencode → " in out
+
+    backups = list((home / ".zoo" / "backups" / "opencode").glob("*.tar.gz"))
     assert len(backups) == 1
-    assert json.loads(backups[0].read_text(encoding="utf-8")) == {"v": 1}
+    with tarfile.open(backups[0], "r:gz") as tar:
+        assert sorted(tar.getnames()) == [
+            ".config/opencode/opencode.json",
+            ".config/opencode/tui.jsonc",
+        ]
+        member = tar.extractfile(".config/opencode/opencode.json")
+        assert member is not None
+        assert json.loads(member.read().decode("utf-8")) == {"v": 1}
 
 
 def test_apply_plan_copies_directories_and_files(tmp_path) -> None:
@@ -277,3 +321,162 @@ def test_apply_plan_copies_directories_and_files(tmp_path) -> None:
     )
     err = apply_plan(bad_plan)
     assert err is not None and "复制源路径不存在" in err
+
+
+def test_collect_backup_paths_converges_parent_child_and_keeps_siblings(
+    tmp_path,
+) -> None:
+    """Ancestor directories absorb child entries while sibling paths stay."""
+    plugin_dir = tmp_path / "plugin"
+    skills_dir = plugin_dir / "agent-skills"
+    skill_tdd = skills_dir / "tdd"
+    (plugin_dir / "agents").mkdir(parents=True)
+    skill_tdd.mkdir(parents=True)
+    (plugin_dir / "plugin.json").write_text("old", encoding="utf-8")
+    (plugin_dir / "agents" / "stale.md").write_text("stale", encoding="utf-8")
+    (skill_tdd / "SKILL.md").write_text("skill", encoding="utf-8")
+
+    sibling_dir = tmp_path / "plugin-extra"
+    sibling_dir.mkdir()
+    outside = sibling_dir / "outside.txt"
+    outside.write_text("keep", encoding="utf-8")
+
+    plan = InstallPlan(
+        host="demo",
+        writes={
+            str(plugin_dir / "plugin.json"): "new",
+            str(skill_tdd / "SKILL.md"): "new-skill",
+            str(outside): "new-outside",
+        },
+        copies={str(skill_tdd): "unused"},
+        clean_rules=(
+            CleanRule(
+                directory=str(plugin_dir / "agents"),
+                suffix=".md",
+                backup=True,
+            ),
+            CleanRule(
+                directory=f"{skills_dir}{os.sep}",
+                suffix=None,
+                backup=True,
+            ),
+        ),
+    )
+
+    assert collect_backup_paths(plan) == sorted(
+        [
+            str(outside),
+            str(skills_dir),
+            str(plugin_dir / "agents" / "stale.md"),
+            str(plugin_dir / "plugin.json"),
+        ]
+    )
+
+
+def test_run_install_backs_up_tree_snapshot_and_rotates(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """run_install writes one .tar.gz snapshot, rotates, and preserves legacy."""
+    home = tmp_path / "home"
+    plugin_dir = home / "plugins" / "zookeeper"
+    (plugin_dir / "agents").mkdir(parents=True)
+    (plugin_dir / "subagents").mkdir()
+    (plugin_dir / "agent-skills" / "tdd").mkdir(parents=True)
+    (plugin_dir / "plugin.json").write_text('{"v": 1}', encoding="utf-8")
+    (plugin_dir / "agents" / "dolphin.md").write_text("a", encoding="utf-8")
+    (plugin_dir / "subagents" / "dolphin.md").write_text("s", encoding="utf-8")
+    (plugin_dir / "agent-skills" / "tdd" / "SKILL.md").write_text(
+        "skill", encoding="utf-8"
+    )
+
+    backup_host_dir = home / ".zoo" / "backups" / "demo"
+    backup_host_dir.mkdir(parents=True)
+    for i in range(BACKUP_KEEP):
+        (backup_host_dir / f"202601010000{i:02d}.tar.gz").write_bytes(b"old")
+    legacy = backup_host_dir / "zookeeper.bak.20260101000000"
+    legacy.mkdir()
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _OkProc())
+    target = _StubTarget(
+        "demo",
+        outcome_fn=lambda _spec: InstallPlan(
+            host="demo",
+            writes={str(plugin_dir / "plugin.json"): '{"v": 2}'},
+            copies={
+                str(plugin_dir / "agent-skills" / "tdd"): str(tmp_path / "src")
+            },
+            clean_rules=(
+                CleanRule(
+                    directory=str(plugin_dir / "agents"),
+                    suffix=".md",
+                    backup=True,
+                ),
+                CleanRule(
+                    directory=str(plugin_dir / "subagents"),
+                    suffix=".md",
+                    backup=True,
+                ),
+                CleanRule(
+                    directory=str(plugin_dir / "agent-skills"),
+                    suffix=None,
+                    backup=True,
+                ),
+            ),
+            checks=(Check("ok", lambda: None),),
+        ),
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "SKILL.md").write_text("new-skill", encoding="utf-8")
+
+    ok = run_install(
+        toml_path=_write_minimal_toml(tmp_path),
+        env_path=str(tmp_path / ".env"),
+        project_dir=str(tmp_path),
+        home_dir=str(home),
+        selected_mode="poly",
+        targets=[target],
+    )
+    assert ok is True
+    out = capsys.readouterr().out
+    assert "✓ 已备份 demo → " in out
+
+    snaps = sorted(backup_host_dir.glob("*.tar.gz"))
+    assert len(snaps) == BACKUP_KEEP
+    assert not (backup_host_dir / "20260101000000.tar.gz").exists()
+    assert legacy.is_dir()
+
+    with tarfile.open(snaps[-1], "r:gz") as tar:
+        names = tar.getnames()
+        assert len(names) == len(set(names))
+        assert "plugins/zookeeper/plugin.json" in names
+        assert "plugins/zookeeper/agents/dolphin.md" in names
+        assert "plugins/zookeeper/subagents/dolphin.md" in names
+        assert "plugins/zookeeper/agent-skills/tdd/SKILL.md" in names
+
+
+def test_run_install_reports_no_existing_config_when_targets_missing(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Missing target files with no existing paths logs 无已有配置."""
+    home = tmp_path / "home"
+    plugin_dir = home / "plugins" / "zookeeper"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _OkProc())
+    target = _StubTarget(
+        "demo",
+        outcome_fn=lambda _spec: InstallPlan(
+            host="demo",
+            writes={str(plugin_dir / "plugin.json"): '{"v": 1}'},
+        ),
+    )
+
+    ok = run_install(
+        toml_path=_write_minimal_toml(tmp_path),
+        env_path=str(tmp_path / ".env"),
+        project_dir=str(tmp_path),
+        home_dir=str(home),
+        selected_mode="poly",
+        targets=[target],
+    )
+    assert ok is True
+    assert "✓ demo: 无已有配置" in capsys.readouterr().out
+    assert not (home / ".zoo" / "backups" / "demo").exists()

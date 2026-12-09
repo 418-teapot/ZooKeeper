@@ -10,6 +10,7 @@ import type {
   BundleDelta,
   CompileContext,
   PluginComponent,
+  SummaryItem,
 } from "./types.js";
 
 const AGENTS_DIR = "agents";
@@ -189,7 +190,7 @@ export const agentsComponent: PluginComponent = {
     const cleans = [
       { dir: AGENTS_DIR, suffix: ".md", backup: true },
       { dir: SUBAGENTS_DIR, suffix: ".md", backup: true },
-      { dir: AGENT_SKILLS_DIR, suffix: null, backup: false },
+      { dir: AGENT_SKILLS_DIR, suffix: null, backup: true },
     ] as const;
 
     if (exportable.length === 0) {
@@ -254,11 +255,13 @@ export const agentsComponent: PluginComponent = {
       }
     }
 
-    const notices = [`Antigravity agents: 已导出 ${exportable.length} 个`];
+    const summary: SummaryItem[] = [
+      { singular: "agent", count: exportable.length },
+    ];
     if (referencedSkills.size > 0) {
-      notices.push(`Antigravity skills: 已导出 ${referencedSkills.size} 个`);
+      summary.push({ singular: "skill", count: referencedSkills.size });
     }
 
-    return { writes, copies, cleans, warnings, notices };
+    return { writes, copies, cleans, warnings, summary };
   },
 };

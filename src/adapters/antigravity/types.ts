@@ -1,6 +1,7 @@
 import type { ComposedResult } from "../../core/compose.js";
 import type { ModeProfile } from "../../core/config-types.js";
 import type { Selection, SelectionCategory } from "../../core/selection.js";
+import type { ValidationLimits } from "../../core/validate.js";
 
 export interface AntigravityAgentConfig {
   readonly mode: string | null;
@@ -15,6 +16,7 @@ export interface AntigravityCompileInput {
   readonly profile: ModeProfile;
   readonly agents: Record<string, AntigravityAgentConfig>;
   readonly modelTiers: Record<string, unknown> | null;
+  readonly zoo?: Record<string, unknown> | null;
   readonly version: string | null;
 }
 
@@ -24,12 +26,18 @@ export interface CleanSpec {
   readonly backup: boolean;
 }
 
+export interface SummaryItem {
+  readonly singular: string;
+  readonly plural?: string;
+  readonly count: number;
+}
+
 export interface BundleDelta {
   readonly writes?: Record<string, string>;
   readonly copies?: Record<string, string>;
   readonly cleans?: readonly CleanSpec[];
   readonly warnings?: readonly string[];
-  readonly notices?: readonly string[];
+  readonly summary?: readonly SummaryItem[];
 }
 
 export interface BundlePlan {
@@ -44,10 +52,11 @@ export interface CompileContext {
   readonly input: AntigravityCompileInput;
   readonly selection: Selection;
   readonly composed: ComposedResult;
+  readonly limits: ValidationLimits;
 }
 
 export interface PluginComponent {
   readonly name: string;
   readonly categories?: readonly SelectionCategory[];
-  compile(ctx: CompileContext): BundleDelta;
+  compile(ctx: CompileContext): BundleDelta | Promise<BundleDelta>;
 }

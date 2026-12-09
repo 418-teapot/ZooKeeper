@@ -126,6 +126,7 @@ class InstallSpec:
     variants: VariantsSpec
     pi_section: object
     antigravity_model_tiers: object
+    zoo_section: object
 
 
 @dataclass(frozen=True)
@@ -583,6 +584,7 @@ def build_spec(
         variants=variants,
         pi_section=toml_data.get("pi"),
         antigravity_model_tiers=agy_tiers,
+        zoo_section=copy.deepcopy(toml_data.get("zoo")),
     )
     return spec, tuple(warnings), None
 

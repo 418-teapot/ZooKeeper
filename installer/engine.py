@@ -7,7 +7,12 @@ import shutil
 from typing import Sequence
 
 from installer.assets import install_tools_symlink, install_wiki_bundle
-from installer.backup import backup_file, backups_root, prune_backups
+from installer.backup import (
+    backup_snapshot,
+    backups_root,
+    converge_paths,
+    prune_snapshots,
+)
 from installer.mode import mode_state_path, write_mode_state
 from installer.output import bold, error, header, info, warn
 from installer.plan import HostTarget, InstallPlan, PlanError, Skip
@@ -15,43 +20,41 @@ from installer.spec import load_spec
 
 
 def collect_backup_paths(plan: InstallPlan) -> list[str]:
-    """Collect every existing file that *plan* will overwrite or delete.
+    """Collect existing files and directories that *plan* will alter.
 
-    Excludes ``CleanRule`` entries marked ``backup=False`` (runtime caches).
+    Excludes ``CleanRule`` entries marked ``backup=False`` (runtime caches)
+    and collapses descendants when an ancestor directory is already included.
 
     Args:
         plan: A validated ``InstallPlan`` about to be applied.
 
     Returns:
-        Ordered, deduplicated list of existing file paths to back up.
+        Sorted, converged list of existing absolute paths to back up.
     """
-    paths: list[str] = []
-    seen: set[str] = set()
-
-    def _add(path: str) -> None:
-        if path not in seen and os.path.isfile(path):
-            seen.add(path)
-            paths.append(path)
+    candidates: list[str] = []
 
     for target_path in plan.writes:
-        _add(target_path)
+        if target_path and os.path.lexists(target_path):
+            candidates.append(target_path)
 
     for copy_dest in plan.copies:
-        _add(copy_dest)
+        if copy_dest and os.path.lexists(copy_dest):
+            candidates.append(copy_dest)
 
     for rule in plan.clean_rules:
         if not rule.backup or not os.path.isdir(rule.directory):
             continue
-        if rule.suffix is not None:
-            for name in sorted(os.listdir(rule.directory)):
-                if name.endswith(rule.suffix):
-                    _add(os.path.join(rule.directory, name))
+        if rule.suffix is None:
+            candidates.append(rule.directory)
         else:
-            for root, _dirs, files in os.walk(rule.directory):
-                for name in sorted(files):
-                    _add(os.path.join(root, name))
+            for name in sorted(os.listdir(rule.directory)):
+                if not name.endswith(rule.suffix):
+                    continue
+                full_path = os.path.join(rule.directory, name)
+                if os.path.isfile(full_path):
+                    candidates.append(full_path)
 
-    return paths
+    return converge_paths(candidates)
 
 
 def _remove_existing(path: str) -> None:
@@ -111,16 +114,14 @@ def apply_plan(plan: InstallPlan) -> str | None:
     return None
 
 
-def _backup_plan(plan: InstallPlan, backup_dir: str) -> None:
+def _backup_plan(plan: InstallPlan, backup_dir: str, home_dir: str) -> None:
     targets = collect_backup_paths(plan)
-    if not targets:
+    dest = backup_snapshot(targets, plan.host, home=home_dir, root=backup_dir)
+    if dest is None:
         info(f"✓ {plan.host}: 无已有配置")
         return
-    for path in targets:
-        dest = backup_file(path, plan.host, root=backup_dir)
-        if dest is not None:
-            prune_backups(path, plan.host, root=backup_dir)
-            info(f"✓ 已备份: {os.path.basename(path)} → {dest}")
+    prune_snapshots(plan.host, root=backup_dir)
+    info(f"✓ 已备份 {plan.host} → {dest}")
 
 
 def _validate_plans(plans: Sequence[InstallPlan]) -> bool:
@@ -225,9 +226,9 @@ def run_install(
 
     # ── Stage 3: Back up and apply ───────────────────────────────────
     header("备份已有配置")
-    backup_dir = backups_root(home_dir)
+    backup_root = backups_root(home_dir)
     for plan in plans:
-        _backup_plan(plan, backup_dir)
+        _backup_plan(plan, backup_root, home_dir)
 
     for plan in plans:
         err = apply_plan(plan)

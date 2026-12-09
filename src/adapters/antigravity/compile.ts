@@ -1,11 +1,14 @@
 import { resolve } from "node:path";
 import { capabilityBindings } from "../../core/bindings.js";
 import { buildComposition } from "../../core/compose.js";
+import { parseLimits } from "../../core/config-parse.js";
 import type { AgentModeMap, ModeProfile } from "../../core/config-types.js";
+import { isRecord } from "../../core/records.js";
 import { planSelection, type SelectionCategory } from "../../core/selection.js";
 import type { UnitDescriptor } from "../../core/unit.js";
 import { discoverSkillUnits, REGISTRY } from "../../registry.js";
 import { agentsComponent } from "./agents.js";
+import { hooksComponent } from "./hooks.js";
 import { renderPluginManifest } from "./manifest.js";
 import type {
   AntigravityAgentConfig,
@@ -13,10 +16,12 @@ import type {
   BundlePlan,
   CleanSpec,
   PluginComponent,
+  SummaryItem,
 } from "./types.js";
 
 export const ANTIGRAVITY_COMPONENTS: readonly PluginComponent[] = [
   agentsComponent,
+  hooksComponent,
 ];
 
 const NON_SKILL_UNITS: readonly UnitDescriptor[] = REGISTRY.filter(
@@ -55,15 +60,35 @@ function scopeProfileToComponents(
   };
 }
 
+function formatSummaryNotice(items: readonly SummaryItem[]): string | null {
+  const counts = new Map<string, SummaryItem>();
+  for (const item of items) {
+    if (item.count <= 0) continue;
+    const prev = counts.get(item.singular);
+    counts.set(item.singular, {
+      singular: item.singular,
+      plural: prev?.plural ?? item.plural,
+      count: (prev?.count ?? 0) + item.count,
+    });
+  }
+  if (counts.size === 0) return null;
+  const parts = [...counts.values()].map((item) => {
+    const unit =
+      item.count === 1 ? item.singular : (item.plural ?? `${item.singular}s`);
+    return `${item.count} ${unit}`;
+  });
+  return `Antigravity 插件: ${parts.join(", ")}`;
+}
+
 export interface CompileBundleOptions {
   readonly units?: readonly UnitDescriptor[];
   readonly components?: readonly PluginComponent[];
 }
 
-export function compileAntigravityBundle(
+export async function compileAntigravityBundle(
   input: AntigravityCompileInput,
   options: CompileBundleOptions = {},
-): BundlePlan {
+): Promise<BundlePlan> {
   const units = options.units ?? [
     ...NON_SKILL_UNITS,
     ...discoverSkillUnits(resolve(input.projectDir, "skills")),
@@ -71,12 +96,26 @@ export function compileAntigravityBundle(
   const components = options.components ?? ANTIGRAVITY_COMPONENTS;
 
   const warnings: string[] = [];
-  const notices: string[] = [];
+  const summaryItems: SummaryItem[] = [];
   const writes: Record<string, string> = {};
   const copies: Record<string, string> = {};
   const cleans: CleanSpec[] = [];
 
-  const bindings = capabilityBindings({ values: {} });
+  const rawValidation = isRecord(input.zoo) ? input.zoo.validation : undefined;
+  let validation: Record<string, unknown> | undefined;
+  if (isRecord(rawValidation)) {
+    validation = rawValidation;
+  } else if (rawValidation != null) {
+    warnings.push(
+      `[zoo.validation] 配置无效（${JSON.stringify(rawValidation)}），跳过字数限制`,
+    );
+  }
+  const limits = parseLimits({ validation }, (key, value) => {
+    warnings.push(
+      `[zoo.validation].${key} 的值无效（${JSON.stringify(value)}），跳过字数限制`,
+    );
+  });
+  const bindings = capabilityBindings({ values: { limits } });
   const selection = planSelection({
     profile: scopeProfileToComponents(input.profile, components),
     units,
@@ -91,21 +130,22 @@ export function compileAntigravityBundle(
   }
 
   const composed = buildComposition(selection, bindings.bind());
-  const ctx = { input, selection, composed };
+  const ctx = { input, selection, composed, limits };
 
   for (const component of components) {
-    const delta = component.compile(ctx);
+    const delta = await component.compile(ctx);
     if (delta.writes) Object.assign(writes, delta.writes);
     if (delta.copies) Object.assign(copies, delta.copies);
     if (delta.cleans) cleans.push(...delta.cleans);
     if (delta.warnings) warnings.push(...delta.warnings);
-    if (delta.notices) notices.push(...delta.notices);
+    if (delta.summary) summaryItems.push(...delta.summary);
   }
 
   if (Object.keys(writes).length === 0 && Object.keys(copies).length === 0) {
-    return { writes: {}, copies: {}, cleans: [], warnings, notices };
+    return { writes: {}, copies: {}, cleans: [], warnings, notices: [] };
   }
 
+  const notice = formatSummaryNotice(summaryItems);
   return {
     writes: {
       ...writes,
@@ -114,6 +154,6 @@ export function compileAntigravityBundle(
     copies,
     cleans,
     warnings,
-    notices,
+    notices: notice === null ? [] : [notice],
   };
 }

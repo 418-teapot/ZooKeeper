@@ -139,7 +139,10 @@ const isOptionalPercent = (v: unknown): boolean =>
   (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
 
 /** Reads validation word limits; a bad section yields no limits. */
-export function parseLimits(zooConfig: any): ValidationLimits {
+export function parseLimits(
+  zooConfig: any,
+  onInvalid?: (key: string, value: unknown) => void,
+): ValidationLimits {
   const v = zooConfig.validation as Record<string, unknown> | undefined;
   if (v == null) {
     return { contextWordLimit: undefined, promptWordLimit: undefined };
@@ -151,7 +154,11 @@ export function parseLimits(zooConfig: any): ValidationLimits {
   ];
   const bad = findBadKey(keyChecks);
   if (bad) {
-    warnSectionInvalid("validation", bad);
+    if (onInvalid) {
+      onInvalid(bad[0], bad[1]);
+    } else {
+      warnSectionInvalid("validation", bad);
+    }
     return { contextWordLimit: undefined, promptWordLimit: undefined };
   }
 

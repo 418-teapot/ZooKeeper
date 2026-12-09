@@ -90,6 +90,17 @@ def _is_str_list(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
+def _is_safe_clean_spec(rel_dir: str, suffix: str | None) -> bool:
+    if not rel_dir or os.path.isabs(rel_dir):
+        return False
+    norm_dir = os.path.normpath(rel_dir)
+    if norm_dir == ".." or norm_dir.startswith(".." + os.sep):
+        return False
+    if suffix is None and norm_dir == ".":
+        return False
+    return True
+
+
 def _parse_cleans(raw: object) -> tuple[CleanSpec, ...] | None:
     if not isinstance(raw, list):
         return None
@@ -107,12 +118,12 @@ def _parse_cleans(raw: object) -> tuple[CleanSpec, ...] | None:
         backup = item["backup"]
         if (
             not isinstance(rel_dir, str)
-            or not rel_dir
             or (
                 suffix is not None
                 and (not isinstance(suffix, str) or not suffix)
             )
             or not isinstance(backup, bool)
+            or not _is_safe_clean_spec(rel_dir, suffix)
         ):
             return None
         specs.append(CleanSpec(dir=rel_dir, suffix=suffix, backup=backup))
@@ -239,6 +250,9 @@ def _build_compile_payload(
             if isinstance(spec.antigravity_model_tiers, dict)
             else None
         ),
+        "zoo": (
+            spec.zoo_section if isinstance(spec.zoo_section, dict) else None
+        ),
         "version": version,
     }
 
@@ -301,7 +315,9 @@ class AntigravityTarget:
         }
         clean_rules = tuple(
             CleanRule(
-                directory=os.path.join(plugin_dir, clean.dir),
+                directory=os.path.normpath(
+                    os.path.join(plugin_dir, clean.dir)
+                ),
                 suffix=clean.suffix,
                 backup=clean.backup,
             )

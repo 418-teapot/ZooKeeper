@@ -2017,6 +2017,24 @@ describe("parseLimits", () => {
     );
     assert.equal(entries.length, 0);
   });
+
+  it("invokes custom onInvalid without touching logger when provided", () => {
+    _resetForTesting();
+    const invalid: Array<[string, unknown]> = [];
+    const result = parseLimits(
+      { validation: { context_word_limit: -1 } },
+      (key, value) => invalid.push([key, value]),
+    );
+    assert.equal(result.contextWordLimit, undefined);
+    assert.equal(result.promptWordLimit, undefined);
+    assert.deepEqual(invalid, [["context_word_limit", -1]]);
+    assert.equal(
+      _getBufferForTesting().filter(
+        (e) => e.event === "validation_config_invalid",
+      ).length,
+      0,
+    );
+  });
 });
 
 describe("initPluginLogger", () => {

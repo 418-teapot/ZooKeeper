@@ -224,3 +224,46 @@ def test_load_spec_real_repository_config(tmp_path) -> None:
         assert loaded.spec.profile.name == mode
         assert len(loaded.spec.profile.agents) == expected_count
         assert loaded.spec.agents["dolphin"].model_env_var == "ZOO_WHALE_MODEL"
+        assert isinstance(loaded.spec.zoo_section, dict)
+        assert loaded.spec.zoo_section["validation"] == {
+            "context_word_limit": 200,
+            "prompt_word_limit": 500,
+        }
+
+
+def test_zoo_section_passthrough() -> None:
+    """Captures the full [zoo] table as-is for downstream adapters."""
+    raw_zoo = {
+        "mode": {"poly": {"agents": ["dolphin"]}},
+        "validation": {"context_word_limit": 150},
+        "context": {"active_messages": 10},
+    }
+    spec, _w, err = build_spec(
+        {"zoo": raw_zoo},
+        {},
+        project_dir="/p",
+        home_dir="/h",
+        selected_mode="poly",
+    )
+    assert err is None and spec is not None
+    assert spec.zoo_section == raw_zoo
+    raw_zoo["validation"]["context_word_limit"] = 999
+    assert spec.zoo_section["validation"]["context_word_limit"] == 150
+
+    spec_bad_val, _w2, err2 = build_spec(
+        {
+            "zoo": {
+                "mode": {"poly": {"agents": ["dolphin"]}},
+                "validation": 123,
+            }
+        },
+        {},
+        project_dir="/p",
+        home_dir="/h",
+        selected_mode="poly",
+    )
+    assert err2 is None and spec_bad_val is not None
+    assert spec_bad_val.zoo_section == {
+        "mode": {"poly": {"agents": ["dolphin"]}},
+        "validation": 123,
+    }
