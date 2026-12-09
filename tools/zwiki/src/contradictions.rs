@@ -466,13 +466,13 @@ contradictions:
 
     #[test]
     fn test_no_contradictions_field() {
-        assert!(entries(&page("Page A", "")).is_empty());
+        assert_eq!(entries(&page("Page A", "")), [] as [Contradiction; 0]);
     }
 
     #[test]
     fn test_empty_contradictions() {
         let content = page("Page A", "contradictions: []\n");
-        assert!(entries(&content).is_empty());
+        assert_eq!(entries(&content), [] as [Contradiction; 0]);
     }
 
     #[test]

@@ -191,7 +191,9 @@ describe("validateRemoteUrl DNS resolution", () => {
 
 describe("validateRemoteUrl normalization", () => {
   it("returns a normalized URL", async () => {
-    const url = await validateRemoteUrl("HTTP://Example.COM:80/a?b=1#frag");
+    const url = await validateRemoteUrl("HTTP://Example.COM:80/a?b=1#frag", {
+      lookup: fixedLookup(["93.184.216.34"]),
+    });
     assert.equal(url.protocol, "http:");
     assert.equal(url.hostname, "example.com");
     assert.equal(url.port, "");

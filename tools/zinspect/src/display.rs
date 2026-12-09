@@ -1846,7 +1846,10 @@ mod tests {
     #[test]
     fn test_build_json_multi_stats_empty() {
         let result = build_json_multi_stats(&[], &json!({}));
-        assert!(result["sessions"].as_array().unwrap().is_empty());
+        assert_eq!(
+            result["sessions"].as_array().unwrap().as_slice(),
+            [] as [Value; 0]
+        );
         let t = result["total"].as_object().unwrap();
         assert_eq!(t["input"], 0);
         assert_eq!(t["hit_rate"], 0.0);

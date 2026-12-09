@@ -576,7 +576,7 @@ mod tests {
 
         assert_eq!(document.metadata.title, "Coin: v2");
         assert_eq!(document.metadata.page_type, "entity");
-        assert!(!document.metadata.timestamp.is_empty());
+        assert_ne!(document.metadata.timestamp, "");
     }
 
     #[test]

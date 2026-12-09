@@ -437,7 +437,7 @@ mod tests {
                 timestamp: 2,
             },
         ]);
-        assert!(steps_from_session(&session).is_empty());
+        assert_eq!(steps_from_session(&session), [] as [Value; 0]);
     }
 
     #[test]

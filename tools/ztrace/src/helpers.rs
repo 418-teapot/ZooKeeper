@@ -749,7 +749,7 @@ mod tests {
     #[test]
     fn test_build_model_map_empty() {
         let result = build_model_map(&[]);
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [String; 0]);
     }
 
     #[test]
@@ -757,8 +757,8 @@ mod tests {
         let timeline = vec![make_other_event(), make_other_event()];
         let result = build_model_map(&timeline);
         assert_eq!(result.len(), 2);
-        assert!(result[0].is_empty());
-        assert!(result[1].is_empty());
+        assert_eq!(result[0], "");
+        assert_eq!(result[1], "");
     }
 
     #[test]
@@ -771,7 +771,7 @@ mod tests {
 
         let result = build_model_map(&timeline);
         assert_eq!(result.len(), 3);
-        assert!(result[0].is_empty());
+        assert_eq!(result[0], "");
         assert_eq!(result[1], "gpt-4");
         assert_eq!(result[2], "gpt-4");
     }
@@ -812,7 +812,7 @@ mod tests {
         ];
 
         let result = build_model_map(&timeline);
-        assert!(result[0].is_empty());
+        assert_eq!(result[0], "");
         assert_eq!(result[1], "gpt-4");
     }
 
@@ -996,7 +996,7 @@ mod tests {
     #[test]
     fn test_collect_child_sessions_empty() {
         let result = collect_child_sessions_info(&[], "ses-001");
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [Value; 0]);
     }
 
     #[test]
@@ -1006,7 +1006,7 @@ mod tests {
             make_event("ses-001", 0, "beaver"),
         ];
         let result = collect_child_sessions_info(&timeline, "ses-001");
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [Value; 0]);
     }
 
     #[test]
@@ -1236,7 +1236,7 @@ mod tests {
         );
         let result = discover_child_sessions(&provider, "only-session")
             .expect("discover");
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [(String, i64); 0]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

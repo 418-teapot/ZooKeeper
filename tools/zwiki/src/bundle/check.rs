@@ -615,7 +615,7 @@ mod tests {
             false,
             true,
         );
-        assert!(results.is_empty());
+        assert_eq!(results, [] as [serde_json::Value; 0]);
     }
 
     #[test]
@@ -623,7 +623,7 @@ mod tests {
         // When msg is None, no entry is pushed.
         let mut results = Vec::new();
         push_root_index_dry_run_signal(&mut results, None, true, true);
-        assert!(results.is_empty());
+        assert_eq!(results, [] as [serde_json::Value; 0]);
     }
 
     #[test]

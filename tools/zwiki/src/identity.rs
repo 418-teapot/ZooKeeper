@@ -73,9 +73,8 @@ impl PagePath {
         {
             return None;
         }
-        let (dir, name) = text.rsplit_once('/').map_or(("", text), |pair| pair);
-        let (stem, extension) =
-            name.rsplit_once('.').map_or((name, ""), |pair| pair);
+        let (dir, name) = text.rsplit_once('/').unwrap_or(("", text));
+        let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
         let name = if extension.is_empty() {
             format!("{name}.md")
         } else if extension.eq_ignore_ascii_case("md") {

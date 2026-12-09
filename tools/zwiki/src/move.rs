@@ -1252,7 +1252,7 @@ contradictions:
 
         let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
 
-        assert!(result.updated_refs.is_empty());
+        assert_eq!(result.updated_refs, [] as [String; 0]);
         assert!(wiki_root.join(new_rel).exists());
         assert!(!wiki_root.join(old_rel).exists());
     }

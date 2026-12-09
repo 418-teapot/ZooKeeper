@@ -1282,7 +1282,7 @@ mod tests {
     #[test]
     fn test_build_chrome_trace_empty() {
         let result = build_chrome_trace(&[]);
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [Value; 0]);
     }
 
     #[test]
@@ -1468,7 +1468,7 @@ mod tests {
         // No timestamp field
         let timeline = vec![Value::Object(ev)];
         let result = build_chrome_trace(&timeline);
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [Value; 0]);
     }
 
     #[test]
@@ -1572,7 +1572,7 @@ mod tests {
     fn test_build_jaeger_doc_empty() {
         let result = build_jaeger_doc("ses-001", &[]);
         let data = result.get("data").and_then(|v| v.as_array()).unwrap();
-        assert!(data.is_empty());
+        assert_eq!(data.as_slice(), [] as [Value; 0]);
         assert_eq!(result.get("total"), None);
     }
 
@@ -1762,7 +1762,7 @@ mod tests {
         let p1 = processes.get("p1").and_then(|v| v.as_object()).unwrap();
         let tags = p1.get("tags").and_then(|v| v.as_array()).unwrap();
         // No agent/model_id/model_provider in root detail, so empty process tags
-        assert!(tags.is_empty());
+        assert_eq!(tags.as_slice(), [] as [Value; 0]);
     }
 
     #[test]
@@ -2024,7 +2024,7 @@ mod tests {
             extra_keys: &[],
         });
         let logs = build_logs(&ev);
-        assert!(logs.is_empty());
+        assert_eq!(logs, [] as [Value; 0]);
     }
 
     #[test]
@@ -2038,7 +2038,7 @@ mod tests {
         );
         ev.insert("content".to_string(), Value::String(String::new()));
         let logs = build_logs(&Value::Object(ev));
-        assert!(logs.is_empty());
+        assert_eq!(logs, [] as [Value; 0]);
     }
 
     #[test]
@@ -2080,7 +2080,7 @@ mod tests {
             extra_keys: &[],
         });
         let logs = build_logs(&ev);
-        assert!(logs.is_empty());
+        assert_eq!(logs, [] as [Value; 0]);
     }
 
     #[test]
@@ -2182,7 +2182,7 @@ mod tests {
             detail_keys: &[],
             extra_keys: &[],
         })];
-        assert!(find_root_agent(&timeline).is_empty());
+        assert_eq!(find_root_agent(&timeline), "");
     }
 
     // ── agent_category_tid ───────────────────────────────────────────────

@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(resolve_session_id("ses-abc", &target), Ok(None));
         let rows = query_sessions_where(&target, "ORDER BY id", &[])
             .expect("query on empty aggregate should not error");
-        assert!(rows.is_empty());
+        assert_eq!(rows, [] as [Value; 0]);
 
         let _ = fs::remove_dir_all(&dir);
     }

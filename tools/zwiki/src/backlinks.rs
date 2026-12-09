@@ -557,7 +557,7 @@ mod tests {
     fn test_extract_links_excludes_http() {
         let dir = temp_dir("extract_http");
         let text = page_text("Page", "", "See [Example](https://e.com/x.md).");
-        assert!(links_of(&dir, &text).is_empty());
+        assert_eq!(links_of(&dir, &text), [] as [String; 0]);
     }
 
     #[test]
@@ -633,7 +633,7 @@ superseded_by: []
 contradictions: []
 ";
         let text = page_text("Page", extra, "Body.");
-        assert!(links_of(&dir, &text).is_empty());
+        assert_eq!(links_of(&dir, &text), [] as [String; 0]);
     }
 
     // -------------------------------------------------------------------
@@ -1292,7 +1292,10 @@ contradictions: []
             BundleId::new(FLAT_BUNDLE),
             PagePath::parse("absent.md").expect("path"),
         );
-        assert!(build_backlinks_for(&absent, &catalog, &pages).is_empty());
+        assert_eq!(
+            build_backlinks_for(&absent, &catalog, &pages),
+            [] as [String; 0]
+        );
     }
 
     #[test]
@@ -1307,9 +1310,9 @@ contradictions: []
             make_page(&dir, "target.md", &page_text("Target", "", "Body.")),
         ];
         let catalog = Catalog::flat(&pages);
-        assert!(
-            build_backlinks_for(&id(&catalog, "target.md"), &catalog, &pages)
-                .is_empty()
+        assert_eq!(
+            build_backlinks_for(&id(&catalog, "target.md"), &catalog, &pages),
+            [] as [String; 0]
         );
     }
 }

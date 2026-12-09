@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn test_derive_name_fallback() {
         let name = derive_name();
-        assert!(!name.is_empty());
+        assert_ne!(name, "");
     }
 
     #[test]

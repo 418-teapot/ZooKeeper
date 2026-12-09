@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn test_build_session_steps_no_usage_no_steps() {
         let events = vec![msg("user", "hello", 1)];
-        assert!(build_session_steps(&events, "ses-001").is_empty());
+        assert_eq!(build_session_steps(&events, "ses-001"), [] as [Value; 0]);
     }
 
     #[test]
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn test_build_token_rows_empty_session() {
         let session = Session { meta: session_meta(), events: vec![] };
-        assert!(build_token_rows(&session).is_empty());
+        assert_eq!(build_token_rows(&session), [] as [Value; 0]);
     }
 
     #[test]

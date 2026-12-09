@@ -795,7 +795,7 @@ mod tests {
         // The log is complete again and the tail was quarantined.
         let (events, tail) =
             EventStore::new(repository.case_dir()).read_events(false).unwrap();
-        assert!(tail.is_empty());
+        assert_eq!(tail, [] as [u8; 0]);
         assert_eq!(
             events.last().unwrap()["type"],
             "experiment-attempt-recovered"

@@ -88,7 +88,7 @@ pub fn truncate_display(text: &str, max_cols: usize) -> String {
 pub fn format_dur(dur_sec: f64) -> String {
     if dur_sec >= 60.0 {
         let mins = (dur_sec / 60.0).floor();
-        let remain = dur_sec - mins * 60.0;
+        let remain = mins.mul_add(-60.0, dur_sec);
         format!("{mins:.0}m{remain:.0}s")
     } else {
         format!("{dur_sec:.1}s")

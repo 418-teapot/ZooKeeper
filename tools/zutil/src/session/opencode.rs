@@ -1473,7 +1473,7 @@ mod tests {
 
         let session = provider.open("ses-002").expect("open child");
         assert_eq!(session.meta.parent_id.as_deref(), Some("ses-001"));
-        assert!(session.events.is_empty());
+        assert_eq!(session.events, [] as [SessionEvent; 0]);
 
         let _ = fs::remove_dir_all(&db_path);
     }
@@ -1529,7 +1529,10 @@ mod tests {
             assert!(hits.is_empty(), "query {query:?} must miss, got {hits:?}");
         }
         // Empty query never matches everything.
-        assert!(provider.search("").expect("search ok").is_empty());
+        assert_eq!(
+            provider.search("").expect("search ok"),
+            [] as [SessionMeta; 0]
+        );
 
         let _ = fs::remove_dir_all(&db_path);
     }
@@ -1540,8 +1543,14 @@ mod tests {
 
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
-        assert!(provider.list().expect("list on empty dir").is_empty());
-        assert!(provider.search("x").expect("search on empty dir").is_empty());
+        assert_eq!(
+            provider.list().expect("list on empty dir"),
+            [] as [SessionMeta; 0]
+        );
+        assert_eq!(
+            provider.search("x").expect("search on empty dir"),
+            [] as [SessionMeta; 0]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1597,7 +1606,10 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
         assert_eq!(other[0].kind, "created");
 
         // Log exists but no line matches this id.
-        assert!(provider.host_events("ses-000").expect("events").is_empty());
+        assert_eq!(
+            provider.host_events("ses-000").expect("events"),
+            [] as [HostEvent; 0]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1663,8 +1675,9 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
         // A missing DB behaves like an empty scan, not an error.
         let none =
             OpenCodeSessionProvider::with_data_dir(db_path.clone() + "-nope");
-        assert!(
-            none.find_events(&["msg-001".into()], 10).expect("find").is_empty()
+        assert_eq!(
+            none.find_events(&["msg-001".into()], 10).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let hits = provider
@@ -1701,20 +1714,19 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
 
         // A step-finish part id only produces a `Usage` event, which
         // carries no id: the session contributes nothing.
-        assert!(
-            provider
-                .find_events(&["part-003".into()], 10)
-                .expect("find")
-                .is_empty()
+        assert_eq!(
+            provider.find_events(&["part-003".into()], 10).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         // Empty ids and a zero scan both short-circuit.
-        assert!(provider.find_events(&[], 10).expect("find").is_empty());
-        assert!(
-            provider
-                .find_events(&["msg-001".into()], 0)
-                .expect("find")
-                .is_empty()
+        assert_eq!(
+            provider.find_events(&[], 10).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
+        );
+        assert_eq!(
+            provider.find_events(&["msg-001".into()], 0).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = fs::remove_dir_all(&db_path);

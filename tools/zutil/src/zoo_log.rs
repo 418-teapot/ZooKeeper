@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn test_parse_zoo_log_nonexistent() {
         let result = parse_zoo_log("/tmp/nonexistent-zoo-test-xxxxx.log");
-        assert!(result.is_empty());
+        assert_eq!(result, [] as [Value; 0]);
     }
 
     #[test]

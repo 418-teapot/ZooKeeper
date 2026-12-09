@@ -507,9 +507,9 @@ mod tests {
         assert_eq!(hits[1]["parts"][0]["state"]["status"], "completed");
 
         // Usage events carry no id and never match.
-        assert!(
-            message_rows(Host::OpenCode, &session, &["zzz-nope".into()],)
-                .is_empty()
+        assert_eq!(
+            message_rows(Host::OpenCode, &session, &["zzz-nope".into()],),
+            [] as [serde_json::Value; 0]
         );
     }
 

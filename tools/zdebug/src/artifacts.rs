@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(payload["sha256"], sha256_bytes(b"hello"));
         let stored = case_dir.join(payload["path"].as_str().unwrap());
         assert_eq!(fs::read(&stored).unwrap(), b"hello");
-        assert!(verify_artifact(&case_dir, &payload).is_empty());
+        assert_eq!(verify_artifact(&case_dir, &payload), [] as [String; 0]);
     }
 
     #[test]
@@ -544,7 +544,7 @@ mod tests {
         assert_eq!(payload["availability"], "ephemeral");
         assert_eq!(payload["path"], to_posix(&resolve_path(&source)));
         assert_eq!(payload["sha256"], sha256_bytes(b"payload"));
-        assert!(verify_artifact(&case_dir, &payload).is_empty());
+        assert_eq!(verify_artifact(&case_dir, &payload), [] as [String; 0]);
     }
 
     #[test]
@@ -608,7 +608,7 @@ mod tests {
         let link =
             files.iter().find(|item| item["path"] == "link.txt").unwrap();
         assert_eq!(link["symlink"], "root.txt");
-        assert!(verify_artifact(&case_dir, &payload).is_empty());
+        assert_eq!(verify_artifact(&case_dir, &payload), [] as [String; 0]);
     }
 
     #[cfg(unix)]

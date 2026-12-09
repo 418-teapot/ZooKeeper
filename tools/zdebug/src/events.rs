@@ -518,7 +518,7 @@ mod tests {
 
         let (events, tail) = store.read_events(false).unwrap();
         assert_eq!(events, vec![created]);
-        assert!(tail.is_empty());
+        assert_eq!(tail, [] as [u8; 0]);
     }
 
     #[test]
@@ -561,7 +561,7 @@ mod tests {
         // Both events parse back to the values that were returned.
         let (events, tail) = store.read_events(false).unwrap();
         assert_eq!(events, vec![created, appended]);
-        assert!(tail.is_empty());
+        assert_eq!(tail, [] as [u8; 0]);
     }
 
     #[test]
@@ -736,7 +736,7 @@ mod tests {
         assert_eq!(third["seq"], 4);
         let (events, tail) = store.read_events(false).unwrap();
         assert_eq!(events.len(), 4);
-        assert!(tail.is_empty());
+        assert_eq!(tail, [] as [u8; 0]);
     }
 
     #[test]

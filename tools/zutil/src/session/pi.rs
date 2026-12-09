@@ -1072,7 +1072,7 @@ mod tests {
         let root = fixture_root("empty");
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
         let metas = provider.list().expect("list on empty dir");
-        assert!(metas.is_empty());
+        assert_eq!(metas, [] as [SessionMeta; 0]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1082,7 +1082,7 @@ mod tests {
         // No `sessions` subdirectory at all.
         let provider = PiSessionProvider::with_data_dir(dir.to_string_lossy());
         let metas = provider.list().expect("list on missing dir");
-        assert!(metas.is_empty());
+        assert_eq!(metas, [] as [SessionMeta; 0]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1286,7 +1286,7 @@ mod tests {
         }
         // Empty query never matches everything.
         let hits = provider.search("").expect("search ok");
-        assert!(hits.is_empty());
+        assert_eq!(hits, [] as [SessionMeta; 0]);
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1385,7 +1385,7 @@ mod tests {
 
     #[test]
     fn test_pi_data_dir_non_empty() {
-        assert!(!pi_data_dir().is_empty());
+        assert_ne!(pi_data_dir(), "");
     }
 
     /// Session file lines: the header plus the given message records.
@@ -1496,11 +1496,9 @@ mod tests {
         assert!(matches!(hits[0].1[1], SessionEvent::ToolResult { .. }));
 
         // Records matching no wanted prefix contribute nothing.
-        assert!(
-            provider
-                .find_events(&["zzz-nope".into()], 10)
-                .expect("find")
-                .is_empty()
+        assert_eq!(
+            provider.find_events(&["zzz-nope".into()], 10).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1541,8 +1539,9 @@ mod tests {
         assert_eq!(hits.len(), 1, "the newer file must win the scan slot");
         assert_eq!(hits[0].0.id, "01a04bc0-fa14-76d5-95ec-222222222222");
         // The older decoy file is not consulted within the scan budget.
-        assert!(
-            provider.find_events(&["mold".into()], 1).expect("find").is_empty()
+        assert_eq!(
+            provider.find_events(&["mold".into()], 1).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1574,14 +1573,19 @@ mod tests {
 
         // Scanning 1 session covers only the newest file (2.jsonl), which
         // has no match for the requested id.
-        assert!(
-            provider.find_events(&["m1a".into()], 1).expect("find").is_empty()
+        assert_eq!(
+            provider.find_events(&["m1a".into()], 1).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
         // Zero scan and no ids short-circuit.
-        assert!(
-            provider.find_events(&["m1a".into()], 0).expect("find").is_empty()
+        assert_eq!(
+            provider.find_events(&["m1a".into()], 0).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
-        assert!(provider.find_events(&[], 10).expect("find").is_empty());
+        assert_eq!(
+            provider.find_events(&[], 10).expect("find"),
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -133,7 +133,7 @@ mod tests {
     fn test_list_empty_lock_reads_gracefully() {
         let lock = lock::ZwikiLock::default();
         let formatted = format_bundle_table(&lock);
-        assert!(formatted.is_empty());
+        assert_eq!(formatted, "");
     }
 
     #[test]
@@ -175,6 +175,6 @@ mod tests {
     fn test_format_bundle_table_empty() {
         let lock = lock::ZwikiLock::default();
         let table = format_bundle_table(&lock);
-        assert!(table.is_empty());
+        assert_eq!(table, "");
     }
 }

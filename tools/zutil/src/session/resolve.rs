@@ -829,7 +829,7 @@ mod tests {
         // A query hitting neither host contributes nothing.
         let hits = collect_metas_with(&list, |p| p.search("zzz-nowhere"))
             .expect("search ok");
-        assert!(hits.is_empty());
+        assert_eq!(hits, [] as [(Host, SessionMeta); 0]);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
@@ -874,7 +874,7 @@ mod tests {
 
         let hits =
             collect_metas_with(&list, |p| p.search("")).expect("search ok");
-        assert!(hits.is_empty());
+        assert_eq!(hits, [] as [(Host, SessionMeta); 0]);
 
         #[cfg(feature = "db-helpers")]
         let _ = std::fs::remove_dir_all(&oc);
@@ -924,7 +924,7 @@ mod tests {
         // A prefix matching neither host contributes nothing.
         let hits = find_events_with(&list, &["zzz-nope".to_string()], 10)
             .expect("find events ok");
-        assert!(hits.is_empty());
+        assert_eq!(hits, [] as [(Host, SessionMeta, Vec<SessionEvent>); 0]);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);

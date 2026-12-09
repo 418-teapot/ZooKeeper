@@ -1057,8 +1057,8 @@ mod tests {
 
         let pages = discover_local_pages(&dir);
         let result = check_index_sync(&pages, &dir, &HashMap::new());
-        assert!(result.on_disk_not_in_index.is_empty());
-        assert!(result.in_index_not_on_disk.is_empty());
+        assert_eq!(result.on_disk_not_in_index, [] as [String; 0]);
+        assert_eq!(result.in_index_not_on_disk, [] as [String; 0]);
     }
 
     #[test]
@@ -1111,7 +1111,7 @@ mod tests {
             "pages indexed in subdir index.md should not be reported: {:?}",
             result.on_disk_not_in_index
         );
-        assert!(result.in_index_not_on_disk.is_empty());
+        assert_eq!(result.in_index_not_on_disk, [] as [String; 0]);
     }
 
     /// Helper: discover pages under dir and return as `Vec<Page>`.
@@ -1730,7 +1730,7 @@ mod tests {
     fn test_parse_index_links_no_links() {
         let content = "# Index\n\nNo links here.\n";
         let links = wiki::parse_index_links(content);
-        assert!(links.is_empty());
+        assert_eq!(links, [] as [String; 0]);
     }
 
     #[test]
