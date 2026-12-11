@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import {
   defineCompositionService,
   type HostCapabilities,
-} from "../../../src/core/composition.js";
+} from "../../../src/core/compose.js";
 import {
   type ConfigSnapshot,
   createConfigScope,

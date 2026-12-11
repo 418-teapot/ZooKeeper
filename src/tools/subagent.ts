@@ -144,7 +144,7 @@ export function createSubagentTool(
           target: input.agent,
         });
         return {
-          text: `"${input.agent}" 未配置子 agent 模型：仅从 ~/.pi/agent/agents.json 读取模型配置，未找到该 agent 的 provider/model 条目（文件缺失、JSON 非法或该 agent 未配置 provider/model 均会导致此错误）。请运行 \`uv run python install.py\` 重新生成 agents.json 后重试。`,
+          text: `"${input.agent}" 未配置子 agent 模型：当前宿主未提供该 agent 的 provider/model 配置。请检查配置并运行 \`uv run python install.py\` 重新生成后重试。`,
         };
       }
       const model = configuredModel;

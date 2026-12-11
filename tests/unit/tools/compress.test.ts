@@ -19,6 +19,7 @@ import {
 import type { Block } from "../../../src/core/context/state.js";
 import { createStateStore } from "../../../src/core/context/store.js";
 import { numberView } from "../../../src/core/context/view-refs.js";
+import type { HistoryFetcher } from "../../../src/core/ports/history.js";
 import type { ToolHost } from "../../../src/core/ports/tool-host.js";
 import type { ToolCallContext } from "../../../src/core/unit.js";
 import {
@@ -138,18 +139,18 @@ function makeRange(
 
 function fakeHost(messages: HostMessage[]): {
   host: ToolHost;
+  fetchHistory: HistoryFetcher;
   notifyCalls: Array<{ sessionID: string; text: string }>;
 } {
   const notifyCalls: Array<{ sessionID: string; text: string }> = [];
   const host: ToolHost = {
-    async fetchHistory(_sessionId: string): Promise<Projection> {
-      return project(messages, []);
-    },
     async notify(sessionID: string, text: string): Promise<void> {
       notifyCalls.push({ sessionID, text });
     },
   };
-  return { host, notifyCalls };
+  const fetchHistory: HistoryFetcher = async (_sessionId: string) =>
+    project(messages, []);
+  return { host, fetchHistory, notifyCalls };
 }
 
 function mockClient(messages: any[]): {
@@ -208,8 +209,8 @@ function firstBlock(): Block {
 describe("compress tool execute — one commit for state and view change", () => {
   it("commits neither the blocks nor the view change when the write fails", async () => {
     const messages = makeMessages();
-    const { host, notifyCalls } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory, notifyCalls } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
     const blocked = join(storeDir, `.${TEST_SESSION_ID}.json.tmp`);
     mkdirSync(blocked);
 
@@ -256,6 +257,7 @@ function publishViewOf(messages: HostMessage[]): void {
 
 function sourceHost(options: { history?: HostMessage[]; calls?: number[] }): {
   host: ToolHost;
+  fetchHistory?: HistoryFetcher;
   notifyCalls: string[];
 } {
   const notifyCalls: string[] = [];
@@ -264,14 +266,18 @@ function sourceHost(options: { history?: HostMessage[]; calls?: number[] }): {
       notifyCalls.push("notify");
     },
   };
-  if (options.history !== undefined) {
-    const messages = options.history;
-    host.fetchHistory = async (): Promise<Projection> => {
-      options.calls?.push(1);
-      return project(messages, []);
-    };
-  }
-  return { host, notifyCalls };
+  const fetchHistory: HistoryFetcher | undefined =
+    options.history === undefined
+      ? undefined
+      : async (): Promise<Projection> => {
+          options.calls?.push(1);
+          return project(options.history ?? [], []);
+        };
+  return {
+    host,
+    ...(fetchHistory === undefined ? {} : { fetchHistory }),
+    notifyCalls,
+  };
 }
 
 describe("compress tool execute — permit lapses after the commit", () => {
@@ -309,9 +315,12 @@ describe("compress tool execute — history source", () => {
   it("uses the published round view and never reads the host history", async () => {
     publishViewOf(makeMessages());
     const calls: number[] = [];
-    const { host, notifyCalls } = sourceHost({ history: [], calls });
+    const { host, fetchHistory, notifyCalls } = sourceHost({
+      history: [],
+      calls,
+    });
 
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
     const { text: result } = await tool.execute(
       { ranges: [makeRange(1, 9)] },
       call(),
@@ -331,9 +340,12 @@ describe("compress tool execute — history source", () => {
   it("falls back to the host history read when no round view exists", async () => {
     assert.equal(runtime.roundView(TEST_SESSION_ID), undefined);
     const calls: number[] = [];
-    const { host } = sourceHost({ history: makeMessages(), calls });
+    const { host, fetchHistory } = sourceHost({
+      history: makeMessages(),
+      calls,
+    });
 
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
     const { text: result } = await tool.execute(
       { ranges: [makeRange(1, 9)] },
       call(),
@@ -406,9 +418,9 @@ describe("compress tool execute — history source", () => {
 describe("compress tool execute — happy path", () => {
   it("creates a block for a single range, flags the view change, persists, and notifies", async () => {
     const messages = makeMessages();
-    const { host, notifyCalls } = fakeHost(messages);
+    const { host, fetchHistory, notifyCalls } = fakeHost(messages);
 
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const { text: result } = await tool.execute(
       { ranges: [makeRange(1, 9)] },
@@ -481,9 +493,9 @@ describe("compress tool execute — happy path", () => {
 
   it("creates N blocks for N ranges in one call — single persist, single notify", async () => {
     const messages = makeMessages();
-    const { host, notifyCalls } = fakeHost(messages);
+    const { host, fetchHistory, notifyCalls } = fakeHost(messages);
 
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const { text: result } = await tool.execute(
       {
@@ -523,8 +535,8 @@ describe("compress tool execute — happy path", () => {
 
   it("accepts a title of exactly 80 characters", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const title = "超".repeat(80);
     const { text: result } = await tool.execute(
@@ -543,8 +555,8 @@ describe("compress tool execute — happy path", () => {
 describe("compress tool execute — protection gates", () => {
   it("rejects a range containing a user instruction", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () => tool.execute({ ranges: [makeRange(0, 5)] }, call()),
@@ -561,8 +573,8 @@ describe("compress tool execute — protection gates", () => {
 describe("compress tool execute — error paths", () => {
   it("rejects more ranges than max_ranges with a loud batch-guidance error", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const ranges = Array.from({ length: 9 }, () => makeRange(1, 2));
     await assert.rejects(
@@ -580,8 +592,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects an empty ranges array", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () => tool.execute({ ranges: [] }, call()),
@@ -593,8 +605,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects a missing or non-array ranges argument", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(() => tool.execute({}, call()), /ranges/);
     await assert.rejects(
@@ -608,8 +620,8 @@ describe("compress tool execute — error paths", () => {
 
   it("propagates the unknown-ref guidance error naming the range index", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () =>
@@ -628,8 +640,8 @@ describe("compress tool execute — error paths", () => {
 
   it("propagates the reversed-order guidance error naming the range index", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () =>
@@ -656,8 +668,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects overlapping ranges naming both indices", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () =>
@@ -674,8 +686,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects an empty title in a specific range naming that range", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () =>
@@ -697,8 +709,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects a title longer than 80 characters with a loud Chinese guidance error", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const longTitle = "超".repeat(81);
     await assert.rejects(
@@ -714,8 +726,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects titles containing newlines or control characters with a loud single-line guidance error", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const badTitles = [
       "foo\nbar",
@@ -739,8 +751,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects titles containing three or more consecutive hyphens with a loud Chinese guidance error", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     const badTitles = ["foo---bar", "----", "a--b---c--d"];
     for (const title of badTitles) {
@@ -758,8 +770,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects non-string fields inside a range item before core validation", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
     const cases: Array<{ name: string; item: Record<string, unknown> }> = [
       {
         name: "fromRef",
@@ -809,8 +821,8 @@ describe("compress tool execute — error paths", () => {
 
   it("rejects a non-object range item naming the range index", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
-    const tool = createCompressTool(host, PARSED_CONFIG, runtime);
+    const { host, fetchHistory } = fakeHost(messages);
+    const tool = createCompressTool(host, PARSED_CONFIG, runtime, fetchHistory);
 
     await assert.rejects(
       () => tool.execute({ ranges: ["m1"] }, call()),
@@ -869,13 +881,19 @@ describe("compress tool execute — error paths", () => {
 
   it("still returns the result when the ignored notification fails (best-effort)", async () => {
     const messages = makeMessages();
+    const { host: baseHost, fetchHistory } = fakeHost(messages);
     const notifyErrorHost: ToolHost = {
-      ...fakeHost(messages).host,
+      ...baseHost,
       notify: async () => {
         throw new Error("notify rejected");
       },
     };
-    const tool = createCompressTool(notifyErrorHost, PARSED_CONFIG, runtime);
+    const tool = createCompressTool(
+      notifyErrorHost,
+      PARSED_CONFIG,
+      runtime,
+      fetchHistory,
+    );
 
     const { text: result } = await tool.execute(
       { ranges: [makeRange(1, 9)] },
@@ -1087,5 +1105,33 @@ describe("compress tool unsupported host", () => {
     assert.deepEqual(result.report.skipped, [
       { name: "compress", missing: ["toolHost"] },
     ]);
+  });
+
+  it("wires optional fetchHistory capability into cold-session compression", async () => {
+    const profile: ModeProfile = {
+      name: "test",
+      agents: [],
+      skills: [],
+      hooks: [],
+      tools: ["compress"],
+      commands: [],
+    };
+    const { host, fetchHistory } = fakeHost(makeMessages());
+    const result = composeForTest(profile, [compressUnit], {
+      limits: {},
+      contextConfig: PARSED_CONFIG,
+      directory: "",
+      resolveAgent: () => undefined,
+      contextRuntime: runtime,
+      toolHost: host,
+      fetchHistory,
+    });
+
+    assert.ok(result.tools.compress);
+    const { text } = await result.tools.compress.execute(
+      { ranges: [makeRange(1, 9)] },
+      call(),
+    );
+    assert.ok(text.includes("已压缩"));
   });
 });

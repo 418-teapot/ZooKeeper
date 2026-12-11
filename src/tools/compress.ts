@@ -15,6 +15,7 @@ import {
 import type { ContextRuntime } from "../core/context/runtime.js";
 import type { Block, SessionState } from "../core/context/state.js";
 import { type NumberedItem, numberView } from "../core/context/view-refs.js";
+import type { HistoryFetcher } from "../core/ports/history.js";
 import type { ToolHost } from "../core/ports/tool-host.js";
 import {
   defineTool,
@@ -152,6 +153,7 @@ export function createCompressTool(
   host: ToolHost,
   contextConfig: ContextPruningConfig,
   runtime: ContextRuntime,
+  fetchHistory?: HistoryFetcher,
 ): ToolDefinition {
   return {
     ...buildCompressToolMetadata(contextConfig),
@@ -208,8 +210,8 @@ export function createCompressTool(
           snapshot = cached.projection;
           numbered = cached.numbered;
           protection = cached.protection;
-        } else if (host.fetchHistory !== undefined) {
-          snapshot = await host.fetchHistory(sessionID);
+        } else if (fetchHistory !== undefined) {
+          snapshot = await fetchHistory(sessionID);
           const { items } = fold(snapshot, state);
           numbered = numberView(
             items,
@@ -327,11 +329,13 @@ export function createCompressTool(
 export const unit = defineTool({
   name: "compress",
   needs: ["toolHost", "contextConfig", "contextRuntime"],
+  wants: ["fetchHistory"],
   create(caps) {
     return createCompressTool(
       caps.toolHost,
       caps.contextConfig,
       caps.contextRuntime,
+      caps.fetchHistory,
     );
   },
 });

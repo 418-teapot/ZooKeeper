@@ -1,3 +1,4 @@
+import { normalizeSessionID } from "../../core/session/id.js";
 import type { PiCommandCtx } from "./handoff-target.js";
 import type { PiToolHostContext } from "./tool-host.js";
 
@@ -12,11 +13,6 @@ export interface PiSessionContexts {
   commandForSession(sessionID: string | undefined): PiCommandCtx | undefined;
   releaseSession(sessionID: string | undefined): void;
   release(): void;
-}
-
-function normalizeSessionID(sessionID: string | undefined): string | null {
-  if (typeof sessionID !== "string") return null;
-  return sessionID.trim() === "" ? null : sessionID;
 }
 
 interface SessionEntries {

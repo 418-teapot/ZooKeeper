@@ -1,3 +1,4 @@
+import { normalizeSessionID } from "../session/id.js";
 import {
   type AnyExtensionServiceDefinition,
   type AnySessionServiceDefinition,
@@ -60,13 +61,6 @@ type ExtensionState = "idle" | "creating" | "ready" | "stopping" | "stopped";
 
 type ErasedServices = Record<string, unknown>;
 type ErasedSessionScope = SessionScope<ErasedServices>;
-
-function normalizeSessionID(
-  sessionID: string | null | undefined,
-): string | null {
-  if (typeof sessionID !== "string") return null;
-  return sessionID.trim() === "" ? null : sessionID;
-}
 
 function isCancelled(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;

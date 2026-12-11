@@ -1,4 +1,5 @@
 import type { Projection } from "../../core/context/lens.js";
+import type { HistoryFetcher } from "../../core/ports/history.js";
 import {
   formatToastMessage,
   type ToastPayload,
@@ -8,7 +9,7 @@ import { log } from "../../utils/logger.js";
 import { history } from "./history.js";
 import type { ContextMessageEntry, SessionClient } from "./types.js";
 
-/** Host client surface for history fetch, prompt notify, and toasts. */
+/** Host client surface for prompt notify and toasts. */
 export interface V1ToolHostClient extends SessionClient {
   tui?: {
     showToast?: (input: {
@@ -22,56 +23,56 @@ export interface V1ToolHostClient extends SessionClient {
   };
 }
 
-/** Tool host with required history fetch and the default optional members. */
-export type V1ToolHost = ToolHost & Required<Pick<ToolHost, "fetchHistory">>;
+/** Builds the OpenCode cold-session history fetcher; failures throw. */
+export function createV1HistoryFetcher(client: SessionClient): HistoryFetcher {
+  return async function fetchHistory(sessionId: string): Promise<Projection> {
+    if (!client?.session?.messages) {
+      throw new Error("无法获取会话消息：会话消息 API 不可用");
+    }
 
-/** Builds the tool host; fetch failures throw, notify and toast degrade. */
+    let rawMessages: unknown;
+    try {
+      const res = await client.session.messages({ path: { id: sessionId } });
+      rawMessages = res;
+    } catch (err) {
+      log.error({
+        hook: "tool-host",
+        event: "fetch_messages_failed",
+        sessionId,
+        error: String(err),
+      });
+      throw new Error(
+        `无法获取会话消息：${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    if (!rawMessages) {
+      throw new Error("会话消息 API 返回空结果");
+    }
+
+    const rawObj = rawMessages as {
+      data?: unknown;
+      error?: { message?: string };
+    };
+    if (rawObj.error) {
+      const msg = rawObj.error.message ?? String(rawObj.error);
+      throw new Error(`获取会话消息失败：${msg}`);
+    }
+    const messages = (rawObj.data ?? rawMessages) as ContextMessageEntry[];
+
+    if (!Array.isArray(messages)) {
+      throw new Error("会话消息格式异常：期望数组");
+    }
+    return history(messages);
+  };
+}
+
+/** Builds the tool host; notify and toast degrade silently on failure. */
 export function createV1ToolHost(
   client: V1ToolHostClient,
   resolveAgent: (sessionID: string) => string | undefined,
-): V1ToolHost {
+): ToolHost {
   return {
-    async fetchHistory(sessionId: string): Promise<Projection> {
-      if (!client?.session?.messages) {
-        throw new Error("无法获取会话消息：会话消息 API 不可用");
-      }
-
-      let rawMessages: unknown;
-      try {
-        const res = await client.session.messages({ path: { id: sessionId } });
-        rawMessages = res;
-      } catch (err) {
-        log.error({
-          hook: "tool-host",
-          event: "fetch_messages_failed",
-          sessionId,
-          error: String(err),
-        });
-        throw new Error(
-          `无法获取会话消息：${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-
-      if (!rawMessages) {
-        throw new Error("会话消息 API 返回空结果");
-      }
-
-      const rawObj = rawMessages as {
-        data?: unknown;
-        error?: { message?: string };
-      };
-      if (rawObj.error) {
-        const msg = rawObj.error.message ?? String(rawObj.error);
-        throw new Error(`获取会话消息失败：${msg}`);
-      }
-      const messages = (rawObj.data ?? rawMessages) as ContextMessageEntry[];
-
-      if (!Array.isArray(messages)) {
-        throw new Error("会话消息格式异常：期望数组");
-      }
-      return history(messages);
-    },
-
     async notify(sessionId: string, text: string): Promise<void> {
       // noReply stops a reply; ignored keeps the text out of context.
       const body: {

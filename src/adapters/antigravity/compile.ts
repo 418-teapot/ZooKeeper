@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
-import { capabilityBindings } from "../../core/bindings.js";
-import { buildComposition } from "../../core/compose.js";
+import { buildComposition, capabilityBindings } from "../../core/compose.js";
 import { parseLimits } from "../../core/config-parse.js";
 import type { AgentModeMap, ModeProfile } from "../../core/config-types.js";
 import { isRecord } from "../../core/records.js";

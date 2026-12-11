@@ -1,8 +1,5 @@
 import { readdir } from "node:fs/promises";
-import type {
-  AutoDebugDirEntry,
-  AutoDebugFs,
-} from "../../core/ports/autodebug.js";
+import type { AutoDebugDirEntry, AutoDebugFs } from "./types.js";
 
 function isMissing(err: unknown): boolean {
   return (

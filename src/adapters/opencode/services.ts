@@ -1,11 +1,11 @@
-import { configCapabilities } from "../../core/capabilities.js";
 import {
   defineCompositionService,
   type HostCapabilities,
-} from "../../core/composition.js";
-import type {
-  ConfigSnapshot,
-  ProcessScope,
+} from "../../core/compose.js";
+import {
+  type ConfigSnapshot,
+  configCapabilities,
+  type ProcessScope,
 } from "../../core/config-snapshot.js";
 import type { ContextRuntime } from "../../core/context/runtime.js";
 import {
@@ -16,7 +16,6 @@ import {
 } from "../../core/lifecycle/index.js";
 import { createLoopEngine, type LoopSession } from "../../core/loop/index.js";
 import { ORCHESTRATOR_AGENT_NAME } from "../../core/orchestrator.js";
-import type { Capabilities } from "../../core/ports/index.js";
 import type { ProcessState } from "../../core/process-state.js";
 import {
   defineSessionResourcesService,
@@ -29,7 +28,11 @@ import { readHostMaterialisation } from "./config.js";
 import { createOpenCodeHandoffTarget } from "./handoff-target.js";
 import { createOpenCodeMessageInjector } from "./message-injector.js";
 import { todoSourceFromClient } from "./todo-source.js";
-import { createV1ToolHost, resolveSessionAgent } from "./tool-host.js";
+import {
+  createV1HistoryFetcher,
+  createV1ToolHost,
+  resolveSessionAgent,
+} from "./tool-host.js";
 
 /** Host handles the OpenCode service graph binds to config and sessions. */
 export interface OpenCodeServiceHost {
@@ -39,7 +42,6 @@ export interface OpenCodeServiceHost {
   readonly process: ProcessState;
   readonly contextRuntime: ContextRuntime;
   readonly sessionCatalog: SessionResourceCatalog;
-  readonly zdebugExec?: Partial<Capabilities>["zdebugExec"];
 }
 
 /** Host capabilities plus the agent resolvers the OpenCode hooks call. */
@@ -125,10 +127,10 @@ export function createOpenCodeHostServices(host: OpenCodeServiceHost) {
           contextRuntime: host.contextRuntime,
           todoSource: todoSourceFromClient(host.client),
           directory: host.directory,
-          zdebugExec: host.zdebugExec,
           resolveAgent,
           resolveCallerAgent,
           toolHost: createV1ToolHost(host.client, resolveAgent),
+          fetchHistory: createV1HistoryFetcher(host.client),
           adapter: createV1Adapter(),
           messageInjector: createOpenCodeMessageInjector(
             host.client,

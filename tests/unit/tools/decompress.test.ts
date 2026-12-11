@@ -22,6 +22,7 @@ import {
   RECALL_MAX_CHARS,
 } from "../../../src/core/context/state.js";
 import { createStateStore } from "../../../src/core/context/store.js";
+import type { HistoryFetcher } from "../../../src/core/ports/history.js";
 import type { ToolHost } from "../../../src/core/ports/tool-host.js";
 import type { ToolCallContext } from "../../../src/core/unit.js";
 import {
@@ -96,18 +97,18 @@ function makeMessages(): HostMessage[] {
 
 function fakeHost(messages: HostMessage[]): {
   host: ToolHost;
+  fetchHistory: HistoryFetcher;
   notifyCalls: Array<{ sessionID: string; text: string }>;
 } {
   const notifyCalls: Array<{ sessionID: string; text: string }> = [];
   const host: ToolHost = {
-    async fetchHistory(_sessionId: string): Promise<Projection> {
-      return projectMessages(messages);
-    },
     async notify(sessionID: string, text: string): Promise<void> {
       notifyCalls.push({ sessionID, text });
     },
   };
-  return { host, notifyCalls };
+  const fetchHistory: HistoryFetcher = async (_sessionId: string) =>
+    projectMessages(messages);
+  return { host, fetchHistory, notifyCalls };
 }
 
 const PARSED_CONFIG = parseContextConfig(POLY_ZOO);
@@ -183,26 +184,29 @@ function seedActiveBlock(): number {
   return seedBlock();
 }
 
-function sourceHost(options: {
-  history?: HostMessage[];
-  calls?: number[];
-}): ToolHost {
+function sourceHost(options: { history?: HostMessage[]; calls?: number[] }): {
+  host: ToolHost;
+  fetchHistory?: HistoryFetcher;
+} {
   const host: ToolHost = {
     async notify(): Promise<void> {},
   };
-  if (options.history !== undefined) {
-    const messages = options.history;
-    host.fetchHistory = async (): Promise<Projection> => {
-      options.calls?.push(1);
-      return projectMessages(messages);
-    };
-  }
-  return host;
+  const fetchHistory: HistoryFetcher | undefined =
+    options.history === undefined
+      ? undefined
+      : async (): Promise<Projection> => {
+          options.calls?.push(1);
+          return projectMessages(options.history ?? []);
+        };
+  return {
+    host,
+    ...(fetchHistory === undefined ? {} : { fetchHistory }),
+  };
 }
 
 describe("decompress tool execute — permit lapses after the commit", () => {
   it("keeps the committed status and its view change", async () => {
-    const { host } = fakeHost(makeMessages());
+    const { host, fetchHistory } = fakeHost(makeMessages());
     seedActiveBlock();
     const controller = new AbortController();
     const stopping: ContextRuntime = {
@@ -213,7 +217,12 @@ describe("decompress tool execute — permit lapses after the commit", () => {
         return value;
       },
     };
-    const tool = createDecompressTool(host, PARSED_CONFIG, stopping);
+    const tool = createDecompressTool(
+      host,
+      PARSED_CONFIG,
+      stopping,
+      fetchHistory,
+    );
 
     const { text: result } = await tool.execute(
       { blockId: "b1" },
@@ -232,9 +241,14 @@ describe("decompress tool execute — permit lapses after the commit", () => {
 
 describe("decompress tool execute — one commit for state and view change", () => {
   it("commits neither the status nor the view change when the write fails", async () => {
-    const { host, notifyCalls } = fakeHost(makeMessages());
+    const { host, fetchHistory, notifyCalls } = fakeHost(makeMessages());
     seedActiveBlock();
-    const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createDecompressTool(
+      host,
+      PARSED_CONFIG,
+      runtime,
+      fetchHistory,
+    );
     const blocked = join(storeDir, `.${TEST_SESSION_ID}.json.tmp`);
     mkdirSync(blocked);
 
@@ -270,11 +284,13 @@ describe("decompress tool execute — history source", () => {
       numbered: [],
     });
     const calls: number[] = [];
+    const { host, fetchHistory } = sourceHost({ history: [], calls });
 
     const tool = createDecompressTool(
-      sourceHost({ history: [], calls }),
+      host,
       PARSED_CONFIG,
       runtime,
+      fetchHistory,
     );
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
 
@@ -291,7 +307,8 @@ describe("decompress tool execute — history source", () => {
 
   it("throws guidance when neither a view nor a host fallback exists", async () => {
     seedActiveBlock();
-    const tool = createDecompressTool(sourceHost({}), PARSED_CONFIG, runtime);
+    const { host } = sourceHost({});
+    const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
 
     await assert.rejects(
       () => tool.execute({ blockId: "b1" }, call()),
@@ -308,10 +325,15 @@ describe("decompress tool execute — history source", () => {
 describe("decompress tool execute — restore happy path", () => {
   it("consumes the block, flags the view change, persists, and notifies", async () => {
     const messages = makeMessages();
-    const { host, notifyCalls } = fakeHost(messages);
+    const { host, fetchHistory, notifyCalls } = fakeHost(messages);
     seedActiveBlock();
 
-    const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createDecompressTool(
+      host,
+      PARSED_CONFIG,
+      runtime,
+      fetchHistory,
+    );
 
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
 
@@ -412,11 +434,16 @@ describe("decompress tool execute — recall path", () => {
 
 describe("decompress tool execute — gate rejection", () => {
   it("rejects a restore that would exceed maxFillPercent, state untouched", async () => {
-    const { host, notifyCalls } = fakeHost([]);
+    const { host, fetchHistory, notifyCalls } = fakeHost([]);
     seedActiveBlock();
     runtime.setModelLimit(permit, 1000, "test-model");
 
-    const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createDecompressTool(
+      host,
+      PARSED_CONFIG,
+      runtime,
+      fetchHistory,
+    );
     await assert.rejects(
       () => tool.execute({ blockId: "b1" }, call()),
       (err: unknown) =>
@@ -434,10 +461,15 @@ describe("decompress tool execute — gate rejection", () => {
 
   it("skips the gate when no model limit is captured (undefined context)", async () => {
     const messages = makeMessages();
-    const { host, notifyCalls } = fakeHost(messages);
+    const { host, fetchHistory, notifyCalls } = fakeHost(messages);
     seedActiveBlock();
 
-    const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createDecompressTool(
+      host,
+      PARSED_CONFIG,
+      runtime,
+      fetchHistory,
+    );
     const { text: result } = await tool.execute({ blockId: "b1" }, call());
 
     const state = stateOf();
@@ -451,10 +483,15 @@ describe("decompress tool execute — gate rejection", () => {
 describe("decompress tool execute — target resolution errors", () => {
   it("throws a not-found error listing the available block numbers", async () => {
     const messages = makeMessages();
-    const { host } = fakeHost(messages);
+    const { host, fetchHistory } = fakeHost(messages);
     seedActiveBlock();
 
-    const tool = createDecompressTool(host, PARSED_CONFIG, runtime);
+    const tool = createDecompressTool(
+      host,
+      PARSED_CONFIG,
+      runtime,
+      fetchHistory,
+    );
     await assert.rejects(
       () => tool.execute({ blockId: "b9" }, call()),
       (err: unknown) =>
@@ -697,5 +734,34 @@ describe("decompress tool unsupported host", () => {
     assert.deepEqual(result.report.skipped, [
       { name: "decompress", missing: ["toolHost"] },
     ]);
+  });
+
+  it("wires optional fetchHistory capability into cold-session restore", async () => {
+    const profile: ModeProfile = {
+      name: "test",
+      agents: [],
+      skills: [],
+      hooks: [],
+      tools: ["decompress"],
+      commands: [],
+    };
+    const { host, fetchHistory } = fakeHost(makeMessages());
+    seedActiveBlock();
+    const result = composeForTest(profile, [decompressUnit], {
+      limits: {},
+      contextConfig: PARSED_CONFIG,
+      directory: "",
+      resolveAgent: () => undefined,
+      contextRuntime: runtime,
+      toolHost: host,
+      fetchHistory,
+    });
+
+    assert.ok(result.tools.decompress);
+    const { text } = await result.tools.decompress.execute(
+      { blockId: "b1" },
+      call(),
+    );
+    assert.ok(text.includes("3 条原始消息"));
   });
 });

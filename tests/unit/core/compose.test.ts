@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { capabilityBindings } from "../../../src/core/bindings.js";
 import {
   assemble,
   buildComposition,
   type ComposedResult,
   type CompositionReport,
+  capabilityBindings,
 } from "../../../src/core/compose.js";
 import type { ModeProfile } from "../../../src/core/config-types.js";
 import type { Capabilities } from "../../../src/core/ports/index.js";

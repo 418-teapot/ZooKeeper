@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { defaultZdebugExec } from "../../../../src/hooks/auto-debug/zdebug-exec.js";
+import { defaultZdebugExec } from "../../../../src/core/autodebug/zdebug-exec.js";
 import {
   createCaseFixture,
   requireZdebugBinary,

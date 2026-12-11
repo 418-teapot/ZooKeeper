@@ -7,7 +7,6 @@ import type {
 import type { ContextRuntime } from "../../core/context/runtime.js";
 import { createContextRuntime } from "../../core/context/runtime.js";
 import type { CleanupReport } from "../../core/lifecycle/index.js";
-import type { Capabilities } from "../../core/ports/index.js";
 import type { ProcessState } from "../../core/process-state.js";
 import type { RuntimeOwner } from "../../core/runtime.js";
 import { createSessionAgentResource } from "../../core/session/agent.js";
@@ -31,9 +30,8 @@ const SKILLS_DIR = resolve(
   "../../../skills",
 );
 
-/** Test seams for start: context runtime, exec capability, and skill scan. */
+/** Test seams for start: context runtime and skill scan. */
 export interface OpenCodeStartOverrides {
-  zdebugExec?: Partial<Capabilities>["zdebugExec"];
   contextRuntime?: ContextRuntime;
   scanSkills?: (profileSkills: readonly string[]) => string[];
 }
@@ -91,9 +89,6 @@ export function createOpenCodeRuntime(
     process,
     contextRuntime,
     sessionCatalog,
-    ...(overrides?.zdebugExec === undefined
-      ? {}
-      : { zdebugExec: overrides.zdebugExec }),
   });
   const lifecycle = createOpenCodeLifecycleWiring({
     extensionServices: hostServices.extension,

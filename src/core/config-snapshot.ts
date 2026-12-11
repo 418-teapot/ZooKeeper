@@ -1,4 +1,5 @@
 import { type CommonConfig, parseCommonConfig } from "./config-parse.js";
+import type { Capabilities } from "./ports/index.js";
 
 /** Parsed configuration frozen for the life of a process scope. */
 export type ConfigSnapshot = Readonly<CommonConfig>;
@@ -29,4 +30,19 @@ export function createConfigScope(
   rawConfig: any,
 ): ProcessScope<ConfigSnapshot> {
   return createProcessScope(parseCommonConfig(zooConfig, rawConfig));
+}
+
+/** Projects config sections into the capability values of a composition. */
+export function configCapabilities(
+  common: ConfigSnapshot,
+): Partial<Capabilities> {
+  return {
+    limits: common.limits,
+    contextConfig: common.contextConfig,
+    continuationConfig: common.continuationConfig,
+    autoDebugConfig: common.autoDebugConfig,
+    fetchConfig: common.fetchConfig,
+    agentModes: common.agentModes,
+    agentPermissions: common.agentPermissions,
+  };
 }

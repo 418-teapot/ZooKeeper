@@ -1,7 +1,4 @@
-import type {
-  SwitchHost,
-  SwitchNewSessionOps,
-} from "../../core/ports/switch.js";
+import type { SwitchHost } from "../../core/ports/switch.js";
 import type { SessionAgentRegistry } from "../../core/session/agent.js";
 import type { PiCommandCtx } from "./handoff-target.js";
 
@@ -108,7 +105,6 @@ export function createPiHandoffIdentity(
 /** Host calls the switch controller makes. */
 export interface PiSwitchHostDeps {
   getBaselineTools(): string[] | undefined;
-  setActiveTools(toolNames: string[]): void;
   refreshFleetWidget(sessionID: string): void;
   getCommandCtx(sessionID: string): PiCommandCtx | undefined;
   setContext(sessionID: string, ctx: unknown): void;
@@ -121,64 +117,85 @@ export interface PiSwitchHostController {
   drainPendingOps(sessionID: string): string[] | undefined;
 }
 
+function trimDeniedTools(
+  baseline: string[] | undefined,
+  deniedTools: readonly string[],
+): { nextTools: string[] | undefined; removed: string[] } {
+  if (baseline === undefined || baseline.length === 0) {
+    return { nextTools: undefined, removed: [] };
+  }
+  const denied = new Set(deniedTools);
+  const removed: string[] = [];
+  const nextTools = baseline.filter((tool) => {
+    if (denied.has(tool)) {
+      removed.push(tool);
+      return false;
+    }
+    return true;
+  });
+  return { nextTools, removed };
+}
+
 /** Needs a command context with `newSession`; without one it throws. */
 export function createPiSwitchHost(
   deps: PiSwitchHostDeps,
   state: PiSwitchState,
 ): PiSwitchHostController {
   const { switchOps } = state;
+  const binding = sessionPrimaryBinding(state);
+
   const host: SwitchHost = {
-    getBaselineTools: () => deps.getBaselineTools(),
-    setActiveTools: (names) => deps.setActiveTools(names),
-    ...sessionPrimaryBinding(state),
-    newSession: async (options) => {
-      const parentSession = options.parentSession;
-      const cmdCtx =
-        parentSession === undefined
-          ? undefined
-          : deps.getCommandCtx(parentSession);
-      if (parentSession === undefined || !cmdCtx?.newSession) {
+    getPrimary: binding.getPrimary,
+    switchPrimary: async (sessionID, name, deniedTools) => {
+      const cmdCtx = deps.getCommandCtx(sessionID);
+      if (!cmdCtx?.newSession) {
         throw new Error(
           "pi session replacement API is not available. " +
             "Ensure the pi command context exposes newSession.",
         );
       }
-      switchOps.begin(parentSession);
-      const target = state.sessionAgents.resolve(parentSession);
-      if (target !== undefined) switchOps.stash({ primary: target });
+
+      const previous = binding.getPrimary(sessionID);
+      const { nextTools, removed } = trimDeniedTools(
+        deps.getBaselineTools(),
+        deniedTools,
+      );
+
+      // pi reads the target primary when creating the replacement session.
+      binding.setPrimary(sessionID, name);
+      switchOps.begin(sessionID);
+      switchOps.stash({ primary: name });
+
       let result: { cancelled: boolean };
       try {
         result = await cmdCtx.newSession({
-          parentSession,
+          parentSession: sessionID,
           withSession: (newCtx) => {
             const newSessionID = newCtx.sessionManager?.getSessionId();
             if (newSessionID !== undefined) {
               deps.setContext(newSessionID, newCtx);
+              deps.refreshFleetWidget(newSessionID);
             }
-            const ops: SwitchNewSessionOps = {
-              setWidget: (key, lines) => {
-                if (key === "zoo") {
-                  if (newSessionID !== undefined) {
-                    deps.refreshFleetWidget(newSessionID);
-                  }
-                  return;
-                }
-                newCtx.ui?.setWidget?.(key, lines, {
-                  placement: "aboveEditor",
-                });
-              },
-              setActiveTools: (names) =>
-                switchOps.stash({ activeTools: names }),
-            };
-            return options.withSession?.(ops);
+            if (nextTools !== undefined) {
+              switchOps.stash({ activeTools: nextTools });
+            }
           },
         });
       } catch (err) {
+        binding.setPrimary(sessionID, previous);
         switchOps.abandon();
         throw err;
       }
-      if (result.cancelled === true) switchOps.abandon();
-      return result;
+
+      if (result?.cancelled === true) {
+        binding.setPrimary(sessionID, previous);
+        switchOps.abandon();
+        throw new Error(
+          "Primary switch cancelled: the new session was not created.",
+        );
+      }
+
+      return { removed };
     },
   };
 

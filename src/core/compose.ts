@@ -1,8 +1,12 @@
 import { log } from "../utils/logger.js";
-import type { CapabilityBindings } from "./bindings.js";
+import type { ConfigSnapshot, ProcessScope } from "./config-snapshot.js";
 import type { AgentModeMap, ModeProfile } from "./config-types.js";
 import type { DelegationGate, DelegationJudgeContribution } from "./gate.js";
 import { composeGate } from "./gate.js";
+import {
+  defineExtensionService,
+  type ExtensionServiceDefinition,
+} from "./lifecycle/index.js";
 import type { SettledContribution } from "./loop/settle.js";
 import type { Capabilities } from "./ports/index.js";
 import type { Selection, SelectionReport } from "./selection.js";
@@ -10,6 +14,7 @@ import { type HostMaterialisation, planSelection } from "./selection.js";
 import type {
   AfterExecContribution,
   AgentContribution,
+  CapabilityKey,
   CommandContribution,
   SkillContribution,
   TextCompleteContribution,
@@ -19,6 +24,43 @@ import type {
   UnitContributions,
   UnitDescriptor,
 } from "./unit.js";
+
+/** Capability values the host supplies; unset entries stay unbound. */
+export interface CapabilityBindingsInput {
+  values?: Partial<Capabilities>;
+}
+
+/** Values offered to units; `bind` returns only the keys the host set. */
+export interface CapabilityBindings {
+  readonly keys: ReadonlySet<CapabilityKey>;
+  bind(): Partial<Capabilities>;
+}
+
+/**
+ * Records which capability keys are set so selection can skip other units.
+ */
+export function capabilityBindings(
+  input: CapabilityBindingsInput,
+): CapabilityBindings {
+  const values = input.values ?? {};
+
+  const boundValues = Object.entries(values).filter(
+    ([, value]) => value !== undefined,
+  ) as [CapabilityKey, unknown][];
+
+  const keys = new Set<CapabilityKey>(boundValues.map(([key]) => key));
+
+  return {
+    keys,
+    bind(): Partial<Capabilities> {
+      const bound: Record<string, unknown> = {};
+      for (const [key, value] of boundValues) {
+        bound[key] = value;
+      }
+      return bound as unknown as Partial<Capabilities>;
+    },
+  };
+}
 
 /** Selection outcome: chosen, skipped, and unknown units. */
 export type CompositionReport = SelectionReport;
@@ -156,6 +198,68 @@ export interface AssembleInput {
 export interface Assembly {
   readonly selection: Selection;
   readonly composed: ComposedResult;
+}
+
+/**
+ * Capability values and materialisation the host supplies for a composition.
+ * `adopt` receives the finished selection.
+ */
+export interface HostCapabilities {
+  readonly values: Partial<Capabilities>;
+  readonly materialisation?: HostMaterialisation;
+  adopt?(selection: Selection): void;
+}
+
+/** Config scope and unit catalog a composition reads when it is built. */
+export interface CompositionInput {
+  readonly scope: ProcessScope<ConfigSnapshot>;
+  readonly units: readonly UnitDescriptor[];
+  readonly orchestrator?: string;
+}
+
+/**
+ * Builds the assembly from the current snapshot, then lets the host adopt
+ * the selection.
+ */
+export function composeAssembly(
+  scope: ProcessScope<ConfigSnapshot>,
+  capabilities: HostCapabilities,
+  input: CompositionInput,
+): Assembly {
+  const { modeProfile, agentModes } = scope.snapshot;
+  const assembly = assemble({
+    profile: modeProfile,
+    units: input.units,
+    bindings: capabilityBindings({ values: capabilities.values }),
+    agentModes,
+    ...(input.orchestrator === undefined
+      ? {}
+      : { orchestrator: input.orchestrator }),
+    ...(capabilities.materialisation === undefined
+      ? {}
+      : { materialisation: capabilities.materialisation }),
+  });
+  capabilities.adopt?.(assembly.selection);
+  return assembly;
+}
+
+/** Declares the composition service, built once the capability one exists. */
+export function defineCompositionService(
+  input: CompositionInput & {
+    capabilities: ExtensionServiceDefinition<string, any, HostCapabilities>;
+  },
+): ExtensionServiceDefinition<
+  "composition",
+  [typeof input.capabilities],
+  Assembly
+> {
+  const { capabilities } = input;
+  return defineExtensionService({
+    name: "composition",
+    deps: [capabilities],
+    create: ({ deps }) =>
+      composeAssembly(input.scope, deps[capabilities.name], input),
+  });
 }
 
 function logSelection(selection: Selection): void {

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type {
   ZdebugExec,
   ZdebugExecResult,
-} from "../../src/core/ports/autodebug.js";
+} from "../../src/core/autodebug/types.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 

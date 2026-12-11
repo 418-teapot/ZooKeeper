@@ -126,7 +126,6 @@ describe("unit.create enablement and permit guard", () => {
       commands: [],
     };
     const host: ToolHost = {
-      fetchHistory: async () => project([], []),
       notify: async () => {},
       toast: () => {},
     };
@@ -279,7 +278,6 @@ describe("pipeline wiring and boundary guards", () => {
       runtime.setModelLimit(permitFor(sessionID), NUDGE_LIMIT, "test-model");
       const calls: Array<{ sessionId: string } & ToastPayload> = [];
       const toolHost: ToolHost = {
-        fetchHistory: async () => project([], []),
         notify: async () => {},
         toast: (sid, t) => calls.push({ sessionId: sid, ...t }),
       };
@@ -313,7 +311,6 @@ describe("pipeline wiring and boundary guards", () => {
     const sessionID = "sess-toast-noui";
     runtime.setModelLimit(permitFor(sessionID), NUDGE_LIMIT, "test-model");
     const toolHost: ToolHost = {
-      fetchHistory: async () => project([], []),
       notify: async () => {},
     };
     await handleContextPruning(

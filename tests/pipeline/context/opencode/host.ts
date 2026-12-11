@@ -1,6 +1,9 @@
 import { createV1Adapter } from "../../../../src/adapters/opencode/adapter.js";
 import { history } from "../../../../src/adapters/opencode/history.js";
-import { createV1ToolHost } from "../../../../src/adapters/opencode/tool-host.js";
+import {
+  createV1HistoryFetcher,
+  createV1ToolHost,
+} from "../../../../src/adapters/opencode/tool-host.js";
 import type {
   ContextMessageEntry,
   SessionClient,
@@ -140,39 +143,45 @@ async function runTool(
 ): Promise<{ result: string | null; error: string | null }> {
   const client = makeClient(messages, notifications);
   const call = callFor(sessionID, { permit: permitFor(sessionID) });
+  const toolHost = createV1ToolHost(client, () => undefined);
+  const fetchHistory = createV1HistoryFetcher(client);
   switch (action.kind) {
     case "compress-tool": {
       const tool = createCompressTool(
-        createV1ToolHost(client, () => undefined),
+        toolHost,
         config,
         sandbox.runtime,
+        fetchHistory,
       );
       const { text } = await tool.execute({ ranges: action.ranges }, call);
       return { result: text, error: null };
     }
     case "decompress-tool": {
       const tool = createDecompressTool(
-        createV1ToolHost(client, () => undefined),
+        toolHost,
         config,
         sandbox.runtime,
+        fetchHistory,
       );
       const { text } = await tool.execute({ blockId: action.blockId }, call);
       return { result: text, error: null };
     }
     case "compress-tool-raw": {
       const tool = createCompressTool(
-        createV1ToolHost(client, () => undefined),
+        toolHost,
         config,
         sandbox.runtime,
+        fetchHistory,
       );
       const { text } = await tool.execute(action.args, call);
       return { result: text, error: null };
     }
     case "decompress-tool-raw": {
       const tool = createDecompressTool(
-        createV1ToolHost(client, () => undefined),
+        toolHost,
         config,
         sandbox.runtime,
+        fetchHistory,
       );
       const { text } = await tool.execute(action.args, call);
       return { result: text, error: null };

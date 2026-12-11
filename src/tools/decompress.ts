@@ -8,6 +8,7 @@ import {
 } from "../core/context/decompress.js";
 import { measureMessages } from "../core/context/measure.js";
 import type { ContextRuntime } from "../core/context/runtime.js";
+import type { HistoryFetcher } from "../core/ports/history.js";
 import type { ToolHost } from "../core/ports/tool-host.js";
 import {
   defineTool,
@@ -68,6 +69,7 @@ export function createDecompressTool(
   host: ToolHost,
   contextConfig: ContextPruningConfig,
   runtime: ContextRuntime,
+  fetchHistory?: HistoryFetcher,
 ): ToolDefinition {
   return {
     ...buildDecompressToolMetadata(contextConfig),
@@ -128,7 +130,7 @@ export function createDecompressTool(
         const history =
           cached !== undefined
             ? cached.projection
-            : await host.fetchHistory?.(sessionID);
+            : await fetchHistory?.(sessionID);
         if (history === undefined) {
           throw new Error(
             "无法解压：尚未取得当轮上下文视图（上下文变换本轮还未运行），" +
@@ -193,11 +195,13 @@ export function createDecompressTool(
 export const unit = defineTool({
   name: "decompress",
   needs: ["toolHost", "contextConfig", "contextRuntime"],
+  wants: ["fetchHistory"],
   create(caps) {
     return createDecompressTool(
       caps.toolHost,
       caps.contextConfig,
       caps.contextRuntime,
+      caps.fetchHistory,
     );
   },
 });

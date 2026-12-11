@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import {
+  createV1HistoryFetcher,
   createV1ToolHost,
   resolveSessionAgent,
   type V1ToolHostClient,
@@ -73,11 +74,10 @@ function v1Message(role: string, text: string): ContextMessageEntry {
 
 describe("fetchHistory", () => {
   it("unwraps the { data: [...] } wrapper and projects to lens messages", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => ({ data: [v1Message("user", "Hello")] }) }),
-      NO_AGENT,
     );
-    const snapshot = await host.fetchHistory("sess-1");
+    const snapshot = await fetchHistory("sess-1");
     const msgs = snapshot.messages;
     assert.equal(msgs.length, 1);
     assert.equal(msgs[0].role, "user");
@@ -86,55 +86,47 @@ describe("fetchHistory", () => {
   });
 
   it("accepts a bare array response", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => [v1Message("assistant", "Hi")] }),
-      NO_AGENT,
     );
-    const snapshot = await host.fetchHistory("sess-1");
+    const snapshot = await fetchHistory("sess-1");
     assert.equal(snapshot.messages.length, 1);
     assert.equal(snapshot.messages[0].role, "assistant");
   });
 
   it("maps an empty data array to an empty transcript", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => ({ data: [] }) }),
-      NO_AGENT,
     );
-    const snapshot = await host.fetchHistory("sess-1");
+    const snapshot = await fetchHistory("sess-1");
     assert.deepEqual(snapshot.messages, []);
     assert.deepEqual(snapshot.invocations, []);
   });
 
   it("rejects on res.error with its message", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => ({ error: { message: "boom" } }) }),
-      NO_AGENT,
     );
-    await assert.rejects(host.fetchHistory("sess-1"), /获取会话消息失败：boom/);
+    await assert.rejects(fetchHistory("sess-1"), /获取会话消息失败：boom/);
   });
 
   it("rejects on res.error without a message field", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => ({ error: "raw error" }) }),
-      NO_AGENT,
     );
-    await assert.rejects(
-      host.fetchHistory("sess-1"),
-      /获取会话消息失败：raw error/,
-    );
+    await assert.rejects(fetchHistory("sess-1"), /获取会话消息失败：raw error/);
   });
 
   it("rejects with the API error when the messages call rejects", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({
         messages: () => {
           throw new Error("network down");
         },
       }),
-      NO_AGENT,
     );
     await assert.rejects(
-      host.fetchHistory("sess-1"),
+      fetchHistory("sess-1"),
       /无法获取会话消息：network down/,
     );
     const entries = _getBufferForTesting().filter(
@@ -145,45 +137,40 @@ describe("fetchHistory", () => {
   });
 
   it("rejects when the messages API is unavailable", async () => {
-    const host = createV1ToolHost(fakeClient({}), NO_AGENT);
+    const fetchHistory = createV1HistoryFetcher(fakeClient({}));
     await assert.rejects(
-      host.fetchHistory("sess-1"),
+      fetchHistory("sess-1"),
       /无法获取会话消息：会话消息 API 不可用/,
     );
   });
 
   it("rejects on an empty response", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => null }),
-      NO_AGENT,
     );
-    await assert.rejects(
-      host.fetchHistory("sess-1"),
-      /会话消息 API 返回空结果/,
-    );
+    await assert.rejects(fetchHistory("sess-1"), /会话消息 API 返回空结果/);
   });
 
   it("rejects on a non-array payload", async () => {
-    const host = createV1ToolHost(
+    const fetchHistory = createV1HistoryFetcher(
       fakeClient({ messages: () => ({ data: "nope" }) }),
-      NO_AGENT,
     );
-    await assert.rejects(
-      host.fetchHistory("sess-1"),
-      /会话消息格式异常：期望数组/,
-    );
-    const bareObjectHost = createV1ToolHost(
+    await assert.rejects(fetchHistory("sess-1"), /会话消息格式异常：期望数组/);
+    const bareObjectFetch = createV1HistoryFetcher(
       fakeClient({ messages: () => ({}) }),
-      NO_AGENT,
     );
     await assert.rejects(
-      bareObjectHost.fetchHistory("sess-1"),
+      bareObjectFetch("sess-1"),
       /会话消息格式异常：期望数组/,
     );
   });
 });
 
 describe("notify", () => {
+  it("exposes only notify and toast (no fetchHistory)", () => {
+    const host = createV1ToolHost(fakeClient({}), NO_AGENT);
+    assert.equal("fetchHistory" in host, false);
+  });
   it("posts an ignored prompt carrying the agent from the map", async () => {
     const promptCalls: PromptInput[] = [];
     const host = createV1ToolHost(

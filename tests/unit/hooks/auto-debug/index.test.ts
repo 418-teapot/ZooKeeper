@@ -1,87 +1,27 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { describe, it } from "node:test";
 import type { ModeProfile } from "../../../../src/core/config-types.js";
-import type {
-  AutoDebugDirEntry,
-  AutoDebugFs,
-  ZdebugExec,
-  ZdebugExecResult,
-} from "../../../../src/core/ports/autodebug.js";
 import type { Capabilities } from "../../../../src/core/ports/index.js";
 import { unit } from "../../../../src/hooks/auto-debug/index.js";
+import {
+  createCaseFixture,
+  requireZdebugBinary,
+} from "../../../testkits/auto-debug.js";
 import { composeForTest, facts } from "../../../testkits/compose.js";
+import { makeTmpDir } from "../../../testkits/tmp.js";
 
-const WORKSPACE = "/ws";
-const DEBUG_ROOT = join(WORKSPACE, ".zoo", "debug");
-const CASE_DIR = join(DEBUG_ROOT, "CASE-1");
-
-function ok(result: unknown): ZdebugExecResult {
-  return {
-    stdout: JSON.stringify({ ok: true, result }),
-    stderr: "",
-    exitCode: 0,
-  };
-}
-
-function openStatus(): unknown {
-  return {
-    case_id: "CASE-1",
-    lifecycle: "OPEN",
-    objective: "支付并发测试间歇失败",
-    verify: {
-      experiment: "EX-001",
-      command: "pytest tests/test_payment.py",
-      timeout_ms: 12_000,
-    },
-    claims: {},
-    deliverables: {},
-    experiments: {
-      "EX-001": {
-        id: "EX-001",
-        attempts: [
-          {
-            attempt_id: "AT-001",
-            status: "completed",
-            exit_code: 1,
-            finished_at: "2026-09-25T00:00:00Z",
-          },
-        ],
-      },
-    },
-  };
-}
-
-function caseFs(): AutoDebugFs {
-  const dirs: Record<string, AutoDebugDirEntry[]> = {
-    [DEBUG_ROOT]: [{ name: "CASE-1", isDirectory: true }],
-    [CASE_DIR]: [
-      { name: "case.jsonl", isDirectory: false },
-      { name: "summary.md", isDirectory: false },
-    ],
-  };
-  return {
-    listDir: async (path) => dirs[path] ?? [],
-  };
-}
-
-function execFake(exitCode: number): ZdebugExec {
-  return async (args) => {
-    if (args[0] === "case" && args[1] === "status") return ok(openStatus());
-    if (args[0] === "experiment" && args[1] === "run") {
-      return ok({ exit_code: exitCode });
-    }
-    throw new Error(`unexpected zdebug args: ${args.join(" ")}`);
-  };
-}
-
-function makeDeps(partial: Record<string, unknown>): Partial<Capabilities> {
+function makeDeps(
+  partial: Record<string, unknown>,
+  directory = "/ws",
+): Partial<Capabilities> {
   return {
     limits: {},
     contextConfig: {},
     autoDebugConfig: { maxWakes: 3 },
     client: {},
-    directory: WORKSPACE,
+    directory,
     resolveAgent: () => undefined,
     ...partial,
   } as unknown as Partial<Capabilities>;
@@ -97,10 +37,24 @@ async function settle(deps: Partial<Capabilities>) {
   });
 }
 
+async function withZdebugInPath<T>(fn: () => Promise<T>): Promise<T> {
+  const binaryDir = dirname(requireZdebugBinary());
+  const origPath = process.env.PATH;
+  process.env.PATH = `${binaryDir}:${origPath ?? ""}`;
+  try {
+    return await fn();
+  } finally {
+    if (origPath === undefined) delete process.env.PATH;
+    else process.env.PATH = origPath;
+  }
+}
+
 describe("auto-debug unit — descriptor", () => {
-  it("registers under the auto-debug hook name", () => {
+  it("registers under the auto-debug hook name without test-double wants", () => {
     assert.equal(unit.name, "auto-debug");
     assert.equal(unit.kind, "hook");
+    assert.deepEqual(unit.needs, ["autoDebugConfig", "directory"]);
+    assert.deepEqual(unit.wants, []);
   });
 
   it("contributes only the onSettled slot", () => {
@@ -147,42 +101,40 @@ describe("auto-debug unit — descriptor", () => {
 });
 
 describe("auto-debug unit — onSettled judgment", () => {
+  it("silences no-case when no Case exists in the workspace", async () => {
+    const workspace = makeTmpDir("zoo-ad-unit-empty");
+    try {
+      const decision = await settle(makeDeps({}, workspace));
+      assert.deepEqual(decision, { kind: "silence", reason: "no-case" });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("wakes when the verification experiment is still failing", async () => {
-    const decision = await settle(
-      makeDeps({ autoDebugFs: caseFs(), zdebugExec: execFake(1) }),
-    );
-    assert.equal(decision.kind, "wake");
-    if (decision.kind !== "wake") return;
-    assert.ok(decision.text.includes("判据重跑结果"));
-    assert.ok(decision.text.includes(".zoo/debug/CASE-1/summary.md"));
+    await withZdebugInPath(async () => {
+      const fixture = await createCaseFixture({ verifyCommand: "exit 1" });
+      try {
+        const decision = await settle(makeDeps({}, fixture.workspace));
+        assert.equal(decision.kind, "wake");
+        if (decision.kind !== "wake") return;
+        assert.ok(decision.text.includes("判据重跑结果"));
+        assert.ok(decision.text.includes(".zoo/debug/CASE-1/summary.md"));
+      } finally {
+        fixture.dispose();
+      }
+    });
   });
 
   it("converges when the verification experiment passes", async () => {
-    const decision = await settle(
-      makeDeps({ autoDebugFs: caseFs(), zdebugExec: execFake(0) }),
-    );
-    assert.deepEqual(decision, { kind: "silence", reason: "converged" });
-  });
-
-  it("silences no-case when no Case exists in the workspace", async () => {
-    const emptyFs: AutoDebugFs = {
-      listDir: async () => [],
-    };
-    const decision = await settle(
-      makeDeps({ autoDebugFs: emptyFs, zdebugExec: execFake(1) }),
-    );
-    assert.deepEqual(decision, { kind: "silence", reason: "no-case" });
-  });
-
-  it("silences discovery-error when the workspace scan fails", async () => {
-    const throwingFs: AutoDebugFs = {
-      listDir: async () => {
-        throw new Error("EACCES: permission denied");
-      },
-    };
-    const decision = await settle(
-      makeDeps({ autoDebugFs: throwingFs, zdebugExec: execFake(1) }),
-    );
-    assert.deepEqual(decision, { kind: "silence", reason: "discovery-error" });
+    await withZdebugInPath(async () => {
+      const fixture = await createCaseFixture({ verifyCommand: "exit 0" });
+      try {
+        const decision = await settle(makeDeps({}, fixture.workspace));
+        assert.deepEqual(decision, { kind: "silence", reason: "converged" });
+      } finally {
+        fixture.dispose();
+      }
+    });
   });
 });

@@ -16,8 +16,10 @@ import {
   type PiStartOptions,
   type PiStartPrepared,
 } from "../../src/adapters/pi/wire.js";
-import type { ComposedResult } from "../../src/core/compose.js";
-import { defineCompositionService } from "../../src/core/composition.js";
+import {
+  type ComposedResult,
+  defineCompositionService,
+} from "../../src/core/compose.js";
 import type { ModeProfile } from "../../src/core/config-types.js";
 import {
   createLifecycleKernel,

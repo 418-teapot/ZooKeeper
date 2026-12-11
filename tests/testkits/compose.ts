@@ -1,5 +1,8 @@
-import { capabilityBindings } from "../../src/core/bindings.js";
-import { type Assembly, assemble } from "../../src/core/compose.js";
+import {
+  type Assembly,
+  assemble,
+  capabilityBindings,
+} from "../../src/core/compose.js";
 import type { AgentModeMap, ModeProfile } from "../../src/core/config-types.js";
 import type { Capabilities } from "../../src/core/ports/index.js";
 import type { SelectionFacts } from "../../src/core/selection.js";

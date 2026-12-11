@@ -164,11 +164,8 @@ describe("composePi — profile-driven selection", () => {
 
   it("flags only the replacing commands for control admission", async () => {
     const switchHost: SwitchHost = {
-      getBaselineTools: () => [],
-      setActiveTools: () => {},
       getPrimary: () => undefined,
-      setPrimary: () => {},
-      newSession: async () => ({ cancelled: false }),
+      switchPrimary: async () => ({ removed: [] }),
     };
     const { composed } = await compose(
       piScope(

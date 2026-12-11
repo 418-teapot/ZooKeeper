@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { capabilityBindings } from "../../../src/core/bindings.js";
+import { capabilityBindings } from "../../../src/core/compose.js";
 import type { Capabilities } from "../../../src/core/ports/index.js";
 
 describe("capabilityBindings — keys", () => {

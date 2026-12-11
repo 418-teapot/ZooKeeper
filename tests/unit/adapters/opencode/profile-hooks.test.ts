@@ -3,6 +3,8 @@ import { afterEach, describe, it } from "node:test";
 import {
   assembleProfileHooks,
   COMMAND_HANDLED,
+  type ToolBeforeInput,
+  type ToolBeforeOutput,
 } from "../../../../src/adapters/opencode/profile-hooks.js";
 import type { Capabilities } from "../../../../src/core/ports/index.js";
 import type {
@@ -319,6 +321,36 @@ describe("tool.execute.after", () => {
     assert.equal(crashed[0].handler, "boom");
     assert.equal(crashed[0].sessionId, "s");
     assert.equal(crashed[0].callId, "c");
+  });
+});
+
+describe("tool.execute.before", () => {
+  it("normalizes task to subagent and enforces gate refusal", async () => {
+    const seen: string[] = [];
+    const hooks = hooksFor({
+      gate: ({ target }) => {
+        seen.push(target ?? "");
+        return target === "forbidden"
+          ? { judge: "test", reason: "blocked target" }
+          : null;
+      },
+    });
+    const input: ToolBeforeInput = {
+      tool: "task",
+      sessionID: "s1",
+      callID: "c1",
+    };
+    const okOut: ToolBeforeOutput = { args: { subagent_type: "allowed" } };
+    await assert.doesNotReject(hooks["tool.execute.before"](input, okOut));
+
+    const blockedOut: ToolBeforeOutput = {
+      args: { subagent_type: "forbidden" },
+    };
+    await assert.rejects(
+      hooks["tool.execute.before"](input, blockedOut),
+      /blocked target/,
+    );
+    assert.deepEqual(seen, ["allowed", "forbidden"]);
   });
 });
 

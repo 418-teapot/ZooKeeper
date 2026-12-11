@@ -10,6 +10,7 @@ import {
   type WorkPermit,
 } from "../../core/lifecycle/index.js";
 import { isRecord } from "../../core/records.js";
+import { normalizeSessionID } from "../../core/session/id.js";
 import {
   createSessionLifecycle,
   type SessionLifecycle,
@@ -62,13 +63,6 @@ export interface OpenCodeLifecycleWiring<
   ): Promise<SessionScope<ServiceMap<Session>> | null>;
   handleEvent(event: unknown): Promise<OpenCodeLifecycleOutcome>;
   dispose(): Promise<CleanupReport>;
-}
-
-function normalizeSessionID(
-  sessionID: string | null | undefined,
-): string | null {
-  if (typeof sessionID !== "string") return null;
-  return sessionID.trim() === "" ? null : sessionID;
 }
 
 type HookHandler = (...args: unknown[]) => unknown;

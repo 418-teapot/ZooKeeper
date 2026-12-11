@@ -14,13 +14,23 @@ import type {
   CommandInput,
   TextCompleteInput,
   TextCompleteOutput,
-  ToolBeforeInput,
-  ToolBeforeOutput,
   ToolDefinitionView,
   TransformOutput,
 } from "../../core/unit.js";
 import { log } from "../../utils/logger.js";
 import { createConfigHook } from "./config.js";
+
+/** Tool call as seen before execution. */
+export interface ToolBeforeInput {
+  tool: string;
+  sessionID: string;
+  callID: string;
+}
+
+/** Mutable argument object that before hooks may rewrite. */
+export interface ToolBeforeOutput {
+  args?: Record<string, unknown>;
+}
 
 /** Cancel signal this hook throws; the host only stops on a throw. */
 export const COMMAND_HANDLED = new Error(

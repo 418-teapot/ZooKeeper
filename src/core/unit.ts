@@ -14,18 +14,6 @@ export type UnitUses<U extends readonly SelectionFactKey[]> = Pick<
   U[number]
 >;
 
-/** Tool call as seen before execution. */
-export interface ToolBeforeInput {
-  tool: string;
-  sessionID: string;
-  callID: string;
-}
-
-/** Mutable argument object that before hooks may rewrite. */
-export interface ToolBeforeOutput {
-  args?: Record<string, unknown>;
-}
-
 /** Tool call and arguments as seen after execution. */
 export interface AfterExecInput {
   tool: string;

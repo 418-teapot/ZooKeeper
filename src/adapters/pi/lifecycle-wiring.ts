@@ -11,6 +11,7 @@ import {
   type ServiceMap,
   type WorkPermit,
 } from "../../core/lifecycle/index.js";
+import { normalizeSessionID } from "../../core/session/id.js";
 import {
   createSessionLifecycle,
   type SessionLifecycle,
@@ -95,8 +96,7 @@ export function createPiLifecycleWiring<
 
   function readSessionID(ctx?: unknown): string | undefined {
     try {
-      const id = options.getSessionID?.(ctx);
-      return typeof id === "string" && id.trim() !== "" ? id : undefined;
+      return normalizeSessionID(options.getSessionID?.(ctx)) ?? undefined;
     } catch {
       return undefined;
     }

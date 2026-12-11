@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import type { ModeProfile } from "../../../src/core/config-types.js";
-import type { Projection } from "../../../src/core/context/lens.js";
-import { project } from "../../../src/core/context/lens.js";
 import type { Capabilities } from "../../../src/core/ports/index.js";
 import type { ToolHost } from "../../../src/core/ports/tool-host.js";
 import type {
@@ -39,9 +37,6 @@ function TOOL_CALL(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
 }
 
 const TOOL_HOST: ToolHost = {
-  async fetchHistory(): Promise<Projection> {
-    return project([], []);
-  },
   async notify(): Promise<void> {},
 };
 
@@ -343,7 +338,7 @@ describe("subagent tool execute — successful delegation", () => {
     );
   });
 
-  it("reports an actionable error when agents.json is missing or invalid (empty map)", async () => {
+  it("reports an actionable error when subagentModels is missing or invalid (empty map)", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
     const t = tool(
@@ -357,15 +352,21 @@ describe("subagent tool execute — successful delegation", () => {
     assert.equal(
       calls.length,
       0,
-      "driver must not run when agents.json is unavailable",
+      "driver must not run when subagentModels is unavailable",
     );
+    assert.ok(result.includes("未配置"), `missing error text: ${result}`);
     assert.ok(
-      result.includes("agents.json"),
-      `error must name agents.json: ${result}`,
+      result.includes("beaver"),
+      `error must name the target: ${result}`,
     );
     assert.ok(
       result.includes("install.py"),
       `error must hint at re-running install.py: ${result}`,
+    );
+    assert.equal(
+      result.includes("agents.json") || result.includes("~/.pi"),
+      false,
+      `error must remain host-agnostic: ${result}`,
     );
   });
 

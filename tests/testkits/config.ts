@@ -1,5 +1,8 @@
 import { assembleProfileHooks } from "../../src/adapters/opencode/profile-hooks.js";
-import { createV1ToolHost } from "../../src/adapters/opencode/tool-host.js";
+import {
+  createV1HistoryFetcher,
+  createV1ToolHost,
+} from "../../src/adapters/opencode/tool-host.js";
 import type {
   ContextPruningConfig,
   ModeProfile,
@@ -93,6 +96,7 @@ function toolAssembly(
       resolveAgent,
       contextRuntime: createContextRuntime(),
       toolHost: createV1ToolHost(client, resolveAgent),
+      fetchHistory: createV1HistoryFetcher(client),
     },
   };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { configCapabilities } from "../../../src/core/capabilities.js";
 import {
+  configCapabilities,
   createConfigScope,
   createProcessScope,
 } from "../../../src/core/config-snapshot.js";

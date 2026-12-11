@@ -22,11 +22,6 @@ function sessionCtx(notices: string[]): unknown {
 }
 
 describe("createPiToolHost", () => {
-  it("offers no history fallback (the tools read the transform's round view)", () => {
-    const host = createPiToolHost(createPiSessionContexts());
-    assert.equal(host.fetchHistory, undefined);
-  });
-
   it("notifies by appending a zoo-notice custom entry when appendEntry is available", async () => {
     const appended: Array<{ customType: string; data?: unknown }> = [];
     const host = createPiToolHost(

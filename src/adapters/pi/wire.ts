@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { truncateHead } from "@earendil-works/pi-coding-agent";
 import { ASK_TOOL_NAME } from "../../core/ask.js";
-import { configCapabilities } from "../../core/capabilities.js";
+import { configCapabilities } from "../../core/config-snapshot.js";
 import type { HostAdapter } from "../../core/context/lens.js";
 import {
   type ContextRuntime,
@@ -136,7 +136,6 @@ export function buildPiCapabilities(
     subagentDriver?: SubagentDriver;
     todoStore?: Partial<Capabilities>["todoStore"];
     directory?: string;
-    zdebugExec?: Partial<Capabilities>["zdebugExec"];
     loadHtmlConverter?: HtmlConverterLoader;
     truncateHead?: Partial<Capabilities>["truncateHead"];
     askQuestionChannel?: Partial<Capabilities>["askQuestionChannel"];
@@ -181,7 +180,6 @@ export function buildPiCapabilities(
     truncateHead: hostDeps?.truncateHead,
     askQuestionChannel: hostDeps?.askQuestionChannel,
     viewHost: hostDeps?.viewHost,
-    zdebugExec: hostDeps?.zdebugExec,
     contextRuntime,
     directory: hostDeps?.directory ?? process.cwd(),
     resolveCallerAgent,
@@ -317,7 +315,6 @@ export interface PiStartPrepared extends PiEventHandlers {
 export interface PiStartOptions {
   subagentDriver?: SubagentDriver;
   directory?: string;
-  zdebugExec?: Partial<Capabilities>["zdebugExec"];
   entryPath?: string;
   contextRuntime?: ContextRuntime;
   askQuestionChannel?: QuestionChannelProvider;
@@ -417,7 +414,6 @@ export function createPiRuntimeInstance(
         switchHost: ports.switchHost.host,
         ...(fixedAgent === undefined ? {} : { fixedAgent }),
         directory: overrides?.directory,
-        zdebugExec: overrides?.zdebugExec,
         getCommandCtx: (sessionID) =>
           ports.sessionContexts.commandForSession(sessionID),
         messageInjector: piApi ? createPiMessageInjector(piApi) : undefined,

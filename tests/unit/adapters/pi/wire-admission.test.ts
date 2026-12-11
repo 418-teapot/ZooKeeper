@@ -12,7 +12,6 @@ import { buildPiToolExecute } from "../../../../src/adapters/pi/wire.js";
 import { project } from "../../../../src/core/context/lens.js";
 import { createContextRuntime } from "../../../../src/core/context/runtime.js";
 import type { WorkPermit } from "../../../../src/core/lifecycle/index.js";
-import type { SwitchNewSessionOps } from "../../../../src/core/ports/switch.js";
 import type { SubagentDriver } from "../../../../src/core/subagent/driver.js";
 import type {
   ToolCallContext,
@@ -690,16 +689,13 @@ describe("startPi — tool and command admission", () => {
       ...sidCtx("sess-switch"),
       ui: { notify: () => {}, setWidget: () => {} },
       newSession: async (opts?: {
-        withSession?: (ops: SwitchNewSessionOps) => void | Promise<void>;
+        withSession?: (ctx: unknown) => void | Promise<void>;
       }) => {
         await handlers.sessionShutdown(
           { type: "session_shutdown", reason: "new" },
           sidCtx("sess-switch"),
         );
-        await opts?.withSession?.({
-          setWidget: () => {},
-          setActiveTools: () => {},
-        });
+        await opts?.withSession?.({});
         return { cancelled: false };
       },
     });
@@ -712,42 +708,59 @@ describe("startPi — tool and command admission", () => {
     );
 
     const dbgApi = mockApi();
-    let releaseExec: (() => void) | undefined;
-    let signalStarted: (() => void) | undefined;
-    const started = new Promise<void>((r) => {
-      signalStarted = r;
-    });
-    const dbgHandlers = await startInstance(
-      polyScope({ commands: ["debug"] }, MODES_RAW, {
-        autodebug: { max_wakes: 3 },
-      }),
-      dbgApi as any,
-      {
-        directory: makeTmpDir("zoo-pi-debug-admission"),
-        zdebugExec: async () => {
-          signalStarted?.();
-          await new Promise<void>((r) => {
-            releaseExec = r;
-          });
-          return { stdout: "", stderr: "", exitCode: 0 };
-        },
-      },
+    const binDir = makeTmpDir("zoo-pi-debug-bin");
+    const startedFile = join(binDir, "started");
+    const releaseFile = join(binDir, "release");
+    fs.writeFileSync(
+      join(binDir, "zdebug"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(startedFile)}, "1");
+process.on("SIGTERM", () => {});
+const timer = setInterval(() => {
+  if (fs.existsSync(${JSON.stringify(releaseFile)})) {
+    clearInterval(timer);
+    process.exit(0);
+  }
+}, 5);
+`,
+      { mode: 0o755 },
     );
-    const dbgCtx = sidCtx("sess-debug");
-    const running = invokeCmd(dbgApi, "debug", dbgCtx, "调查目标");
-    await started;
-    let stopSettled = false;
-    const stopped = dbgHandlers
-      .sessionShutdown({ type: "session_shutdown", reason: "quit" }, dbgCtx)
-      .then(() => {
-        stopSettled = true;
-      });
-    await new Promise((r) => setTimeout(r, 0));
-    assert.equal(stopSettled, false);
-    releaseExec?.();
-    await running;
-    await stopped;
-    assert.equal(stopSettled, true);
+    const origPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${origPath ?? ""}`;
+    try {
+      const dbgHandlers = await startInstance(
+        polyScope({ commands: ["debug"] }, MODES_RAW, {
+          autodebug: { max_wakes: 3 },
+        }),
+        dbgApi as any,
+        { directory: makeTmpDir("zoo-pi-debug-admission") },
+      );
+      const dbgCtx = sidCtx("sess-debug");
+      const running = invokeCmd(dbgApi, "debug", dbgCtx, "调查目标");
+      const deadline = Date.now() + 5_000;
+      while (!fs.existsSync(startedFile)) {
+        if (Date.now() > deadline)
+          throw new Error("timed out waiting for zdebug");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      let stopSettled = false;
+      const stopped = dbgHandlers
+        .sessionShutdown({ type: "session_shutdown", reason: "quit" }, dbgCtx)
+        .then(() => {
+          stopSettled = true;
+        });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(stopSettled, false);
+      fs.writeFileSync(releaseFile, "1");
+      await running;
+      await stopped;
+      assert.equal(stopSettled, true);
+    } finally {
+      if (origPath === undefined) delete process.env.PATH;
+      else process.env.PATH = origPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
   });
 
   it("refuses commands after session stopped or without session id", async () => {

@@ -7,14 +7,8 @@ import type {
   SessionScope,
   WorkPermit,
 } from "../lifecycle/index.js";
+import { normalizeSessionID } from "./id.js";
 import type { SessionResourceCatalog } from "./resources.js";
-
-function normalizeSessionID(
-  sessionID: string | null | undefined,
-): string | null {
-  if (typeof sessionID !== "string") return null;
-  return sessionID.trim() === "" ? null : sessionID;
-}
 
 /** Session admission and teardown on top of the lifecycle kernel. */
 export interface SessionLifecycle<

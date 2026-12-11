@@ -300,7 +300,7 @@ describe("pi host services — declarations", () => {
     assert.equal(typeof extension.services.adapter.history, "function");
     assert.equal(typeof extension.services.toolHost.notify, "function");
     assert.equal(
-      extension.services.switchHost.host?.newSession !== undefined,
+      extension.services.switchHost.host?.switchPrimary !== undefined,
       true,
     );
   });

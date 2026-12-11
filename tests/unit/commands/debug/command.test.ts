@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
   buildStartupText,
@@ -6,25 +8,23 @@ import {
   MAX_CASE_ID_ATTEMPTS,
 } from "../../../../src/commands/debug/command.js";
 import { unit } from "../../../../src/commands/debug/index.js";
-import type { ModeProfile } from "../../../../src/core/config-types.js";
-import type { WorkPermit } from "../../../../src/core/lifecycle/index.js";
 import type {
   AutoDebugDirEntry,
   AutoDebugFs,
   ZdebugExec,
   ZdebugExecResult,
-} from "../../../../src/core/ports/autodebug.js";
+} from "../../../../src/core/autodebug/types.js";
+import type { ModeProfile } from "../../../../src/core/config-types.js";
+import type { WorkPermit } from "../../../../src/core/lifecycle/index.js";
 import type { MessageInjector } from "../../../../src/core/ports/handoff.js";
 import type {
   ToastPayload,
   ToolHost,
 } from "../../../../src/core/ports/tool-host.js";
-import type {
-  CommandInput,
-  CommandUnitDescriptor,
-} from "../../../../src/core/unit.js";
+import type { CommandUnitDescriptor } from "../../../../src/core/unit.js";
 import { _resetForTesting } from "../../../../src/utils/logger.js";
 import { composeForTest, facts } from "../../../testkits/compose.js";
+import { makeTmpDir } from "../../../testkits/tmp.js";
 
 const WORKSPACE = "/workspace/zoo";
 
@@ -129,26 +129,6 @@ function makeUses(): Parameters<CommandUnitDescriptor["create"]>[1] {
   return facts();
 }
 
-function makeHandler(
-  exec: ZdebugExec,
-  toolHost: ToolHost,
-  fs: AutoDebugFs = makeFakeFs().fs,
-  injector: MessageInjector = makeInjector().injector,
-): (input: CommandInput, permit?: WorkPermit) => Promise<void> {
-  const contributions = unit.create(
-    makeDeps({
-      zdebugExec: exec,
-      toolHost,
-      autoDebugFs: fs,
-      messageInjector: injector,
-    }),
-    makeUses(),
-  );
-  assert.equal(contributions.kind, "command");
-  assert.equal(contributions.commands.length, 1);
-  return (input, permit) => contributions.commands[0].handle(input, permit);
-}
-
 async function runCommand(
   args: string,
   exec: ZdebugExec,
@@ -157,19 +137,20 @@ async function runCommand(
   injector: MessageInjector = makeInjector().injector,
   permit: WorkPermit | undefined = PERMIT,
 ): Promise<void> {
-  await makeHandler(
-    exec,
-    toolHost,
-    fs,
-    injector,
-  )(
-    {
-      command: "debug",
-      sessionID: "sess-debug",
-      arguments: args,
-    },
-    permit,
-  );
+  try {
+    await handleDebugCommand(toolHost, "sess-debug", args, {
+      zdebugExec: exec,
+      fs,
+      directory: WORKSPACE,
+      messageInjector: injector,
+      signal: permit?.signal ?? new AbortController().signal,
+    });
+  } catch (err) {
+    await toolHost.notify(
+      "sess-debug",
+      err instanceof Error ? err.message : String(err),
+    );
+  }
 }
 
 afterEach(() => {
@@ -545,33 +526,65 @@ describe("/debug failure paths", () => {
 
 describe("/debug permit handling", () => {
   it("runs the command when the host admits no permit", async () => {
-    const { exec, calls } = makeFakeExec({});
-    const { toolHost, notifyCalls } = makeToolHost();
+    const workspace = makeTmpDir("zoo-debug-unit-ws");
+    const binDir = makeTmpDir("zoo-debug-unit-bin");
+    writeFileSync(
+      join(binDir, "zdebug"),
+      '#!/usr/bin/env node\nprocess.stdout.write(\'{"ok":true,"result":{}}\');\n',
+      "utf8",
+    );
+    chmodSync(join(binDir, "zdebug"), 0o755);
+    const origPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${origPath ?? ""}`;
+    try {
+      const { toolHost, notifyCalls } = makeToolHost();
+      const { injector } = makeInjector();
+      const contributions = unit.create(
+        makeDeps({ directory: workspace, toolHost, messageInjector: injector }),
+        makeUses(),
+      );
+      assert.equal(contributions.kind, "command");
+      await contributions.commands[0].handle({
+        command: "debug",
+        sessionID: "sess-debug",
+        arguments: "调查登录失败",
+      });
 
-    const handle = makeHandler(exec, toolHost);
-    await handle({
-      command: "debug",
-      sessionID: "sess-debug",
-      arguments: "调查登录失败",
-    });
-
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].signal.aborted, false);
-    assert.equal(notifyCalls.length, 1);
-    assert.ok(notifyCalls[0].text.includes("已创建调试 Case"));
+      assert.equal(notifyCalls.length, 1);
+      assert.ok(notifyCalls[0].text.includes("已创建调试 Case"));
+    } finally {
+      if (origPath === undefined) delete process.env.PATH;
+      else process.env.PATH = origPath;
+      rmSync(binDir, { recursive: true, force: true });
+      rmSync(workspace, { recursive: true, force: true });
+    }
   });
 
   it("forwards the admitted permit's signal to zdebug", async () => {
-    const { exec, calls } = makeFakeExec({});
-    const { toolHost } = makeToolHost();
-
-    await runCommand("调查登录失败", exec, toolHost);
-
-    assert.equal(calls.length, 1);
-    assert.equal(
-      calls[0].signal,
-      PERMIT.signal,
-      "the admitted permit's signal cancels the invocation",
+    const { toolHost, notifyCalls } = makeToolHost();
+    const { injector } = makeInjector();
+    const contributions = unit.create(
+      makeDeps({ toolHost, messageInjector: injector }),
+      makeUses(),
     );
+    assert.equal(contributions.kind, "command");
+    const controller = new AbortController();
+    controller.abort(new Error("cancelled"));
+    await contributions.commands[0].handle(
+      {
+        command: "debug",
+        sessionID: "sess-debug",
+        arguments: "调查登录失败",
+      },
+      {
+        sessionID: "sess-debug",
+        signal: controller.signal,
+        isActive: () => false,
+      },
+    );
+
+    assert.equal(notifyCalls.length, 1);
+    assert.ok(notifyCalls[0].text.includes("无法运行 zdebug"));
+    assert.ok(notifyCalls[0].text.includes("cancelled"));
   });
 });

@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { after, afterEach, before, describe, it } from "node:test";
 import { _resetOpenCodeProcessStateForTesting } from "../../../../src/adapters/opencode/process.js";
-import type { ZdebugExec } from "../../../../src/core/ports/autodebug.js";
 import { CONTINUATION_PROMPT } from "../../../../src/hooks/todo-continuation/decide.js";
 import { buildPlugin } from "../../../../src/opencode.js";
 import {
@@ -14,7 +20,6 @@ import {
   type CaseFixture,
   createCaseFixture,
   requireZdebugBinary,
-  zdebugExec,
 } from "../../../testkits/auto-debug.js";
 import { makeTmpDir } from "../../../testkits/tmp.js";
 
@@ -380,8 +385,16 @@ function autoDebugZooConfig(maxWakes = 3) {
 }
 
 describe("session.idle — auto-debug end to end", () => {
-  beforeEach(() => {
-    requireZdebugBinary();
+  let origPath: string | undefined;
+
+  before(() => {
+    origPath = process.env.PATH;
+    process.env.PATH = `${dirname(requireZdebugBinary())}:${origPath ?? ""}`;
+  });
+
+  after(() => {
+    if (origPath === undefined) delete process.env.PATH;
+    else process.env.PATH = origPath;
   });
 
   async function pluginFor(fixture: CaseFixture, maxWakes = 3) {
@@ -390,7 +403,6 @@ describe("session.idle — auto-debug end to end", () => {
       { client, directory: fixture.workspace },
       autoDebugZooConfig(maxWakes),
       RAW_AGENTS,
-      { zdebugExec },
     );
     return { plugin, calls };
   }
@@ -465,17 +477,40 @@ async function flushMicrotasks(turns = 20): Promise<void> {
   for (let i = 0; i < turns; i += 1) await Promise.resolve();
 }
 
+async function waitForFile(path: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(path)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function withFakeZdebug(
+  scriptBody: string,
+  fn: (binDir: string) => Promise<void>,
+): Promise<void> {
+  const binDir = makeTmpDir("zoo-oc-fake-zdebug");
+  const scriptPath = join(binDir, "zdebug");
+  writeFileSync(scriptPath, `#!/usr/bin/env node\n${scriptBody}`, "utf8");
+  chmodSync(scriptPath, 0o755);
+  const origPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${origPath ?? ""}`;
+  try {
+    await fn(binDir);
+  } finally {
+    if (origPath === undefined) delete process.env.PATH;
+    else process.env.PATH = origPath;
+    rmSync(binDir, { recursive: true, force: true });
+  }
+}
+
 const OPEN_CASE_REPORT = {
-  stdout: JSON.stringify({
-    ok: true,
-    result: {
-      case_id: "CASE-1",
-      lifecycle: "OPEN",
-      verify: { experiment: "EX-001", timeout_ms: 60_000 },
-    },
-  }),
-  stderr: "",
-  exitCode: 0,
+  ok: true,
+  result: {
+    case_id: "CASE-1",
+    lifecycle: "OPEN",
+    verify: { experiment: "EX-001", timeout_ms: 60_000 },
+  },
 };
 
 describe("session.idle — settle cancellation", () => {
@@ -483,46 +518,58 @@ describe("session.idle — settle cancellation", () => {
     const workspace = makeTmpDir("zoo-loop-cancel");
     mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
     try {
-      const { client, calls } = makeClient();
-      const entered = deferred<void>();
-      const gate = deferred<void>();
-      const execCalls: string[][] = [];
-      const exec: ZdebugExec = async (args) => {
-        execCalls.push([...args]);
-        entered.resolve();
-        await gate.promise;
-        return OPEN_CASE_REPORT;
-      };
-      const plugin = await buildPlugin(
-        { client, directory: workspace },
-        autoDebugZooConfig(),
-        RAW_AGENTS,
-        { zdebugExec: exec },
+      await withFakeZdebug(
+        `
+const fs = require("node:fs");
+const path = require("node:path");
+const binDir = path.dirname(process.argv[1]);
+fs.appendFileSync(path.join(binDir, "calls.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
+fs.writeFileSync(path.join(binDir, "started"), "1");
+process.on("SIGTERM", () => {});
+const timer = setInterval(() => {
+  if (fs.existsSync(path.join(binDir, "release"))) {
+    clearInterval(timer);
+    process.stdout.write(${JSON.stringify(JSON.stringify(OPEN_CASE_REPORT))});
+    process.exit(0);
+  }
+}, 5);
+`,
+        async (binDir) => {
+          const { client, calls } = makeClient();
+          const plugin = await buildPlugin(
+            { client, directory: workspace },
+            autoDebugZooConfig(),
+            RAW_AGENTS,
+          );
+          await bindAgent(plugin, "dolphin");
+
+          const settling = idle(plugin);
+          await waitForFile(join(binDir, "started"));
+
+          let stopped = false;
+          const stopping = plugin
+            .event({
+              event: {
+                type: "session.deleted",
+                properties: { info: { id: "s1" } },
+              },
+            })
+            .then(() => {
+              stopped = true;
+            });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          assert.equal(stopped, false);
+
+          writeFileSync(join(binDir, "release"), "1");
+          await settling;
+          await stopping;
+          const execCalls = readFileSync(join(binDir, "calls.log"), "utf8")
+            .trim()
+            .split("\n");
+          assert.equal(execCalls.length, 1);
+          assert.equal(calls.length, 0);
+        },
       );
-      await bindAgent(plugin, "dolphin");
-
-      const settling = idle(plugin);
-      await entered.promise;
-
-      let stopped = false;
-      const stopping = plugin
-        .event({
-          event: {
-            type: "session.deleted",
-            properties: { info: { id: "s1" } },
-          },
-        })
-        .then(() => {
-          stopped = true;
-        });
-      await flushMicrotasks();
-      assert.equal(stopped, false);
-
-      gate.resolve();
-      await settling;
-      await stopping;
-      assert.equal(execCalls.length, 1);
-      assert.equal(calls.length, 0);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }

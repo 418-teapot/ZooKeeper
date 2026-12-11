@@ -1,6 +1,19 @@
 import { flushLogs, log } from "../utils/logger.js";
 import type { CleanupReport } from "./lifecycle/index.js";
-import { type Publisher, runPublisher } from "./publisher.js";
+
+/** Two-phase publish: `prepare` builds the payload, `publish` ships it. */
+export interface Publisher<Prepared, Publication> {
+  prepare(): Promise<Prepared>;
+  publish(prepared: Prepared): Publication | Promise<Publication>;
+}
+
+/** Runs `prepare` then `publish` and returns the publication. */
+export async function runPublisher<Prepared, Publication>(
+  publisher: Publisher<Prepared, Publication>,
+): Promise<Publication> {
+  const prepared = await publisher.prepare();
+  return await publisher.publish(prepared);
+}
 
 /** Names the agent that runs work: the host itself or a subagent. */
 export type RuntimeOrigin =

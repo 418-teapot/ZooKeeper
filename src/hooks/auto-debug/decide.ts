@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
+import { CASE_ID_PATTERN, CASE_ROOT } from "../../core/autodebug/constants.js";
+import type { AutoDebugFs, ZdebugExec } from "../../core/autodebug/types.js";
 import type { Decision } from "../../core/loop/index.js";
-import type { AutoDebugFs, ZdebugExec } from "../../core/ports/autodebug.js";
 import { isRecord } from "../../core/records.js";
 import { log } from "../../utils/logger.js";
 
@@ -43,10 +44,6 @@ export interface WakeFacts {
   attemptId: string;
   exitCode: number;
 }
-
-const CASE_ROOT = join(".zoo", "debug");
-
-const CASE_ID_PATTERN = /^CASE-(\d+)$/;
 
 /** Instruction to keep working until the verify experiment passes. */
 export const CONTINUE_DIRECTIVE =

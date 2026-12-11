@@ -1,6 +1,6 @@
+import { defaultAutoDebugFs } from "../../core/autodebug/workspace-fs.js";
+import { defaultZdebugExec } from "../../core/autodebug/zdebug-exec.js";
 import { defineCommand } from "../../core/unit.js";
-import { defaultAutoDebugFs } from "../../hooks/auto-debug/workspace-fs.js";
-import { defaultZdebugExec } from "../../hooks/auto-debug/zdebug-exec.js";
 import { notifySessionError } from "../notify.js";
 import { handleDebugCommand } from "./command.js";
 
@@ -8,10 +8,8 @@ import { handleDebugCommand } from "./command.js";
 export const unit = defineCommand({
   name: "debug",
   needs: ["directory", "autoDebugConfig"],
-  wants: ["zdebugExec", "autoDebugFs", "toolHost", "messageInjector"],
+  wants: ["toolHost", "messageInjector"],
   create(caps) {
-    const zdebugExec = caps.zdebugExec ?? defaultZdebugExec;
-    const fs = caps.autoDebugFs ?? defaultAutoDebugFs;
     return {
       kind: "command",
       commands: [
@@ -26,8 +24,8 @@ export const unit = defineCommand({
                 input.sessionID,
                 input.arguments,
                 {
-                  zdebugExec,
-                  fs,
+                  zdebugExec: defaultZdebugExec,
+                  fs: defaultAutoDebugFs,
                   directory: caps.directory,
                   messageInjector: caps.messageInjector,
                   signal,

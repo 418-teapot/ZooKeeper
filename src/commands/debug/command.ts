@@ -1,16 +1,13 @@
 import { join } from "node:path";
+import { CASE_ID_PATTERN, CASE_ROOT } from "../../core/autodebug/constants.js";
 import type {
   AutoDebugFs,
   ZdebugExec,
   ZdebugExecResult,
-} from "../../core/ports/autodebug.js";
+} from "../../core/autodebug/types.js";
 import type { MessageInjector } from "../../core/ports/handoff.js";
 import type { ToolHost } from "../../core/ports/tool-host.js";
 import { log } from "../../utils/logger.js";
-
-const CASE_ROOT = join(".zoo", "debug");
-
-const CASE_ID_PATTERN = /^CASE-(\d+)$/;
 
 /** Upper bound of case-id retries when a concurrent create wins. */
 export const MAX_CASE_ID_ATTEMPTS = 100;

@@ -6,7 +6,7 @@ import type {
   AutoDebugFs,
   ZdebugExec,
   ZdebugExecResult,
-} from "../../../../src/core/ports/autodebug.js";
+} from "../../../../src/core/autodebug/types.js";
 import {
   type AutoDebugContext,
   type AutoDebugDecision,

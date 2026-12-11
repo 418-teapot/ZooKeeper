@@ -1,8 +1,5 @@
 import { spawn } from "node:child_process";
-import type {
-  ZdebugExec,
-  ZdebugExecResult,
-} from "../../core/ports/autodebug.js";
+import type { ZdebugExec, ZdebugExecResult } from "./types.js";
 
 const ZDEBUG_BINARY = "zdebug";
 

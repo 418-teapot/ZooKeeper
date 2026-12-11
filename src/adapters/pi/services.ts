@@ -1,5 +1,7 @@
-import type { HostCapabilities } from "../../core/composition.js";
-import { defineCompositionService } from "../../core/composition.js";
+import {
+  defineCompositionService,
+  type HostCapabilities,
+} from "../../core/compose.js";
 import type { ContextRuntime } from "../../core/context/runtime.js";
 import {
   defineExtensionService,
@@ -281,7 +283,6 @@ function createPiSwitchSurface(
   const controller: PiSwitchHostController = createPiSwitchHost(
     {
       getBaselineTools: () => deps.toolBaselines.primary(),
-      setActiveTools: (names) => host.piApi?.setActiveTools?.(names),
       refreshFleetWidget: (sessionID) => deps.fleet.refresh(sessionID),
       getCommandCtx: (sessionID) =>
         deps.sessionContexts.commandForSession(sessionID),

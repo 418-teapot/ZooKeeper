@@ -5,6 +5,7 @@ import type { ContextPort } from "./context.js";
 import type { ContinuationPort } from "./continuation.js";
 import type { FetchPort } from "./fetch.js";
 import type { HandoffPort } from "./handoff.js";
+import type { HistoryPort } from "./history.js";
 import type { SessionPort } from "./session.js";
 import type { SubagentPort } from "./subagent.js";
 import type { SwitchPort } from "./switch.js";
@@ -15,20 +16,15 @@ import type { ViewPort } from "./view.js";
 
 export type { AgentPort } from "./agent.js";
 export type { AskPort, QuestionChannelProvider } from "./ask.js";
-export type {
-  AutoDebugDirEntry,
-  AutoDebugFs,
-  AutoDebugPort,
-  ZdebugExec,
-  ZdebugExecResult,
-} from "./autodebug.js";
+export type { AutoDebugPort } from "./autodebug.js";
 export type { ContextPort } from "./context.js";
 export type { ContinuationPort } from "./continuation.js";
 export type { FetchPort } from "./fetch.js";
 export type { HandoffPort, MessageInjector } from "./handoff.js";
+export type { HistoryFetcher, HistoryPort } from "./history.js";
 export type { SessionPort } from "./session.js";
 export type { RunWrites, SubagentPort } from "./subagent.js";
-export type { SwitchHost, SwitchNewSessionOps, SwitchPort } from "./switch.js";
+export type { SwitchHost, SwitchPort, SwitchResult } from "./switch.js";
 export type { TodoPort, TodoStateAccess } from "./todo.js";
 export type { ToastPayload, ToolHost, ToolHostPort } from "./tool-host.js";
 export type { ValidationPort } from "./validation.js";
@@ -49,6 +45,7 @@ export interface Capabilities
     AskPort,
     SwitchPort,
     HandoffPort,
+    HistoryPort,
     SessionPort,
     ToolHostPort,
     ViewPort {}

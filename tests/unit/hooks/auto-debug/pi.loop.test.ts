@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { after, afterEach, before, describe, it } from "node:test";
 import {
   _resetPiProcessStateForTesting,
   createPiProcessState,
 } from "../../../../src/adapters/pi/process.js";
 import type { PiBoundaryResult } from "../../../../src/adapters/pi/types.js";
-import type { ZdebugExec } from "../../../../src/core/ports/autodebug.js";
 import { CONTINUATION_PROMPT } from "../../../../src/hooks/todo-continuation/decide.js";
 import {
   _getBufferForTesting,
@@ -17,7 +23,6 @@ import {
   type CaseFixture,
   createCaseFixture,
   requireZdebugBinary,
-  zdebugExec,
 } from "../../../testkits/auto-debug.js";
 import {
   mockApi,
@@ -336,18 +341,23 @@ function autoDebugZoo(maxWakes = 3) {
 }
 
 describe("startPi — auto-debug end to end", () => {
-  beforeEach(() => {
-    requireZdebugBinary();
+  let origPath: string | undefined;
+
+  before(() => {
+    origPath = process.env.PATH;
+    process.env.PATH = `${dirname(requireZdebugBinary())}:${origPath ?? ""}`;
+  });
+
+  after(() => {
+    if (origPath === undefined) delete process.env.PATH;
+    else process.env.PATH = origPath;
   });
 
   async function handlersFor(fixture: CaseFixture, maxWakes = 3) {
     return startPi(
       piScope(autoDebugZoo(maxWakes), RAW_AGENTS),
       mockApi() as any,
-      {
-        directory: fixture.workspace,
-        zdebugExec,
-      },
+      { directory: fixture.workspace },
     );
   }
 
@@ -401,29 +411,40 @@ describe("startPi — auto-debug end to end", () => {
   });
 });
 
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
+async function waitForFile(path: string, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(path)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
-async function flushMicrotasks(turns = 20): Promise<void> {
-  for (let i = 0; i < turns; i += 1) await Promise.resolve();
+async function withFakeZdebug(
+  scriptBody: string,
+  fn: (binDir: string) => Promise<void>,
+): Promise<void> {
+  const binDir = makeTmpDir("zoo-pi-fake-zdebug");
+  const scriptPath = join(binDir, "zdebug");
+  writeFileSync(scriptPath, `#!/usr/bin/env node\n${scriptBody}`, "utf8");
+  chmodSync(scriptPath, 0o755);
+  const origPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${origPath ?? ""}`;
+  try {
+    await fn(binDir);
+  } finally {
+    if (origPath === undefined) delete process.env.PATH;
+    else process.env.PATH = origPath;
+    rmSync(binDir, { recursive: true, force: true });
+  }
 }
 
 const OPEN_CASE_REPORT = {
-  stdout: JSON.stringify({
-    ok: true,
-    result: {
-      case_id: "CASE-1",
-      lifecycle: "OPEN",
-      verify: { experiment: "EX-001", timeout_ms: 60_000 },
-    },
-  }),
-  stderr: "",
-  exitCode: 0,
+  ok: true,
+  result: {
+    case_id: "CASE-1",
+    lifecycle: "OPEN",
+    verify: { experiment: "EX-001", timeout_ms: 60_000 },
+  },
 };
 
 describe("startPi — settle cancellation", () => {
@@ -431,42 +452,55 @@ describe("startPi — settle cancellation", () => {
     const workspace = makeTmpDir("zoo-pi-loop-cancel");
     mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
     try {
-      const entered = deferred<void>();
-      const gate = deferred<void>();
-      const execCalls: string[][] = [];
-      const exec: ZdebugExec = async (args) => {
-        execCalls.push([...args]);
-        entered.resolve();
-        await gate.promise;
-        return OPEN_CASE_REPORT;
-      };
-      const handlers = await startPi(
-        piScope(autoDebugZoo(), RAW_AGENTS),
-        mockApi() as any,
-        { directory: workspace, zdebugExec: exec },
+      await withFakeZdebug(
+        `
+const fs = require("node:fs");
+const path = require("node:path");
+const binDir = path.dirname(process.argv[1]);
+fs.appendFileSync(path.join(binDir, "calls.log"), JSON.stringify(process.argv.slice(2)) + "\\n");
+fs.writeFileSync(path.join(binDir, "started"), "1");
+process.on("SIGTERM", () => {});
+const timer = setInterval(() => {
+  if (fs.existsSync(path.join(binDir, "release"))) {
+    clearInterval(timer);
+    process.stdout.write(${JSON.stringify(JSON.stringify(OPEN_CASE_REPORT))});
+    process.exit(0);
+  }
+}, 5);
+`,
+        async (binDir) => {
+          const handlers = await startPi(
+            piScope(autoDebugZoo(), RAW_AGENTS),
+            mockApi() as any,
+            { directory: workspace },
+          );
+          const ctx = settleCtx("ad-cancel");
+          const settling = settle(handlers, RUN_ENDED, ctx);
+          await waitForFile(join(binDir, "started"));
+
+          let stopped = false;
+          const stopping = handlers
+            .sessionShutdown(
+              { type: "session_shutdown", reason: "quit" },
+              ctx as any,
+            )
+            .then(() => {
+              stopped = true;
+            });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          assert.equal(stopped, false);
+
+          writeFileSync(join(binDir, "release"), "1");
+          const boundary = await settling;
+          await stopping;
+
+          const calls = readFileSync(join(binDir, "calls.log"), "utf8")
+            .trim()
+            .split("\n");
+          assert.deepEqual(wakes(boundary), []);
+          assert.equal(calls.length, 1);
+        },
       );
-      const ctx = settleCtx("ad-cancel");
-      const settling = settle(handlers, RUN_ENDED, ctx);
-      await entered.promise;
-
-      let stopped = false;
-      const stopping = handlers
-        .sessionShutdown(
-          { type: "session_shutdown", reason: "quit" },
-          ctx as any,
-        )
-        .then(() => {
-          stopped = true;
-        });
-      await flushMicrotasks();
-      assert.equal(stopped, false);
-
-      gate.resolve();
-      const boundary = await settling;
-      await stopping;
-
-      assert.deepEqual(wakes(boundary), []);
-      assert.equal(execCalls.length, 1);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }
@@ -476,28 +510,28 @@ describe("startPi — settle cancellation", () => {
     const workspace = makeTmpDir("zoo-pi-loop-commit");
     mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
     try {
-      const exec: ZdebugExec = async (args) =>
-        args[1] === "status"
-          ? OPEN_CASE_REPORT
-          : {
-              stdout: JSON.stringify({
-                ok: true,
-                result: { attempt_id: "AT-002", exit_code: 1 },
-              }),
-              stderr: "",
-              exitCode: 0,
-            };
-      const handlers = await startPi(
-        piScope(autoDebugZoo(), RAW_AGENTS),
-        mockApi() as any,
-        { directory: workspace, zdebugExec: exec },
+      await withFakeZdebug(
+        `
+const args = process.argv.slice(2);
+const out = args[1] === "status"
+  ? ${JSON.stringify(OPEN_CASE_REPORT)}
+  : { ok: true, result: { attempt_id: "AT-002", exit_code: 1 } };
+process.stdout.write(JSON.stringify(out));
+`,
+        async () => {
+          const handlers = await startPi(
+            piScope(autoDebugZoo(), RAW_AGENTS),
+            mockApi() as any,
+            { directory: workspace },
+          );
+          const boundary = await settle(
+            handlers,
+            RUN_ENDED,
+            settleCtx("ad-commit"),
+          );
+          assert.equal(wakes(boundary).length, 1);
+        },
       );
-      const boundary = await settle(
-        handlers,
-        RUN_ENDED,
-        settleCtx("ad-commit"),
-      );
-      assert.equal(wakes(boundary).length, 1);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }
