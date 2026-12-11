@@ -34,7 +34,7 @@ import { todoSourceFromStore } from "../../core/todo/source.js";
 import type { ToolCallContext, ToolContribution } from "../../core/unit.js";
 import { loadHtmlConverter } from "../../core/webfetch/native.js";
 import type { HtmlConverter } from "../../core/webfetch/pipeline.js";
-import { log } from "../../utils/logger.js";
+import { flushLogs, log } from "../../utils/logger.js";
 import { createPiAdapter } from "./adapter.js";
 import { createPiQuestionChannel } from "./ask-form.js";
 import type { PiProcessScope } from "./config.js";
@@ -452,11 +452,16 @@ export function createPiRuntimeInstance(
     getSessionID: resolveSessionID,
   });
 
-  const stop = (): Promise<CleanupReport> =>
-    lifecycle.stopExtension({
-      type: "session_shutdown",
-      reason: SDK_STOP_REASON,
-    });
+  const stop = async (): Promise<CleanupReport> => {
+    try {
+      return await lifecycle.stopExtension({
+        type: "session_shutdown",
+        reason: SDK_STOP_REASON,
+      });
+    } finally {
+      flushLogs();
+    }
+  };
 
   return { contextRuntime, askQuestionChannel, lifecycle, stop };
 }

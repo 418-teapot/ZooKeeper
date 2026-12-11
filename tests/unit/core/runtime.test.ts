@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { CleanupReport } from "../../../src/core/lifecycle/index.js";
 import {
@@ -9,7 +11,10 @@ import {
 import {
   _getBufferForTesting,
   _resetForTesting,
+  initLogger,
+  log,
 } from "../../../src/utils/logger.js";
+import { makeTmpDir } from "../../testkits/tmp.js";
 
 afterEach(() => {
   _resetForTesting();
@@ -183,5 +188,77 @@ describe("startRuntime", () => {
     });
 
     assert.deepEqual(calls, ["prepare", "publish:7"]);
+  });
+
+  it("flushes startup logs and cleanup_failed warnings when startup fails after logger init", async () => {
+    const logDir = makeTmpDir("zoo-runtime-failed-start");
+    try {
+      initLogger("pi", { logDir });
+      log.warn({ hook: "config", event: "startup_warn" });
+
+      await assert.rejects(
+        startRuntime({
+          scope: {},
+          origin: MAIN_ORIGIN,
+          createRuntime: () =>
+            recordingRuntime([], {
+              failPrepare: true,
+              cleanup: () =>
+                Promise.resolve(reportOf(new Error("dispose failed"))),
+            }),
+        }),
+        /prepare failed/,
+      );
+
+      assert.equal(_getBufferForTesting().length, 0);
+      const hostPath = path.join(logDir, "pi.log");
+      assert.ok(fs.existsSync(hostPath), "host log must be flushed");
+      const entries = fs
+        .readFileSync(hostPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.deepEqual(
+        entries.map((entry) => entry.event),
+        ["startup_warn", "cleanup_failed"],
+      );
+      assert.equal(entries[1].error, "Error: dispose failed");
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
+  });
+
+  it("flushes cleanup_failed warning even when cleanup throws after logger init", async () => {
+    const logDir = makeTmpDir("zoo-runtime-failed-throw");
+    try {
+      initLogger("opencode", { logDir });
+
+      await assert.rejects(
+        startRuntime({
+          scope: {},
+          origin: MAIN_ORIGIN,
+          createRuntime: () =>
+            recordingRuntime([], {
+              failPublish: true,
+              cleanup: () => Promise.reject(new Error("stop threw")),
+            }),
+        }),
+        /publish failed/,
+      );
+
+      assert.equal(_getBufferForTesting().length, 0);
+      const hostPath = path.join(logDir, "opencode.log");
+      assert.ok(fs.existsSync(hostPath), "host log must be flushed");
+      const entries = fs
+        .readFileSync(hostPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].event, "cleanup_failed");
+      assert.equal(entries[0].error, "Error: stop threw");
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
   });
 });

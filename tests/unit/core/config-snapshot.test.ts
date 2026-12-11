@@ -9,6 +9,12 @@ import {
 const ZOO = {
   validation: { context_word_limit: 200, prompt_word_limit: 500 },
   continuation: { max_wakes: 3 },
+  fetch: {
+    timeout: 30,
+    max_timeout: 300,
+    max_response_mb: 5,
+    max_redirects: 10,
+  },
   context: {
     active_messages: 20,
     active_tokens: 20000,
@@ -41,6 +47,12 @@ describe("createConfigScope — one parsed configuration generation", () => {
       promptWordLimit: 500,
     });
     assert.deepEqual(snapshot.continuationConfig, { maxWakes: 3 });
+    assert.deepEqual(snapshot.fetchConfig, {
+      timeoutSeconds: 30,
+      maxTimeoutSeconds: 300,
+      maxResponseBytes: 5_242_880,
+      maxRedirects: 10,
+    });
     assert.equal(snapshot.contextConfig.activeMessages, 20);
     assert.equal(snapshot.modeProfile?.name, "poly");
     assert.deepEqual(snapshot.agentModes, {
@@ -54,6 +66,7 @@ describe("createConfigScope — one parsed configuration generation", () => {
     const { snapshot } = createConfigScope({}, {});
     assert.equal(snapshot.modeProfile, null);
     assert.equal(snapshot.continuationConfig, undefined);
+    assert.equal(snapshot.fetchConfig, undefined);
     assert.deepEqual(snapshot.agentModes, {});
   });
 
@@ -70,6 +83,7 @@ describe("createConfigScope — one parsed configuration generation", () => {
     const capabilities = configCapabilities(snapshot);
     assert.equal(capabilities.limits, snapshot.limits);
     assert.equal(capabilities.contextConfig, snapshot.contextConfig);
+    assert.equal(capabilities.fetchConfig, snapshot.fetchConfig);
     assert.equal(capabilities.agentModes, snapshot.agentModes);
     assert.equal(capabilities.agentPermissions, snapshot.agentPermissions);
   });

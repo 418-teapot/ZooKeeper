@@ -1,3 +1,5 @@
+import type { FetchConfig } from "../core/config-types.js";
+import { isRecord } from "../core/records.js";
 import {
   defineTool,
   type ToolCallContext,
@@ -10,8 +12,6 @@ import {
   type TruncateHeadFn,
 } from "../core/webfetch/pipeline.js";
 
-const MAX_TIMEOUT_SECONDS = 300;
-
 interface FetchToolInput {
   url: string;
   timeout?: number;
@@ -21,35 +21,38 @@ function argError(message: string): Error {
   return new Error(`fetch 工具参数错误：${message}`);
 }
 
-function validateFetchArgs(args: unknown): FetchToolInput {
-  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+function validateFetchArgs(
+  args: unknown,
+  maxTimeoutSeconds: number,
+): FetchToolInput {
+  if (!isRecord(args)) {
     throw argError("请提供包含 url 字符串参数的对象后重试。");
   }
 
-  const input = args as Record<string, unknown>;
-  const url = input.url;
+  const url = args.url;
   if (typeof url !== "string" || url.length === 0) {
     throw argError("url 参数必须是非空字符串（http 或 https 地址）。");
   }
 
-  const timeout = input.timeout;
+  const timeout = args.timeout;
   if (
     timeout !== undefined &&
     (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0)
   ) {
     throw argError("timeout 参数必须是大于 0 的数字（单位：秒）。");
   }
-  if (timeout !== undefined && timeout > MAX_TIMEOUT_SECONDS) {
-    throw argError(`timeout 参数不能超过 ${MAX_TIMEOUT_SECONDS} 秒。`);
+  if (timeout !== undefined && timeout > maxTimeoutSeconds) {
+    throw argError(`timeout 参数不能超过 ${maxTimeoutSeconds} 秒。`);
   }
 
   return { url, ...(timeout !== undefined ? { timeout } : {}) };
 }
 
-/** Builds the fetch tool from the host HTML converter and truncator. */
+/** Builds the fetch tool from host converters and `[zoo.fetch]` limits. */
 export function createFetchTool(
   converter: HtmlConverter,
   truncate: TruncateHeadFn,
+  config: FetchConfig,
 ): ToolDefinition {
   return {
     description:
@@ -61,18 +64,19 @@ export function createFetchTool(
       },
       timeout: {
         type: "number",
-        description: "请求超时时间（秒），默认 30，最大 300。",
+        description: `请求超时时间（秒），默认 ${config.timeoutSeconds}，最大 ${config.maxTimeoutSeconds}。`,
       },
     },
     required: ["url"],
     async execute(args, call: ToolCallContext): Promise<ToolResult> {
-      const input = validateFetchArgs(args);
+      const input = validateFetchArgs(args, config.maxTimeoutSeconds);
+      const timeoutSeconds = input.timeout ?? config.timeoutSeconds;
       const result = await fetchWebContent(input.url, {
         converter,
         truncate,
-        ...(input.timeout !== undefined
-          ? { timeoutMs: input.timeout * 1000 }
-          : {}),
+        timeoutMs: timeoutSeconds * 1000,
+        maxBytes: config.maxResponseBytes,
+        maxRedirects: config.maxRedirects,
         signal: call.signal,
       });
       return { text: result.output };
@@ -83,8 +87,12 @@ export function createFetchTool(
 /** Registry unit of the fetch tool and its host converters. */
 export const unit = defineTool({
   name: "fetch",
-  needs: ["htmlConverter", "truncateHead"],
+  needs: ["htmlConverter", "truncateHead", "fetchConfig"],
   create(caps) {
-    return createFetchTool(caps.htmlConverter, caps.truncateHead);
+    return createFetchTool(
+      caps.htmlConverter,
+      caps.truncateHead,
+      caps.fetchConfig,
+    );
   },
 });

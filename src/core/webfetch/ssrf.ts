@@ -121,14 +121,20 @@ function isBlockedIpv6(groups: number[]): boolean {
   const g1 = groups[1] ?? 0;
 
   if (groups.every((group) => group === 0)) return true;
-  if (g0 === 0 && g1 === 0 && groups[7] === 1) return true;
+  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) {
+    return true;
+  }
   if ((g0 & 0xfe00) === 0xfc00) return true;
   if ((g0 & 0xffc0) === 0xfe80) return true;
   if ((g0 & 0xffc0) === 0xfec0) return true;
   if ((g0 & 0xff00) === 0xff00) return true;
+  if (g0 === 0x2001 && g1 === 0) return true;
+  if (g0 === 0x2001 && g1 === 0x0002 && groups[2] === 0) return true;
   if (g0 === 0x2001 && g1 === 0x0db8) return true;
   if (g0 === 0x2002) return true;
-  if (g0 === 0x0100 && g1 === 0 && groups[3] === 0) return true;
+  if (g0 === 0x0100 && g1 === 0 && groups[2] === 0 && groups[3] === 0) {
+    return true;
+  }
   if (g0 === 0x0064 && g1 === 0xff9b) return true;
 
   const isV4Embedded =

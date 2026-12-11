@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type LookupFn, validateRemoteUrl } from "./ssrf.js";
@@ -19,15 +19,15 @@ export interface TruncationOutcome {
 /** Truncate content for output and report what was omitted. */
 export type TruncateHeadFn = (content: string) => TruncationOutcome;
 
-/** Fetch limits and injected helpers; omitted limits use defaults. */
+/** Fetch limits and injected helpers supplied by the caller. */
 export interface FetchWebContentOptions {
   converter: HtmlConverter;
   truncate: TruncateHeadFn;
-  timeoutMs?: number;
+  timeoutMs: number;
+  maxBytes: number;
+  maxRedirects: number;
   signal?: AbortSignal;
   tmpDir?: string;
-  maxBytes?: number;
-  maxRedirects?: number;
   lookup?: LookupFn;
 }
 
@@ -63,12 +63,8 @@ export class FetchError extends Error {
   }
 }
 
-const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
-const MAX_REDIRECTS = 10;
-const DEFAULT_TIMEOUT_MS = 30_000;
 const META_SNIFF_BYTES = 8192;
 const BINARY_SNIFF_BYTES = 8192;
-const TEMP_FILE_RETENTION_MS = 24 * 60 * 60 * 1000;
 const TEMP_FILE_PREFIX = "zoo-fetch-";
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -182,46 +178,16 @@ async function readBody(response: Response, maxBytes: number): Promise<Buffer> {
   return Buffer.concat(chunks, total);
 }
 
-async function sweepStaleFetchFiles(dir: string): Promise<void> {
-  try {
-    const entries = await readdir(dir);
-    const cutoff = Date.now() - TEMP_FILE_RETENTION_MS;
-    await Promise.all(
-      entries.map(async (name) => {
-        if (!name.startsWith(TEMP_FILE_PREFIX) || !name.endsWith(".md")) {
-          return;
-        }
-        const path = join(dir, name);
-        try {
-          const info = await stat(path);
-          if (info.mtimeMs < cutoff) await unlink(path);
-        } catch {}
-      }),
-    );
-  } catch {}
-}
-
 async function persistFullContent(
   content: string,
   dir: string,
 ): Promise<string> {
-  await sweepStaleFetchFiles(dir);
   const filePath = join(
     dir,
     `${TEMP_FILE_PREFIX}${randomBytes(8).toString("hex")}.md`,
   );
   await writeFile(filePath, content, "utf-8");
   return filePath;
-}
-
-interface ResolvedOptions {
-  converter: HtmlConverter;
-  truncate: TruncateHeadFn;
-  timeoutMs: number;
-  signal?: AbortSignal;
-  maxBytes: number;
-  maxRedirects: number;
-  lookup?: LookupFn;
 }
 
 interface RawResponse {
@@ -264,7 +230,7 @@ function createRequestSignal(
 
 async function requestWithRedirects(
   startUrl: URL,
-  options: ResolvedOptions,
+  options: FetchWebContentOptions,
 ): Promise<RawResponse> {
   let current = startUrl;
 
@@ -343,22 +309,13 @@ export async function fetchWebContent(
   rawUrl: string,
   options: FetchWebContentOptions,
 ): Promise<FetchWebContentResult> {
-  const resolved: ResolvedOptions = {
-    converter: options.converter,
-    truncate: options.truncate,
-    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    signal: options.signal,
-    maxBytes: options.maxBytes ?? MAX_RESPONSE_BYTES,
-    maxRedirects: options.maxRedirects ?? MAX_REDIRECTS,
-    lookup: options.lookup,
-  };
   const dir = options.tmpDir ?? tmpdir();
 
   try {
     const startUrl = await validateRemoteUrl(rawUrl, {
-      lookup: resolved.lookup,
+      lookup: options.lookup,
     });
-    const response = await requestWithRedirects(startUrl, resolved);
+    const response = await requestWithRedirects(startUrl, options);
 
     const header = response.contentType;
     let kind = classifyContentType(header);
@@ -373,8 +330,8 @@ export async function fetchWebContent(
     }
 
     const decoded = decodeBody(response.body, header, kind);
-    const content = kind === "html" ? resolved.converter(decoded) : decoded;
-    const truncation = resolved.truncate(content);
+    const content = kind === "html" ? options.converter(decoded) : decoded;
+    const truncation = options.truncate(content);
 
     if (!truncation.truncated) {
       return {

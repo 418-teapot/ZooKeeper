@@ -16,6 +16,7 @@ import {
   createSessionResourceCatalog,
 } from "../../core/session/resources.js";
 import { scanSkillDirectories } from "../../core/skills.js";
+import { flushLogs } from "../../utils/logger.js";
 import { buildInfraHooks } from "./infra-hooks.js";
 import {
   createOpenCodeLifecycleWiring,
@@ -100,7 +101,13 @@ export function createOpenCodeRuntime(
     sessionCatalog,
   });
 
-  const stop = (): Promise<CleanupReport> => lifecycle.dispose();
+  const stop = async (): Promise<CleanupReport> => {
+    try {
+      return await lifecycle.dispose();
+    } finally {
+      flushLogs();
+    }
+  };
 
   return {
     publisher: {

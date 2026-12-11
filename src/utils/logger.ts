@@ -63,8 +63,11 @@ function shouldLog(level: LogLevel): boolean {
   return (LEVEL_ORDER[level] ?? 0) >= (LEVEL_ORDER[minLevel] ?? 0);
 }
 
-function resolveShardPath(sessionId: string): string {
+function resolveShardPath(sessionId: string | null): string {
   if (_testLogPathOverride) return _testLogPathOverride;
+  if (sessionId === null) {
+    return join(_logDir, `${_host}.log`);
+  }
   const cached = _logFilePaths.get(sessionId);
   if (cached) return cached;
   // basename keeps a host-supplied session id inside the log directory.
@@ -120,15 +123,23 @@ function rotateLogFile(filePath: string): void {
   } catch {}
 }
 
-function flushBuffer(): void {
+function flushBuffer(allowHostFallback = false): void {
   if (_buffer.length === 0) return;
+  // Skip automatic flushes when no buffered entry can resolve to a shard.
+  if (
+    !allowHostFallback &&
+    _primarySessionId === null &&
+    !_buffer.some((entry) => String(entry.sessionId ?? "") !== "")
+  ) {
+    return;
+  }
 
   const entries = _buffer.splice(0, _buffer.length);
   const linesByPath = new Map<string, string[]>();
   for (const entry of entries) {
     const sessionId = String(entry.sessionId ?? "");
     const shardSessionId = sessionId === "" ? _primarySessionId : sessionId;
-    if (shardSessionId === null) {
+    if (shardSessionId === null && !allowHostFallback) {
       _buffer.push(entry);
       continue;
     }
@@ -140,6 +151,8 @@ function flushBuffer(): void {
       linesByPath.set(path, [JSON.stringify(entry)]);
     }
   }
+
+  if (linesByPath.size === 0) return;
 
   ensureDir(_logDir);
 
@@ -159,6 +172,10 @@ function flushBuffer(): void {
   }
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function cleanupOldLogs(): void {
   if (_retentionDays === undefined) return;
 
@@ -170,7 +187,10 @@ function cleanupOldLogs(): void {
     const maxAge = _retentionDays * 24 * 60 * 60 * 1000;
     const files = readdirSync(dir);
 
-    const logPattern = /^(opencode|pi)(-.*)?\.log(\.\d+)?$/;
+    const hosts = new Set(["opencode", "pi"]);
+    if (_host !== "") hosts.add(_host);
+    const hostGroup = [...hosts].map(escapeRegExp).join("|");
+    const logPattern = new RegExp(`^(?:${hostGroup})(-.*)?\\.log(\\.\\d+)?$`);
     for (const file of files) {
       if (!logPattern.test(file)) continue;
 
@@ -187,7 +207,7 @@ function cleanupOldLogs(): void {
 
 function startFlushTimer(): void {
   if (_flushTimer) return;
-  const timer = setInterval(flushBuffer, 500);
+  const timer = setInterval(() => flushBuffer(), 500);
   if (
     timer &&
     typeof timer === "object" &&
@@ -272,7 +292,7 @@ function writeEntry(lvl: LogLevel, entry: LogEntry): void {
 
   _buffer.push(line);
 
-  if (_buffer.length >= 50) {
+  if (_buffer.length >= 50 && _primarySessionId !== null) {
     flushBuffer();
   }
 }
@@ -293,10 +313,10 @@ export const log = {
   },
 };
 
-/** Writes buffered entries; nothing happens before initialization. */
+/** Flushes buffered entries, falling back to `<host>.log` when no session exists. */
 export function flushLogs(): void {
   if (_host === "") return;
-  flushBuffer();
+  flushBuffer(true);
 }
 
 /** Test helper: returns a copy of the buffered entries. */

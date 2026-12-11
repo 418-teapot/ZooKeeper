@@ -10,6 +10,7 @@ import {
   _resetForTesting,
   _setLogPathForTesting,
   ensureLogger,
+  flushLogs,
   initLogger,
   log,
 } from "../../../src/utils/logger.js";
@@ -1018,6 +1019,38 @@ describe("logger", () => {
       );
     });
 
+    it("timer flush skips directory creation and keeps sessionless entries buffered", () => {
+      const original = globalThis.setInterval;
+      let timerCallback: (() => void) | undefined;
+      globalThis.setInterval = ((
+        cb: (...args: unknown[]) => void,
+        ...rest: unknown[]
+      ) => {
+        timerCallback = () => cb();
+        return original(cb, ...(rest as [number]));
+      }) as unknown as typeof setInterval;
+
+      const logDir = path.join(testDir, "timer-flush-dir");
+      try {
+        initLogger("opencode", { logDir });
+      } finally {
+        globalThis.setInterval = original;
+      }
+
+      fs.rmSync(logDir, { recursive: true, force: true });
+      log.warn({ hook: "config", event: "early_warn" });
+      assert.ok(timerCallback, "initLogger must register a flush timer");
+      timerCallback();
+
+      assert.equal(
+        fs.existsSync(logDir),
+        false,
+        "timer flush must not create logDir when nothing can be sharded",
+      );
+      assert.equal(_getBufferForTesting().length, 1);
+      assert.equal(fs.existsSync(path.join(logDir, "opencode.log")), false);
+    });
+
     it("never creates a <host>.log file under any session mix", () => {
       initLogger("opencode", { logDir: testDir });
 
@@ -1057,6 +1090,107 @@ describe("logger", () => {
       );
       const files = fs.readdirSync(testDir).filter((f) => f.endsWith(".log"));
       assert.deepEqual(files, ["opencode-evil.log"]);
+    });
+
+    it("keeps 50+ sessionless entries buffered and auto-flushes them once a session arrives", () => {
+      const logDir = path.join(testDir, "backlog-dir");
+      initLogger("opencode", { logDir });
+      fs.rmSync(logDir, { recursive: true, force: true });
+
+      for (let i = 0; i < 55; i++) {
+        log.warn({ hook: "config", event: "early_warn", index: i });
+      }
+
+      assert.equal(_getBufferForTesting().length, 55);
+      assert.equal(
+        fs.existsSync(logDir),
+        false,
+        "reaching 50 sessionless entries must not create logDir or flush to host file",
+      );
+
+      log.info({ hook: "h", event: "session_seen", sessionId: "sess-1" });
+
+      const shardFile = path.join(logDir, "opencode-sess-1.log");
+      assert.equal(_getBufferForTesting().length, 0);
+      assert.ok(fs.existsSync(shardFile));
+      assert.equal(countLines(shardFile), 56);
+    });
+  });
+
+  describe("flushLogs", () => {
+    it("is a no-op before logger initialization", () => {
+      const logPath = path.join(testDir, "uninit.log");
+      _setLogPathForTesting(logPath);
+
+      log.warn({ hook: "config", event: "early" });
+      flushLogs();
+
+      assert.equal(fs.existsSync(logPath), false);
+      assert.equal(_getBufferForTesting().length, 1);
+    });
+
+    it("writes buffered sessionless entries to <host>.log when no primary session exists", () => {
+      const logDir = path.join(testDir, "shutdown-dir");
+      initLogger("opencode", { logDir });
+      fs.rmSync(logDir, { recursive: true, force: true });
+
+      log.warn({ hook: "config", event: "early_1" });
+      log.info({ hook: "plugin", event: "early_2" });
+      flushLogs();
+
+      const hostLog = path.join(logDir, "opencode.log");
+      assert.ok(
+        fs.existsSync(hostLog),
+        "flushLogs must write sessionless entries to <host>.log",
+      );
+      assert.equal(_getBufferForTesting().length, 0);
+      const lines = fs.readFileSync(hostLog, "utf-8").trimEnd().split("\n");
+      assert.equal(lines.length, 2);
+      assert.equal(JSON.parse(lines[0]).event, "early_1");
+      assert.equal(JSON.parse(lines[1]).event, "early_2");
+    });
+
+    it("respects _setLogPathForTesting when flushing sessionless entries", () => {
+      const customPath = path.join(testDir, "override.log");
+      _setLogPathForTesting(customPath);
+      initLogger("pi", { logDir: testDir });
+
+      log.warn({ hook: "config", event: "early" });
+      flushLogs();
+
+      assert.ok(fs.existsSync(customPath));
+      assert.equal(fs.existsSync(path.join(testDir, "pi.log")), false);
+      assert.equal(countLines(customPath), 1);
+      assert.equal(_getBufferForTesting().length, 0);
+    });
+
+    it("rotates <host>.log when flushLogs exceeds maxFileSize", () => {
+      initLogger("opencode", {
+        logDir: testDir,
+        maxFileSize: 120,
+        maxBackups: 1,
+      });
+
+      log.warn({ hook: "config", event: "early_1" });
+      log.warn({ hook: "config", event: "early_2" });
+      flushLogs();
+
+      const hostLog = path.join(testDir, "opencode.log");
+      assert.ok(
+        fs.existsSync(`${hostLog}.1`),
+        "fallback <host>.log must rotate at maxFileSize",
+      );
+    });
+
+    it("writes sessionless entries to the primary session shard when one exists", () => {
+      initLogger("opencode", { logDir: testDir });
+
+      log.info({ hook: "h", event: "e", sessionId: "sess-1" });
+      log.warn({ hook: "config", event: "late_sessionless" });
+      flushLogs();
+
+      assert.equal(fs.existsSync(path.join(testDir, "opencode.log")), false);
+      assert.equal(countLines(path.join(testDir, "opencode-sess-1.log")), 2);
     });
   });
 
@@ -1241,6 +1375,44 @@ describe("logger", () => {
       assert.ok(
         fs.existsSync(recentFile),
         "recent log file should be retained",
+      );
+    });
+
+    it("removes old log files for a custom host and escapes regex characters", () => {
+      const customSession = path.join(testDir, "custom-host-session-1.log");
+      const customBackup = path.join(testDir, "custom-host-session-1.log.1");
+      const customHost = path.join(testDir, "custom-host.log");
+      const unrelatedLog = path.join(testDir, "unrelated.log");
+      const escapedHostLog = path.join(testDir, "my.host+1-s1.log");
+      const wildcardTrapLog = path.join(testDir, "myXhost+1-s1.log");
+      const past = new Date("2020-01-01").getTime() / 1000;
+
+      for (const file of [
+        customSession,
+        customBackup,
+        customHost,
+        unrelatedLog,
+        escapedHostLog,
+        wildcardTrapLog,
+      ]) {
+        fs.writeFileSync(file, '{"ts":"old"}\n');
+        fs.utimesSync(file, past, past);
+      }
+
+      initLogger("custom-host", { logDir: testDir, retentionDays: 0 });
+
+      assert.equal(fs.existsSync(customSession), false);
+      assert.equal(fs.existsSync(customBackup), false);
+      assert.equal(fs.existsSync(customHost), false);
+      assert.equal(fs.existsSync(unrelatedLog), true);
+
+      initLogger("my.host+1", { logDir: testDir, retentionDays: 0 });
+
+      assert.equal(fs.existsSync(escapedHostLog), false);
+      assert.equal(
+        fs.existsSync(wildcardTrapLog),
+        true,
+        "regex metacharacters in host must be escaped",
       );
     });
   });

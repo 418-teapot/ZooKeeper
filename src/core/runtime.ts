@@ -1,4 +1,4 @@
-import { log } from "../utils/logger.js";
+import { flushLogs, log } from "../utils/logger.js";
 import type { CleanupReport } from "./lifecycle/index.js";
 import { type Publisher, runPublisher } from "./publisher.js";
 
@@ -42,26 +42,30 @@ async function closeFailedRuntime(
   stop: () => Promise<CleanupReport>,
 ): Promise<void> {
   try {
-    const report = await stop();
-    for (const failure of report.errors) {
+    try {
+      const report = await stop();
+      for (const failure of report.errors) {
+        log.warn({
+          hook: "runtime",
+          event: "cleanup_failed",
+          scope: failure.scope,
+          service: failure.service,
+          ...(failure.sessionID === undefined
+            ? {}
+            : { sessionId: failure.sessionID }),
+          error: String(failure.error),
+        });
+      }
+    } catch (error) {
       log.warn({
         hook: "runtime",
         event: "cleanup_failed",
-        scope: failure.scope,
-        service: failure.service,
-        ...(failure.sessionID === undefined
-          ? {}
-          : { sessionId: failure.sessionID }),
-        error: String(failure.error),
+        service: "runtime",
+        error: String(error),
       });
     }
-  } catch (error) {
-    log.warn({
-      hook: "runtime",
-      event: "cleanup_failed",
-      service: "runtime",
-      error: String(error),
-    });
+  } finally {
+    flushLogs();
   }
 }
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import {
@@ -30,6 +31,11 @@ import {
   VERIFY_REMINDER,
 } from "../../../../src/core/prompts.js";
 import { createSessionResourceCatalog } from "../../../../src/core/session/resources.js";
+import {
+  _getBufferForTesting,
+  initLogger,
+  log,
+} from "../../../../src/utils/logger.js";
 import {
   composePi,
   joinedText,
@@ -1529,7 +1535,11 @@ describe("startPi — event admission", () => {
   }
 
   function harness(
-    options: { composed?: ComposedResult; holdCaller?: Promise<void> } = {},
+    options: {
+      composed?: ComposedResult;
+      holdCaller?: Promise<void>;
+      failWorkerDispose?: boolean;
+    } = {},
   ) {
     const log: string[] = [];
     const bound: string[] = [];
@@ -1550,6 +1560,9 @@ describe("startPi — event admission", () => {
           create: ({ sessionID }) => ({ sessionID }),
           dispose: (service, { reason }) => {
             log.push(`dispose:${service.sessionID}:${reason}`);
+            if (options.failWorkerDispose === true) {
+              throw new Error("worker dispose failed");
+            }
           },
         }),
       ],
@@ -1860,5 +1873,72 @@ describe("startPi — event admission", () => {
     await stopping;
     assert.equal(await running, undefined);
     assert.ok(h.log.includes("dispose:s1:quit"));
+  });
+
+  it("flushes cleanup_failed warnings and buffered logs on sessionShutdown", async () => {
+    const logDir = makeTmpDir("zoo-pi-shutdown-log");
+    try {
+      initLogger("pi", { logDir });
+      const h = harness({ failWorkerDispose: true });
+      await h.handlers.beforeAgentStart(
+        { messageType: "user", systemPrompt: "base" },
+        ctxOf("s1"),
+      );
+      log.warn({ hook: "config", event: "early_warn" });
+
+      await h.handlers.sessionShutdown(
+        { type: "session_shutdown", reason: "quit" },
+        ctxOf("s1"),
+      );
+
+      assert.equal(_getBufferForTesting().length, 0);
+      const shardPath = path.join(logDir, "pi-s1.log");
+      assert.ok(fs.existsSync(shardPath), "session shard must be flushed");
+      const entries = fs
+        .readFileSync(shardPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.ok(entries.some((entry) => entry.event === "early_warn"));
+      assert.ok(
+        entries.some(
+          (entry) =>
+            entry.event === "cleanup_failed" &&
+            entry.sessionId === "s1" &&
+            entry.service === "worker",
+        ),
+      );
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
+  });
+
+  it("flushes sessionless buffered logs to pi.log when sessionShutdown runs without a session", async () => {
+    const logDir = makeTmpDir("zoo-pi-shutdown-host-log");
+    try {
+      initLogger("pi", { logDir });
+      const h = harness();
+      log.warn({ hook: "config", event: "startup_warn" });
+
+      await h.handlers.sessionShutdown(
+        { type: "session_shutdown", reason: "quit" },
+        undefined,
+      );
+
+      assert.equal(_getBufferForTesting().length, 0);
+      const hostPath = path.join(logDir, "pi.log");
+      assert.ok(fs.existsSync(hostPath), "host fallback log must be flushed");
+      const entries = fs
+        .readFileSync(hostPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.deepEqual(
+        entries.map((entry) => entry.event),
+        ["startup_warn"],
+      );
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
   });
 });

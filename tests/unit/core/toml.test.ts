@@ -111,6 +111,12 @@ describe("vendor smol-toml — config.toml zoo section", () => {
       max_backups: 2,
       retention_days: 7,
     });
+    assert.deepEqual(zoo.fetch, {
+      timeout: 30,
+      max_timeout: 300,
+      max_response_mb: 5,
+      max_redirects: 10,
+    });
   });
 
   it("extracts quoted provider model keys (dotted table segments)", () => {

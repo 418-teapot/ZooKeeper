@@ -12,12 +12,15 @@ import type {
   ContextPruningConfig,
   ContinuationConfig,
   DecompressConfig,
+  FetchConfig,
   ModeProfile,
+  ProducerGateConfig,
   SubagentConfig,
 } from "./config-types.js";
 import { NUDGE_PERCENT_RE } from "./context/nudge.js";
 import type { AgentPermissionMap } from "./permissions/deny-tools.js";
 import { extractDeniedTools } from "./permissions/deny-tools.js";
+import { isRecord } from "./records.js";
 import type { ValidationLimits } from "./validate.js";
 
 type KeyCheck = [key: string, value: unknown, isValid: (v: unknown) => boolean];
@@ -54,12 +57,9 @@ const REMOVED_COMPRESS_KEYS: readonly RemovedKey[] = [
 ];
 
 function warnRemovedKeys(table: unknown, removed: readonly RemovedKey[]): void {
-  if (table === null || typeof table !== "object" || Array.isArray(table)) {
-    return;
-  }
-  const raw = table as Record<string, unknown>;
+  if (!isRecord(table)) return;
   for (const entry of removed) {
-    if (!Object.hasOwn(raw, entry.key)) continue;
+    if (!Object.hasOwn(table, entry.key)) continue;
     log.warn({
       hook: "config",
       event: "context_config_key_removed",
@@ -105,12 +105,12 @@ function readModeFile(): string | null {
     warnModeFileInvalid("malformed");
     return null;
   }
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+  if (!isRecord(data)) {
     warnModeFileInvalid("not-object");
     return null;
   }
 
-  const modeName = (data as Record<string, unknown>).mode;
+  const modeName = data.mode;
   if (typeof modeName !== "string" || modeName.length === 0) {
     warnModeFileInvalid("mode-not-string");
     return null;
@@ -118,34 +118,86 @@ function readModeFile(): string | null {
   return modeName;
 }
 
+const isNonNegativeNumber = (v: unknown): boolean =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0;
+
 const isOptionalNonNegativeNumber = (v: unknown): boolean =>
-  v === undefined || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+  v === undefined || isNonNegativeNumber(v);
+
+const isPositiveNumber = (v: unknown): boolean =>
+  typeof v === "number" && Number.isFinite(v) && v > 0;
 
 const isOptionalPositiveNumber = (v: unknown): boolean =>
-  v === undefined || (typeof v === "number" && Number.isFinite(v) && v > 0);
+  v === undefined || isPositiveNumber(v);
+
+const isNonNegativeInteger = (v: unknown): boolean =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0;
+
+const isPositiveInteger = (v: unknown): boolean =>
+  typeof v === "number" && Number.isInteger(v) && v > 0;
 
 const isOptionalPositiveInteger = (v: unknown): boolean =>
-  v === undefined || (typeof v === "number" && Number.isInteger(v) && v > 0);
+  v === undefined || isPositiveInteger(v);
 
 const isOptionalStringArray = (v: unknown): boolean =>
   v === undefined ||
   (Array.isArray(v) && v.every((t: unknown) => typeof t === "string"));
 
-const isPositiveInteger = (v: unknown): boolean =>
-  typeof v === "number" && Number.isInteger(v) && v > 0;
-
 const isOptionalPercent = (v: unknown): boolean =>
   v === undefined ||
   (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100);
+
+function parseSection<T>(
+  raw: unknown,
+  section: string,
+  buildChecks: (table: Record<string, unknown>) => KeyCheck[],
+  buildResult: (table: Record<string, unknown>) => T,
+  strict = false,
+): T | undefined {
+  if (raw == null) return undefined;
+  if (!isRecord(raw)) {
+    warnSectionInvalid(section, [section, raw, () => false]);
+    return undefined;
+  }
+
+  const checks = buildChecks(raw);
+  if (strict) {
+    const allowed = new Set(checks.map(([key]) => key));
+    const unknownKey = Object.keys(raw).find((key) => !allowed.has(key));
+    if (unknownKey !== undefined) {
+      warnSectionInvalid(section, [unknownKey, raw[unknownKey], () => false]);
+      return undefined;
+    }
+  }
+
+  const bad = findBadKey(checks);
+  if (bad) {
+    warnSectionInvalid(section, bad);
+    return undefined;
+  }
+
+  return buildResult(raw);
+}
 
 /** Reads validation word limits; a bad section yields no limits. */
 export function parseLimits(
   zooConfig: any,
   onInvalid?: (key: string, value: unknown) => void,
 ): ValidationLimits {
-  const v = zooConfig.validation as Record<string, unknown> | undefined;
+  const v = zooConfig.validation as unknown;
   if (v == null) {
     return { contextWordLimit: undefined, promptWordLimit: undefined };
+  }
+  const reportInvalid = (bad: KeyCheck): ValidationLimits => {
+    if (onInvalid) {
+      onInvalid(bad[0], bad[1]);
+    } else {
+      warnSectionInvalid("validation", bad);
+    }
+    return { contextWordLimit: undefined, promptWordLimit: undefined };
+  };
+  if (!isRecord(v)) {
+    return reportInvalid(["validation", v, () => false]);
   }
 
   const keyChecks: KeyCheck[] = [
@@ -154,12 +206,7 @@ export function parseLimits(
   ];
   const bad = findBadKey(keyChecks);
   if (bad) {
-    if (onInvalid) {
-      onInvalid(bad[0], bad[1]);
-    } else {
-      warnSectionInvalid("validation", bad);
-    }
-    return { contextWordLimit: undefined, promptWordLimit: undefined };
+    return reportInvalid(bad);
   }
 
   return {
@@ -170,40 +217,24 @@ export function parseLimits(
 
 /** Reads the ask section; a missing or invalid section yields undefined. */
 export function parseAskConfig(zooConfig: any): AskConfig | undefined {
-  const a = zooConfig.ask as unknown;
-  if (a == null) return undefined;
-  if (typeof a !== "object" || Array.isArray(a)) {
-    warnSectionInvalid("ask", ["ask", a, () => false]);
-    return undefined;
-  }
-
-  const table = a as Record<string, unknown>;
-  const unknownKey = Object.keys(table).find((key) => key !== "timeout");
-  if (unknownKey !== undefined) {
-    warnSectionInvalid("ask", [unknownKey, table[unknownKey], () => false]);
-    return undefined;
-  }
-
-  const keyChecks: KeyCheck[] = [
-    ["timeout", table.timeout, isOptionalPositiveNumber],
-  ];
-  const bad = findBadKey(keyChecks);
-  if (bad) {
-    warnSectionInvalid("ask", bad);
-    return undefined;
-  }
-
-  return { timeoutSeconds: table.timeout as number | undefined };
+  return parseSection(
+    zooConfig.ask,
+    "ask",
+    (t) => [["timeout", t.timeout, isOptionalPositiveNumber]],
+    (t) => ({ timeoutSeconds: t.timeout as number | undefined }),
+    true,
+  );
 }
 
 const TIMER_MAX_DELAY_MS = 2_147_483_647;
 
-const MAX_SUBAGENT_TIMEOUT_SECONDS = TIMER_MAX_DELAY_MS / 1000;
+const MAX_TIMER_SECONDS = TIMER_MAX_DELAY_MS / 1000;
+
+const isTimerSafePositiveNumber = (v: unknown): boolean =>
+  isPositiveNumber(v) && (v as number) <= MAX_TIMER_SECONDS;
 
 const isOptionalSubagentTimeout = (v: unknown): boolean =>
-  v === undefined ||
-  (isOptionalPositiveNumber(v) &&
-    (v as number) <= MAX_SUBAGENT_TIMEOUT_SECONDS);
+  v === undefined || isTimerSafePositiveNumber(v);
 
 /**
  * Reads the subagent section; a missing or invalid section yields undefined.
@@ -211,34 +242,26 @@ const isOptionalSubagentTimeout = (v: unknown): boolean =>
 export function parseSubagentConfig(
   zooConfig: any,
 ): SubagentConfig | undefined {
-  const s = zooConfig.subagent as unknown;
-  if (s == null) return undefined;
-  if (typeof s !== "object" || Array.isArray(s)) {
-    warnSectionInvalid("subagent", ["subagent", s, () => false]);
-    return undefined;
-  }
+  return parseSection(
+    zooConfig.subagent,
+    "subagent",
+    (t) => [["timeout", t.timeout, isOptionalSubagentTimeout]],
+    (t) => ({ timeoutSeconds: t.timeout as number | undefined }),
+    true,
+  );
+}
 
-  const table = s as Record<string, unknown>;
-  const unknownKey = Object.keys(table).find((key) => key !== "timeout");
-  if (unknownKey !== undefined) {
-    warnSectionInvalid("subagent", [
-      unknownKey,
-      table[unknownKey],
-      () => false,
-    ]);
-    return undefined;
-  }
-
-  const keyChecks: KeyCheck[] = [
-    ["timeout", table.timeout, isOptionalSubagentTimeout],
-  ];
-  const bad = findBadKey(keyChecks);
-  if (bad) {
-    warnSectionInvalid("subagent", bad);
-    return undefined;
-  }
-
-  return { timeoutSeconds: table.timeout as number | undefined };
+function parseMaxWakesSection(
+  raw: unknown,
+  section: string,
+): { maxWakes: number } | undefined {
+  return parseSection(
+    raw,
+    section,
+    (t) => [["max_wakes", t.max_wakes, isPositiveInteger]],
+    (t) => ({ maxWakes: t.max_wakes as number }),
+    true,
+  );
 }
 
 /**
@@ -247,34 +270,7 @@ export function parseSubagentConfig(
 export function parseContinuationConfig(
   zooConfig: any,
 ): ContinuationConfig | undefined {
-  const ct = zooConfig.continuation as unknown;
-  if (ct == null) return undefined;
-  if (typeof ct !== "object" || Array.isArray(ct)) {
-    warnSectionInvalid("continuation", ["continuation", ct, () => false]);
-    return undefined;
-  }
-
-  const table = ct as Record<string, unknown>;
-  const unknownKey = Object.keys(table).find((key) => key !== "max_wakes");
-  if (unknownKey !== undefined) {
-    warnSectionInvalid("continuation", [
-      unknownKey,
-      table[unknownKey],
-      () => false,
-    ]);
-    return undefined;
-  }
-
-  const keyChecks: KeyCheck[] = [
-    ["max_wakes", table.max_wakes, isPositiveInteger],
-  ];
-  const bad = findBadKey(keyChecks);
-  if (bad) {
-    warnSectionInvalid("continuation", bad);
-    return undefined;
-  }
-
-  return { maxWakes: table.max_wakes as number };
+  return parseMaxWakesSection(zooConfig.continuation, "continuation");
 }
 
 /**
@@ -283,56 +279,57 @@ export function parseContinuationConfig(
 export function parseAutoDebugConfig(
   zooConfig: any,
 ): AutoDebugConfig | undefined {
-  const ad = zooConfig.autodebug as unknown;
-  if (ad == null) return undefined;
-  if (typeof ad !== "object" || Array.isArray(ad)) {
-    warnSectionInvalid("autodebug", ["autodebug", ad, () => false]);
-    return undefined;
-  }
-
-  const table = ad as Record<string, unknown>;
-  const unknownKey = Object.keys(table).find((key) => key !== "max_wakes");
-  if (unknownKey !== undefined) {
-    warnSectionInvalid("autodebug", [
-      unknownKey,
-      table[unknownKey],
-      () => false,
-    ]);
-    return undefined;
-  }
-
-  const keyChecks: KeyCheck[] = [
-    ["max_wakes", table.max_wakes, isPositiveInteger],
-  ];
-  const bad = findBadKey(keyChecks);
-  if (bad) {
-    warnSectionInvalid("autodebug", bad);
-    return undefined;
-  }
-
-  return { maxWakes: table.max_wakes as number };
+  return parseMaxWakesSection(zooConfig.autodebug, "autodebug");
 }
 
+const BYTES_PER_MB = 1024 * 1024;
+
+/** Reads the fetch section; absent or invalid yields undefined. */
+export function parseFetchConfig(zooConfig: any): FetchConfig | undefined {
+  return parseSection(
+    zooConfig.fetch,
+    "fetch",
+    (t) => [
+      [
+        "timeout",
+        t.timeout,
+        (v) =>
+          isTimerSafePositiveNumber(v) &&
+          (!isTimerSafePositiveNumber(t.max_timeout) ||
+            (v as number) <= (t.max_timeout as number)),
+      ],
+      ["max_timeout", t.max_timeout, isTimerSafePositiveNumber],
+      ["max_response_mb", t.max_response_mb, isPositiveNumber],
+      ["max_redirects", t.max_redirects, isNonNegativeInteger],
+    ],
+    (t) => ({
+      timeoutSeconds: t.timeout as number,
+      maxTimeoutSeconds: t.max_timeout as number,
+      maxResponseBytes: Math.round(
+        (t.max_response_mb as number) * BYTES_PER_MB,
+      ),
+      maxRedirects: t.max_redirects as number,
+    }),
+    true,
+  );
+}
+
+const PROFILE_CATEGORIES: ReadonlySet<string> = new Set([
+  "agents",
+  "skills",
+  "hooks",
+  "tools",
+  "commands",
+]);
+
 function parseProfileEntry(name: string, profile: unknown): ModeProfile | null {
-  if (
-    profile === null ||
-    typeof profile !== "object" ||
-    Array.isArray(profile)
-  ) {
+  if (!isRecord(profile)) {
     warnSectionInvalid("mode", [name, profile, () => false]);
     return null;
   }
 
-  const p = profile as Record<string, unknown>;
-  const categories: ReadonlySet<string> = new Set([
-    "agents",
-    "skills",
-    "hooks",
-    "tools",
-    "commands",
-  ]);
-  for (const [key, value] of Object.entries(p)) {
-    if (!categories.has(key)) continue;
+  for (const [key, value] of Object.entries(profile)) {
+    if (!PROFILE_CATEGORIES.has(key)) continue;
     if (!isOptionalStringArray(value)) {
       warnSectionInvalid("mode", [key, value, () => false]);
       return null;
@@ -341,11 +338,11 @@ function parseProfileEntry(name: string, profile: unknown): ModeProfile | null {
 
   return {
     name,
-    agents: (p.agents as string[] | undefined) ?? [],
-    skills: (p.skills as string[] | undefined) ?? [],
-    hooks: (p.hooks as string[] | undefined) ?? [],
-    tools: (p.tools as string[] | undefined) ?? [],
-    commands: (p.commands as string[] | undefined) ?? [],
+    agents: (profile.agents as string[] | undefined) ?? [],
+    skills: (profile.skills as string[] | undefined) ?? [],
+    hooks: (profile.hooks as string[] | undefined) ?? [],
+    tools: (profile.tools as string[] | undefined) ?? [],
+    commands: (profile.commands as string[] | undefined) ?? [],
   };
 }
 
@@ -354,13 +351,13 @@ function parseProfileEntry(name: string, profile: unknown): ModeProfile | null {
  */
 export function parseModeProfile(zooConfig: any): ModeProfile | null {
   const mode = zooConfig.mode as unknown;
-  if (mode === undefined || mode === null) return null;
-  if (typeof mode !== "object" || Array.isArray(mode)) {
+  if (mode == null) return null;
+  if (!isRecord(mode)) {
     warnSectionInvalid("mode", ["mode", mode, () => false]);
     return null;
   }
 
-  const entries = Object.entries(mode as Record<string, unknown>);
+  const entries = Object.entries(mode);
   if (entries.length === 0) {
     warnSectionInvalid("mode", ["mode", mode, () => false]);
     return null;
@@ -380,26 +377,31 @@ export function parseModeProfile(zooConfig: any): ModeProfile | null {
   return parseProfileEntry(entries[0][0], entries[0][1]);
 }
 
+function collectAgentEntries<T>(
+  rawConfig: any,
+  parseEntry: (name: string, entry: Record<string, unknown>) => T | undefined,
+): Record<string, T> {
+  const agents = rawConfig.agent as unknown;
+  if (!isRecord(agents)) return {};
+
+  const result: Record<string, T> = {};
+  for (const [name, entry] of Object.entries(agents)) {
+    if (!isRecord(entry)) continue;
+    const value = parseEntry(name, entry);
+    if (value !== undefined) result[name] = value;
+  }
+  return result;
+}
+
 /** Collects agent modes by name; agents without a valid mode are skipped. */
 export function parseAgentModes(rawConfig: any): AgentModeMap {
-  const agents = rawConfig.agent as Record<string, unknown> | undefined;
-  if (agents == null || typeof agents !== "object" || Array.isArray(agents)) {
-    return {};
-  }
-
-  const modes: AgentModeMap = {};
-  for (const [name, entry] of Object.entries(agents)) {
-    if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
-      continue;
+  return collectAgentEntries(rawConfig, (name, entry) => {
+    if (entry.mode !== "primary" && entry.mode !== "subagent") {
+      warnAgentModeInvalid(name, entry.mode);
+      return undefined;
     }
-    const mode = (entry as Record<string, unknown>).mode;
-    if (mode !== "primary" && mode !== "subagent") {
-      warnAgentModeInvalid(name, mode);
-      continue;
-    }
-    modes[name] = mode;
-  }
-  return modes;
+    return entry.mode;
+  });
 }
 
 function warnAgentModeInvalid(agent: string, mode: unknown): void {
@@ -411,39 +413,24 @@ function warnAgentModeInvalid(agent: string, mode: unknown): void {
   });
 }
 
-function isHexColorString(v: unknown): boolean {
-  return typeof v === "string" && v.length > 0;
-}
-
 /**
  * Collects agent colors by name as upper-case hex; invalid colors are skipped.
  */
 export function parseAgentColors(rawConfig: any): AgentColorMap {
-  const agents = rawConfig.agent as Record<string, unknown> | undefined;
-  if (agents == null || typeof agents !== "object" || Array.isArray(agents)) {
-    return {};
-  }
-
-  const colors: AgentColorMap = {};
-  for (const [name, entry] of Object.entries(agents)) {
-    if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
-      continue;
-    }
-    const color = (entry as Record<string, unknown>).color;
-    if (color === undefined) continue;
-    const hex = parseHexColor(color);
+  return collectAgentEntries(rawConfig, (name, entry) => {
+    if (entry.color === undefined) return undefined;
+    const hex = parseHexColor(entry.color);
     if (hex === null) {
-      warnAgentColorInvalid(name, color);
-      continue;
+      warnAgentColorInvalid(name, entry.color);
+      return undefined;
     }
-    colors[name] = hex;
-  }
-  return colors;
+    return hex;
+  });
 }
 
 function parseHexColor(value: unknown): string | null {
-  if (!isHexColorString(value)) return null;
-  const text = (value as string).trim();
+  if (typeof value !== "string" || value.length === 0) return null;
+  const text = value.trim();
   if (!/^#[0-9a-fA-F]{6}$/.test(text) && !/^#[0-9a-fA-F]{3}$/.test(text)) {
     return null;
   }
@@ -465,21 +452,10 @@ function warnAgentColorInvalid(agent: string, color: unknown): void {
 
 /** Collects denied tools by agent; agents with no denials are omitted. */
 export function parseAgentPermissions(rawConfig: any): AgentPermissionMap {
-  const agents = rawConfig.agent as Record<string, unknown> | undefined;
-  if (agents == null || typeof agents !== "object" || Array.isArray(agents)) {
-    return {};
-  }
-
-  const permissions: AgentPermissionMap = {};
-  for (const [name, entry] of Object.entries(agents)) {
-    if (entry == null || typeof entry !== "object" || Array.isArray(entry)) {
-      continue;
-    }
-    const permission = (entry as Record<string, unknown>).permission;
-    const denied = extractDeniedTools(permission);
-    if (denied.length > 0) permissions[name] = denied;
-  }
-  return permissions;
+  return collectAgentEntries(rawConfig, (_name, entry) => {
+    const denied = extractDeniedTools(entry.permission);
+    return denied.length > 0 ? denied : undefined;
+  });
 }
 
 function isValidNudgeThreshold(v: unknown): boolean {
@@ -491,12 +467,37 @@ function isValidNudgeThreshold(v: unknown): boolean {
   return false;
 }
 
+function parseProducerGate(
+  raw: unknown,
+  section: string,
+): ProducerGateConfig | undefined {
+  return parseSection(
+    raw,
+    section,
+    (t) => [
+      ["min_messages", t.min_messages, isOptionalPositiveInteger],
+      ["threshold_context", t.threshold_context, isOptionalPositiveNumber],
+      ["protected_tools", t.protected_tools, isOptionalStringArray],
+    ],
+    (t) => ({
+      minMessages: t.min_messages as number | undefined,
+      thresholdContext: t.threshold_context as number | undefined,
+      protectedTools: t.protected_tools as string[] | undefined,
+    }),
+  );
+}
+
 /**
  * Reads the context pruning sections; an invalid section is dropped on its
  * own.
  */
 export function parseContextConfig(zooConfig: any): ContextPruningConfig {
-  const c = (zooConfig.context ?? {}) as Record<string, unknown>;
+  const rawContext = zooConfig.context as unknown;
+  if (rawContext != null && !isRecord(rawContext)) {
+    warnSectionInvalid("context", ["context", rawContext, () => false]);
+    return {};
+  }
+  const c = rawContext ?? {};
 
   warnRemovedKeys(c, REMOVED_CONTEXT_KEYS);
   warnRemovedKeys(c.compress, REMOVED_COMPRESS_KEYS);
@@ -518,130 +519,56 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
     releasedPercent = c.released_percent as number | undefined;
   }
 
-  let dedup: ContextPruningConfig["dedup"];
-  const d = c.dedup as Record<string, unknown> | undefined;
-  if (d != null) {
-    const dedupChecks: KeyCheck[] = [
-      ["min_messages", d.min_messages, isOptionalPositiveInteger],
-      ["threshold_context", d.threshold_context, isOptionalPositiveNumber],
-      ["protected_tools", d.protected_tools, isOptionalStringArray],
-    ];
-    const badDedup = findBadKey(dedupChecks);
-    if (badDedup) {
-      warnSectionInvalid("dedup", badDedup);
-    } else {
-      dedup = {
-        minMessages: d.min_messages as number | undefined,
-        thresholdContext: d.threshold_context as number | undefined,
-        protectedTools: d.protected_tools as string[] | undefined,
-      };
-    }
-  }
+  const dedup = parseProducerGate(c.dedup, "dedup");
+  const purgeErrors = parseProducerGate(c.purge_errors, "purge_errors");
 
-  let purgeErrors: ContextPruningConfig["purgeErrors"];
-  const pe = c.purge_errors as Record<string, unknown> | undefined;
-  if (pe != null) {
-    const peChecks: KeyCheck[] = [
-      ["min_messages", pe.min_messages, isOptionalPositiveInteger],
-      ["threshold_context", pe.threshold_context, isOptionalPositiveNumber],
-      ["protected_tools", pe.protected_tools, isOptionalStringArray],
-    ];
-    const badPe = findBadKey(peChecks);
-    if (badPe) {
-      warnSectionInvalid("purge_errors", badPe);
-    } else {
-      purgeErrors = {
-        minMessages: pe.min_messages as number | undefined,
-        thresholdContext: pe.threshold_context as number | undefined,
-        protectedTools: pe.protected_tools as string[] | undefined,
-      };
-    }
-  }
-
-  let nudge: ContextNudgeConfig | undefined;
-  if (c.nudge !== undefined) {
-    const n = c.nudge as Record<string, unknown>;
-    const nudgeChecks: KeyCheck[] = [
+  const nudge = parseSection<ContextNudgeConfig>(
+    c.nudge,
+    "nudge",
+    (n) => [
       ["min_context", n.min_context, isValidNudgeThreshold],
-      [
-        "min_context_cap",
-        n.min_context_cap,
-        (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
-      ],
+      ["min_context_cap", n.min_context_cap, isNonNegativeNumber],
       ["max_context", n.max_context, isValidNudgeThreshold],
-      [
-        "max_context_cap",
-        n.max_context_cap,
-        (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
-      ],
+      ["max_context_cap", n.max_context_cap, isNonNegativeNumber],
       ["growth_context", n.growth_context, isValidNudgeThreshold],
-      [
-        "growth_context_cap",
-        n.growth_context_cap,
-        (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
-      ],
-    ];
-    const badNudge = findBadKey(nudgeChecks);
-    if (badNudge) {
-      warnSectionInvalid("nudge", badNudge);
-    } else {
-      nudge = {
-        minContext: n.min_context as number | string,
-        minContextCap: n.min_context_cap as number,
-        maxContext: n.max_context as number | string,
-        maxContextCap: n.max_context_cap as number,
-        growthContext: n.growth_context as number | string,
-        growthContextCap: n.growth_context_cap as number,
-      };
-    }
-  }
+      ["growth_context_cap", n.growth_context_cap, isNonNegativeNumber],
+    ],
+    (n) => ({
+      minContext: n.min_context as number | string,
+      minContextCap: n.min_context_cap as number,
+      maxContext: n.max_context as number | string,
+      maxContextCap: n.max_context_cap as number,
+      growthContext: n.growth_context as number | string,
+      growthContextCap: n.growth_context_cap as number,
+    }),
+  );
 
-  let compress: CompressConfig | undefined;
-  if (c.compress !== undefined) {
-    const cm = c.compress as Record<string, unknown>;
-    const compressChecks: KeyCheck[] = [
-      [
-        "threshold_tokens",
-        cm.threshold_tokens,
-        (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
-      ],
-      [
-        "max_ranges",
-        cm.max_ranges,
-        (v) => typeof v === "number" && Number.isInteger(v) && v >= 1,
-      ],
-    ];
-    const badCompress = findBadKey(compressChecks);
-    if (badCompress) {
-      warnSectionInvalid("compress", badCompress);
-    } else {
-      compress = {
-        thresholdTokens: cm.threshold_tokens as number,
-        maxRanges: cm.max_ranges as number,
-      };
-    }
-  }
+  const compress = parseSection<CompressConfig>(
+    c.compress,
+    "compress",
+    (cm) => [
+      ["threshold_tokens", cm.threshold_tokens, isNonNegativeNumber],
+      ["max_ranges", cm.max_ranges, isPositiveInteger],
+    ],
+    (cm) => ({
+      thresholdTokens: cm.threshold_tokens as number,
+      maxRanges: cm.max_ranges as number,
+    }),
+  );
 
-  let decompress: DecompressConfig | undefined;
-  if (c.decompress !== undefined) {
-    const dm = c.decompress as Record<string, unknown>;
-    const decompressChecks: KeyCheck[] = [
+  const decompress = parseSection<DecompressConfig>(
+    c.decompress,
+    "decompress",
+    (dm) => [
       [
         "max_fill_percent",
         dm.max_fill_percent,
         (v) =>
           typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 100,
       ],
-    ];
-    const badDecompress = findBadKey(decompressChecks);
-    if (badDecompress) {
-      warnSectionInvalid("decompress", badDecompress);
-    } else {
-      decompress = {
-        maxFillPercent: dm.max_fill_percent as number,
-      };
-    }
-  }
+    ],
+    (dm) => ({ maxFillPercent: dm.max_fill_percent as number }),
+  );
 
   return {
     activeMessages,
@@ -659,8 +586,13 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
  * Starts the logger with host defaults or the configured rotation limits.
  */
 export function initPluginLogger(zooConfig: any, host: string): void {
-  const lc = zooConfig.logging as Record<string, unknown> | undefined;
+  const lc = zooConfig.logging as unknown;
   if (lc == null) {
+    initLogger(host);
+    return;
+  }
+  if (!isRecord(lc)) {
+    warnSectionInvalid("logging", ["logging", lc, () => false]);
     initLogger(host);
     return;
   }
@@ -693,6 +625,7 @@ export interface CommonConfig {
   contextConfig: ContextPruningConfig;
   continuationConfig: ContinuationConfig | undefined;
   autoDebugConfig: AutoDebugConfig | undefined;
+  fetchConfig: FetchConfig | undefined;
   agentModes: AgentModeMap;
   agentPermissions: AgentPermissionMap;
 }
@@ -709,6 +642,7 @@ export function parseCommonConfig(
     contextConfig: parseContextConfig(zooConfig),
     continuationConfig: parseContinuationConfig(zooConfig),
     autoDebugConfig: parseAutoDebugConfig(zooConfig),
+    fetchConfig: parseFetchConfig(zooConfig),
     agentModes: parseAgentModes(root),
     agentPermissions: parseAgentPermissions(root),
   };

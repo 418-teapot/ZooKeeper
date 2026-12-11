@@ -20,6 +20,14 @@ export interface AutoDebugConfig {
   maxWakes: number;
 }
 
+/** Fetch tool settings; every limit is required by `[zoo.fetch]`. */
+export interface FetchConfig {
+  timeoutSeconds: number;
+  maxTimeoutSeconds: number;
+  maxResponseBytes: number;
+  maxRedirects: number;
+}
+
 /**
  * Gate settings for one context pass; both thresholds must be set to run.
  */

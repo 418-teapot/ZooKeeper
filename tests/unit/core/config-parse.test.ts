@@ -7,14 +7,17 @@ import {
   parseAgentPermissions,
   parseAskConfig,
   parseAutoDebugConfig,
+  parseCommonConfig,
   parseContextConfig,
   parseContinuationConfig,
+  parseFetchConfig,
   parseLimits,
   parseSubagentConfig,
 } from "../../../src/core/config-parse.js";
 import {
   _getBufferForTesting,
   _resetForTesting,
+  log,
 } from "../../../src/utils/logger.js";
 
 afterEach(() => {
@@ -308,6 +311,64 @@ describe("fail-to-skip", () => {
       assert.equal(warnCount("context_config_invalid"), 0);
       assert.equal(warnCount("dedup_config_invalid"), 0);
       assert.equal(warnCount("decompress_config_invalid"), 0);
+    });
+  });
+
+  describe("non-object context and sub-sections", () => {
+    for (const [label, context] of [
+      ["string", "bad"],
+      ["number", 123],
+      ["boolean", true],
+      ["array", [1, 2]],
+    ] as const) {
+      it(`drops [zoo.context] and warns context_config_invalid for ${label}`, () => {
+        const result = parseContextConfig({ context });
+        assert.equal(result.activeMessages, undefined);
+        assert.equal(result.activeTokens, undefined);
+        assert.equal(result.releasedPercent, undefined);
+        assert.equal(result.dedup, undefined);
+        assert.equal(result.purgeErrors, undefined);
+        assert.equal(result.nudge, undefined);
+        assert.equal(result.compress, undefined);
+        assert.equal(result.decompress, undefined);
+        assertSingleInvalidWarn("context_config_invalid", "context", context);
+      });
+    }
+
+    for (const [section, field, expectedEvent] of [
+      ["dedup", "dedup", "dedup_config_invalid"],
+      ["purge_errors", "purgeErrors", "purge_errors_config_invalid"],
+      ["nudge", "nudge", "nudge_config_invalid"],
+      ["compress", "compress", "compress_config_invalid"],
+      ["decompress", "decompress", "decompress_config_invalid"],
+    ] as const) {
+      for (const [label, value] of [
+        ["string", "bad"],
+        ["number", 123],
+        ["boolean", true],
+        ["array", []],
+      ] as const) {
+        it(`drops ${section} and warns ${expectedEvent} for ${label}`, () => {
+          const result = parseContextConfig({
+            context: { active_messages: 5, [section]: value },
+          });
+          assert.equal(result.activeMessages, 5);
+          assert.equal(result[field], undefined);
+          assertSingleInvalidWarn(expectedEvent, section, value);
+        });
+      }
+
+      it(`treats null ${section} as absent without crashing or warning`, () => {
+        const result = parseContextConfig({ context: { [section]: null } });
+        assert.equal(result[field], undefined);
+        assert.equal(sectionWarnCount(), 0);
+      });
+    }
+
+    it("treats null [zoo.context] as absent without crashing or warning", () => {
+      const result = parseContextConfig({ context: null });
+      assert.equal(result.activeMessages, undefined);
+      assert.equal(sectionWarnCount(), 0);
     });
   });
 });
@@ -1579,6 +1640,35 @@ describe("parseLimits", () => {
     assert.deepEqual(invalid, [["context_word_limit", -1]]);
     assert.equal(warnCount("validation_config_invalid"), 0);
   });
+
+  for (const [label, validation] of [
+    ["string", "bad"],
+    ["number", 123],
+    ["boolean", true],
+    ["array", [100, 200]],
+  ] as const) {
+    it(`drops section and warns for non-object validation (${label})`, () => {
+      const result = parseLimits({ validation });
+      assert.equal(result.contextWordLimit, undefined);
+      assert.equal(result.promptWordLimit, undefined);
+      assertSingleInvalidWarn(
+        "validation_config_invalid",
+        "validation",
+        validation,
+      );
+    });
+
+    it(`invokes custom onInvalid for non-object validation (${label})`, () => {
+      const invalid: Array<[string, unknown]> = [];
+      const result = parseLimits({ validation }, (key, value) =>
+        invalid.push([key, value]),
+      );
+      assert.equal(result.contextWordLimit, undefined);
+      assert.equal(result.promptWordLimit, undefined);
+      assert.deepEqual(invalid, [["validation", validation]]);
+      assert.equal(warnCount("validation_config_invalid"), 0);
+    });
+  }
 });
 
 describe("initPluginLogger", () => {
@@ -1632,5 +1722,192 @@ describe("initPluginLogger", () => {
     _resetForTesting();
     initPluginLogger({ logging: { max_backups: 0 } }, "opencode");
     assert.equal(warnCount("logging_config_invalid"), 0);
+  });
+
+  for (const [label, logging] of [
+    ["string", "bad"],
+    ["number", 123],
+    ["boolean", true],
+    ["array", [10, 5]],
+  ] as const) {
+    it(`warns logging_config_invalid and falls back to initLogger(host) for non-object logging (${label})`, () => {
+      _resetForTesting();
+      initPluginLogger({ logging }, "opencode");
+      assertSingleInvalidWarn("logging_config_invalid", "logging", logging);
+      log.info({ hook: "test", event: "after_fallback" });
+      const infoEntries = _getBufferForTesting().filter(
+        (entry) => entry.event === "after_fallback",
+      );
+      assert.equal(infoEntries.length, 1);
+      assert.equal(infoEntries[0].host, "opencode");
+    });
+  }
+});
+
+describe("parseFetchConfig", () => {
+  const valid = {
+    timeout: 30,
+    max_timeout: 300,
+    max_response_mb: 5,
+    max_redirects: 10,
+  };
+
+  it("returns undefined without a warn when the section is absent", () => {
+    assert.equal(parseFetchConfig({}), undefined);
+    assert.equal(parseFetchConfig({ fetch: null }), undefined);
+    assert.equal(warnCount("fetch_config_invalid"), 0);
+  });
+
+  for (const [label, fetch] of [
+    ["string", "30"],
+    ["number", 30],
+    ["boolean", true],
+    ["array", [30, 300]],
+  ] as const) {
+    it(`invalidates the whole section for a non-object fetch value (${label})`, () => {
+      assert.equal(parseFetchConfig({ fetch }), undefined);
+      assertSingleInvalidWarn("fetch_config_invalid", "fetch", fetch);
+    });
+  }
+
+  for (const key of [
+    "timeout",
+    "max_timeout",
+    "max_response_mb",
+    "max_redirects",
+  ] as const) {
+    it(`rejects a section missing required key ${key}`, () => {
+      const partial = { ...valid };
+      delete partial[key];
+      assert.equal(parseFetchConfig({ fetch: partial }), undefined);
+      assertSingleInvalidWarn("fetch_config_invalid", key);
+    });
+  }
+
+  for (const [key, value] of [
+    ["typo", 1],
+    ["user_agent", "custom"],
+  ] as const) {
+    it(`invalidates the section for unknown key ${key}`, () => {
+      assert.equal(
+        parseFetchConfig({ fetch: { ...valid, [key]: value } }),
+        undefined,
+      );
+      assertSingleInvalidWarn("fetch_config_invalid", key);
+    });
+  }
+
+  for (const [key, label, value] of [
+    ["timeout", "string ('30')", "30"],
+    ["timeout", "zero", 0],
+    ["timeout", "negative", -1],
+    ["timeout", "NaN", Number.NaN],
+    ["timeout", "Infinity", Number.POSITIVE_INFINITY],
+    ["max_timeout", "string ('300')", "300"],
+    ["max_timeout", "zero", 0],
+    ["max_timeout", "negative", -10],
+    ["max_timeout", "Infinity", Number.POSITIVE_INFINITY],
+    ["max_response_mb", "string ('5')", "5"],
+    ["max_response_mb", "zero", 0],
+    ["max_response_mb", "negative", -2],
+    ["max_response_mb", "Infinity", Number.POSITIVE_INFINITY],
+    ["max_redirects", "string ('10')", "10"],
+    ["max_redirects", "negative", -1],
+    ["max_redirects", "non-integer (2.5)", 2.5],
+    ["max_redirects", "Infinity", Number.POSITIVE_INFINITY],
+  ] as const) {
+    it(`rejects invalid ${key}: ${label}`, () => {
+      assert.equal(
+        parseFetchConfig({ fetch: { ...valid, [key]: value } }),
+        undefined,
+      );
+      const warns = warnsOf("fetch_config_invalid");
+      assert.equal(warns.length, 1);
+      assert.equal(warns[0].key, key);
+    });
+  }
+
+  it("rejects timeout greater than max_timeout", () => {
+    assert.equal(
+      parseFetchConfig({ fetch: { ...valid, timeout: 301, max_timeout: 300 } }),
+      undefined,
+    );
+    assertSingleInvalidWarn("fetch_config_invalid", "timeout", 301);
+  });
+
+  it("rejects timeout above 32-bit timer limit even when timeout <= max_timeout", () => {
+    assert.equal(
+      parseFetchConfig({
+        fetch: { ...valid, timeout: 2147483.648, max_timeout: 2147483.648 },
+      }),
+      undefined,
+    );
+    assertSingleInvalidWarn("fetch_config_invalid", "timeout", 2147483.648);
+  });
+
+  it("rejects max_timeout above 32-bit timer limit and attributes it to max_timeout", () => {
+    assert.equal(
+      parseFetchConfig({
+        fetch: { ...valid, max_timeout: 2147483.648 },
+      }),
+      undefined,
+    );
+    assertSingleInvalidWarn("fetch_config_invalid", "max_timeout", 2147483.648);
+  });
+
+  it("accepts largest timer-safe timeout and max_timeout (2147483.647)", () => {
+    assert.deepEqual(
+      parseFetchConfig({
+        fetch: { ...valid, timeout: 2147483.647, max_timeout: 2147483.647 },
+      }),
+      {
+        timeoutSeconds: 2147483.647,
+        maxTimeoutSeconds: 2147483.647,
+        maxResponseBytes: 5_242_880,
+        maxRedirects: 10,
+      },
+    );
+    assert.equal(warnCount("fetch_config_invalid"), 0);
+  });
+
+  it("accepts a valid fetch section and converts max_response_mb to bytes", () => {
+    assert.deepEqual(parseFetchConfig({ fetch: valid }), {
+      timeoutSeconds: 30,
+      maxTimeoutSeconds: 300,
+      maxResponseBytes: 5_242_880,
+      maxRedirects: 10,
+    });
+    assert.equal(warnCount("fetch_config_invalid"), 0);
+  });
+
+  it("accepts boundary values (timeout === max_timeout, fractional values, max_redirects = 0)", () => {
+    assert.deepEqual(
+      parseFetchConfig({
+        fetch: {
+          timeout: 1.5,
+          max_timeout: 1.5,
+          max_response_mb: 0.5,
+          max_redirects: 0,
+        },
+      }),
+      {
+        timeoutSeconds: 1.5,
+        maxTimeoutSeconds: 1.5,
+        maxResponseBytes: 524_288,
+        maxRedirects: 0,
+      },
+    );
+    assert.equal(warnCount("fetch_config_invalid"), 0);
+  });
+
+  it("carries fetchConfig through parseCommonConfig", () => {
+    const common = parseCommonConfig({ fetch: valid }, {});
+    assert.deepEqual(common.fetchConfig, {
+      timeoutSeconds: 30,
+      maxTimeoutSeconds: 300,
+      maxResponseBytes: 5_242_880,
+      maxRedirects: 10,
+    });
+    assert.equal(parseCommonConfig({}, {}).fetchConfig, undefined);
   });
 });

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import type { ModeProfile } from "../../../src/core/config-types.js";
+import type {
+  FetchConfig,
+  ModeProfile,
+} from "../../../src/core/config-types.js";
 import type { Capabilities } from "../../../src/core/ports/index.js";
 import type {
   HtmlConverter,
@@ -24,13 +27,22 @@ const keepAll: TruncateHeadFn = (content) => ({
   outputLines: 1,
 });
 
+const DEFAULT_CONFIG: FetchConfig = {
+  timeoutSeconds: 30,
+  maxTimeoutSeconds: 300,
+  maxResponseBytes: 5 * 1024 * 1024,
+  maxRedirects: 10,
+};
+
 function deps(
   htmlConverter?: HtmlConverter,
   truncateHead?: TruncateHeadFn,
+  fetchConfig?: FetchConfig,
 ): Partial<Capabilities> {
   return {
     htmlConverter,
     truncateHead,
+    fetchConfig,
   } as unknown as Partial<Capabilities>;
 }
 
@@ -80,7 +92,7 @@ describe("fetch unit registration gate", () => {
     const result = composeForTest(
       FETCH_TOOL_PROFILE,
       [fetchUnit],
-      deps(undefined, keepAll),
+      deps(undefined, keepAll, DEFAULT_CONFIG),
     );
     assert.deepEqual(result.tools, {});
     assert.deepEqual(result.report.skipped, [
@@ -92,7 +104,7 @@ describe("fetch unit registration gate", () => {
     const result = composeForTest(
       FETCH_TOOL_PROFILE,
       [fetchUnit],
-      deps(identity),
+      deps(identity, undefined, DEFAULT_CONFIG),
     );
     assert.deepEqual(result.tools, {});
     assert.deepEqual(result.report.skipped, [
@@ -100,11 +112,23 @@ describe("fetch unit registration gate", () => {
     ]);
   });
 
-  it("contributes exactly one fetch tool once both ports are bound", () => {
+  it("skips the unit and reports fetchConfig when [zoo.fetch] is missing", () => {
     const result = composeForTest(
       FETCH_TOOL_PROFILE,
       [fetchUnit],
       deps(identity, keepAll),
+    );
+    assert.deepEqual(result.tools, {});
+    assert.deepEqual(result.report.skipped, [
+      { name: "fetch", missing: ["fetchConfig"] },
+    ]);
+  });
+
+  it("contributes exactly one fetch tool once all ports are bound", () => {
+    const result = composeForTest(
+      FETCH_TOOL_PROFILE,
+      [fetchUnit],
+      deps(identity, keepAll, DEFAULT_CONFIG),
     );
     const tools = Object.values(result.tools);
     assert.equal(tools.length, 1);
@@ -114,17 +138,38 @@ describe("fetch unit registration gate", () => {
   });
 
   it("never contributes an empty tool set for a selected unit", () => {
-    const contributions = fetchUnit.create(deps(identity, keepAll), facts());
+    const contributions = fetchUnit.create(
+      deps(identity, keepAll, DEFAULT_CONFIG),
+      facts(),
+    );
     assert.equal(contributions.tools.length, 1);
   });
 });
 
 describe("fetch tool argument validation", () => {
-  const tool = createFetchTool(identity, keepAll);
+  const customConfig: FetchConfig = {
+    timeoutSeconds: 15,
+    maxTimeoutSeconds: 120,
+    maxResponseBytes: 1024,
+    maxRedirects: 2,
+  };
+  const tool = createFetchTool(identity, keepAll, customConfig);
+
+  it("reflects configured timeout and maxTimeout in tool schema description", () => {
+    const timeoutArg = tool.args?.timeout as
+      | { description?: string }
+      | undefined;
+    assert.equal(
+      timeoutArg?.description,
+      "请求超时时间（秒），默认 15，最大 120。",
+    );
+  });
 
   it("rejects non-object arguments", async () => {
     const message = /请提供包含 url 字符串参数的对象后重试。/;
+    await assertArgError(tool, undefined, message);
     await assertArgError(tool, null, message);
+    await assertArgError(tool, true, message);
     await assertArgError(tool, ["http://93.184.216.34/"], message);
     await assertArgError(tool, "http://93.184.216.34/", message);
     await assertArgError(tool, 42, message);
@@ -151,10 +196,10 @@ describe("fetch tool argument validation", () => {
     await assertArgError(tool, { url: valid, timeout: "30" }, message);
   });
 
-  it("rejects a timeout above the 300s ceiling", async () => {
-    const message = /timeout 参数不能超过 300 秒/;
+  it("rejects a timeout above the configured maxTimeoutSeconds ceiling", async () => {
+    const message = /timeout 参数不能超过 120 秒/;
     const valid = "http://93.184.216.34/";
-    await assertArgError(tool, { url: valid, timeout: 301 }, message);
+    await assertArgError(tool, { url: valid, timeout: 121 }, message);
     await assertArgError(tool, { url: valid, timeout: 1e9 }, message);
   });
 });
@@ -162,7 +207,11 @@ describe("fetch tool argument validation", () => {
 describe("fetch tool execute", () => {
   it("converts an HTML page through the injected converter", async () => {
     mockFetch(() => htmlResponse("<h1>Hi</h1>", "text/html; charset=utf-8"));
-    const tool = createFetchTool((html) => `MD:${html}`, keepAll);
+    const tool = createFetchTool(
+      (html) => `MD:${html}`,
+      keepAll,
+      DEFAULT_CONFIG,
+    );
 
     const output = await tool.execute({ url: "http://93.184.216.34/" }, CALL);
 
@@ -171,9 +220,13 @@ describe("fetch tool execute", () => {
 
   it("returns plain text verbatim without converting", async () => {
     mockFetch(() => htmlResponse("plain text", "text/plain"));
-    const tool = createFetchTool(() => {
-      throw new Error("converter must not run for text/plain");
-    }, keepAll);
+    const tool = createFetchTool(
+      () => {
+        throw new Error("converter must not run for text/plain");
+      },
+      keepAll,
+      DEFAULT_CONFIG,
+    );
 
     const output = await tool.execute(
       { url: "http://93.184.216.34/note.txt", timeout: 5 },
@@ -185,7 +238,7 @@ describe("fetch tool execute", () => {
 
   it("renders a failed fetch as model-readable error text", async () => {
     mockFetch(() => new Response("not found", { status: 404 }));
-    const tool = createFetchTool(identity, keepAll);
+    const tool = createFetchTool(identity, keepAll, DEFAULT_CONFIG);
 
     const output = await tool.execute(
       { url: "http://93.184.216.34/missing" },
@@ -193,6 +246,63 @@ describe("fetch tool execute", () => {
     );
 
     assert.match(output.text, /status 404/);
+  });
+
+  it("forwards custom config limits (timeout, maxResponseBytes, maxRedirects)", async () => {
+    mockFetch(() => htmlResponse("0123456789", "text/plain"));
+    const smallLimitTool = createFetchTool(identity, keepAll, {
+      timeoutSeconds: 0.02,
+      maxTimeoutSeconds: 60,
+      maxResponseBytes: 4,
+      maxRedirects: 1,
+    });
+
+    const sizeOut = await smallLimitTool.execute(
+      { url: "http://93.184.216.34/big" },
+      CALL,
+    );
+    assert.match(sizeOut.text, /size limit/);
+
+    mockFetch(
+      () =>
+        new Response("", {
+          status: 302,
+          headers: { location: "http://93.184.216.35/next" },
+        }),
+    );
+    const noRedirectTool = createFetchTool(identity, keepAll, {
+      timeoutSeconds: 10,
+      maxTimeoutSeconds: 60,
+      maxResponseBytes: 1024,
+      maxRedirects: 0,
+    });
+    const redirectOut = await noRedirectTool.execute(
+      { url: "http://93.184.216.34/redir" },
+      CALL,
+    );
+    assert.match(redirectOut.text, /Too many redirects \(more than 0\)/);
+
+    globalThis.fetch = ((
+      _input: Parameters<typeof fetch>[0],
+      init?: RequestInit,
+    ) =>
+      new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      })) as typeof fetch;
+    const shortTimeoutTool = createFetchTool(identity, keepAll, {
+      timeoutSeconds: 0.015,
+      maxTimeoutSeconds: 60,
+      maxResponseBytes: 1024,
+      maxRedirects: 1,
+    });
+    const timeoutOut = await shortTimeoutTool.execute(
+      { url: "http://93.184.216.34/slow" },
+      CALL,
+    );
+    assert.match(timeoutOut.text, /timed out after 15ms/);
   });
 
   it("forwards the caller abort signal to the request", async () => {
@@ -210,7 +320,7 @@ describe("fetch tool execute", () => {
       );
     }) as typeof fetch;
 
-    const tool = createFetchTool(identity, keepAll);
+    const tool = createFetchTool(identity, keepAll, DEFAULT_CONFIG);
     const controller = new AbortController();
     controller.abort();
 

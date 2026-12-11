@@ -126,6 +126,55 @@ describe("validateRemoteUrl IPv6 literals", () => {
     }
   });
 
+  it("rejects RFC 6666 discard-only 0100::/64 without blocking adjacent prefixes", async () => {
+    for (const ip of ["0100::1", "0100:0:0:0:ffff::1"]) {
+      await assert.rejects(
+        () => validateRemoteUrl(`http://[${ip}]/`),
+        (err: unknown) => err instanceof SsrfError,
+        `expected ${ip} to be rejected`,
+      );
+    }
+
+    for (const [ip, expectedHost] of [
+      ["0100:0:1:0::1", "[100:0:1::1]"],
+      ["0100:0:0:1::1", "[100:0:0:1::1]"],
+    ]) {
+      const url = await validateRemoteUrl(`http://[${ip}]/`);
+      assert.equal(url.hostname, expectedHost);
+    }
+  });
+
+  it("rejects ::1 loopback without matching non-zero middle groups", async () => {
+    const url = await validateRemoteUrl("http://[0:0:1::1]/");
+    assert.equal(url.hostname, "[0:0:1::1]");
+  });
+
+  it("rejects Teredo 2001::/32 without blocking public 2001::/16 addresses", async () => {
+    for (const ip of ["2001::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2"]) {
+      await assert.rejects(
+        () => validateRemoteUrl(`http://[${ip}]/`),
+        (err: unknown) => err instanceof SsrfError,
+        `expected ${ip} to be rejected`,
+      );
+    }
+
+    const url = await validateRemoteUrl("http://[2001:4860:4860::8888]/");
+    assert.equal(url.hostname, "[2001:4860:4860::8888]");
+  });
+
+  it("rejects RFC 5180 benchmarking 2001:2::/48 without blocking 2001:2:1::1", async () => {
+    for (const ip of ["2001:2::1", "2001:2:0:ffff::1"]) {
+      await assert.rejects(
+        () => validateRemoteUrl(`http://[${ip}]/`),
+        (err: unknown) => err instanceof SsrfError,
+        `expected ${ip} to be rejected`,
+      );
+    }
+
+    const url = await validateRemoteUrl("http://[2001:2:1::1]/");
+    assert.equal(url.hostname, "[2001:2:1::1]");
+  });
+
   it("accepts public IPv6 literals", async () => {
     const url = await validateRemoteUrl("http://[2606:4700:4700::1111]/");
     assert.equal(url.hostname, "[2606:4700:4700::1111]");

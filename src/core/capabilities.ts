@@ -10,6 +10,7 @@ export function configCapabilities(
     contextConfig: common.contextConfig,
     continuationConfig: common.continuationConfig,
     autoDebugConfig: common.autoDebugConfig,
+    fetchConfig: common.fetchConfig,
     agentModes: common.agentModes,
     agentPermissions: common.agentPermissions,
   };

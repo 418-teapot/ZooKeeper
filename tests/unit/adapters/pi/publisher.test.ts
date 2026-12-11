@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { createPiProcessState } from "../../../../src/adapters/pi/process.js";
 import { createPiRuntime } from "../../../../src/adapters/pi/publisher.js";
+import { createContextRuntime } from "../../../../src/core/context/runtime.js";
 import {
   MAIN_ORIGIN,
   type RuntimeOrigin,
@@ -10,12 +13,18 @@ import {
 } from "../../../../src/core/runtime.js";
 import type { ToolContribution } from "../../../../src/core/unit.js";
 import {
+  _getBufferForTesting,
+  initLogger,
+  log,
+} from "../../../../src/utils/logger.js";
+import {
   MODES_RAW,
   mockApi,
   POLY_ZOO,
   piScope,
   resetPiTestState,
 } from "../../../testkits/pi-wiring.js";
+import { makeTmpDir } from "../../../testkits/tmp.js";
 
 afterEach(resetPiTestState);
 
@@ -249,5 +258,69 @@ describe("createPiRuntime — the runtime owner", () => {
       owner.publisher.prepare(),
       /pi 扩展生命周期作用域已停止/,
     );
+  });
+
+  it("flushes sessionless buffered logs to pi.log when stop runs", async () => {
+    const logDir = makeTmpDir("zoo-pi-stop-host-log");
+    try {
+      initLogger("pi", { logDir });
+      const handle = await start(MAIN_ORIGIN, mockApi());
+      log.warn({ hook: "config", event: "startup_warn" });
+
+      await handle.stop();
+
+      assert.equal(_getBufferForTesting().length, 0);
+      const hostPath = path.join(logDir, "pi.log");
+      assert.ok(fs.existsSync(hostPath), "host fallback log must be flushed");
+      const entries = fs
+        .readFileSync(hostPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.ok(
+        entries.some((entry) => entry.event === "startup_warn"),
+        "startup_warn must be flushed to pi.log",
+      );
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
+  });
+
+  it("flushes buffered session logs even when stopExtension reports errors", async () => {
+    const logDir = makeTmpDir("zoo-pi-stop-session-log");
+    try {
+      initLogger("pi", { logDir });
+      const contextRuntime = createContextRuntime();
+      contextRuntime.release = () => {
+        throw new Error("release boom");
+      };
+      const api = mockApi();
+      const handle = await start(MAIN_ORIGIN, api, { contextRuntime });
+      await (
+        api.handlers.before_agent_start as (
+          evt: unknown,
+          ctx: unknown,
+        ) => Promise<unknown>
+      )(
+        { messageType: "user", systemPrompt: "base" },
+        { sessionManager: { getSessionId: () => "s1" } },
+      );
+      log.warn({ hook: "config", event: "early_warn", sessionId: "s1" });
+
+      const report = await handle.stop();
+
+      assert.equal(report.errors.length, 1);
+      assert.equal(_getBufferForTesting().length, 0);
+      const shardPath = path.join(logDir, "pi-s1.log");
+      assert.ok(fs.existsSync(shardPath), "session shard must be flushed");
+      const entries = fs
+        .readFileSync(shardPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.ok(entries.some((entry) => entry.event === "early_warn"));
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
   });
 });

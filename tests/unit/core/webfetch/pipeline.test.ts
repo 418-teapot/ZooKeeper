@@ -52,6 +52,12 @@ function assertOk(
 
 const identity: HtmlConverter = (html) => html;
 
+const BASE_LIMITS = {
+  timeoutMs: 30_000,
+  maxBytes: 5 * 1024 * 1024,
+  maxRedirects: 10,
+} as const;
+
 const mockTruncate: TruncateHeadFn = (content) => {
   const maxLines = 2000;
   const maxBytes = 50 * 1024;
@@ -88,6 +94,7 @@ describe("fetchWebContent SSRF pre-check", () => {
   it("blocks localhost without issuing a request", async () => {
     mockFetch(() => makeResponse("nope"));
     const result = await fetchWebContent("http://localhost/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -100,6 +107,7 @@ describe("fetchWebContent SSRF pre-check", () => {
   it("blocks the cloud metadata address", async () => {
     mockFetch(() => makeResponse("nope"));
     const result = await fetchWebContent("http://169.254.169.254/latest/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -111,6 +119,7 @@ describe("fetchWebContent SSRF pre-check", () => {
   it("blocks private DNS resolutions", async () => {
     mockFetch(() => makeResponse("nope"));
     const result = await fetchWebContent("http://internal.example.com/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -124,6 +133,7 @@ describe("fetchWebContent SSRF pre-check", () => {
   it("prefixes failures with the requested URL", async () => {
     mockFetch(() => makeResponse("nope"));
     const result = await fetchWebContent("http://127.0.0.1/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -145,6 +155,7 @@ describe("fetchWebContent content conversion", () => {
     );
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -166,6 +177,7 @@ describe("fetchWebContent content conversion", () => {
     mockFetch(() => makeResponse("plain text", { contentType: "text/plain" }));
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -184,6 +196,7 @@ describe("fetchWebContent content conversion", () => {
     );
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -200,6 +213,7 @@ describe("fetchWebContent content conversion", () => {
     mockFetch(() => makeResponse("# Title", { contentType: "text/markdown" }));
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -215,6 +229,7 @@ describe("fetchWebContent content conversion", () => {
     );
 
     const result = await fetchWebContent("http://93.184.216.34/doc.pdf", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -239,6 +254,7 @@ describe("fetchWebContent redirects", () => {
     });
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -259,6 +275,7 @@ describe("fetchWebContent redirects", () => {
     });
 
     const result = await fetchWebContent("http://93.184.216.34/a/b", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -277,6 +294,7 @@ describe("fetchWebContent redirects", () => {
     );
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -293,6 +311,7 @@ describe("fetchWebContent redirects", () => {
     );
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -309,6 +328,7 @@ describe("fetchWebContent redirects", () => {
     );
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -320,10 +340,29 @@ describe("fetchWebContent redirects", () => {
     assert.match(result.output, /Too many redirects/);
   });
 
+  it("blocks redirects when maxRedirects is 0", async () => {
+    mockFetch(() =>
+      makeResponse("", { status: 302, location: "http://93.184.216.35/next" }),
+    );
+
+    const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
+      converter: identity,
+      truncate: mockTruncate,
+      tmpDir: makeTempDir(),
+      maxRedirects: 0,
+    });
+
+    assert.equal(result.ok, false);
+    assert.equal(calls.length, 1);
+    assert.match(result.output, /Too many redirects \(more than 0\)/);
+  });
+
   it("errors when a redirect has no Location header", async () => {
     mockFetch(() => makeResponse("", { status: 302 }));
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -335,11 +374,12 @@ describe("fetchWebContent redirects", () => {
 });
 
 describe("fetchWebContent response limits", () => {
-  it("rejects bodies larger than the 5MB default limit", async () => {
+  it("rejects bodies larger than the configured byte limit", async () => {
     const oversized = "a".repeat(5 * 1024 * 1024 + 1);
     mockFetch(() => makeResponse(oversized, { contentType: "text/plain" }));
 
     const result = await fetchWebContent("http://93.184.216.34/big", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -353,6 +393,7 @@ describe("fetchWebContent response limits", () => {
     mockFetch(() => makeResponse("0123456789", { contentType: "text/plain" }));
 
     const result = await fetchWebContent("http://93.184.216.34/", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -367,6 +408,7 @@ describe("fetchWebContent response limits", () => {
     mockFetch(() => makeResponse("not found", { status: 404 }));
 
     const result = await fetchWebContent("http://93.184.216.34/missing", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -385,6 +427,7 @@ describe("fetchWebContent truncation", () => {
     mockFetch(() => makeResponse(body, { contentType: "text/plain" }));
 
     const result = await fetchWebContent("http://93.184.216.34/long", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: dir,
@@ -408,6 +451,7 @@ describe("fetchWebContent truncation", () => {
     mockFetch(() => makeResponse("short", { contentType: "text/plain" }));
 
     const result = await fetchWebContent("http://93.184.216.34/short", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: dir,
@@ -417,6 +461,29 @@ describe("fetchWebContent truncation", () => {
     assert.equal(result.truncated, false);
     assert.equal(result.fullContentPath, undefined);
     assert.equal(result.output, "short");
+  });
+
+  it("leaves existing temp files untouched when persisting truncated content", async () => {
+    const dir = makeTempDir();
+    const older = join(dir, "zoo-fetch-aaaaaaaaaaaaaaaa.md");
+    writeFileSync(older, "old");
+    const past = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    utimesSync(older, past, past);
+
+    const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`);
+    mockFetch(() =>
+      makeResponse(lines.join("\n"), { contentType: "text/plain" }),
+    );
+
+    const result = await fetchWebContent("http://93.184.216.34/long", {
+      ...BASE_LIMITS,
+      converter: identity,
+      truncate: mockTruncate,
+      tmpDir: dir,
+    });
+
+    assertOk(result);
+    assert.equal(existsSync(older), true, "existing temp file must remain");
   });
 });
 
@@ -432,6 +499,7 @@ describe("fetchWebContent charset decoding", () => {
       )) as typeof fetch;
 
     const result = await fetchWebContent("http://93.184.216.34/gbk", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -456,6 +524,7 @@ describe("fetchWebContent charset decoding", () => {
       )) as typeof fetch;
 
     const result = await fetchWebContent("http://93.184.216.34/gbk.html", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -476,6 +545,7 @@ describe("fetchWebContent charset decoding", () => {
       )) as typeof fetch;
 
     const result = await fetchWebContent("http://93.184.216.34/x", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -493,6 +563,7 @@ describe("fetchWebContent missing content type", () => {
       Promise.resolve(new Response(body, { status: 200 }))) as typeof fetch;
 
     const result = await fetchWebContent("http://93.184.216.34/blob", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -508,6 +579,7 @@ describe("fetchWebContent missing content type", () => {
       Promise.resolve(new Response(body, { status: 200 }))) as typeof fetch;
 
     const result = await fetchWebContent("http://93.184.216.34/plain", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -545,6 +617,7 @@ describe("fetchWebContent timeouts and aborts", () => {
       Promise.resolve(dripResponse(init))) as typeof fetch;
 
     const result = await fetchWebContent("http://93.184.216.34/slow", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -562,6 +635,7 @@ describe("fetchWebContent timeouts and aborts", () => {
 
     setTimeout(() => controller.abort(), 5);
     const result = await fetchWebContent("http://93.184.216.34/slow", {
+      ...BASE_LIMITS,
       converter: identity,
       truncate: mockTruncate,
       tmpDir: makeTempDir(),
@@ -571,35 +645,5 @@ describe("fetchWebContent timeouts and aborts", () => {
 
     assert.equal(result.ok, false);
     assert.match(result.output, /aborted/i);
-  });
-});
-
-describe("fetchWebContent temp file retention", () => {
-  it("sweeps stale zoo-fetch files, keeping fresh and unrelated files", async () => {
-    const dir = makeTempDir();
-    const stale = join(dir, "zoo-fetch-aaaaaaaaaaaaaaaa.md");
-    const fresh = join(dir, "zoo-fetch-bbbbbbbbbbbbbbbb.md");
-    const unrelated = join(dir, "keep.txt");
-    writeFileSync(stale, "old");
-    writeFileSync(fresh, "new");
-    writeFileSync(unrelated, "keep");
-    const past = new Date(Date.now() - 25 * 60 * 60 * 1000);
-    utimesSync(stale, past, past);
-
-    const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`);
-    mockFetch(() =>
-      makeResponse(lines.join("\n"), { contentType: "text/plain" }),
-    );
-
-    const result = await fetchWebContent("http://93.184.216.34/long", {
-      converter: identity,
-      truncate: mockTruncate,
-      tmpDir: dir,
-    });
-
-    assertOk(result);
-    assert.equal(existsSync(stale), false, "stale temp file should be swept");
-    assert.equal(existsSync(fresh), true, "fresh temp file should be kept");
-    assert.equal(existsSync(unrelated), true, "unrelated file should be kept");
   });
 });

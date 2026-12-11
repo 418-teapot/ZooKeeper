@@ -410,16 +410,20 @@ export function createPiEventHandlers(
     hasSettledHandlers: deps.hasSettledHandlers,
     hasGateHandlers: deps.composed.gate !== null,
     async sessionShutdown(evt?, _ctx?) {
-      const report = await deps.stopExtension(evt);
-      for (const failure of report.errors) {
-        log.warn({
-          hook: "lifecycle",
-          event: "cleanup_failed",
-          sessionId: failure.sessionID,
-          scope: failure.scope,
-          service: failure.service,
-          error: String(failure.error),
-        });
+      try {
+        const report = await deps.stopExtension(evt);
+        for (const failure of report.errors) {
+          log.warn({
+            hook: "lifecycle",
+            event: "cleanup_failed",
+            sessionId: failure.sessionID,
+            scope: failure.scope,
+            service: failure.service,
+            error: String(failure.error),
+          });
+        }
+      } finally {
+        flushLogs();
       }
     },
     async agentEnd(evt?, ctx?) {

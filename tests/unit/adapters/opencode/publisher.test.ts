@@ -1,16 +1,34 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { openCodeProcessState } from "../../../../src/adapters/opencode/process.js";
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import {
+  _resetOpenCodeProcessStateForTesting,
+  openCodeProcessState,
+} from "../../../../src/adapters/opencode/process.js";
 import { createOpenCodeRuntime } from "../../../../src/adapters/opencode/publisher.js";
 import { createConfigScope } from "../../../../src/core/config-snapshot.js";
+import { createContextRuntime } from "../../../../src/core/context/runtime.js";
 import { MAIN_ORIGIN, startRuntime } from "../../../../src/core/runtime.js";
 import { buildPlugin } from "../../../../src/opencode.js";
+import {
+  _getBufferForTesting,
+  _resetForTesting,
+  initLogger,
+  log,
+} from "../../../../src/utils/logger.js";
 import {
   POLY_RAW,
   POLY_ZOO,
   polyHostConfig,
   withHostConfig,
 } from "../../../testkits/config.js";
+import { makeTmpDir } from "../../../testkits/tmp.js";
+
+afterEach(() => {
+  _resetForTesting();
+  _resetOpenCodeProcessStateForTesting();
+});
 
 function hostInput(): { client: Record<string, any>; directory: string } {
   return { client: withHostConfig({}), directory: "/workspace" };
@@ -120,5 +138,84 @@ describe("createOpenCodeRuntime — the runtime owner", () => {
     );
 
     await assert.rejects(owner.publisher.prepare(), /已停止/);
+  });
+
+  it("flushes cleanup_failed warnings and buffered logs on dispose", async () => {
+    const logDir = makeTmpDir("zoo-opencode-dispose-log");
+    try {
+      initLogger("opencode", { logDir });
+      const contextRuntime = createContextRuntime();
+      contextRuntime.release = () => {
+        throw new Error("release boom");
+      };
+      const owner = polyRuntime({ contextRuntime });
+      const handle = await startRuntime({
+        scope: createConfigScope(POLY_ZOO, POLY_RAW),
+        origin: MAIN_ORIGIN,
+        createRuntime: () => owner,
+      });
+
+      await handle.publication.event({
+        event: {
+          type: "session.created",
+          properties: { info: { id: "s1" } },
+        },
+      });
+      log.warn({ hook: "config", event: "early_warn" });
+
+      const report = await handle.publication.dispose();
+
+      assert.equal(report.errors.length, 1);
+      assert.equal(_getBufferForTesting().length, 0);
+      const shardPath = path.join(logDir, "opencode-s1.log");
+      assert.ok(fs.existsSync(shardPath), "session shard must be flushed");
+      const entries = fs
+        .readFileSync(shardPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.ok(entries.some((entry) => entry.event === "early_warn"));
+      assert.ok(
+        entries.some(
+          (entry) =>
+            entry.event === "cleanup_failed" &&
+            entry.sessionId === "s1" &&
+            entry.service === "sessionResources",
+        ),
+      );
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
+  });
+
+  it("flushes sessionless buffered logs to opencode.log when dispose runs without a session", async () => {
+    const logDir = makeTmpDir("zoo-opencode-dispose-host-log");
+    try {
+      initLogger("opencode", { logDir });
+      const owner = polyRuntime();
+      const handle = await startRuntime({
+        scope: createConfigScope(POLY_ZOO, POLY_RAW),
+        origin: MAIN_ORIGIN,
+        createRuntime: () => owner,
+      });
+      log.warn({ hook: "config", event: "startup_warn" });
+
+      await handle.publication.dispose();
+
+      assert.equal(_getBufferForTesting().length, 0);
+      const hostPath = path.join(logDir, "opencode.log");
+      assert.ok(fs.existsSync(hostPath), "host fallback log must be flushed");
+      const entries = fs
+        .readFileSync(hostPath, "utf-8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      assert.deepEqual(
+        entries.map((entry) => entry.event),
+        ["startup_warn"],
+      );
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
   });
 });

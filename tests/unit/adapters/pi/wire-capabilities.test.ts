@@ -392,6 +392,25 @@ describe("composePi — fetch converter & session agent resolution", () => {
     });
     assert.deepEqual(noLoader.composed.tools, {});
 
+    const noFetchConfig = await compose(
+      piScope(
+        {
+          ...FETCH_ZOO,
+          fetch: undefined,
+        },
+        MODES_RAW,
+      ),
+      {
+        loadHtmlConverter: () => converter,
+        truncateHead: truncate,
+      },
+    );
+    assert.deepEqual(noFetchConfig.composed.tools, {});
+    assert.deepEqual(
+      noFetchConfig.composed.report.skipped.filter((s) => s.name === "fetch"),
+      [{ name: "fetch", missing: ["fetchConfig"] }],
+    );
+
     let probes = 0;
     const noProfile = await compose(piScope({}, MODES_RAW), {
       loadHtmlConverter: () => {

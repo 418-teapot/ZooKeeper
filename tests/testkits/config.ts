@@ -12,6 +12,12 @@ import { REGISTRY } from "../../src/registry.js";
 import { assembleForTest } from "./compose.js";
 
 export const POLY_ZOO: Record<string, unknown> = {
+  fetch: {
+    timeout: 30,
+    max_timeout: 300,
+    max_response_mb: 5,
+    max_redirects: 10,
+  },
   context: {
     active_messages: 20,
     active_tokens: 20000,
