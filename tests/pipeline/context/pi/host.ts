@@ -19,13 +19,10 @@ import type { Capabilities } from "../../../../src/core/ports/index.js";
 import type { ToolHost } from "../../../../src/core/ports/tool-host.js";
 import type { TransformContribution } from "../../../../src/core/unit.js";
 import { REGISTRY } from "../../../../src/registry.js";
-import { composeForTest } from "../../../../src/testkits/compose.js";
-import {
-  callFor,
-  permitFor,
-} from "../../../../src/testkits/context-runtime.js";
 import { createCompressTool } from "../../../../src/tools/compress.js";
 import { createDecompressTool } from "../../../../src/tools/decompress.js";
+import { composeForTest } from "../../../testkits/compose.js";
+import { callFor, permitFor } from "../../../testkits/context-runtime.js";
 import type { PipelineSandbox } from "../sandbox.js";
 import type {
   CompressionPlan,

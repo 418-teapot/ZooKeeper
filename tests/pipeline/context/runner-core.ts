@@ -5,7 +5,7 @@ import type { ContextPruningConfig } from "../../../src/core/config-types.js";
 import type { ContextRuntime } from "../../../src/core/context/runtime.js";
 import { contentFingerprint } from "../../../src/core/context/spanhash.js";
 import { type Mark, markKey } from "../../../src/core/context/state.js";
-import { permitFor } from "../../../src/testkits/context-runtime.js";
+import { permitFor } from "../../testkits/context-runtime.js";
 import { compareSnapshots } from "../framework/compare.js";
 import type {
   PipelineHost,

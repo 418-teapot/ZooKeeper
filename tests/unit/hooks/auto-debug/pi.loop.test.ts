@@ -1,0 +1,505 @@
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+  _resetPiProcessStateForTesting,
+  createPiProcessState,
+} from "../../../../src/adapters/pi/process.js";
+import type { PiBoundaryResult } from "../../../../src/adapters/pi/types.js";
+import type { ZdebugExec } from "../../../../src/core/ports/autodebug.js";
+import { CONTINUATION_PROMPT } from "../../../../src/hooks/todo-continuation/decide.js";
+import {
+  _getBufferForTesting,
+  _resetForTesting,
+} from "../../../../src/utils/logger.js";
+import {
+  type CaseFixture,
+  createCaseFixture,
+  requireZdebugBinary,
+  zdebugExec,
+} from "../../../testkits/auto-debug.js";
+import {
+  mockApi,
+  piScope,
+  startPi,
+  startPiRuntime,
+} from "../../../testkits/pi-wiring.js";
+import { makeTmpDir } from "../../../testkits/tmp.js";
+
+afterEach(() => {
+  _resetForTesting();
+  _resetPiProcessStateForTesting();
+});
+
+function settleCtx(sessionID: string, branch: unknown[] = []) {
+  return {
+    sessionManager: {
+      getSessionId: () => sessionID,
+      getBranch: () => branch,
+    },
+  };
+}
+
+async function settle(
+  handlers: Awaited<ReturnType<typeof startPi>>,
+  evt: unknown,
+  ctx: unknown,
+  outcome: "completed" | "aborted" | "error" = "completed",
+): Promise<PiBoundaryResult> {
+  await handlers.agentEnd(evt, ctx);
+  return handlers.beforeSettle({ type: "agent_before_settle", outcome }, ctx);
+}
+
+interface WakeEntry {
+  type: "custom_message";
+  customType: string;
+  display: boolean;
+  content: string;
+}
+
+function wakes(result: PiBoundaryResult): WakeEntry[] {
+  return (result.entries ?? []) as unknown as WakeEntry[];
+}
+
+function runEnded(messages: unknown[]) {
+  return { type: "agent_end", messages };
+}
+
+const TOOL_CALL = {
+  type: "toolCall",
+  id: "call-bash",
+  name: "bash",
+  arguments: {},
+};
+const RUN_ENDED = runEnded([
+  { role: "assistant", stopReason: "stop", content: [TOOL_CALL] },
+]);
+const TEXT_ONLY_RUN = runEnded([
+  { role: "user", content: "continue" },
+  {
+    role: "assistant",
+    stopReason: "stop",
+    content: [{ type: "text", text: "Done." }],
+  },
+]);
+
+const ACTIVE_BRANCH = [
+  {
+    message: {
+      role: "toolResult",
+      toolName: "todo",
+      details: {
+        op: "init",
+        phases: [
+          {
+            name: "Implement",
+            tasks: [{ content: "Wire source", status: "in_progress" }],
+          },
+        ],
+      },
+    },
+  },
+];
+
+const RAW_AGENTS = { agent: { dolphin: { mode: "primary" } } };
+
+const ZOO = {
+  mode: {
+    poly: {
+      agents: ["dolphin"],
+      skills: [],
+      hooks: ["todo-continuation"],
+      tools: [],
+      commands: [],
+    },
+  },
+  continuation: { max_wakes: 3 },
+};
+
+const ZOO_LIMIT_1 = { ...ZOO, continuation: { max_wakes: 1 } };
+const ZOO_LIMIT_2 = { ...ZOO, continuation: { max_wakes: 2 } };
+
+describe("startPi — host settle wiring and interlocks", () => {
+  it("returns wake boundary entry with continue=true and preserves prior entries", async () => {
+    const handlers = await startPi(piScope(ZOO, RAW_AGENTS), mockApi() as any);
+    assert.equal(handlers.hasSettledHandlers, true);
+
+    const ctx = settleCtx("sess-1", ACTIVE_BRANCH);
+    const result = await settle(handlers, RUN_ENDED, ctx);
+    assert.equal(result.continue, true);
+    const [entry] = wakes(result);
+    assert.equal(entry.type, "custom_message");
+    assert.equal(entry.customType, "zoo-loop-wake");
+    assert.equal(entry.display, true);
+    assert.ok(entry.content.startsWith(CONTINUATION_PROMPT));
+    assert.ok(entry.content.includes("Wire source"));
+
+    const prior = { type: "custom", customType: "other-ext", data: 1 };
+    const chained = await handlers.beforeSettle(
+      { type: "agent_before_settle", outcome: "completed", entries: [prior] },
+      ctx,
+    );
+    assert.deepEqual(chained.entries?.[0], prior);
+    assert.equal(wakes(chained).length, 2);
+  });
+
+  for (const [label, outcome, stopReason] of [
+    ["aborted", "aborted", "aborted"],
+    ["error", "error", "stop"],
+  ] as const) {
+    it(`stays silent on ${label} outcome`, async () => {
+      const handlers = await startPi(
+        piScope(ZOO, RAW_AGENTS),
+        mockApi() as any,
+      );
+      const result = await settle(
+        handlers,
+        { type: "agent_end", messages: [{ role: "assistant", stopReason }] },
+        settleCtx(`sess-${label}`, ACTIVE_BRANCH),
+        outcome,
+      );
+      assert.equal(wakes(result).length, 0);
+    });
+  }
+
+  it("stays silent for unidentifiable session or stale ctx without logging settle_failed", async () => {
+    const handlers = await startPi(piScope(ZOO, RAW_AGENTS), mockApi() as any);
+    const emptyId = await settle(
+      handlers,
+      RUN_ENDED,
+      settleCtx("", ACTIVE_BRANCH),
+    );
+    assert.equal(wakes(emptyId).length, 0);
+
+    const staleCtx = {
+      get sessionManager(): never {
+        throw new Error("stale ctx");
+      },
+    };
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, staleCtx)).length, 0);
+    assert.deepEqual(
+      _getBufferForTesting().filter((e) => e.event === "settle_failed"),
+      [],
+    );
+  });
+
+  it("tracks uiPromptStart per session and resets stale depth on sessionStart without resetting budget", async () => {
+    const handlers = await startPi(
+      piScope(ZOO_LIMIT_1, RAW_AGENTS),
+      mockApi() as any,
+    );
+    const prompting = settleCtx("sess-a", ACTIVE_BRANCH);
+    const idle = settleCtx("sess-b", ACTIVE_BRANCH);
+
+    await handlers.agentEnd(RUN_ENDED, prompting);
+    await handlers.agentEnd(RUN_ENDED, idle);
+    await handlers.uiPromptStart({ type: "ui_prompt_start" }, prompting);
+
+    assert.equal(
+      wakes(
+        await handlers.beforeSettle(
+          { type: "agent_before_settle", outcome: "completed" },
+          idle,
+        ),
+      ).length,
+      1,
+    );
+    assert.equal(
+      wakes(
+        await handlers.beforeSettle(
+          { type: "agent_before_settle", outcome: "completed" },
+          prompting,
+        ),
+      ).length,
+      0,
+    );
+
+    await handlers.sessionStart({ type: "session_start" }, prompting);
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, prompting)).length, 1);
+
+    await handlers.sessionStart({ type: "session_start" }, prompting);
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, prompting)).length, 0);
+  });
+
+  it("resets budget and lock on user messageType, but keeps budget spent on custom", async () => {
+    const handlers = await startPi(
+      piScope(ZOO_LIMIT_1, RAW_AGENTS),
+      mockApi() as any,
+    );
+    const c = settleCtx("sess-turn", ACTIVE_BRANCH);
+
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 1);
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 0);
+
+    await handlers.beforeAgentStart(
+      { messageType: "custom", systemPrompt: "base" },
+      c,
+    );
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 0);
+
+    await handlers.beforeAgentStart(
+      { messageType: "user", systemPrompt: "base" },
+      c,
+    );
+    assert.equal(wakes(await settle(handlers, TEXT_ONLY_RUN, c)).length, 1);
+  });
+
+  it("scopes activity after last user boundary and drives awaiting-progress lock", async () => {
+    const handlers = await startPi(
+      piScope(ZOO_LIMIT_2, RAW_AGENTS),
+      mockApi() as any,
+    );
+    const c = settleCtx("sess-activity", ACTIVE_BRANCH);
+
+    assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 1);
+    const textTailAfterWork = runEnded([
+      { role: "user", content: "do work" },
+      { role: "assistant", stopReason: "stop", content: [TOOL_CALL] },
+      { role: "user", content: "anything left?" },
+      {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: "Complete." }],
+      },
+    ]);
+    assert.equal(wakes(await settle(handlers, textTailAfterWork, c)).length, 0);
+
+    const readTurn = runEnded([
+      { role: "user", content: "continue" },
+      {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "toolCall", id: "c2", name: "read", arguments: {} }],
+      },
+    ]);
+    assert.equal(wakes(await settle(handlers, readTurn, c)).length, 1);
+  });
+
+  for (const [label, zoo] of [
+    ["no settled hooks", { mode: { poly: { ...ZOO.mode.poly, hooks: [] } } }],
+    ["missing continuation config", { mode: { poly: { ...ZOO.mode.poly } } }],
+  ] as const) {
+    it(`is inert when ${label}`, async () => {
+      const handlers = await startPi(
+        piScope(zoo, RAW_AGENTS),
+        mockApi() as any,
+      );
+      assert.equal(handlers.hasSettledHandlers, false);
+      const c = settleCtx("sess-off", ACTIVE_BRANCH);
+      await handlers.beforeAgentStart(
+        { messageType: "user", systemPrompt: "base" },
+        c,
+      );
+      await handlers.sessionStart({ type: "session_start" }, c);
+      assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 0);
+    });
+  }
+
+  it("releases scope on sessionShutdown and skips judge in subagent runtime", async () => {
+    const main = await startPi(piScope(ZOO, RAW_AGENTS), mockApi() as any);
+    const c = settleCtx("sess-shutdown", ACTIVE_BRANCH);
+    assert.equal(wakes(await settle(main, RUN_ENDED, c)).length, 1);
+    await main.sessionShutdown({ type: "session_shutdown", reason: "quit" });
+    assert.deepEqual(await settle(main, RUN_ENDED, c), {});
+
+    const child = (
+      await startPiRuntime(
+        piScope(ZOO, RAW_AGENTS),
+        mockApi() as any,
+        undefined,
+        createPiProcessState(),
+        { kind: "subagent", agent: "lynx" },
+      )
+    ).publication;
+    assert.equal(child.hasSettledHandlers, true);
+    assert.deepEqual(
+      await settle(child, RUN_ENDED, settleCtx("sess-sub", ACTIVE_BRANCH)),
+      {},
+    );
+  });
+});
+
+function autoDebugZoo(maxWakes = 3) {
+  return {
+    mode: {
+      poly: {
+        agents: ["dolphin"],
+        skills: [],
+        hooks: ["auto-debug"],
+        tools: [],
+        commands: [],
+      },
+    },
+    autodebug: { max_wakes: maxWakes },
+  };
+}
+
+describe("startPi — auto-debug end to end", () => {
+  beforeEach(() => {
+    requireZdebugBinary();
+  });
+
+  async function handlersFor(fixture: CaseFixture, maxWakes = 3) {
+    return startPi(
+      piScope(autoDebugZoo(maxWakes), RAW_AGENTS),
+      mockApi() as any,
+      {
+        directory: fixture.workspace,
+        zdebugExec,
+      },
+    );
+  }
+
+  for (const [label, verifyCommand, expectedWakes] of [
+    ["converges silently on exit 0", "exit 0", 0],
+    ["wakes with re-run verdict on exit 1", "exit 1", 1],
+    ["silences verify-error on exit 3", "exit 3", 0],
+  ] as const) {
+    it(label, async () => {
+      const fixture = await createCaseFixture({ verifyCommand });
+      try {
+        const handlers = await handlersFor(fixture);
+        const result = await settle(handlers, RUN_ENDED, settleCtx("ad-e2e"));
+        const entries = wakes(result);
+        assert.equal(entries.length, expectedWakes);
+        if (expectedWakes > 0) {
+          assert.equal(entries[0].customType, "zoo-loop-wake");
+          assert.ok(entries[0].content.includes("判据重跑结果"));
+          assert.ok(
+            entries[0].content.includes(".zoo/debug/CASE-1/summary.md"),
+          );
+          assert.equal(result.continue, true);
+        }
+      } finally {
+        fixture.dispose();
+      }
+    });
+  }
+
+  it("stops waking once auto-debug budget is spent and honors abort interlock", async () => {
+    const fixture = await createCaseFixture({ verifyCommand: "exit 1" });
+    try {
+      const handlers = await handlersFor(fixture, 1);
+      const c = settleCtx("ad-budget");
+      assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 1);
+      assert.equal(wakes(await settle(handlers, RUN_ENDED, c)).length, 0);
+
+      const aborted = await settle(
+        handlers,
+        {
+          type: "agent_end",
+          messages: [{ role: "assistant", stopReason: "aborted" }],
+        },
+        settleCtx("ad-aborted"),
+        "aborted",
+      );
+      assert.equal(wakes(aborted).length, 0);
+    } finally {
+      fixture.dispose();
+    }
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+async function flushMicrotasks(turns = 20): Promise<void> {
+  for (let i = 0; i < turns; i += 1) await Promise.resolve();
+}
+
+const OPEN_CASE_REPORT = {
+  stdout: JSON.stringify({
+    ok: true,
+    result: {
+      case_id: "CASE-1",
+      lifecycle: "OPEN",
+      verify: { experiment: "EX-001", timeout_ms: 60_000 },
+    },
+  }),
+  stderr: "",
+  exitCode: 0,
+};
+
+describe("startPi — settle cancellation", () => {
+  it("commits no entry when sessionShutdown cancels mid-strategy", async () => {
+    const workspace = makeTmpDir("zoo-pi-loop-cancel");
+    mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
+    try {
+      const entered = deferred<void>();
+      const gate = deferred<void>();
+      const execCalls: string[][] = [];
+      const exec: ZdebugExec = async (args) => {
+        execCalls.push([...args]);
+        entered.resolve();
+        await gate.promise;
+        return OPEN_CASE_REPORT;
+      };
+      const handlers = await startPi(
+        piScope(autoDebugZoo(), RAW_AGENTS),
+        mockApi() as any,
+        { directory: workspace, zdebugExec: exec },
+      );
+      const ctx = settleCtx("ad-cancel");
+      const settling = settle(handlers, RUN_ENDED, ctx);
+      await entered.promise;
+
+      let stopped = false;
+      const stopping = handlers
+        .sessionShutdown(
+          { type: "session_shutdown", reason: "quit" },
+          ctx as any,
+        )
+        .then(() => {
+          stopped = true;
+        });
+      await flushMicrotasks();
+      assert.equal(stopped, false);
+
+      gate.resolve();
+      const boundary = await settling;
+      await stopping;
+
+      assert.deepEqual(wakes(boundary), []);
+      assert.equal(execCalls.length, 1);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("commits the wake of a settle nothing cancelled", async () => {
+    const workspace = makeTmpDir("zoo-pi-loop-commit");
+    mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
+    try {
+      const exec: ZdebugExec = async (args) =>
+        args[1] === "status"
+          ? OPEN_CASE_REPORT
+          : {
+              stdout: JSON.stringify({
+                ok: true,
+                result: { attempt_id: "AT-002", exit_code: 1 },
+              }),
+              stderr: "",
+              exitCode: 0,
+            };
+      const handlers = await startPi(
+        piScope(autoDebugZoo(), RAW_AGENTS),
+        mockApi() as any,
+        { directory: workspace, zdebugExec: exec },
+      );
+      const boundary = await settle(
+        handlers,
+        RUN_ENDED,
+        settleCtx("ad-commit"),
+      );
+      assert.equal(wakes(boundary).length, 1);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+});

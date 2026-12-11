@@ -1,0 +1,601 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { history } from "../../../../src/adapters/opencode/history.js";
+import type {
+  ContextMessageEntry,
+  ContextTokenInfo,
+} from "../../../../src/adapters/opencode/types.js";
+import { canon } from "../../../../src/core/context/canon.js";
+import type {
+  HostMessage,
+  TextRegion,
+} from "../../../../src/core/context/lens.js";
+import {
+  estimateMessageHeuristic,
+  measureMessages,
+} from "../../../../src/core/context/measure.js";
+import {
+  PRUNED_TOOL_ERROR_INPUT_REPLACEMENT,
+  PRUNED_TOOL_OUTPUT_REPLACEMENT,
+} from "../../../../src/core/context/message-parts.js";
+import { computeSpanHash } from "../../../../src/core/context/spanhash.js";
+import {
+  isInjectableRegion,
+  type WritableRegion,
+} from "../../../../src/core/context/writable-regions.js";
+import { _resetForTesting } from "../../../../src/utils/logger.js";
+import { makeMsg } from "../../../testkits/context.js";
+import { textPart, toolPart } from "../../../testkits/opencode-messages.js";
+
+afterEach(() => {
+  _resetForTesting();
+});
+
+interface ToolPartShape {
+  type: string;
+  text?: string;
+  tool?: string;
+  state?: {
+    input?: unknown;
+    output?: unknown;
+    status?: string;
+  };
+}
+
+function reasoningPart(text: string): Record<string, unknown> {
+  return { type: "reasoning", text };
+}
+
+function entry(
+  role: string,
+  parts?: unknown[],
+  tokens?: ContextTokenInfo,
+  ignored?: boolean,
+): ContextMessageEntry {
+  return {
+    info: {
+      role,
+      id: "m1",
+      ...(tokens ? { tokens } : {}),
+      ...(ignored !== undefined ? { ignored } : {}),
+    } as unknown as ContextMessageEntry["info"],
+    parts: (parts ?? []) as unknown as ContextMessageEntry["parts"],
+  };
+}
+
+function regionsOf(entryToMap: ContextMessageEntry): TextRegion[] {
+  return history([entryToMap]).messages[0].regions;
+}
+
+function messagesOf(
+  entries: ContextMessageEntry[] | null | undefined,
+): HostMessage[] {
+  return history(entries).messages;
+}
+
+describe("v1 part → region mapping", () => {
+  it("text part maps to a content region with its text", () => {
+    const [region] = regionsOf(entry("user", [textPart("Hello World")]));
+    assert.equal(region.kind, "content");
+    assert.equal(region.get(), "Hello World");
+  });
+
+  it("multiple text parts map to multiple content regions, order preserved", () => {
+    const regions = regionsOf(
+      entry("user", [textPart("first"), textPart("second"), textPart("third")]),
+    );
+    assert.deepEqual(
+      regions.map((r) => r.kind),
+      ["content", "content", "content"],
+    );
+    assert.deepEqual(
+      regions.map((r) => r.get()),
+      ["first", "second", "third"],
+    );
+  });
+
+  it("reasoning part maps to a thinking region", () => {
+    const [region] = regionsOf(
+      entry("assistant", [reasoningPart("reasoning trace")]),
+    );
+    assert.equal(region.kind, "thinking");
+    assert.equal(region.get(), "reasoning trace");
+  });
+
+  it("tool part maps to adjacent regions paired into the invocation table", () => {
+    const snapshot = history([
+      entry("assistant", [
+        toolPart("bash", "ls", "file1", "running", "call-1"),
+      ]),
+    ]);
+    const [inputRegion, outputRegion] = snapshot.messages[0].regions;
+    assert.equal(inputRegion.kind, "tool-input");
+    assert.equal(outputRegion.kind, "tool-output");
+    assert.equal(inputRegion.get(), "ls");
+    assert.equal(outputRegion.get(), "file1");
+    assert.deepEqual(snapshot.invocations, [
+      {
+        name: "bash",
+        status: "running",
+        input: { ordinal: 0, regionIndex: 0 },
+        output: { ordinal: 0, regionIndex: 1 },
+      },
+    ]);
+    assert.equal(
+      snapshot.byRegion.get("0:1"),
+      snapshot.invocations[0],
+      "the output half resolves through the reverse index",
+    );
+  });
+
+  it("status stays undefined when the tool part carries none", () => {
+    const snapshot = history([
+      entry("assistant", [toolPart("bash", "ls", "out")]),
+    ]);
+    assert.equal(snapshot.invocations[0].status, undefined);
+  });
+
+  it("object tool input is JSON-serialized on get (reference counting parity)", () => {
+    const input = { cmd: "ls" };
+    const output = { stdout: "file1\n" };
+    const [inputRegion, outputRegion] = regionsOf(
+      entry("assistant", [toolPart("bash", input, output)]),
+    );
+    assert.equal(inputRegion.get(), JSON.stringify(input));
+    assert.equal(outputRegion.get(), JSON.stringify(output));
+  });
+
+  it("tool part without state but with text maps to content (reference text counting)", () => {
+    const [region] = regionsOf(
+      entry("assistant", [{ type: "tool", text: "orphan text" }]),
+    );
+    assert.equal(region.kind, "content");
+    assert.equal(region.get(), "orphan text");
+  });
+
+  it("parallel tool calls keep per-call region pairs in order", () => {
+    const regions = regionsOf(
+      entry("assistant", [
+        toolPart("bash", "a", "A"),
+        textPart("interleaved"),
+        toolPart("read", "b.ts", "B"),
+      ]),
+    );
+    assert.deepEqual(
+      regions.map((r) => r.kind),
+      ["tool-input", "tool-output", "content", "tool-input", "tool-output"],
+    );
+    const snapshot = history([
+      entry("assistant", [
+        toolPart("bash", "a", "A"),
+        textPart("interleaved"),
+        toolPart("read", "b.ts", "B"),
+      ]),
+    ]);
+    assert.deepEqual(
+      snapshot.invocations.map((invocation) => [
+        invocation.name,
+        invocation.input.regionIndex,
+        invocation.output?.regionIndex,
+      ]),
+      [
+        ["bash", 0, 1],
+        ["read", 3, 4],
+      ],
+    );
+  });
+
+  it("step-start part without text contributes no region", () => {
+    const regions = regionsOf(entry("assistant", [{ type: "step-start" }]));
+    assert.deepEqual(regions, []);
+  });
+
+  it("non-tool parts with text map to content (step-finish/snapshot/file)", () => {
+    const regions = regionsOf(
+      entry("assistant", [
+        { type: "step-finish", text: "step done" },
+        { type: "snapshot", text: "snapshot body" },
+        { type: "file", path: "a.txt", text: "file content" },
+      ]),
+    );
+    assert.deepEqual(
+      regions.map((r) => r.kind),
+      ["content", "content", "content"],
+    );
+    assert.deepEqual(
+      regions.map((r) => r.get()),
+      ["step done", "snapshot body", "file content"],
+    );
+  });
+
+  it("non-string text field is skipped defensively (no crash)", () => {
+    const regions = regionsOf(
+      entry("user", [
+        { type: "text", text: 42 } as unknown as Record<string, unknown>,
+      ]),
+    );
+    assert.deepEqual(regions, []);
+  });
+
+  it("null part entries are skipped", () => {
+    const regions = regionsOf(
+      entry("user", [null, textPart("hi")] as unknown[]),
+    );
+    assert.equal(regions.length, 1);
+    assert.equal(regions[0].get(), "hi");
+  });
+
+  it("empty parts map to an empty region list", () => {
+    assert.deepEqual(regionsOf(entry("user", [])), []);
+    assert.deepEqual(regionsOf(entry("user")), []);
+  });
+
+  it("role passes through info.role (including system)", () => {
+    assert.equal(messagesOf([entry("user", [textPart("hi")])])[0].role, "user");
+    assert.equal(
+      messagesOf([entry("assistant", [textPart("hi")])])[0].role,
+      "assistant",
+    );
+    assert.equal(
+      messagesOf([entry("system", [textPart("sys")])])[0].role,
+      "system",
+    );
+  });
+
+  it("usage flattens the nested cache report into five components", () => {
+    const [msg] = messagesOf([
+      entry("assistant", [textPart("hi")], {
+        input: 10,
+        output: 20,
+        reasoning: 5,
+        cache: { read: 30, write: 40 },
+      }),
+    ]);
+    assert.deepEqual(msg.usage, {
+      input: 10,
+      output: 20,
+      reasoning: 5,
+      cacheRead: 30,
+      cacheWrite: 40,
+    });
+  });
+
+  it("usage stays undefined when tokens are absent", () => {
+    assert.equal(
+      messagesOf([entry("user", [textPart("hi")])])[0].usage,
+      undefined,
+    );
+  });
+
+  it("info.ignored maps to hidden", () => {
+    const [msg] = messagesOf([
+      entry("user", [textPart("hi")], undefined, true),
+    ]);
+    assert.equal(msg.hidden, true);
+  });
+
+  it("all-parts-ignored maps to hidden (isMessageIgnored semantics)", () => {
+    const [msg] = messagesOf([
+      entry("user", [textPart("a", true), textPart("b", true)]),
+    ]);
+    assert.equal(msg.hidden, true);
+  });
+
+  it("empty parts are NOT hidden even with no ignored flags", () => {
+    assert.equal(messagesOf([entry("user", [])])[0].hidden, false);
+  });
+
+  it("info.summary === true maps to compaction (host-native boundary)", () => {
+    const [msg] = messagesOf([
+      {
+        info: { role: "assistant", id: "summary", summary: true },
+        parts: [textPart("Previous conversation condensed")],
+      } as unknown as ContextMessageEntry,
+    ]);
+    assert.equal(msg.compaction, true);
+  });
+
+  it("info.synthetic is NOT mapped to compaction (distinct concept)", () => {
+    const [msg] = messagesOf([
+      {
+        info: { role: "user", id: "synthetic", synthetic: true },
+        parts: [textPart("[Block b1 · 2 条] title\nbody")],
+      } as unknown as ContextMessageEntry,
+    ]);
+    assert.equal(msg.compaction, undefined);
+  });
+
+  it("compaction stays undefined when summary is absent", () => {
+    const [msg] = messagesOf([entry("assistant", [textPart("hi")])]);
+    assert.equal(msg.compaction, undefined);
+  });
+});
+
+describe("estimation over the mapped transcript", () => {
+  it("ignored message maps to hidden and estimates 0", () => {
+    const entryToMap = entry(
+      "user",
+      [textPart("ignored text")],
+      undefined,
+      true,
+    );
+    const [lens] = messagesOf([entryToMap]);
+    assert.equal(lens.hidden, true);
+    assert.equal(estimateMessageHeuristic(lens), 0);
+  });
+
+  it("exact tokens come from the last completed assistant", () => {
+    const v1 = [
+      entry("user", [textPart("Hello")]),
+      entry("assistant", [textPart("Response")], {
+        input: 500,
+        output: 100,
+        reasoning: 50,
+        cache: { read: 200, write: 50 },
+      }),
+      entry("user", [textPart("Follow-up text here")]),
+    ];
+    const measured = measureMessages(messagesOf(v1));
+    assert.equal(measured.exact, 900);
+    assert.equal(measured.heuristic, 5);
+    assert.equal(measured.total, 905);
+    assert.equal(measured.messageCount, 3);
+  });
+
+  it("hidden messages are skipped and excluded from the count", () => {
+    const v1 = [
+      entry("user", [textPart("Hello")]),
+      entry("assistant", [textPart("Response")], { input: 500, output: 100 }),
+      entry(
+        "user",
+        [textPart("Ignored synthetic context notice")],
+        undefined,
+        true,
+      ),
+      entry("user", [textPart("Normal follow-up")]),
+    ];
+    const measured = measureMessages(messagesOf(v1));
+    assert.equal(measured.exact, 600);
+    assert.equal(measured.heuristic, 4);
+    assert.equal(measured.total, 604);
+    assert.equal(measured.messageCount, 3);
+  });
+
+  it("empty transcript measures zeros", () => {
+    assert.deepEqual(measureMessages(messagesOf([])), {
+      exact: 0,
+      heuristic: 0,
+      total: 0,
+      messageCount: 0,
+    });
+  });
+
+  it("nullish transcript input yields zeros", () => {
+    assert.deepEqual(measureMessages(messagesOf(undefined)), {
+      exact: 0,
+      heuristic: 0,
+      total: 0,
+      messageCount: 0,
+    });
+    assert.deepEqual(measureMessages(messagesOf(null)), {
+      exact: 0,
+      heuristic: 0,
+      total: 0,
+      messageCount: 0,
+    });
+  });
+
+  it("null entries map to hidden empty messages excluded from the count", () => {
+    const v1 = [
+      null as unknown as ContextMessageEntry,
+      entry("user", [textPart("Hi")]),
+      undefined as unknown as ContextMessageEntry,
+      entry("assistant", [textPart("OK")], { input: 100, output: 50 }),
+      null as unknown as ContextMessageEntry,
+    ];
+    const mapped = messagesOf(v1);
+    assert.equal(mapped.length, 5);
+    assert.ok(mapped[0].hidden);
+    assert.ok(mapped[2].hidden);
+    assert.ok(mapped[4].hidden);
+    assert.deepEqual(mapped[0].regions, []);
+    const measured = measureMessages(mapped);
+    assert.equal(measured.exact, 150);
+    assert.equal(measured.heuristic, 0);
+    assert.equal(measured.total, 150);
+    assert.equal(measured.messageCount, 2);
+  });
+});
+
+describe("region set() write-back", () => {
+  it("content region set rewrites part.text", () => {
+    const entryToMap = entry("user", [textPart("before")]);
+    const region = messagesOf([entryToMap])[0].regions[0] as WritableRegion;
+    region.set("after");
+    const part = entryToMap.parts?.[0] as { text?: string };
+    assert.equal(part.text, "after");
+    assert.equal(region.get(), "after");
+  });
+
+  it("thinking region set rewrites part.text", () => {
+    const entryToMap = entry("assistant", [reasoningPart("thought")]);
+    const region = messagesOf([entryToMap])[0].regions[0] as WritableRegion;
+    assert.equal(region.kind, "thinking");
+    region.set("new thought");
+    const part = entryToMap.parts?.[0] as { text?: string };
+    assert.equal(part.text, "new thought");
+    assert.equal(region.get(), "new thought");
+  });
+
+  it("tool-output region set writes state.output as a string", () => {
+    const entryToMap = entry("assistant", [toolPart("bash", "ls", "out")]);
+    const region = messagesOf([entryToMap])[0].regions[1] as WritableRegion;
+    region.set(PRUNED_TOOL_OUTPUT_REPLACEMENT);
+    const part = entryToMap.parts?.[0] as ToolPartShape;
+    assert.equal(part.state?.output, PRUNED_TOOL_OUTPUT_REPLACEMENT);
+    assert.equal(region.get(), PRUNED_TOOL_OUTPUT_REPLACEMENT);
+  });
+
+  it("tool-input region set rewrites a string input verbatim", () => {
+    const entryToMap = entry("assistant", [
+      toolPart("bash", "a command", "out"),
+    ]);
+    const region = messagesOf([entryToMap])[0].regions[0] as WritableRegion;
+    region.set(PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
+    const part = entryToMap.parts?.[0] as ToolPartShape;
+    assert.equal(part.state?.input, PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
+    assert.equal(region.get(), PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
+  });
+
+  it("tool-input region set JSON-parses object input back when the text parses", () => {
+    const entryToMap = entry("assistant", [
+      toolPart("bash", { cmd: "ls" }, "out"),
+    ]);
+    const region = messagesOf([entryToMap])[0].regions[0] as WritableRegion;
+    assert.equal(region.get(), '{"cmd":"ls"}');
+    region.set('{"cmd":"pwd"}');
+    const part = entryToMap.parts?.[0] as ToolPartShape;
+    assert.deepEqual(part.state?.input, { cmd: "pwd" });
+    assert.equal(region.get(), '{"cmd":"pwd"}');
+  });
+
+  it("tool-input region set keeps object input an object for non-parsing text", () => {
+    const entryToMap = entry("assistant", [
+      toolPart("bash", { cmd: "ls" }, "out"),
+    ]);
+    const region = messagesOf([entryToMap])[0].regions[0] as WritableRegion;
+    region.set(PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
+    const part = entryToMap.parts?.[0] as ToolPartShape;
+    assert.equal(typeof part.state?.input, "object");
+    assert.deepEqual(part.state?.input, {
+      pruned: PRUNED_TOOL_ERROR_INPUT_REPLACEMENT,
+    });
+    assert.equal(
+      region.get(),
+      JSON.stringify({ pruned: PRUNED_TOOL_ERROR_INPUT_REPLACEMENT }),
+    );
+
+    region.set(PRUNED_TOOL_ERROR_INPUT_REPLACEMENT);
+    assert.equal(typeof part.state?.input, "object");
+    assert.deepEqual(part.state?.input, {
+      pruned: PRUNED_TOOL_ERROR_INPUT_REPLACEMENT,
+    });
+  });
+});
+
+describe("null entry hardening", () => {
+  it("null/undefined entries map to hidden empty messages with ordinals preserved", () => {
+    const mapped = messagesOf([
+      null as unknown as ContextMessageEntry,
+      entry("user", [textPart("Hello")]),
+      undefined as unknown as ContextMessageEntry,
+    ]);
+    assert.equal(mapped.length, 3);
+    for (const msg of mapped) assert.ok(msg !== null);
+    assert.ok(mapped[0].hidden);
+    assert.ok(mapped[2].hidden);
+    assert.deepEqual(mapped[0].regions, []);
+    assert.equal(mapped[1].hidden, false);
+    assert.equal(mapped[1].regions[0].get(), "Hello");
+  });
+
+  it("estimation skips the hidden empty messages", () => {
+    const mapped = messagesOf([
+      null as unknown as ContextMessageEntry,
+      entry("user", [textPart("Hello")]),
+      undefined as unknown as ContextMessageEntry,
+    ]);
+    assert.equal(estimateMessageHeuristic(mapped[0]), 0);
+    assert.equal(estimateMessageHeuristic(mapped[2]), 0);
+    assert.doesNotThrow(() => measureMessages(mapped));
+    assert.equal(measureMessages(mapped).messageCount, 1);
+  });
+
+  it("canon and span hashing project the hidden empty messages normally", () => {
+    const snapshot = history([
+      null as unknown as ContextMessageEntry,
+      entry("user", [textPart("Hello")]),
+      undefined as unknown as ContextMessageEntry,
+    ]);
+    assert.equal(canon(snapshot, 0), JSON.stringify(["user", [], [], []]));
+    const hash = computeSpanHash(snapshot, 0, snapshot.messages.length);
+    assert.match(hash, /^[0-9a-f]{8}$/);
+  });
+});
+
+describe("isInjectableRegion", () => {
+  it("text-derived content regions are injectable", () => {
+    const region = regionsOf(entry("user", [textPart("hi")]))[0];
+    assert.equal(region.kind, "content");
+    assert.equal(isInjectableRegion(region), true);
+  });
+
+  it("multiple text parts keep every content region injectable", () => {
+    const regions = regionsOf(entry("user", [textPart("a"), textPart("b")]));
+    for (const region of regions) {
+      assert.equal(isInjectableRegion(region), true);
+    }
+  });
+
+  it("tool-output regions are injectable, tool-input regions are not", () => {
+    const [inputRegion, outputRegion] = regionsOf(
+      entry("assistant", [toolPart("bash", "ls", "out")]),
+    );
+    assert.equal(isInjectableRegion(outputRegion), true);
+    assert.equal(isInjectableRegion(inputRegion), false);
+  });
+
+  it("reasoning-derived thinking regions are not injectable", () => {
+    const region = regionsOf(entry("assistant", [reasoningPart("think")]))[0];
+    assert.equal(region.kind, "thinking");
+    assert.equal(isInjectableRegion(region), false);
+  });
+
+  it("other-derived content regions (step-start/snapshot/file) are not injectable", () => {
+    const regions = regionsOf(
+      entry("assistant", [
+        { type: "step-start", text: "start" },
+        { type: "snapshot", text: "body" },
+        { type: "file", path: "a.txt", text: "content" },
+      ]),
+    );
+    assert.equal(regions.length, 3);
+    for (const region of regions) {
+      assert.equal(region.kind, "content");
+      assert.equal(isInjectableRegion(region), false);
+    }
+  });
+
+  it("stateless tool part with text (other provenance) is not injectable", () => {
+    const region = regionsOf(
+      entry("assistant", [{ type: "tool", text: "orphan" }]),
+    )[0];
+    assert.equal(region.kind, "content");
+    assert.equal(isInjectableRegion(region), false);
+  });
+
+  it("regions this adapter did not create are not injectable", () => {
+    const foreign = makeMsg("user", ["hi"]).regions[0];
+    assert.equal(isInjectableRegion(foreign), false);
+  });
+
+  it("mixed message marks exactly text content and tool-output", () => {
+    const regions = regionsOf(
+      entry("assistant", [
+        { type: "step-start", text: "start" },
+        textPart("hello"),
+        reasoningPart("think"),
+        toolPart("bash", "ls", "out"),
+      ]),
+    );
+    assert.deepEqual(
+      regions.map((r) => isInjectableRegion(r)),
+      [false, true, false, false, true],
+    );
+  });
+
+  it("nullish input is not injectable", () => {
+    assert.equal(isInjectableRegion(null as unknown as TextRegion), false);
+    assert.equal(isInjectableRegion(undefined as unknown as TextRegion), false);
+  });
+});

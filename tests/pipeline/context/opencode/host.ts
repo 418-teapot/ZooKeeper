@@ -13,12 +13,9 @@ import {
   type Block,
   type SessionState,
 } from "../../../../src/core/context/state.js";
-import {
-  callFor,
-  permitFor,
-} from "../../../../src/testkits/context-runtime.js";
 import { createCompressTool } from "../../../../src/tools/compress.js";
 import { createDecompressTool } from "../../../../src/tools/decompress.js";
+import { callFor, permitFor } from "../../../testkits/context-runtime.js";
 import type { PipelineSandbox } from "../sandbox.js";
 import type {
   CompressionPlan,

@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, it } from "node:test";
+import { scanSkillDirectories } from "../../../src/core/skills.js";
+import {
+  _getBufferForTesting,
+  _resetForTesting,
+} from "../../../src/utils/logger.js";
+import { makeTmpDir } from "../../testkits/tmp.js";
+
+afterEach(() => {
+  _resetForTesting();
+});
+
+function events(name: string): Array<Record<string, unknown>> {
+  return _getBufferForTesting().filter((entry) => entry.event === name);
+}
+
+describe("scanSkillDirectories", () => {
+  it("returns only profile-listed directories", () => {
+    const dir = makeTmpDir("zoo-skills");
+    mkdirSync(join(dir, "alpha"));
+    mkdirSync(join(dir, "beta"));
+    writeFileSync(join(dir, "gamma"), "");
+
+    const result = scanSkillDirectories(dir, ["alpha", "beta", "gamma"]);
+
+    assert.deepEqual(result.slice().sort(), [
+      join(dir, "alpha"),
+      join(dir, "beta"),
+    ]);
+  });
+
+  it("skips a directory absent from the profile list", () => {
+    const dir = makeTmpDir("zoo-skills");
+    mkdirSync(join(dir, "alpha"));
+    mkdirSync(join(dir, "beta"));
+
+    const result = scanSkillDirectories(dir, ["alpha"]);
+
+    assert.deepEqual(result, [join(dir, "alpha")]);
+  });
+
+  it("returns an empty list when the profile names no skills", () => {
+    const dir = makeTmpDir("zoo-skills");
+    mkdirSync(join(dir, "alpha"));
+
+    assert.deepEqual(scanSkillDirectories(dir, []), []);
+  });
+
+  it("returns an empty list silently when the directory is missing", () => {
+    const dir = join(makeTmpDir("zoo-skills"), "does-not-exist");
+
+    assert.deepEqual(scanSkillDirectories(dir, ["alpha"]), []);
+    assert.equal(events("skill_register_error").length, 0);
+  });
+
+  it("logs a warning and returns empty on a non-ENOENT error", () => {
+    const dir = makeTmpDir("zoo-skills");
+    const file = join(dir, "not-a-dir");
+    writeFileSync(file, "");
+
+    assert.deepEqual(scanSkillDirectories(file, ["alpha"]), []);
+
+    const warnings = events("skill_register_error");
+    assert.equal(warnings.length, 1);
+    assert.ok(String(warnings[0].error).includes("ENOTDIR"));
+  });
+});

@@ -5,7 +5,7 @@ set -euo pipefail
 
 THRESHOLD="${TS_COV_THRESHOLD:-90}"
 
-OUTPUT="$(FORCE_COLOR=0 NO_COLOR=1 bun test --coverage src/ tests/ 2>&1)" || {
+OUTPUT="$(FORCE_COLOR=0 NO_COLOR=1 bun test --coverage tests/ 2>&1)" || {
   printf '%s\n' "$OUTPUT"
   exit 1
 }

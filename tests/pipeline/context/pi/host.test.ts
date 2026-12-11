@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import type { PiAgentMessage } from "../../../../src/adapters/pi/types.js";
 import type { RuntimeFlaggedState } from "../../../../src/core/context/runtime.js";
-import { permitFor } from "../../../../src/testkits/context-runtime.js";
+import { permitFor } from "../../../testkits/context-runtime.js";
 import { createPipelineSandbox } from "../sandbox.js";
 import { resetPipelineState } from "../teardown.js";
 import { createPiPipelineHost } from "./host.js";
