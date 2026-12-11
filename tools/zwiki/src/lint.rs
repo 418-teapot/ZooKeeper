@@ -49,11 +49,11 @@ fn page_reference(target: &str) -> Option<&str> {
 ///
 /// Returns `(link_text, raw_target)` pairs.
 fn extract_markdown_links(body: &str) -> Vec<(String, String)> {
-    let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
-    link_re
-        .captures_iter(body)
-        .map(|c| (c[1].trim().to_string(), c[2].trim().to_string()))
-        .collect()
+    Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").ok().map_or_else(Vec::new, |re| {
+        re.captures_iter(body)
+            .map(|c| (c[1].trim().to_string(), c[2].trim().to_string()))
+            .collect()
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -295,42 +295,38 @@ pub fn run_all(root: &Path, set: &PageSet) -> Result<LintResults, String> {
 mod tests {
     use super::*;
     use crate::bundle::testutil::{setup_wiki, temp_dir};
-
     use serde_json::Value;
+    use std::fs;
+    use std::path::PathBuf;
+    use ztest::TestResult;
 
     /// Project the freshness verdict of pages a test holds in memory.
     fn freshness_at(pages: &[Page]) -> FreshnessIssues {
         check_freshness(pages, &Catalog::flat(pages))
     }
-    use std::fs;
-    use std::path::PathBuf;
 
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
-
-    fn write(path: &Path, text: &str) -> PathBuf {
+    fn write(path: &Path, text: &str) -> std::io::Result<PathBuf> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent");
+            fs::create_dir_all(parent)?;
         }
-        fs::write(path, text).expect("failed to write file");
-        path.to_path_buf()
+        fs::write(path, text)?;
+        Ok(path.to_path_buf())
     }
 
     /// Build a `Page` from complete page text.
-    fn make_page(rel: &str, content: &str) -> Page {
+    fn make_page(rel: &str, content: &str) -> Result<Page, String> {
         let document = zwiki::document::PageDocument::parse(content)
-            .unwrap_or_else(|e| panic!("invalid fixture {rel}: {e}"));
-        Page {
+            .map_err(|e| format!("invalid fixture {rel}: {e}"))?;
+        Ok(Page {
             path: wiki::wiki_dir().join(rel),
             rel: rel.to_string(),
             document,
-        }
+        })
     }
 
     /// Mark `dir` as the root of the bundle named `name`.
-    fn mark_bundle(dir: &Path, name: &str) {
-        fs::create_dir_all(dir).unwrap();
+    fn mark_bundle(dir: &Path, name: &str) -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
         fs::write(
             dir.join("bundle.toml"),
             format!(
@@ -338,14 +334,13 @@ mod tests {
                  [export]\ninclude = [\"**/*.md\"]\n"
             ),
         )
-        .unwrap();
     }
 
     /// Run the broken-link rule over `dir`.
-    fn broken_links_at(dir: &Path) -> Vec<Issue> {
+    fn broken_links_at(dir: &Path) -> Result<Vec<Issue>, String> {
         let set = PageSet::load(dir);
-        let catalog = Catalog::new(dir, &set).expect("catalog");
-        check_broken_links(&set, &catalog)
+        let catalog = Catalog::new(dir, &set)?;
+        Ok(check_broken_links(&set, &catalog))
     }
 
     /// Run the orphan rule over pages held in memory.
@@ -353,33 +348,30 @@ mod tests {
         check_orphan_pages(pages, &Catalog::flat(pages), wiki_dir)
     }
 
-    // =======================================================================
-    // 1. check_broken_links
-    // =======================================================================
-
     #[test]
-    fn test_broken_links_detects_missing_target() {
-        // Page A links to page B (non-existent) — should flag.
+    fn test_broken_links_detects_missing_target() -> TestResult {
         let (dir, _) = setup_wiki(
             "broken_missing_target",
             &[(
                 "concepts/page-a.md",
                 "---\ntitle: Page A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nSee [page b](page-b.md) for details.\n",
             )],
-        );
-        mark_bundle(&dir, "wiki");
-        let issues = broken_links_at(&dir);
+        )?;
+        mark_bundle(&dir, "wiki")?;
+        let issues = broken_links_at(&dir)?;
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "concepts/page-a.md");
         assert_eq!(issues[0].category, "target_not_found");
-        let details: Value = serde_json::from_str(&issues[0].details).unwrap();
+        let details: Value = serde_json::from_str(&issues[0].details)?;
         assert_eq!(details["link_text"], "page b");
-        assert!(details["target_path"].as_str().unwrap().contains("page-b.md"));
+        let target_path =
+            details["target_path"].as_str().ok_or("target_path string")?;
+        assert!(target_path.contains("page-b.md"));
+        Ok(())
     }
 
     #[test]
-    fn test_broken_links_valid_link_passes() {
-        // Page A links to page B with wiki-root-relative path — no issue.
+    fn test_broken_links_valid_link_passes() -> TestResult {
         let (dir, _) = setup_wiki(
             "broken_valid",
             &[
@@ -392,44 +384,45 @@ mod tests {
                     "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nBody content.\n",
                 ),
             ],
-        );
-        mark_bundle(&dir, "wiki");
-        let issues = broken_links_at(&dir);
+        )?;
+        mark_bundle(&dir, "wiki")?;
+        let issues = broken_links_at(&dir)?;
         assert!(issues.is_empty(), "expected no broken links for valid target");
+        Ok(())
     }
 
     #[test]
-    fn test_broken_links_external_urls_ignored() {
+    fn test_broken_links_external_urls_ignored() -> TestResult {
         let (dir, _) = setup_wiki(
             "broken_external",
             &[(
                 "concepts/page-a.md",
                 "---\ntitle: Page A\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nSee [example](https://example.com).\n",
             )],
-        );
-        mark_bundle(&dir, "wiki");
-        let issues = broken_links_at(&dir);
+        )?;
+        mark_bundle(&dir, "wiki")?;
+        let issues = broken_links_at(&dir)?;
         assert!(issues.is_empty(), "external URLs should be ignored");
+        Ok(())
     }
 
     #[test]
-    fn test_broken_links_anchor_only_ignored() {
+    fn test_broken_links_anchor_only_ignored() -> TestResult {
         let (dir, _) = setup_wiki(
             "broken_anchor",
             &[(
                 "concepts/page-a.md",
                 "---\ntitle: Page A\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nSee [section](#intro).\n",
             )],
-        );
-        mark_bundle(&dir, "wiki");
-        let issues = broken_links_at(&dir);
+        )?;
+        mark_bundle(&dir, "wiki")?;
+        let issues = broken_links_at(&dir)?;
         assert!(issues.is_empty(), "anchor-only links should be ignored");
+        Ok(())
     }
 
     #[test]
-    fn test_broken_links_absent_bundle_not_reported() {
-        // A reference to a bundle the root does not hold is not a local
-        // dead link.
+    fn test_broken_links_absent_bundle_not_reported() -> TestResult {
         let (dir, _) = setup_wiki(
             "broken_cross_bundle",
             &[(
@@ -438,23 +431,21 @@ mod tests {
                      See [core](@core/concepts/foo.md) and \
                      [vendor](@vendor/bar.md).\n",
             )],
-        );
-        mark_bundle(&dir, "wiki");
-        let issues = broken_links_at(&dir);
+        )?;
+        mark_bundle(&dir, "wiki")?;
+        let issues = broken_links_at(&dir)?;
         assert!(
             issues.is_empty(),
             "an absent bundle is not a broken local link"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_broken_links_explicit_reference_keeps_its_bundle() {
-        // An explicit reference to a held bundle that lacks the page is
-        // broken; `target_path` keeps the bundle so it cannot be mistaken
-        // for a local path.  A bare reference stays bundle-relative.
-        let dir = temp_dir("broken_explicit_bundle");
-        mark_bundle(&dir, "core");
-        mark_bundle(&dir, "vendor");
+    fn test_broken_links_explicit_reference_keeps_its_bundle() -> TestResult {
+        let dir = temp_dir("broken_explicit_bundle")?;
+        mark_bundle(&dir, "core")?;
+        mark_bundle(&dir, "vendor")?;
         write(
             &dir.join("core/concepts/page-a.md"),
             &page(
@@ -465,17 +456,18 @@ mod tests {
                 "See [gone](@vendor/concepts/gone.md) and \
                  [local](concepts/gone.md).",
             ),
-        );
+        )?;
 
-        let issues = broken_links_at(&dir);
-        let target_paths: Vec<String> = issues
-            .iter()
-            .map(|issue| {
-                let details: Value =
-                    serde_json::from_str(&issue.details).unwrap();
-                details["target_path"].as_str().unwrap().to_string()
-            })
-            .collect();
+        let issues = broken_links_at(&dir)?;
+        let mut target_paths: Vec<String> = Vec::new();
+        for issue in &issues {
+            let details: Value = serde_json::from_str(&issue.details)?;
+            let tp = details["target_path"]
+                .as_str()
+                .ok_or("target_path string")?
+                .to_string();
+            target_paths.push(tp);
+        }
         assert_eq!(
             target_paths,
             vec![
@@ -484,32 +476,28 @@ mod tests {
             ],
             "an explicit reference keeps its bundle in target_path"
         );
+        Ok(())
     }
 
-    // =======================================================================
-    // 2. check_orphan_pages
-    // =======================================================================
-
     #[test]
-    fn test_orphan_pages_detected() {
-        // Page C exists but no page links to it and it is not in index.md.
-        let dir = temp_dir("orphan_detected");
+    fn test_orphan_pages_detected() -> TestResult {
+        let dir = temp_dir("orphan_detected")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Page A](page-a.md)\n[Page B](page-b.md)\n",
-        );
+        )?;
         write(
             &dir.join("page-a.md"),
             "---\ntitle: Page A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nSee [page b](page-b.md).\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
         write(
             &dir.join("page-c.md"),
             "---\ntitle: Page C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nOrphan content.\n",
-        );
+        )?;
 
         let all_files = &[
             (
@@ -525,27 +513,26 @@ mod tests {
                 "---\ntitle: Page C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nOrphan content.\n",
             ),
         ];
-        let (_, pages) = setup_wiki("orphan_detected_inner", all_files);
-        // Use the dir we created manually with index.md.
+        let (_, pages) = setup_wiki("orphan_detected_inner", all_files)?;
         let issues = orphans(&pages, &dir);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "page-c.md");
         assert_eq!(issues[0].category, "orphan");
+        Ok(())
     }
 
     #[test]
-    fn test_orphan_pages_non_orphan_passes() {
-        // Page B has inbound link from page A — not orphan.
-        let dir = temp_dir("orphan_non_orphan");
-        write(&dir.join("index.md"), "# Index\n\n[Page A](page-a.md)\n");
+    fn test_orphan_pages_non_orphan_passes() -> TestResult {
+        let dir = temp_dir("orphan_non_orphan")?;
+        write(&dir.join("index.md"), "# Index\n\n[Page A](page-a.md)\n")?;
         write(
             &dir.join("page-a.md"),
             "---\ntitle: Page A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nSee [page b](page-b.md).\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
         let all_files = &[
             (
@@ -557,34 +544,34 @@ mod tests {
                 "---\ntitle: Page B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
             ),
         ];
-        let (_, pages) = setup_wiki("orphan_non_orphan_inner", all_files);
+        let (_, pages) = setup_wiki("orphan_non_orphan_inner", all_files)?;
         let issues = orphans(&pages, &dir);
         assert!(
             issues.is_empty(),
             "page-b has inbound link, should not be orphan"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_orphan_pages_in_index_exempt() {
-        // Page C has no inbound links but is listed in index.md — exempt.
-        let dir = temp_dir("orphan_in_index");
+    fn test_orphan_pages_in_index_exempt() -> TestResult {
+        let dir = temp_dir("orphan_in_index")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Page A](page-a.md)\n[Page C](page-c.md)\n",
-        );
+        )?;
         write(
             &dir.join("page-a.md"),
             "---\ntitle: Page A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nSee [page b](page-b.md).\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
         write(
             &dir.join("page-c.md"),
             "---\ntitle: Page C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nContent.\n",
-        );
+        )?;
 
         let all_files = &[
             (
@@ -600,54 +587,51 @@ mod tests {
                 "---\ntitle: Page C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nContent.\n",
             ),
         ];
-        let (_, pages) = setup_wiki("orphan_in_index_inner", all_files);
+        let (_, pages) = setup_wiki("orphan_in_index_inner", all_files)?;
         let issues = orphans(&pages, &dir);
         assert!(
             issues.is_empty(),
             "page-c is in index.md so should not be orphan"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_orphan_pages_domain_index_exempt() {
-        // A page listed only in its domain index.md is covered even though
-        // the bundle root index lists just the domain.
-        let dir = temp_dir("orphan_domain_index");
-        write(&dir.join("index.md"), "# Index\n\n[Alpha](alpha/index.md)\n");
-        write(&dir.join("alpha/index.md"), "# Alpha\n\n[Foo](foo.md)\n");
+    fn test_orphan_pages_domain_index_exempt() -> TestResult {
+        let dir = temp_dir("orphan_domain_index")?;
+        write(&dir.join("index.md"), "# Index\n\n[Alpha](alpha/index.md)\n")?;
+        write(&dir.join("alpha/index.md"), "# Alpha\n\n[Foo](foo.md)\n")?;
         write(
             &dir.join("alpha/foo.md"),
             "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody content.\n",
-        );
+        )?;
 
         let files = &[(
             "alpha/foo.md",
             "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody content.\n",
         )];
-        let (_, pages) = setup_wiki("orphan_domain_index_inner", files);
+        let (_, pages) = setup_wiki("orphan_domain_index_inner", files)?;
         let issues = orphans(&pages, &dir);
         assert!(
             issues.is_empty(),
             "page listed in its domain index should not be orphan: {issues:?}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_orphan_pages_unindexed_still_flagged() {
-        // A page absent from every index.md and without inbound links is
-        // still an orphan, even when a sibling is listed in the domain
-        // index.
-        let dir = temp_dir("orphan_unindexed");
-        write(&dir.join("index.md"), "# Index\n\n[Alpha](alpha/index.md)\n");
-        write(&dir.join("alpha/index.md"), "# Alpha\n\n[Foo](foo.md)\n");
+    fn test_orphan_pages_unindexed_still_flagged() -> TestResult {
+        let dir = temp_dir("orphan_unindexed")?;
+        write(&dir.join("index.md"), "# Index\n\n[Alpha](alpha/index.md)\n")?;
+        write(&dir.join("alpha/index.md"), "# Alpha\n\n[Foo](foo.md)\n")?;
         write(
             &dir.join("alpha/foo.md"),
             "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody content.\n",
-        );
+        )?;
         write(
             &dir.join("alpha/bar.md"),
             "---\ntitle: Bar\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nUnowned content.\n",
-        );
+        )?;
 
         let files = &[
             (
@@ -659,25 +643,24 @@ mod tests {
                 "---\ntitle: Bar\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nUnowned content.\n",
             ),
         ];
-        let (_, pages) = setup_wiki("orphan_unindexed_inner", files);
+        let (_, pages) = setup_wiki("orphan_unindexed_inner", files)?;
         let issues = orphans(&pages, &dir);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "alpha/bar.md");
         assert_eq!(issues[0].category, "orphan");
+        Ok(())
     }
 
     #[test]
-    fn test_orphan_pages_of_an_aggregate_root() {
-        // A bundle-relative body link reaches the page inside the bundle,
-        // and an explicit reference counts for the bundle it names.
-        let dir = temp_dir("orphan_aggregate");
-        mark_bundle(&dir.join("core"), "core");
-        mark_bundle(&dir.join("vendor"), "vendor");
+    fn test_orphan_pages_of_an_aggregate_root() -> TestResult {
+        let dir = temp_dir("orphan_aggregate")?;
+        mark_bundle(&dir.join("core"), "core")?;
+        mark_bundle(&dir.join("vendor"), "vendor")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Alpha](core/concepts/alpha.md)\n\
              [Gamma](vendor/concepts/gamma.md)\n",
-        );
+        )?;
         write(
             &dir.join("core/concepts/alpha.md"),
             &page(
@@ -687,11 +670,11 @@ mod tests {
                 "",
                 "See [beta](concepts/beta.md).",
             ),
-        );
+        )?;
         write(
             &dir.join("core/concepts/beta.md"),
             &page("Beta", "concept", "2026-01-01T00:00:00Z", "", "Body."),
-        );
+        )?;
         write(
             &dir.join("vendor/concepts/gamma.md"),
             &page(
@@ -701,76 +684,72 @@ mod tests {
                 "",
                 "See [beta](@core/concepts/beta.md).",
             ),
-        );
+        )?;
         write(
             &dir.join("core/concepts/delta.md"),
             &page("Delta", "concept", "2026-01-01T00:00:00Z", "", "Body."),
-        );
+        )?;
 
         let set = PageSet::load(&dir);
-        let catalog = Catalog::new(&dir, &set).expect("catalog");
+        let catalog = Catalog::new(&dir, &set)?;
         let issues = check_orphan_pages(set.pages(), &catalog, &dir);
         assert_eq!(issues.len(), 1, "only delta stays unlinked: {issues:?}");
         assert_eq!(issues[0].page, "core/concepts/delta.md");
+        Ok(())
     }
 
-    // =======================================================================
-    // 3. check_sparse_pages
-    // =======================================================================
-
     #[test]
-    fn test_sparse_pages_below_threshold_flagged() {
+    fn test_sparse_pages_below_threshold_flagged() -> TestResult {
         let pages = vec![make_page(
             "concepts/sparse.md",
             "---\ntitle: Sparse\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nShort.\n",
-        )];
+        )?];
         let issues = check_sparse_pages(&pages);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "concepts/sparse.md");
         assert_eq!(issues[0].category, "sparse");
+        Ok(())
     }
 
     #[test]
-    fn test_sparse_pages_at_threshold_passes() {
-        // Exactly 50 characters after frontmatter.
+    fn test_sparse_pages_at_threshold_passes() -> TestResult {
         let body = "A".repeat(50);
         let pages = vec![make_page(
             "concepts/ok.md",
             &format!(
                 "---\ntitle: OK\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n{body}"
             ),
-        )];
+        )?];
         let issues = check_sparse_pages(&pages);
         assert!(issues.is_empty(), "exactly 50 chars should pass threshold");
+        Ok(())
     }
 
     #[test]
-    fn test_sparse_pages_empty_body_flagged() {
+    fn test_sparse_pages_empty_body_flagged() -> TestResult {
         let pages = vec![make_page(
             "concepts/empty.md",
             "---\ntitle: Empty\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---",
-        )];
+        )?];
         let issues = check_sparse_pages(&pages);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "concepts/empty.md");
+        Ok(())
     }
 
     #[test]
-    fn test_sparse_pages_long_body_not_flagged() {
+    fn test_sparse_pages_long_body_not_flagged() -> TestResult {
         let body = "A".repeat(200);
         let pages = vec![make_page(
             "concepts/long.md",
             &format!(
                 "---\ntitle: Long\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n{body}"
             ),
-        )];
+        )?];
         let issues = check_sparse_pages(&pages);
         assert!(issues.is_empty(), "long body should pass");
+        Ok(())
     }
-
-    // =======================================================================
-    // 4. check_freshness — cascade_stale projection
-    // =======================================================================
 
     /// Page text with every required field, plus `extra` frontmatter lines.
     fn page(
@@ -794,8 +773,7 @@ superseded_by:
 ";
 
     #[test]
-    fn test_cascade_stale_referrer_flagged() {
-        // Referrer edited before the superseded page → 1 cascade issue.
+    fn test_cascade_stale_referrer_flagged() -> TestResult {
         let old = page(
             "Old",
             "concept",
@@ -824,24 +802,24 @@ superseded_by:
                 ("shared/concepts/referrer.md", &referrer),
                 ("shared/concepts/new.md", &new),
             ],
-        );
+        )?;
         let result = freshness_at(&pages);
         assert_eq!(result.cascade_stale.len(), 1);
         assert_eq!(result.cascade_stale[0].page, "shared/concepts/referrer.md");
         assert_eq!(result.cascade_stale[0].category, "cascade_stale");
         let details: Value =
-            serde_json::from_str(&result.cascade_stale[0].details).unwrap();
+            serde_json::from_str(&result.cascade_stale[0].details)?;
         assert_eq!(details["superseded_pages"][0], "shared/concepts/old.md");
-        let reasons = details["reasons"].as_array().unwrap();
+        let reasons = details["reasons"].as_array().ok_or("reasons array")?;
         assert!(
             reasons.iter().any(|r| r == "unreviewed_supersede"),
             "cascade issue must carry the unreviewed_supersede reason"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cascade_stale_reviewed_not_flagged() {
-        // Referrer edited after the superseded page → no cascade issue.
+    fn test_cascade_stale_reviewed_not_flagged() -> TestResult {
         let old = page(
             "Old",
             "concept",
@@ -870,17 +848,17 @@ superseded_by:
                 ("shared/concepts/referrer.md", &referrer),
                 ("shared/concepts/new.md", &new),
             ],
-        );
+        )?;
         let result = freshness_at(&pages);
         assert!(
             result.cascade_stale.is_empty(),
             "referrer edited after the supersedure should not be flagged"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cascade_stale_superseding_page_excluded() {
-        // Superseding page itself references the old page → excluded.
+    fn test_cascade_stale_superseding_page_excluded() -> TestResult {
         let old = page(
             "Old",
             "concept",
@@ -901,33 +879,32 @@ superseded_by:
                 ("shared/concepts/old.md", &old),
                 ("shared/concepts/new.md", &new),
             ],
-        );
+        )?;
         let result = freshness_at(&pages);
         assert!(
             result.cascade_stale.is_empty(),
             "superseding page itself should be excluded"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_invalid_page_surfaces_in_snapshot() {
-        // A page the document model rejects never reaches the lint rules;
-        // the snapshot reports it so no command skips it silently.
-        let dir = temp_dir("lint_invalid_doc");
+    fn test_invalid_page_surfaces_in_snapshot() -> TestResult {
+        let dir = temp_dir("lint_invalid_doc")?;
         write(
             &dir.join("shared/concepts/old.md"),
             "---\ntitle: Old\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Old\n",
-        );
+        )?;
 
         let set = PageSet::load(&dir);
         assert!(set.pages().is_empty());
-        let error = set.require_all().expect_err("invalid page");
+        let error = set.require_all().err().ok_or("invalid page")?;
         assert!(error.contains("shared/concepts/old.md"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn test_cascade_stale_uncomparable_referrer_skipped() {
-        // A referrer whose `timestamp` cannot be compared is skipped.
+    fn test_cascade_stale_uncomparable_referrer_skipped() -> TestResult {
         let old = page(
             "Old",
             "concept",
@@ -948,17 +925,17 @@ superseded_by:
                 ("shared/concepts/old.md", &old),
                 ("shared/concepts/referrer.md", &referrer),
             ],
-        );
+        )?;
         let result = freshness_at(&pages);
         assert!(
             result.cascade_stale.is_empty(),
             "an uncomparable referrer is skipped"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cascade_stale_no_referrers() {
-        // No pages reference the superseded page → no cascade issue.
+    fn test_cascade_stale_no_referrers() -> TestResult {
         let old = page(
             "Old",
             "concept",
@@ -979,11 +956,12 @@ superseded_by:
                 ("shared/concepts/old.md", &old),
                 ("shared/concepts/new.md", &new),
             ],
-        );
+        )?;
         let result = freshness_at(&pages);
         assert!(
             result.cascade_stale.is_empty(),
             "no referrers should produce no issues"
         );
+        Ok(())
     }
 }

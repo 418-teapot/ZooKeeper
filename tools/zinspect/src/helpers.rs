@@ -473,15 +473,16 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_zoo_log_strips_vs16_from_values() {
+    fn test_parse_zoo_log_strips_vs16_from_values() -> ztest::TestResult {
         // Embed the actual VS16 character via Rust's string literal escape.
         let vs16 = '\u{fe0f}';
         let line = format!(
             r#"{{"hook": "subagent-prompt", "event": "validate", "msg": "hello{vs16}world"}}"#
         );
-        let mut value: Value = serde_json::from_str(&line).unwrap();
+        let mut value: Value = serde_json::from_str(&line)?;
         strip_vs16_from_value(&mut value);
         assert_eq!(value["msg"], "helloworld");
+        Ok(())
     }
 
     #[test]

@@ -482,7 +482,11 @@ mod tests {
     }
 
     /// Write `events` (one canonical line each) plus a raw `tail` to the log.
-    fn write_log(dir: &Path, events: &[Value], tail: &[u8]) {
+    fn write_log(
+        dir: &Path,
+        events: &[Value],
+        tail: &[u8],
+    ) -> ztest::TestResult {
         let mut bytes: Vec<u8> = events
             .iter()
             .flat_map(|event| {
@@ -490,63 +494,77 @@ mod tests {
             })
             .collect();
         bytes.extend_from_slice(tail);
-        fs::write(dir.join(EVENTS_FILE), bytes).unwrap();
+        fs::write(dir.join(EVENTS_FILE), bytes)?;
+        Ok(())
     }
 
     /// Read the raw bytes of the Case log.
-    fn log_bytes(dir: &Path) -> Vec<u8> {
-        fs::read(dir.join(EVENTS_FILE)).unwrap()
+    fn log_bytes(dir: &Path) -> io::Result<Vec<u8>> {
+        fs::read(dir.join(EVENTS_FILE))
     }
 
     #[test]
-    fn test_read_events_missing_case() {
-        let dir = tempfile::tempdir().unwrap();
-        let err = store(dir.path()).read_events(false).unwrap_err();
+    fn test_read_events_missing_case() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected CASE_NOT_FOUND")?;
         assert_eq!(err.code(), "CASE_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_initialize_then_read_roundtrip() {
+    fn test_initialize_then_read_roundtrip() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        let created = store.initialize("case-1", &sample_payload()).unwrap();
+        let created = store.initialize("case-1", &sample_payload())?;
         assert_eq!(created["seq"], 1);
         assert_eq!(created["event_id"], "EVT-000001");
         assert_eq!(created["type"], "case-created");
         assert_eq!(created["format_version"], FORMAT_VERSION);
 
-        let (events, tail) = store.read_events(false).unwrap();
+        let (events, tail) = store.read_events(false)?;
         assert_eq!(events, vec![created]);
         assert_eq!(tail, [] as [u8; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_initialize_existing_case_rejected() {
+    fn test_initialize_existing_case_rejected() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        store.initialize("case-1", &sample_payload()).unwrap();
-        let err = store.initialize("case-1", &sample_payload()).unwrap_err();
+        store.initialize("case-1", &sample_payload())?;
+        let err = store
+            .initialize("case-1", &sample_payload())
+            .err()
+            .ok_or("expected CASE_EXISTS")?;
         assert_eq!(err.code(), "CASE_EXISTS");
+        Ok(())
     }
 
     #[test]
-    fn test_initialize_rejects_bad_case_id() {
+    fn test_initialize_rejects_bad_case_id() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        let err = store.initialize("bad id", &sample_payload()).unwrap_err();
+        let err = store
+            .initialize("bad id", &sample_payload())
+            .err()
+            .ok_or("expected INVALID_ID")?;
         assert_eq!(err.code(), "INVALID_ID");
+        Ok(())
     }
 
     #[test]
-    fn test_append_reads_back_byte_identical() {
+    fn test_append_reads_back_byte_identical() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        let created = store.initialize("case-1", &sample_payload()).unwrap();
-        let appended = store.append("note-added", &json!({"n": 1})).unwrap();
+        let created = store.initialize("case-1", &sample_payload())?;
+        let appended = store.append("note-added", &json!({"n": 1}))?;
         assert_eq!(appended["seq"], 2);
         assert_eq!(appended["event_id"], "EVT-000002");
 
@@ -556,152 +574,201 @@ mod tests {
             canonical_json(&created),
             canonical_json(&appended)
         );
-        assert_eq!(String::from_utf8(log_bytes(dir.path())).unwrap(), expected);
+        assert_eq!(String::from_utf8(log_bytes(dir.path())?)?, expected);
 
         // Both events parse back to the values that were returned.
-        let (events, tail) = store.read_events(false).unwrap();
+        let (events, tail) = store.read_events(false)?;
         assert_eq!(events, vec![created, appended]);
         assert_eq!(tail, [] as [u8; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_non_object_line() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(EVENTS_FILE), b"[1,2,3]\n").unwrap();
-        let err = store(dir.path()).read_events(false).unwrap_err();
+    fn test_read_rejects_non_object_line() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
+        fs::write(dir.path().join(EVENTS_FILE), b"[1,2,3]\n")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected INVALID_EVENT")?;
         assert_eq!(err.code(), "INVALID_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_unsupported_format() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_unsupported_format() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let mut event =
             build_event("case-1", 1, "case-created", &sample_payload());
         event["format_version"] = json!(2);
-        write_log(dir.path(), &[event], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        write_log(dir.path(), &[event], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected UNSUPPORTED_FORMAT")?;
         assert_eq!(err.code(), "UNSUPPORTED_FORMAT");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_missing_format_version() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_missing_format_version() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let mut event =
             build_event("case-1", 1, "case-created", &sample_payload());
-        event.as_object_mut().unwrap().remove("format_version");
-        write_log(dir.path(), &[event], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        event
+            .as_object_mut()
+            .ok_or("event must be object")?
+            .remove("format_version");
+        write_log(dir.path(), &[event], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected UNSUPPORTED_FORMAT")?;
         assert_eq!(err.code(), "UNSUPPORTED_FORMAT");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_broken_sequence() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_broken_sequence() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let first = build_event("case-1", 1, "case-created", &sample_payload());
         let mut second =
             build_event("case-1", 2, "note-added", &sample_payload());
         second["seq"] = json!(3);
-        write_log(dir.path(), &[first, second], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        write_log(dir.path(), &[first, second], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected BROKEN_EVENT_SEQUENCE")?;
         assert_eq!(err.code(), "BROKEN_EVENT_SEQUENCE");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_duplicate_event_id() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_duplicate_event_id() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let first = build_event("case-1", 1, "case-created", &sample_payload());
         let mut second =
             build_event("case-1", 2, "note-added", &sample_payload());
         second["event_id"] = json!("EVT-000001");
-        write_log(dir.path(), &[first, second], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        write_log(dir.path(), &[first, second], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected INVALID_EVENT_ID")?;
         assert_eq!(err.code(), "INVALID_EVENT_ID");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_missing_event_id() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_missing_event_id() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let mut event =
             build_event("case-1", 1, "case-created", &sample_payload());
-        event.as_object_mut().unwrap().remove("event_id");
-        write_log(dir.path(), &[event], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        event.as_object_mut().ok_or("event must be object")?.remove("event_id");
+        write_log(dir.path(), &[event], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected INVALID_EVENT_ID")?;
         assert_eq!(err.code(), "INVALID_EVENT_ID");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_invalid_case_id() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_invalid_case_id() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let mut event =
             build_event("case-1", 1, "case-created", &sample_payload());
         event["case_id"] = json!("bad id");
-        write_log(dir.path(), &[event], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        write_log(dir.path(), &[event], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected INVALID_ID")?;
         assert_eq!(err.code(), "INVALID_ID");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_non_string_timestamp() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_non_string_timestamp() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let mut event =
             build_event("case-1", 1, "case-created", &sample_payload());
         event["timestamp"] = json!(7);
-        write_log(dir.path(), &[event], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        write_log(dir.path(), &[event], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected INVALID_EVENT")?;
         assert_eq!(err.code(), "INVALID_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_read_rejects_non_object_payload() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_rejects_non_object_payload() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let mut event =
             build_event("case-1", 1, "case-created", &sample_payload());
         event["payload"] = json!("not-an-object");
-        write_log(dir.path(), &[event], b"");
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        write_log(dir.path(), &[event], b"")?;
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected INVALID_EVENT")?;
         assert_eq!(err.code(), "INVALID_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_read_truncated_without_newline() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_truncated_without_newline() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let event = build_event("case-1", 1, "case-created", &sample_payload());
         let mut bytes = format!("{}\n", canonical_json(&event)).into_bytes();
         bytes.extend_from_slice(b"{\"partial\":");
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
 
         // Without tolerance the missing newline is an error.
-        let err = store(dir.path()).read_events(false).unwrap_err();
+        let err = store(dir.path())
+            .read_events(false)
+            .err()
+            .ok_or("expected TRUNCATED_EVENT")?;
         assert_eq!(err.code(), "TRUNCATED_EVENT");
 
         // With tolerance the partial bytes surface as the tail.
-        let (events, tail) = store(dir.path()).read_events(true).unwrap();
+        let (events, tail) = store(dir.path()).read_events(true)?;
         assert_eq!(events, vec![event]);
         assert_eq!(tail, b"{\"partial\":".to_vec());
+        Ok(())
     }
 
     #[test]
-    fn test_read_corrupt_middle_line_is_fatal() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_corrupt_middle_line_is_fatal() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let event = build_event("case-1", 1, "case-created", &sample_payload());
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"{not json}\n");
         bytes.extend_from_slice(
             format!("{}\n", canonical_json(&event)).as_bytes(),
         );
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
         // Even in tolerant mode a corrupt non-final line is fatal.
-        let err = store(dir.path()).read_events(true).unwrap_err();
+        let err = store(dir.path())
+            .read_events(true)
+            .err()
+            .ok_or("expected INVALID_EVENT_JSON")?;
         assert_eq!(err.code(), "INVALID_EVENT_JSON");
+        Ok(())
     }
 
     #[test]
-    fn test_recover_truncated_tail_quarantines_and_truncates() {
+    fn test_recover_truncated_tail_quarantines_and_truncates()
+    -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        let created = store.initialize("case-1", &sample_payload()).unwrap();
-        let appended = store.append("note-added", &json!({"n": 1})).unwrap();
+        let created = store.initialize("case-1", &sample_payload())?;
+        let appended = store.append("note-added", &json!({"n": 1}))?;
         let valid = format!(
             "{}\n{}\n",
             canonical_json(&created),
@@ -712,138 +779,165 @@ mod tests {
         let partial = b"{\"format_version\":1,\"case_id\":\"case-1\",\"seq\":3";
         let mut bytes = valid.clone().into_bytes();
         bytes.extend_from_slice(partial);
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
 
-        let recovered = store.recover_truncated_tail().unwrap().unwrap();
+        let recovered =
+            store.recover_truncated_tail()?.ok_or("expected recovery event")?;
         assert_eq!(recovered["type"], "case-recovered");
         assert_eq!(recovered["seq"], 3);
         assert_eq!(recovered["payload"]["reason"], "truncated-tail");
-        let artifact = recovered["payload"]["artifact"].as_str().unwrap();
+        let artifact =
+            recovered["payload"]["artifact"].as_str().ok_or("artifact str")?;
         assert!(artifact.starts_with("artifacts/recovery/truncated-tail-"));
 
         // The log now holds only complete events.
         let expected = format!("{valid}{}\n", canonical_json(&recovered));
-        assert_eq!(String::from_utf8(log_bytes(dir.path())).unwrap(), expected);
+        assert_eq!(String::from_utf8(log_bytes(dir.path())?)?, expected);
 
         // The damaged bytes were saved to the recovery artifact.
         let quarantined = dir.path().join(artifact);
-        assert_eq!(fs::read(&quarantined).unwrap(), partial.to_vec());
-        let name = quarantined.file_name().unwrap().to_string_lossy();
+        assert_eq!(fs::read(&quarantined)?, partial.to_vec());
+        let name = quarantined
+            .file_name()
+            .ok_or("quarantined file name")?
+            .to_string_lossy();
         assert!(name.ends_with(".bin"), "artifact name: {name}");
 
         // Appending continues from the recovery event.
-        let third = store.append("note-added", &json!({"n": 2})).unwrap();
+        let third = store.append("note-added", &json!({"n": 2}))?;
         assert_eq!(third["seq"], 4);
-        let (events, tail) = store.read_events(false).unwrap();
+        let (events, tail) = store.read_events(false)?;
         assert_eq!(events.len(), 4);
         assert_eq!(tail, [] as [u8; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_recover_twice_keeps_distinct_artifacts() {
+    fn test_recover_twice_keeps_distinct_artifacts() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        store.initialize("case-1", &sample_payload()).unwrap();
+        store.initialize("case-1", &sample_payload())?;
 
         let first_tail = b"{\"partial\":1";
-        let mut bytes = log_bytes(dir.path());
+        let mut bytes = log_bytes(dir.path())?;
         bytes.extend_from_slice(first_tail);
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
-        let first = store.recover_truncated_tail().unwrap().unwrap();
-        let first_artifact =
-            first["payload"]["artifact"].as_str().unwrap().to_owned();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
+        let first =
+            store.recover_truncated_tail()?.ok_or("expected first recovery")?;
+        let first_artifact = first["payload"]["artifact"]
+            .as_str()
+            .ok_or("first artifact str")?
+            .to_owned();
 
         // A second truncation after the recovery event was appended must
         // not overwrite the first quarantine.
         let second_tail = b"{\"partial\":2";
-        let mut bytes = log_bytes(dir.path());
+        let mut bytes = log_bytes(dir.path())?;
         bytes.extend_from_slice(second_tail);
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
-        let second = store.recover_truncated_tail().unwrap().unwrap();
-        let second_artifact =
-            second["payload"]["artifact"].as_str().unwrap().to_owned();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
+        let second = store
+            .recover_truncated_tail()?
+            .ok_or("expected second recovery")?;
+        let second_artifact = second["payload"]["artifact"]
+            .as_str()
+            .ok_or("second artifact str")?
+            .to_owned();
 
         assert_ne!(first_artifact, second_artifact);
         assert_eq!(
-            fs::read(dir.path().join(&first_artifact)).unwrap(),
+            fs::read(dir.path().join(&first_artifact))?,
             first_tail.to_vec()
         );
         assert_eq!(
-            fs::read(dir.path().join(&second_artifact)).unwrap(),
+            fs::read(dir.path().join(&second_artifact))?,
             second_tail.to_vec()
         );
+        Ok(())
     }
 
     #[test]
-    fn test_recovery_artifact_avoids_existing_file() {
+    fn test_recovery_artifact_avoids_existing_file() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        store.initialize("case-1", &sample_payload()).unwrap();
+        store.initialize("case-1", &sample_payload())?;
 
         // Simulate a recovery that saved its artifact but crashed before
         // appending the `case-recovered` event: the next sequence number is
         // still 2, yet its file already exists.
         let recovery_dir = dir.path().join("artifacts").join("recovery");
-        fs::create_dir_all(&recovery_dir).unwrap();
+        fs::create_dir_all(&recovery_dir)?;
         let occupied = recovery_dir.join("truncated-tail-000002.bin");
-        fs::write(&occupied, b"stale").unwrap();
+        fs::write(&occupied, b"stale")?;
 
-        let mut bytes = log_bytes(dir.path());
+        let mut bytes = log_bytes(dir.path())?;
         bytes.extend_from_slice(b"{\"partial\":");
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
-        let recovered = store.recover_truncated_tail().unwrap().unwrap();
-        let artifact =
-            recovered["payload"]["artifact"].as_str().unwrap().to_owned();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
+        let recovered =
+            store.recover_truncated_tail()?.ok_or("expected recovery event")?;
+        let artifact = recovered["payload"]["artifact"]
+            .as_str()
+            .ok_or("artifact str")?
+            .to_owned();
 
         assert_ne!(artifact, "artifacts/recovery/truncated-tail-000002.bin");
-        assert_eq!(fs::read(&occupied).unwrap(), b"stale".to_vec());
+        assert_eq!(fs::read(&occupied)?, b"stale".to_vec());
         assert_eq!(
-            fs::read(dir.path().join(&artifact)).unwrap(),
+            fs::read(dir.path().join(&artifact))?,
             b"{\"partial\":".to_vec()
         );
+        Ok(())
     }
 
     #[test]
-    fn test_recover_without_tail_is_noop() {
+    fn test_recover_without_tail_is_noop() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        store.initialize("case-1", &sample_payload()).unwrap();
-        assert!(store.recover_truncated_tail().unwrap().is_none());
+        store.initialize("case-1", &sample_payload())?;
+        assert!(store.recover_truncated_tail()?.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_append_requires_recovery_after_tail() {
+    fn test_append_requires_recovery_after_tail() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        store.initialize("case-1", &sample_payload()).unwrap();
-        let mut bytes = log_bytes(dir.path());
+        store.initialize("case-1", &sample_payload())?;
+        let mut bytes = log_bytes(dir.path())?;
         bytes.extend_from_slice(b"{\"partial\":");
-        fs::write(dir.path().join(EVENTS_FILE), &bytes).unwrap();
+        fs::write(dir.path().join(EVENTS_FILE), &bytes)?;
 
-        let err = store.append("note-added", &json!({})).unwrap_err();
+        let err = store
+            .append("note-added", &json!({}))
+            .err()
+            .ok_or("expected TRUNCATED_EVENT")?;
         assert_eq!(err.code(), "TRUNCATED_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_lock_conflict_reports_case_busy() {
+    fn test_lock_conflict_reports_case_busy() -> ztest::TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let store = store(dir.path());
-        store.initialize("case-1", &sample_payload()).unwrap();
+        store.initialize("case-1", &sample_payload())?;
 
         // Hold the lock; a second acquisition in the same process must
         // still conflict immediately with `CASE_BUSY`.
-        let held = store.lock().unwrap();
-        let err = store.append("note-added", &json!({"n": 1})).unwrap_err();
+        let held = store.lock()?;
+        let err = store
+            .append("note-added", &json!({"n": 1}))
+            .err()
+            .ok_or("expected CASE_BUSY")?;
         assert_eq!(err.code(), "CASE_BUSY");
         drop(held);
 
         // Releasing the lock lets the append proceed.
-        let event = store.append("note-added", &json!({"n": 1})).unwrap();
+        let event = store.append("note-added", &json!({"n": 1}))?;
         assert_eq!(event["seq"], 2);
+        Ok(())
     }
 }

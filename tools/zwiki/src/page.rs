@@ -29,17 +29,20 @@ pub fn to_kebab_case(title: &str) -> String {
     name = name.replace('_', "-");
 
     // Whitespace runs → single hyphen
-    let re_ws = Regex::new(r"\s+").expect("valid regex");
-    name = re_ws.replace_all(&name, "-").to_string();
+    if let Ok(re_ws) = Regex::new(r"\s+") {
+        name = re_ws.replace_all(&name, "-").to_string();
+    }
 
     // Strip non-alphanumeric (except hyphens). This also strips dots,
     // slashes, backslashes, and non-ASCII chars like Chinese.
-    let re_strip = Regex::new(r"[^a-z0-9-]").expect("valid regex");
-    name = re_strip.replace_all(&name, "").to_string();
+    if let Ok(re_strip) = Regex::new(r"[^a-z0-9-]") {
+        name = re_strip.replace_all(&name, "").to_string();
+    }
 
     // Collapse multiple hyphens
-    let re_hyphens = Regex::new(r"-{2,}").expect("valid regex");
-    name = re_hyphens.replace_all(&name, "-").to_string();
+    if let Ok(re_hyphens) = Regex::new(r"-{2,}") {
+        name = re_hyphens.replace_all(&name, "-").to_string();
+    }
 
     // Strip leading/trailing hyphens
     name.trim_matches('-').to_string()
@@ -73,7 +76,8 @@ fn apply_template(content: &str, title: &str) -> Result<String, String> {
     document.metadata.timestamp =
         chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
-    let heading = Regex::new(r"(?m)^# <[^>]+>$").expect("valid regex");
+    let heading = Regex::new(r"(?m)^# <[^>]+>$")
+        .map_err(|e| format!("模板正则无效: {e}"))?;
     let author = heading
         .replace(document.body.author(), format!("# {title}"))
         .to_string();
@@ -198,10 +202,13 @@ pub fn create_page_at(
 
     // Compute output path
     let output_path = if page_type == "source" {
+        let sub_dir = source_type.ok_or_else(|| {
+            "source 类型页面必须指定 --source-type (adr/rfc/notes).".to_string()
+        })?;
         wiki_root
             .join(domain)
             .join("sources")
-            .join(source_type.expect("already validated"))
+            .join(sub_dir)
             .join(format!("{slug}.md"))
     } else {
         wiki_root.join(domain).join(dir_name).join(format!("{slug}.md"))
@@ -283,7 +290,8 @@ pub fn read_outline(path: &Path) -> Result<String, String> {
     let document = PageDocument::parse(&content).map_err(|e| e.to_string())?;
     let body = document.body.author();
 
-    let re = Regex::new(r"(?m)^##\s+(.+)$").expect("valid regex");
+    let re =
+        Regex::new(r"(?m)^##\s+(.+)$").map_err(|e| format!("正则无效: {e}"))?;
     let headings: Vec<String> =
         re.captures_iter(body).map(|cap| cap[1].trim().to_string()).collect();
 
@@ -306,9 +314,11 @@ mod tests {
 
     /// Run a closure with a temp directory laid out as a bundle source with
     /// the domain subdirectory structure for all valid domains.
-    fn with_wiki_dir(test_name: &str, f: impl FnOnce(PathBuf)) {
-        let wiki = temp_dir(test_name);
-        // Create domain subdirectory structure for all valid domains
+    fn with_wiki_dir(
+        test_name: &str,
+        f: impl FnOnce(PathBuf) -> ztest::TestResult,
+    ) -> ztest::TestResult {
+        let wiki = temp_dir(test_name)?;
         for domain in &["autoresearch", "wiki-system", "shared"] {
             for subdir in &[
                 "concepts",
@@ -319,11 +329,10 @@ mod tests {
                 "sources/rfc",
                 "sources/notes",
             ] {
-                fs::create_dir_all(wiki.join(domain).join(subdir))
-                    .expect("failed to create domain subdir");
+                fs::create_dir_all(wiki.join(domain).join(subdir))?;
             }
         }
-        f(wiki);
+        f(wiki)
     }
 
     // -------------------------------------------------------------------
@@ -342,7 +351,6 @@ mod tests {
 
     #[test]
     fn test_to_kebab_case_traversal_safe() {
-        // Dots, slashes, backslashes stripped
         assert_eq!(to_kebab_case("foo.bar"), "foobar");
         assert_eq!(to_kebab_case("foo/bar"), "foobar");
         assert_eq!(to_kebab_case("foo\\bar"), "foobar");
@@ -380,66 +388,62 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_create_page_concept() {
+    fn test_create_page_concept() -> ztest::TestResult {
         with_wiki_dir("create_concept", |wiki| {
-            let result = create_page_at(
+            let path = create_page_at(
                 &wiki,
                 "autoresearch",
                 "concept",
                 "Test Concept",
                 None,
                 None,
-            );
-            assert!(result.is_ok(), "create_page failed: {:?}", result.err());
-            let path = result.unwrap();
+            )?;
             assert!(path.exists(), "file should exist: {}", path.display());
             assert!(
                 path.starts_with(wiki.join("autoresearch").join("concepts")),
                 "path should be under autoresearch/concepts/"
             );
 
-            let content = fs::read_to_string(&path).unwrap();
+            let content = fs::read_to_string(&path)?;
             assert!(content.contains("title: Test Concept"));
             assert!(content.contains("# Test Concept"));
             assert!(content.contains("type: concept"));
             assert!(content.contains("timestamp: "));
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_entity() {
+    fn test_create_page_entity() -> ztest::TestResult {
         with_wiki_dir("create_entity", |wiki| {
-            let result = create_page_at(
+            let path = create_page_at(
                 &wiki,
                 "shared",
                 "entity",
                 "Test Entity",
                 None,
                 None,
-            );
-            assert!(result.is_ok(), "create_page failed: {:?}", result.err());
-            let path = result.unwrap();
+            )?;
             assert!(path.exists());
-            let content = fs::read_to_string(&path).unwrap();
+            let content = fs::read_to_string(&path)?;
             assert!(content.contains("title: Test Entity"));
             assert!(content.contains("# Test Entity"));
             assert!(content.contains("type: entity"));
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_source_with_source_type() {
+    fn test_create_page_source_with_source_type() -> ztest::TestResult {
         with_wiki_dir("create_source_with_type", |wiki| {
-            let result = create_page_at(
+            let path = create_page_at(
                 &wiki,
                 "autoresearch",
                 "source",
                 "ADR-001",
                 Some("adr-001"),
                 Some("adr"),
-            );
-            assert!(result.is_ok(), "create_page failed: {:?}", result.err());
-            let path = result.unwrap();
+            )?;
             assert!(path.exists());
             assert!(
                 path.starts_with(
@@ -447,35 +451,38 @@ mod tests {
                 ),
                 "path should be under autoresearch/sources/adr/"
             );
-            let content = fs::read_to_string(&path).unwrap();
+            let content = fs::read_to_string(&path)?;
             assert!(content.contains("title: ADR-001"));
             assert!(content.contains("type: source"));
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_source_without_source_type_error() {
+    fn test_create_page_source_without_source_type_error() -> ztest::TestResult
+    {
         with_wiki_dir("create_source_no_type", |wiki| {
-            let result = create_page_at(
+            let Err(err) = create_page_at(
                 &wiki,
                 "wiki-system",
                 "source",
                 "ADR-001",
                 None,
                 None,
-            );
-            assert!(result.is_err(), "should fail without source_type");
-            let err = result.unwrap_err();
+            ) else {
+                return Err("should fail without source_type".into());
+            };
             assert!(
                 err.contains("--source-type"),
                 "error should mention --source-type: {err}"
             );
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_writes_model_fields() {
-        let wiki = temp_dir("create_model_fields");
+    fn test_create_page_writes_model_fields() -> ztest::TestResult {
+        let wiki = temp_dir("create_model_fields")?;
         let path = create_page_at(
             &wiki,
             "autodesign",
@@ -483,36 +490,34 @@ mod tests {
             "Test Concept",
             None,
             None,
-        )
-        .expect("create page");
-        let content = fs::read_to_string(&path).unwrap();
+        )?;
+        let content = fs::read_to_string(&path)?;
         let (frontmatter, body) =
-            content.split_once("\n---\n").expect("frontmatter block");
+            content.split_once("\n---\n").ok_or("frontmatter block")?;
         let timestamp = Regex::new(
             r"(?m)^timestamp: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$",
-        )
-        .expect("valid regex");
+        )?;
         assert!(
             timestamp.is_match(frontmatter),
             "created page carries a UTC timestamp: {frontmatter}"
         );
 
-        let document = zwiki::document::PageDocument::parse(&content)
-            .expect("created page is a valid document");
+        let document = zwiki::document::PageDocument::parse(&content)?;
         assert_eq!(document.metadata.title, "Test Concept");
         assert_eq!(document.metadata.page_type, "concept");
         assert_eq!(
-            document.render().expect("render"),
+            document.render()?,
             content,
             "the written page is already normalized"
         );
         assert!(body.starts_with("\n# Test Concept\n"), "{body}");
+        Ok(())
     }
 
     #[test]
-    fn test_create_page_keeps_guidance_comments() {
+    fn test_create_page_keeps_guidance_comments() -> ztest::TestResult {
         for page_type in crate::assets::TEMPLATE_TYPES {
-            let wiki = temp_dir(&format!("create_guidance_{page_type}"));
+            let wiki = temp_dir(&format!("create_guidance_{page_type}"))?;
             let source_type = (*page_type == "source").then_some("adr");
             let path = create_page_at(
                 &wiki,
@@ -521,26 +526,25 @@ mod tests {
                 "权限系统：从 deny 列表出发",
                 Some("deny-list"),
                 source_type,
-            )
-            .expect("create page");
-            let content = fs::read_to_string(&path).unwrap();
+            )?;
+            let content = fs::read_to_string(&path)?;
 
             assert!(
                 content.contains("# supersedes:\n"),
                 "{page_type} lost the guidance comment: {content}"
             );
-            let document = zwiki::document::PageDocument::parse(&content)
-                .expect("created page stays valid YAML");
+            let document = zwiki::document::PageDocument::parse(&content)?;
             assert_eq!(document.metadata.title, "权限系统：从 deny 列表出发");
             assert_eq!(document.metadata.supersedes, None);
             assert!(document.metadata.extensions.is_empty());
-            assert_eq!(document.render().expect("render"), content);
+            assert_eq!(document.render()?, content);
         }
+        Ok(())
     }
 
     #[test]
-    fn test_create_page_keeps_body_template() {
-        let wiki = temp_dir("create_body_template");
+    fn test_create_page_keeps_body_template() -> ztest::TestResult {
+        let wiki = temp_dir("create_body_template")?;
         let path = create_page_at(
             &wiki,
             "autodesign",
@@ -548,19 +552,19 @@ mod tests {
             "Test Concept",
             None,
             None,
-        )
-        .expect("create page");
-        let content = fs::read_to_string(&path).unwrap();
+        )?;
+        let content = fs::read_to_string(&path)?;
 
         assert!(content.contains("# Test Concept\n"));
         assert!(content.contains("## Overview\n"));
         assert!(content.contains("## Backlinks\n"));
         assert!(!content.contains("<概念名称>"), "{content}");
+        Ok(())
     }
 
     #[test]
-    fn test_create_page_output_is_a_valid_document() {
-        let wiki = temp_dir("create_valid_document");
+    fn test_create_page_output_is_a_valid_document() -> ztest::TestResult {
+        let wiki = temp_dir("create_valid_document")?;
         let path = create_page_at(
             &wiki,
             "autodesign",
@@ -568,42 +572,44 @@ mod tests {
             "Coin: v2",
             None,
             None,
-        )
-        .expect("create page");
-        let content = fs::read_to_string(&path).unwrap();
-        let document = zwiki::document::PageDocument::parse(&content)
-            .expect("created page is a valid document");
+        )?;
+        let content = fs::read_to_string(&path)?;
+        let document = zwiki::document::PageDocument::parse(&content)?;
 
         assert_eq!(document.metadata.title, "Coin: v2");
         assert_eq!(document.metadata.page_type, "entity");
         assert_ne!(document.metadata.timestamp, "");
+        Ok(())
     }
 
     #[test]
-    fn test_create_page_slug_override() {
+    fn test_create_page_slug_override() -> ztest::TestResult {
         with_wiki_dir("create_slug_override", |wiki| {
-            let result = create_page_at(
+            let path = create_page_at(
                 &wiki,
                 "autoresearch",
                 "concept",
                 "My Title",
                 Some("custom-slug"),
                 None,
-            );
-            assert!(result.is_ok());
-            let path = result.unwrap();
-            let filename =
-                path.file_name().unwrap().to_string_lossy().to_string();
+            )?;
+            let filename = path
+                .file_name()
+                .ok_or("missing file_name")?
+                .to_string_lossy()
+                .to_string();
             assert_eq!(filename, "custom-slug.md");
             assert!(
                 path.starts_with(wiki.join("autoresearch").join("concepts")),
                 "path should be under autoresearch/concepts/"
             );
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_chinese_title_without_slug_error() {
+    fn test_create_page_chinese_title_without_slug_error() -> ztest::TestResult
+    {
         with_wiki_dir("create_chinese_no_slug", |wiki| {
             let result = create_page_at(
                 &wiki,
@@ -617,111 +623,61 @@ mod tests {
                 result.is_err(),
                 "should fail without slug for Chinese title"
             );
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_chinese_title_with_slug() {
+    fn test_create_page_chinese_title_with_slug() -> ztest::TestResult {
         with_wiki_dir("create_chinese_with_slug", |wiki| {
-            let result = create_page_at(
+            create_page_at(
                 &wiki,
                 "autoresearch",
                 "concept",
                 "中文标题",
                 Some("chinese-title"),
                 None,
-            );
-            assert!(result.is_ok(), "should succeed with slug");
-        });
+            )?;
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_invalid_domain_name() {
+    fn test_create_page_invalid_domain_name() -> ztest::TestResult {
         with_wiki_dir("create_invalid_domain", |wiki| {
-            // Uppercase / whitespace → not kebab-case
-            let err = create_page_at(
-                &wiki,
-                "Bad Domain",
-                "concept",
-                "Test",
-                None,
-                None,
-            )
-            .unwrap_err();
-            assert!(
-                err.contains("无效的领域名"),
-                "uppercase/space should be rejected: {err}"
-            );
-
-            // Reserved system directory is not a domain.
-            let err =
-                create_page_at(&wiki, "tools", "concept", "Test", None, None)
-                    .unwrap_err();
-            assert!(
-                err.contains("无效的领域名"),
-                "tools should be rejected: {err}"
-            );
-
-            // Reserved log directory is not a domain either.
-            let err =
-                create_page_at(&wiki, "logs", "concept", "Test", None, None)
-                    .unwrap_err();
-            assert!(
-                err.contains("无效的领域名"),
-                "logs should be rejected: {err}"
-            );
-
-            // Path traversal
-            let err = create_page_at(
-                &wiki,
-                "../escape",
-                "concept",
-                "Test",
-                None,
-                None,
-            )
-            .unwrap_err();
-            assert!(
-                err.contains("无效的领域名"),
-                "path traversal should be rejected: {err}"
-            );
-
-            // Hidden directory
-            let err =
-                create_page_at(&wiki, ".hidden", "concept", "Test", None, None)
-                    .unwrap_err();
-            assert!(
-                err.contains("无效的领域名"),
-                "hidden dir should be rejected: {err}"
-            );
-        });
+            for bad in ["Bad Domain", "tools", "logs", "../escape", ".hidden"] {
+                let Err(err) =
+                    create_page_at(&wiki, bad, "concept", "Test", None, None)
+                else {
+                    return Err(
+                        format!("expected error for domain {bad}").into()
+                    );
+                };
+                assert!(
+                    err.contains("无效的领域名"),
+                    "domain {bad} should be rejected: {err}"
+                );
+            }
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_dynamic_domain() {
+    fn test_create_page_dynamic_domain() -> ztest::TestResult {
         with_wiki_dir("create_dynamic_domain", |wiki| {
-            // The domain directory is created automatically; no
-            // pre-creation needed.
-            let result = create_page_at(
+            let path = create_page_at(
                 &wiki,
                 "newproject",
                 "concept",
                 "Dynamic Domain",
                 None,
                 None,
-            );
-            assert!(
-                result.is_ok(),
-                "dynamic domain should work: {:?}",
-                result.err()
-            );
-            let path = result.unwrap();
+            )?;
             assert!(
                 path.starts_with(wiki.join("newproject").join("concepts")),
                 "path should be under newproject/concepts/: {}",
                 path.display()
             );
-            // Verify the full directory layout was created.
             assert!(
                 wiki.join("newproject")
                     .join("entities")
@@ -729,22 +685,21 @@ mod tests {
                     .exists(),
                 "entities/.gitkeep should exist from scaffolding"
             );
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_domain_in_path() {
+    fn test_create_page_domain_in_path() -> ztest::TestResult {
         with_wiki_dir("create_domain_in_path", |wiki| {
-            let result = create_page_at(
+            let path = create_page_at(
                 &wiki,
                 "autoresearch",
                 "concept",
                 "Domain Path",
                 None,
                 None,
-            );
-            assert!(result.is_ok(), "create_page failed: {:?}", result.err());
-            let path = result.unwrap();
+            )?;
             assert!(
                 path.starts_with(wiki.join("autoresearch").join("concepts")),
                 "path should contain autoresearch/concepts/: {}",
@@ -755,19 +710,16 @@ mod tests {
                 "filename should be domain-path.md: {}",
                 path.display()
             );
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn test_create_page_scaffolds_full_domain() {
-        // Use a fresh temp dir with no domain dirs.
-        let wiki = temp_dir("scaffold_full_domain");
+    fn test_create_page_scaffolds_full_domain() -> ztest::TestResult {
+        let wiki = temp_dir("scaffold_full_domain")?;
 
-        let result =
-            create_page_at(&wiki, "freshdomain", "concept", "Test", None, None);
-        assert!(result.is_ok(), "create_page failed: {:?}", result.err());
+        create_page_at(&wiki, "freshdomain", "concept", "Test", None, None)?;
 
-        // Verify all 7 subdirs exist with .gitkeep files.
         let subdirs = [
             "concepts",
             "entities",
@@ -787,46 +739,44 @@ mod tests {
                 gitkeep.display()
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn test_create_page_new_domain_writes_index() {
-        let wiki = temp_dir("create_page_new_domain_index");
+    fn test_create_page_new_domain_writes_index() -> ztest::TestResult {
+        let wiki = temp_dir("create_page_new_domain_index")?;
 
-        create_page_at(&wiki, "freshdomain", "concept", "Test", None, None)
-            .expect("create page in new domain");
+        create_page_at(&wiki, "freshdomain", "concept", "Test", None, None)?;
 
         let index = wiki.join("freshdomain").join("index.md");
         assert!(index.is_file(), "new domain should get an index.md");
-        let content = fs::read_to_string(&index).unwrap();
+        let content = fs::read_to_string(&index)?;
         assert!(content.starts_with("---\ntitle: freshdomain\n---"));
         assert!(
             content.contains("- [Test](concepts/test.md)"),
             "index body should list the new page: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_create_page_regenerates_domain_index_with_descriptions() {
-        let wiki = temp_dir("create_page_regen_index_description");
-        // Existing pages: one with a description, one without.
+    fn test_create_page_regenerates_domain_index_with_descriptions()
+    -> ztest::TestResult {
+        let wiki = temp_dir("create_page_regen_index_description")?;
         let domain = wiki.join("newdomain");
-        fs::create_dir_all(domain.join("concepts")).unwrap();
+        fs::create_dir_all(domain.join("concepts"))?;
         fs::write(
             domain.join("concepts/old-summary.md"),
             "---\ntitle: Old Summary\ntype: concept\ndescription: Has a description\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Old Summary\n",
-        )
-        .unwrap();
+        )?;
         fs::write(
             domain.join("concepts/old-plain.md"),
             "---\ntitle: Old Plain\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\n# Old Plain\n",
-        )
-        .unwrap();
+        )?;
 
-        create_page_at(&wiki, "newdomain", "concept", "Fresh", None, None)
-            .expect("create page in existing domain");
+        create_page_at(&wiki, "newdomain", "concept", "Fresh", None, None)?;
 
-        let content = fs::read_to_string(domain.join("index.md")).unwrap();
+        let content = fs::read_to_string(domain.join("index.md"))?;
         assert!(
             content.contains(
                 "- [Old Summary](concepts/old-summary.md) — Has a description"
@@ -841,15 +791,15 @@ mod tests {
             content.contains("- [Fresh](concepts/fresh.md)"),
             "newly created page should appear: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_create_domain_full_structure_and_index() {
-        let wiki = temp_dir("create_domain_full");
-        let index = create_domain_at(&wiki, "newdomain").unwrap();
+    fn test_create_domain_full_structure_and_index() -> ztest::TestResult {
+        let wiki = temp_dir("create_domain_full")?;
+        let index = create_domain_at(&wiki, "newdomain")?;
         assert!(index.exists(), "index.md should exist: {}", index.display());
 
-        // Standard subdirectory layout with .gitkeep placeholders.
         for subdir in [
             "concepts",
             "entities",
@@ -863,22 +813,25 @@ mod tests {
             assert!(gitkeep.exists(), "missing {subdir}/.gitkeep");
         }
 
-        // Generated index with authored frontmatter and an empty body.
-        let content = fs::read_to_string(&index).unwrap();
+        let content = fs::read_to_string(&index)?;
         assert!(content.starts_with("---\ntitle: newdomain\n---"));
+        Ok(())
     }
 
     #[test]
-    fn test_create_domain_rejects_existing_and_invalid() {
-        let wiki = temp_dir("create_domain_reject");
-        create_domain_at(&wiki, "existing").unwrap();
-        let err = create_domain_at(&wiki, "existing").unwrap_err();
+    fn test_create_domain_rejects_existing_and_invalid() -> ztest::TestResult {
+        let wiki = temp_dir("create_domain_reject")?;
+        create_domain_at(&wiki, "existing")?;
+        let Err(err) = create_domain_at(&wiki, "existing") else {
+            return Err("existing domain should fail".into());
+        };
         assert!(err.contains("领域已存在"), "unexpected error: {err}");
 
         assert!(create_domain_at(&wiki, "Bad Name").is_err());
         assert!(create_domain_at(&wiki, "..").is_err());
         assert!(create_domain_at(&wiki, "tools").is_err());
         assert!(create_domain_at(&wiki, "logs").is_err());
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -886,24 +839,26 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_read_full_returns_content() {
-        let dir = temp_dir("read_full");
+    fn test_read_full_returns_content() -> ztest::TestResult {
+        let dir = temp_dir("read_full")?;
         let path = dir.join("test.md");
-        fs::write(&path, "---\ntitle: Hello\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.").unwrap();
+        fs::write(
+            &path,
+            "---\ntitle: Hello\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.",
+        )?;
 
-        let result = read_full(&path);
-        assert!(result.is_ok());
-        let content = result.unwrap();
+        let content = read_full(&path)?;
         assert!(content.contains("title: Hello"));
         assert!(content.contains("Body."));
+        Ok(())
     }
 
     #[test]
-    fn test_read_full_file_not_found() {
-        let dir = temp_dir("read_full_missing");
+    fn test_read_full_file_not_found() -> ztest::TestResult {
+        let dir = temp_dir("read_full_missing")?;
         let path = dir.join("nope.md");
-        let result = read_full(&path);
-        assert!(result.is_err());
+        assert!(read_full(&path).is_err());
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -911,8 +866,8 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_read_outline_basic() {
-        let dir = temp_dir("outline_basic");
+    fn test_read_outline_basic() -> ztest::TestResult {
+        let dir = temp_dir("outline_basic")?;
         let path = dir.join("test.md");
         fs::write(
             &path,
@@ -920,40 +875,40 @@ mod tests {
              ---\n\n\
              ## First Heading\n\nSome text\n\n## Second Heading\n\n\
              ### Sub heading\n\n## Third Heading\n",
-        )
-        .unwrap();
+        )?;
 
-        let result = read_outline(&path);
-        assert!(result.is_ok());
-        let outline = result.unwrap();
+        let outline = read_outline(&path)?;
         assert_eq!(outline, "First Heading\nSecond Heading\nThird Heading");
+        Ok(())
     }
 
     #[test]
-    fn test_read_outline_no_headings() {
-        let dir = temp_dir("outline_none");
+    fn test_read_outline_no_headings() -> ztest::TestResult {
+        let dir = temp_dir("outline_none")?;
         let path = dir.join("test.md");
-        fs::write(&path, "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nJust text.").unwrap();
+        fs::write(
+            &path,
+            "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nJust text.",
+        )?;
 
-        let result = read_outline(&path);
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), "");
+        let outline = read_outline(&path)?;
+        assert_eq!(outline, "");
+        Ok(())
     }
 
     #[test]
-    fn test_read_outline_ignores_h1_and_h3() {
-        let dir = temp_dir("outline_levels");
+    fn test_read_outline_ignores_h1_and_h3() -> ztest::TestResult {
+        let dir = temp_dir("outline_levels")?;
         let path = dir.join("test.md");
         fs::write(
             &path,
             "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n\
              ---\n\n\
              # Title\n\n## H2 Only\n\n### H3 ignored\n\n## Another H2\n",
-        )
-        .unwrap();
+        )?;
 
-        let result = read_outline(&path);
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), "H2 Only\nAnother H2");
+        let outline = read_outline(&path)?;
+        assert_eq!(outline, "H2 Only\nAnother H2");
+        Ok(())
     }
 }

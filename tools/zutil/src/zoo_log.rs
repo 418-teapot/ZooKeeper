@@ -65,6 +65,7 @@ pub fn parse_zoo_log(path: &str) -> Vec<Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use ztest::TestResult;
 
     #[test]
     fn test_strip_vs16_removes_variation_selector() {
@@ -106,15 +107,15 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_zoo_log_from_temp_file() {
-        let tmp = ztest::temp_dir("zutil-parse-zoo-log").join("log.jsonl");
+    fn test_parse_zoo_log_from_temp_file() -> TestResult {
+        let tmp = ztest::temp_dir("zutil-parse-zoo-log")?.join("log.jsonl");
         let content = r#"{"a":1,"b":"two"}
 {"x":true}
 not valid json
 {"y":null}"#;
-        std::fs::write(&tmp, content).unwrap();
+        std::fs::write(&tmp, content)?;
 
-        let result = parse_zoo_log(tmp.to_str().unwrap());
+        let result = parse_zoo_log(tmp.to_str().ok_or("non-utf8 path")?);
         assert_eq!(result.len(), 3);
         assert_eq!(
             result[0].get("a").and_then(serde_json::Value::as_i64),
@@ -130,21 +131,23 @@ not valid json
         );
 
         let _ = std::fs::remove_file(&tmp);
+        Ok(())
     }
 
     #[test]
-    fn test_parse_zoo_log_strips_vs16_from_values() {
+    fn test_parse_zoo_log_strips_vs16_from_values() -> TestResult {
         let vs16 = '\u{fe0f}';
         let line = format!(
             r#"{{"hook": "subagent-prompt", "event": "validate", "msg": "hello{vs16}world"}}"#
         );
-        let tmp = ztest::temp_dir("zutil-parse-vs16").join("log.jsonl");
-        std::fs::write(&tmp, line).unwrap();
+        let tmp = ztest::temp_dir("zutil-parse-vs16")?.join("log.jsonl");
+        std::fs::write(&tmp, line)?;
 
-        let result = parse_zoo_log(tmp.to_str().unwrap());
+        let result = parse_zoo_log(tmp.to_str().ok_or("non-utf8 path")?);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0]["msg"], "helloworld");
 
         let _ = std::fs::remove_file(&tmp);
+        Ok(())
     }
 }

@@ -11,12 +11,24 @@ use std::process::Command;
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use ztest::TestEnv;
-use ztest::parse_stdout_json;
 use ztest::pi::{
-    assistant_message, data_dir as pi_data_dir,
-    session_lines as pi_session_lines, tool_result_message, user_message,
+    assistant_message, session_lines as pi_session_lines, tool_result_message,
+    user_message,
 };
+use ztest::{TestEnv, TestResult};
+
+fn parse_stdout_json(
+    output: &std::process::Output,
+) -> Result<Value, serde_json::Error> {
+    ztest::parse_stdout_json(output)
+}
+
+fn pi_data_dir(
+    root: &Path,
+    sessions: &[(&str, &[String])],
+) -> std::io::Result<()> {
+    ztest::pi::data_dir(root, sessions)
+}
 
 /// Path to the `zinspect` binary, set by `cargo test`.
 const ZINSPECT_BIN: &str = env!("CARGO_BIN_EXE_zinspect");
@@ -40,24 +52,30 @@ struct TestFixture {
 
 impl TestFixture {
     /// Create a new fixture with a populated database and log files.
-    fn new() -> Self {
-        let env = TestEnv::new();
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let env = TestEnv::new()?;
 
         // Create log directory structure: ~/.zoo/log/
         let log_dir = env.zoo_log_dir();
-        fs::create_dir_all(&log_dir).expect("create log dir");
+        fs::create_dir_all(&log_dir)?;
 
         let db_path = env.opencode_data().join("opencode.db");
         let db_path_str = db_path.to_string_lossy().to_string();
 
-        Self::create_db(&db_path);
-        Self::create_log_file(&log_dir.join("opencode-ses-001.log"), "ses-001");
+        Self::create_db(&db_path)?;
+        Self::create_log_file(
+            &log_dir.join("opencode-ses-001.log"),
+            "ses-001",
+        )?;
         // ses-002 is a pi-hosted session: its log lives in `pi-ses-002.log`
         // and must be found through the pi prefix.
-        Self::create_log_file(&log_dir.join("pi-ses-002.log"), "ses-002");
-        Self::create_log_file(&log_dir.join("opencode-ses-003.log"), "ses-003");
+        Self::create_log_file(&log_dir.join("pi-ses-002.log"), "ses-002")?;
+        Self::create_log_file(
+            &log_dir.join("opencode-ses-003.log"),
+            "ses-003",
+        )?;
 
-        Self { env, db_path: db_path_str }
+        Ok(Self { env, db_path: db_path_str })
     }
 
     /// Build a `Command` that runs `zinspect` against the fixture database.
@@ -73,108 +91,30 @@ impl TestFixture {
 
     // ── Database setup ────────────────────────────────────────────────────
 
-    fn create_db(path: &Path) {
-        let conn = Connection::open(path).expect("open test db");
-
-        zutil::test_db::create_common_tables(&conn);
-        zutil::test_db::create_part_table(&conn);
-
-        // ── ses-001 ───────────────────────────────────────────────────────
-        zutil::test_db::seed_common_sessions(&conn);
-
-        // Message for ses-001 (user turn)
-        zutil::test_db::insert_message(
-            &conn,
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            r#"{"role":"user","agent":"beaver"}"#,
-        );
-
-        // Message for ses-001 (assistant turn with time info and a
-        // structured `model` — the first assistant message decides the
-        // session-level model).
-        zutil::test_db::insert_message(
-            &conn,
-            "msg-002",
-            "ses-001",
-            1_715_000_020_000,
-            r#"{"role":"assistant","agent":"beaver","model":{"providerID":"openai","modelID":"gpt-4o"},"time":{"created":1715000020000,"completed":1715000090000}}"#,
-        );
-
-        // Part: step-finish for msg-001 (step 1)
+    fn insert_part(
+        conn: &Connection,
+        id: &str,
+        msg_id: &str,
+        ses_id: &str,
+        created: i64,
+        updated: i64,
+        data: &str,
+    ) -> rusqlite::Result<()> {
         conn.execute(
             "INSERT INTO part (id, message_id, session_id, time_created, \
              time_updated, data) \
              VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-001", "msg-001", "ses-001",
-                1_715_000_010_000_i64, 1_715_000_015_000_i64,
-                r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}},"cost":0.005,"reason":"completed"}"#,
-            ],
-        ).expect("insert part-001 (step-finish)");
+            rusqlite::params![id, msg_id, ses_id, created, updated, data],
+        )?;
+        Ok(())
+    }
 
-        // Part: tool for msg-001
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) \
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-002", "msg-001", "ses-001",
-                1_715_000_011_000_i64, 1_715_000_011_000_i64,
-                r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts"}}}"#,
-            ],
-        ).expect("insert part-002 (tool)");
-
-        // Part: step-finish for msg-002 (step 2)
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) \
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-003", "msg-002", "ses-001",
-                1_715_000_020_000_i64, 1_715_000_025_000_i64,
-                r#"{"type":"step-finish","tokens":{"input":200,"output":100,"cache":{"read":80,"write":20}},"cost":0.008,"reason":"completed"}"#,
-            ],
-        ).expect("insert part-003 (step-finish)");
-
-        // Part: tool for msg-002
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) \
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-004", "msg-002", "ses-001",
-                1_715_000_021_000_i64, 1_715_000_021_000_i64,
-                r#"{"type":"tool","tool":"edit","state":{"input":{"filePath":"src/auth.ts"}}}"#,
-            ],
-        ).expect("insert part-004 (tool)");
-
-        // ── ses-002 ───────────────────────────────────────────────────────
-        // Message for ses-002
-        zutil::test_db::insert_message(
-            &conn,
-            "msg-003",
-            "ses-002",
-            1_715_000_210_000,
-            r#"{"role":"user","agent":"lynx"}"#,
-        );
-
-        // Part: step-finish for msg-003
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) \
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-005", "msg-003", "ses-002",
-                1_715_000_210_000_i64, 1_715_000_220_000_i64,
-                r#"{"type":"step-finish","tokens":{"input":200,"output":100,"cache":{"read":50,"write":20}},"cost":0.003,"reason":"completed"}"#,
-            ],
-        ).expect("insert part-005 (step-finish)");
-
+    fn seed_ses_003(
+        conn: &Connection,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // ── ses-003 (pruning-heavy session) ────────────────────────────────
         zutil::test_db::insert_session(
-            &conn,
+            conn,
             &zutil::test_db::SessionRow {
                 id: "ses-003",
                 parent_id: None,
@@ -193,37 +133,117 @@ impl TestFixture {
                 tokens_cache_read: 0.0,
                 tokens_cache_write: 0.0,
             },
-        );
-
-        // Message for ses-003
+        )?;
         zutil::test_db::insert_message(
-            &conn,
+            conn,
             "msg-004",
             "ses-003",
             1_715_000_410_000,
             r#"{"role":"user","agent":"beaver"}"#,
-        );
+        )?;
+        // Gives ses-003 step data so the single-session pruning branch
+        // does not emit a warning into JSON stdout.
+        Self::insert_part(
+            conn,
+            "part-006",
+            "msg-004",
+            "ses-003",
+            1_715_000_410_000,
+            1_715_000_415_000,
+            r#"{"type":"step-finish","tokens":{"input":300,"output":150,"cache":{"read":100,"write":30}},"cost":0.009,"reason":"completed"}"#,
+        )?;
+        Ok(())
+    }
 
-        // Part: step-finish for msg-004. Gives ses-003 step data so the
-        // single-session pruning branch does not print the "No step-finish
-        // records" warning (which would pollute JSON stdout).
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) \
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-006", "msg-004", "ses-003",
-                1_715_000_410_000_i64, 1_715_000_415_000_i64,
-                r#"{"type":"step-finish","tokens":{"input":300,"output":150,"cache":{"read":100,"write":30}},"cost":0.009,"reason":"completed"}"#,
-            ],
-        ).expect("insert part-006 (step-finish)");
+    fn create_db(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let conn = Connection::open(path)?;
 
-        conn.close().expect("close test db");
+        zutil::test_db::create_common_tables(&conn)?;
+        zutil::test_db::create_part_table(&conn)?;
+
+        // ── ses-001 ───────────────────────────────────────────────────────
+        zutil::test_db::seed_common_sessions(&conn)?;
+
+        zutil::test_db::insert_message(
+            &conn,
+            "msg-001",
+            "ses-001",
+            1_715_000_010_000,
+            r#"{"role":"user","agent":"beaver"}"#,
+        )?;
+        // The first assistant message decides the session-level model.
+        zutil::test_db::insert_message(
+            &conn,
+            "msg-002",
+            "ses-001",
+            1_715_000_020_000,
+            r#"{"role":"assistant","agent":"beaver","model":{"providerID":"openai","modelID":"gpt-4o"},"time":{"created":1715000020000,"completed":1715000090000}}"#,
+        )?;
+
+        Self::insert_part(
+            &conn,
+            "part-001",
+            "msg-001",
+            "ses-001",
+            1_715_000_010_000,
+            1_715_000_015_000,
+            r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}},"cost":0.005,"reason":"completed"}"#,
+        )?;
+        Self::insert_part(
+            &conn,
+            "part-002",
+            "msg-001",
+            "ses-001",
+            1_715_000_011_000,
+            1_715_000_011_000,
+            r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts"}}}"#,
+        )?;
+        Self::insert_part(
+            &conn,
+            "part-003",
+            "msg-002",
+            "ses-001",
+            1_715_000_020_000,
+            1_715_000_025_000,
+            r#"{"type":"step-finish","tokens":{"input":200,"output":100,"cache":{"read":80,"write":20}},"cost":0.008,"reason":"completed"}"#,
+        )?;
+        Self::insert_part(
+            &conn,
+            "part-004",
+            "msg-002",
+            "ses-001",
+            1_715_000_021_000,
+            1_715_000_021_000,
+            r#"{"type":"tool","tool":"edit","state":{"input":{"filePath":"src/auth.ts"}}}"#,
+        )?;
+
+        // ── ses-002 ───────────────────────────────────────────────────────
+        zutil::test_db::insert_message(
+            &conn,
+            "msg-003",
+            "ses-002",
+            1_715_000_210_000,
+            r#"{"role":"user","agent":"lynx"}"#,
+        )?;
+        Self::insert_part(
+            &conn,
+            "part-005",
+            "msg-003",
+            "ses-002",
+            1_715_000_210_000,
+            1_715_000_220_000,
+            r#"{"type":"step-finish","tokens":{"input":200,"output":100,"cache":{"read":50,"write":20}},"cost":0.003,"reason":"completed"}"#,
+        )?;
+
+        Self::seed_ses_003(&conn)?;
+
+        conn.close().map_err(|(_, e)| e)?;
+        Ok(())
     }
 
     // ── Log file setup ────────────────────────────────────────────────────
 
-    fn create_log_file(path: &Path, session_id: &str) {
+    fn create_log_file(path: &Path, session_id: &str) -> std::io::Result<()> {
         let lines = match session_id {
             "ses-001" => vec![
                 r#"{"hook":"subagent-prompt","event":"validate","level":"info","timestamp":"2025-01-09T12:00:00Z","sessionId":"ses-001","warnings":0,"errors":0}"#,
@@ -255,21 +275,18 @@ impl TestFixture {
 
         let content = lines.join("\n");
         if !content.is_empty() {
-            fs::write(path, &content).expect("write log file");
+            fs::write(path, &content)?;
         }
+        Ok(())
     }
 }
 
 // ── Basic CLI tests ──────────────────────────────────────────────────────────
 
 #[test]
-fn test_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZINSPECT_BIN)
-        .arg("--help")
-        .output()
-        .expect("failed to run zinspect --help");
+fn test_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZINSPECT_BIN).arg("--help").output()?;
     assert!(
         output.status.success(),
         "zinspect --help should exit 0, got {}",
@@ -277,75 +294,93 @@ fn test_help_exits_0() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("ZooKeeper"), "help should mention 'ZooKeeper'");
+    Ok(())
 }
 
 #[test]
-fn test_stats_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZINSPECT_BIN)
-        .args(["stats", "--help"])
-        .output()
-        .expect("failed to run zinspect stats --help");
+fn test_stats_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output =
+        env.command(ZINSPECT_BIN).args(["stats", "--help"]).output()?;
     assert!(
         output.status.success(),
         "zinspect stats --help should exit 0, got {}",
         output.status
     );
+    Ok(())
 }
 
 #[test]
-fn test_timeline_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZINSPECT_BIN)
-        .args(["timeline", "--help"])
-        .output()
-        .expect("failed to run zinspect timeline --help");
+fn test_timeline_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output =
+        env.command(ZINSPECT_BIN).args(["timeline", "--help"]).output()?;
     assert!(
         output.status.success(),
         "zinspect timeline --help should exit 0, got {}",
         output.status
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZINSPECT_BIN)
-        .args(["impact", "--help"])
-        .output()
-        .expect("failed to run zinspect impact --help");
+fn test_impact_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output =
+        env.command(ZINSPECT_BIN).args(["impact", "--help"]).output()?;
     assert!(
         output.status.success(),
         "zinspect impact --help should exit 0, got {}",
         output.status
     );
+    Ok(())
 }
 
 #[test]
-fn test_no_subcommand_exits_1() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZINSPECT_BIN)
-        .output()
-        .expect("failed to run zinspect with no args");
+fn test_no_subcommand_exits_1() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZINSPECT_BIN).output()?;
     assert_eq!(
         output.status.code(),
         Some(1),
         "zinspect with no args should exit 1"
     );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+        "zinspect with no args should print help to stdout"
+    );
+    Ok(())
 }
 
 #[test]
-fn test_stats_no_session_exits_1() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZINSPECT_BIN)
-        .arg("stats")
-        .output()
-        .expect("failed to run zinspect stats with no session");
+fn test_parse_errors_exit_2() -> TestResult {
+    let env = TestEnv::new()?;
+    for args in [
+        &["--unknown-flag"][..],
+        &["unknown-subcmd"][..],
+        &["--host", "bogus", "stats", "ses-001"][..],
+        &["timeline"][..],
+        &["impact", "--sessions", "not-a-number"][..],
+    ] {
+        let output = env.command(ZINSPECT_BIN).args(args).output()?;
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "args {args:?} should exit 2, stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stderr).trim().is_empty(),
+            "parse error should write to stderr for {args:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn test_stats_no_session_exits_1() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZINSPECT_BIN).arg("stats").output()?;
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -356,16 +391,16 @@ fn test_stats_no_session_exits_1() {
         stderr.contains("provide a session_id"),
         "stderr should mention 'provide a session_id', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_invalid_session_exits_2() {
-    let env = TestEnv::new();
+fn test_stats_invalid_session_exits_2() -> TestResult {
+    let env = TestEnv::new()?;
     let output = env
         .command(ZINSPECT_BIN)
         .args(["stats", "nonexistent-session-xyz-123"])
-        .output()
-        .expect("failed to run zinspect stats with invalid session");
+        .output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -377,27 +412,28 @@ fn test_stats_invalid_session_exits_2() {
         stderr.contains("no unique log file"),
         "stderr should mention 'no unique log file', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_timeline_invalid_session_exits_2() {
-    let env = TestEnv::new();
+fn test_timeline_invalid_session_exits_2() -> TestResult {
+    let env = TestEnv::new()?;
     let output = env
         .command(ZINSPECT_BIN)
         .args(["timeline", "nonexistent-session-xyz-123"])
-        .output()
-        .expect("failed to run zinspect timeline with invalid session");
+        .output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
         "zinspect timeline <invalid> should exit 2, got {:?}",
         output.status.code()
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_with_json_output_is_valid_json() {
-    let env = TestEnv::new();
+fn test_impact_with_json_output_is_valid_json() -> TestResult {
+    let env = TestEnv::new()?;
     let output = env
         .command(ZINSPECT_BIN)
         .args([
@@ -409,8 +445,7 @@ fn test_impact_with_json_output_is_valid_json() {
             "--db",
             "/tmp/zinspect-test-nonexistent.db",
         ])
-        .output()
-        .expect("failed to run zinspect impact --sessions 1 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -422,11 +457,12 @@ fn test_impact_with_json_output_is_valid_json() {
             serde_json::from_str(stdout.trim());
         assert!(parsed.is_ok(), "Output should be valid JSON, got: {stdout}");
     }
+    Ok(())
 }
 
 #[test]
-fn test_stats_sessions_no_db_is_valid_json() {
-    let env = TestEnv::new();
+fn test_stats_sessions_no_db_is_valid_json() -> TestResult {
+    let env = TestEnv::new()?;
     let output = env
         .command(ZINSPECT_BIN)
         .args([
@@ -438,89 +474,80 @@ fn test_stats_sessions_no_db_is_valid_json() {
             "--db",
             "/tmp/zinspect-test-nonexistent.db",
         ])
-        .output()
-        .expect("failed to run zinspect stats with custom db");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
+    Ok(())
 }
 
 // ── Fixture-based integration tests ──────────────────────────────────────────
 
 #[test]
-fn test_stats_single_session_json() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-001", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["session_id"], "ses-001");
     assert_eq!(parsed["total_events"], 7);
     assert!(parsed["hook_breakdown"].is_object());
     assert!(parsed["token_summary"].is_object());
     // The session-level model comes from the first assistant message.
     assert_eq!(parsed["model"], "openai/gpt-4o");
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_tokens_json() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_tokens_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-001", "--tokens", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --tokens --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     assert!(parsed.get("total_input").is_some());
     assert!(parsed.get("total_output").is_some());
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_hooks_json() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_hooks_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-001", "--hooks", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --hooks --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["session_id"], "ses-001");
     assert!(parsed["hook_breakdown"].is_object());
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_table() {
-    let fix = TestFixture::new();
-    let output = fix
-        .zinspect()
-        .args(["stats", "ses-001", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --no-color");
+fn test_stats_single_session_table() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output =
+        fix.zinspect().args(["stats", "ses-001", "--no-color"]).output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -538,38 +565,36 @@ fn test_stats_single_session_table() {
         stdout.contains("openai/gpt-4o"),
         "stats header should show the session model, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_multi_session_json() {
-    let fix = TestFixture::new();
+fn test_stats_multi_session_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "--sessions", "5", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats --sessions 5 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     let sessions =
-        parsed["sessions"].as_array().expect("sessions should be an array");
+        parsed["sessions"].as_array().ok_or("sessions should be an array")?;
     assert!(!sessions.is_empty(), "should have at least one session");
     assert!(parsed["total"].is_object());
+    Ok(())
 }
 
 #[test]
-fn test_stats_multi_session_table() {
-    let fix = TestFixture::new();
+fn test_stats_multi_session_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "--sessions", "5", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats --sessions 5 --no-color");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -580,16 +605,14 @@ fn test_stats_multi_session_table() {
         stdout.contains("Cross-Session"),
         "table output should contain cross-session title"
     );
+    Ok(())
 }
 
 #[test]
-fn test_timeline_valid_session() {
-    let fix = TestFixture::new();
-    let output = fix
-        .zinspect()
-        .args(["timeline", "ses-001", "--no-color"])
-        .output()
-        .expect("failed to run zinspect timeline ses-001 --no-color");
+fn test_timeline_valid_session() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output =
+        fix.zinspect().args(["timeline", "ses-001", "--no-color"]).output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -601,18 +624,16 @@ fn test_timeline_valid_session() {
         "output should contain Timeline header"
     );
     assert!(stdout.contains("ses-001"), "output should contain session ID");
+    Ok(())
 }
 
 #[test]
-fn test_timeline_all_events() {
-    let fix = TestFixture::new();
+fn test_timeline_all_events() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["timeline", "ses-001", "--all-events", "--no-color"])
-        .output()
-        .expect(
-            "failed to run zinspect timeline ses-001 --all-events --no-color",
-        );
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -623,38 +644,36 @@ fn test_timeline_all_events() {
         stdout.contains("Timeline"),
         "output should contain Timeline header"
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_single_session_json() {
-    let fix = TestFixture::new();
+fn test_impact_single_session_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["impact", "ses-001", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect impact ses-001 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    assert!(parsed["sessions_analyzed"].is_array());
-    assert!(!parsed["sessions_analyzed"].as_array().unwrap().is_empty());
+    let parsed = parse_stdout_json(&output)?;
+    let analyzed = parsed["sessions_analyzed"]
+        .as_array()
+        .ok_or("sessions_analyzed should be an array")?;
+    assert_ne!(analyzed.as_slice(), &[] as &[Value]);
     assert!(parsed["hook_aggregation"].is_object());
     assert!(parsed["recovery_curve"].is_array());
+    Ok(())
 }
 
 #[test]
-fn test_impact_single_session_table() {
-    let fix = TestFixture::new();
-    let output = fix
-        .zinspect()
-        .args(["impact", "ses-001", "--no-color"])
-        .output()
-        .expect("failed to run zinspect impact ses-001 --no-color");
+fn test_impact_single_session_table() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output =
+        fix.zinspect().args(["impact", "ses-001", "--no-color"]).output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -672,11 +691,12 @@ fn test_impact_single_session_table() {
         stdout.contains("Hook:Event"),
         "output should contain Hook:Event column header"
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_with_cost_and_verbose_json() {
-    let fix = TestFixture::new();
+fn test_impact_with_cost_and_verbose_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args([
@@ -687,18 +707,13 @@ fn test_impact_with_cost_and_verbose_json() {
             "--cost",
             "--verbose",
         ])
-        .output()
-        .expect(
-            "failed to run zinspect impact ses-001 --json --cost --verbose",
-        );
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     assert!(
         parsed.get("cost_impact").is_some(),
         "JSON should contain cost_impact"
@@ -707,16 +722,16 @@ fn test_impact_with_cost_and_verbose_json() {
         parsed.get("verbose").is_some(),
         "JSON should contain verbose field"
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_with_cost_and_verbose_table() {
-    let fix = TestFixture::new();
+fn test_impact_with_cost_and_verbose_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["impact", "ses-001", "--no-color", "--cost", "--verbose"])
-        .output()
-        .expect("failed to run zinspect impact ses-001 --cost --verbose");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -727,11 +742,12 @@ fn test_impact_with_cost_and_verbose_table() {
         stdout.contains("Before Cost"),
         "table output should contain cost section"
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_with_hook_filter() {
-    let fix = TestFixture::new();
+fn test_impact_with_hook_filter() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args([
@@ -742,17 +758,16 @@ fn test_impact_with_hook_filter() {
             "--hook",
             "subagent-prompt",
         ])
-        .output()
-        .expect("failed to run zinspect impact ses-001 --hook subagent-prompt");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    let agg = parsed["hook_aggregation"].as_object().unwrap();
+    let parsed = parse_stdout_json(&output)?;
+    let agg = parsed["hook_aggregation"]
+        .as_object()
+        .ok_or("hook_aggregation should be an object")?;
     // Aggregation keys are `hook:event` composite keys, so assert on the
     // composite form instead of the bare hook name.
     assert!(agg.contains_key("subagent-prompt:validate"));
@@ -764,36 +779,36 @@ fn test_impact_with_hook_filter() {
         "all keys should start with the filtered hook prefix, got: {agg:?}"
     );
     assert!(!agg.contains_key("json-error-nudge"));
+    Ok(())
 }
 
 #[test]
-fn test_impact_multi_session_json() {
-    let fix = TestFixture::new();
+fn test_impact_multi_session_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["impact", "--sessions", "5", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect impact --sessions 5 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    assert!(parsed["sessions_analyzed"].is_array());
-    assert!(!parsed["sessions_analyzed"].as_array().unwrap().is_empty());
+    let parsed = parse_stdout_json(&output)?;
+    let analyzed = parsed["sessions_analyzed"]
+        .as_array()
+        .ok_or("sessions_analyzed should be an array")?;
+    assert_ne!(analyzed.as_slice(), &[] as &[Value]);
+    Ok(())
 }
 
 #[test]
-fn test_impact_multi_session_table() {
-    let fix = TestFixture::new();
+fn test_impact_multi_session_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["impact", "--sessions", "5", "--no-color"])
-        .output()
-        .expect("failed to run zinspect impact --sessions 5 --no-color");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -805,16 +820,16 @@ fn test_impact_multi_session_table() {
             || stdout.contains("json-error-nudge"),
         "output should contain hook names"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_tokens_table() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_tokens_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-001", "--tokens", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --tokens --no-color");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -825,16 +840,16 @@ fn test_stats_single_session_tokens_table() {
         stdout.contains("Total input tokens"),
         "table output should contain token summary"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_hooks_table() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_hooks_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-001", "--hooks", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --hooks --no-color");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -845,43 +860,39 @@ fn test_stats_single_session_hooks_table() {
         stdout.contains("Hook") || stdout.contains("subagent-prompt"),
         "table output should contain hook breakdown"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_pi_hosted_json() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_pi_hosted_json() -> TestResult {
+    let fix = TestFixture::new()?;
     // ses-002's log lives in `pi-ses-002.log`; stats must resolve it
     // through the pi prefix and surface the session's hook events.
     let output = fix
         .zinspect()
         .args(["stats", "ses-002", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-002 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "stats pi-hosted ses-002 should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["session_id"], "ses-002");
     assert_eq!(parsed["total_events"], 1);
     // ses-002 has no assistant message, so no session-level model is
     // recorded (the JSON key stays absent).
     assert!(parsed.get("model").is_none());
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_no_model_header() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_no_model_header() -> TestResult {
+    let fix = TestFixture::new()?;
     // ses-002's only message is a user turn: the session carries no
     // model, so the stats header must not render a Model line.
-    let output = fix
-        .zinspect()
-        .args(["stats", "ses-002", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-002 --no-color");
+    let output =
+        fix.zinspect().args(["stats", "ses-002", "--no-color"]).output()?;
     assert!(
         output.status.success(),
         "stats ses-002 should exit 0, got {:?}",
@@ -893,31 +904,30 @@ fn test_stats_single_session_no_model_header() {
         "stats header should omit Model for a model-less session, got: \
          {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_impact_single_session_custom_window() {
-    let fix = TestFixture::new();
+fn test_impact_single_session_custom_window() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["impact", "ses-001", "--json", "--no-color", "--window", "3"])
-        .output()
-        .expect("failed to run zinspect impact ses-001 --window 3");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["window"], 3);
+    Ok(())
 }
 
 #[test]
-fn test_impact_no_hooks_empty_db() {
+fn test_impact_no_hooks_empty_db() -> TestResult {
     // No sessions in the DB at all → should print warning
-    let env = TestEnv::new();
+    let env = TestEnv::new()?;
     let output = env
         .command(ZINSPECT_BIN)
         .args([
@@ -929,24 +939,25 @@ fn test_impact_no_hooks_empty_db() {
             "--db",
             "/tmp/zinspect-test-nonexistent-2.db",
         ])
-        .output()
-        .expect("failed to run zinspect impact --sessions 5");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    assert_eq!(parsed["sessions_analyzed"].as_array().unwrap().len(), 0);
+    let parsed = parse_stdout_json(&output)?;
+    let analyzed = parsed["sessions_analyzed"]
+        .as_array()
+        .ok_or("sessions_analyzed should be an array")?;
+    assert_eq!(analyzed.len(), 0);
+    Ok(())
 }
 
 #[test]
-fn test_impact_no_hooks_empty_db_table() {
+fn test_impact_no_hooks_empty_db_table() -> TestResult {
     // No sessions in the DB at all → should print warning (table path).
     // The harness HOME keeps log resolution off the real `~/.zoo/log`.
-    let env = TestEnv::new();
+    let env = TestEnv::new()?;
     let output = env
         .command(ZINSPECT_BIN)
         .args([
@@ -957,8 +968,7 @@ fn test_impact_no_hooks_empty_db_table() {
             "--db",
             "/tmp/zinspect-test-nonexistent-3.db",
         ])
-        .output()
-        .expect("failed to run zinspect impact --sessions 5");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -969,31 +979,33 @@ fn test_impact_no_hooks_empty_db_table() {
         stdout.contains("No sessions"),
         "output should contain 'No sessions' warning"
     );
+    Ok(())
 }
 
 // ── Pruning stats integration tests ───────────────────────────────────────────
 
 /// Run `stats <id> --pruning --json` on the pruning fixture session and
 /// return the parsed JSON.
-fn run_pruning_json(fix: &TestFixture, session_id: &str) -> serde_json::Value {
+fn run_pruning_json(
+    fix: &TestFixture,
+    session_id: &str,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let output = fix
         .zinspect()
         .args(["stats", session_id, "--pruning", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats <id> --pruning --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    serde_json::from_str(stdout.trim()).expect("output should be valid JSON")
+    Ok(parse_stdout_json(&output)?)
 }
 
 #[test]
-fn test_stats_single_session_pruning_json() {
-    let fix = TestFixture::new();
-    let parsed = run_pruning_json(&fix, "ses-003");
+fn test_stats_single_session_pruning_json() -> TestResult {
+    let fix = TestFixture::new()?;
+    let parsed = run_pruning_json(&fix, "ses-003")?;
 
     // Reclaimed: last prune_completed snapshot wins (5000 → 12000).
     assert_eq!(parsed["reclaimed"]["tokens"], 12000);
@@ -1023,18 +1035,23 @@ fn test_stats_single_session_pruning_json() {
     assert_eq!(compress["messages"], 10);
     assert_eq!(compress["in_tokens"], 10000);
     assert_eq!(compress["out_tokens"], 2000);
-    assert_eq!(compress["ratio"].as_f64().unwrap(), 5.0);
-    assert_eq!(compress["reduction_pct"].as_f64().unwrap(), 80.0);
+    assert_eq!(compress["ratio"].as_f64().ok_or("expected f64 ratio")?, 5.0);
+    assert_eq!(
+        compress["reduction_pct"]
+            .as_f64()
+            .ok_or("expected f64 reduction_pct")?,
+        80.0
+    );
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_pruning_table() {
-    let fix = TestFixture::new();
+fn test_stats_single_session_pruning_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-003", "--pruning", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-003 --pruning --no-color");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -1056,18 +1073,18 @@ fn test_stats_single_session_pruning_table() {
     assert!(stdout.contains("Forced batches"));
     assert!(stdout.contains("Compress blocks"));
     assert!(stdout.contains("Compression ratio"));
+    Ok(())
 }
 
 #[test]
-fn test_stats_single_session_pruning_no_events_hint() {
+fn test_stats_single_session_pruning_no_events_hint() -> TestResult {
     // `--pruning` on a session without pruning events prints a hint
     // instead of an empty table.
-    let fix = TestFixture::new();
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-001", "--pruning", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --pruning --no-color");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -1078,18 +1095,18 @@ fn test_stats_single_session_pruning_no_events_hint() {
         stdout.contains("No pruning events found"),
         "output should contain the no-pruning hint"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_pruning_tokens_fallthrough_full_report() {
+fn test_stats_pruning_tokens_fallthrough_full_report() -> TestResult {
     // `--pruning --tokens` selects two sections, so the single-section
     // branches are skipped and the command falls back to the full report.
-    let fix = TestFixture::new();
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "ses-003", "--pruning", "--tokens", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-003 --pruning --tokens");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -1108,18 +1125,16 @@ fn test_stats_pruning_tokens_fallthrough_full_report() {
         stdout.contains("Pruning Reclamation"),
         "full report for a pruning session should include the pruning section"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_full_report_includes_pruning_section() {
+fn test_stats_full_report_includes_pruning_section() -> TestResult {
     // No flag → full report; the pruning section appears only for sessions
     // that contain pruning events.
-    let fix = TestFixture::new();
-    let output = fix
-        .zinspect()
-        .args(["stats", "ses-003", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-003 --no-color");
+    let fix = TestFixture::new()?;
+    let output =
+        fix.zinspect().args(["stats", "ses-003", "--no-color"]).output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -1130,18 +1145,16 @@ fn test_stats_full_report_includes_pruning_section() {
         stdout.contains("Pruning Reclamation"),
         "full report for a pruning session should include the pruning section"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_full_report_excludes_pruning_section() {
+fn test_stats_full_report_excludes_pruning_section() -> TestResult {
     // ses-001 has no pruning events → the full report must not render the
     // pruning section at all.
-    let fix = TestFixture::new();
-    let output = fix
-        .zinspect()
-        .args(["stats", "ses-001", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats ses-001 --no-color");
+    let fix = TestFixture::new()?;
+    let output =
+        fix.zinspect().args(["stats", "ses-001", "--no-color"]).output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -1152,34 +1165,34 @@ fn test_stats_full_report_excludes_pruning_section() {
         !stdout.contains("Pruning Reclamation"),
         "full report for a non-pruning session should omit the pruning section"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_multi_session_pruning_json() {
+fn test_stats_multi_session_pruning_json() -> TestResult {
     // Multi-session mode queries sessions from the DB (ordered by
     // time_updated DESC) and parses each session's JSONL once.
-    let fix = TestFixture::new();
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "--sessions", "3", "--pruning", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats --sessions 3 --pruning --json");
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    let sessions = parsed["pruning"]["sessions"].as_array().unwrap();
+    let parsed = parse_stdout_json(&output)?;
+    let sessions = parsed["pruning"]["sessions"]
+        .as_array()
+        .ok_or("pruning.sessions should be an array")?;
     assert_eq!(sessions.len(), 3, "one row per session in the DB");
 
     // ses-003 is the newest session and the only one with pruning events.
     let s3 = sessions
         .iter()
         .find(|s| s.get("id").and_then(|v| v.as_str()) == Some("ses-003"))
-        .expect("should contain a ses-003 row");
+        .ok_or("should contain a ses-003 row")?;
     assert_eq!(s3["summary"]["reclaimed"]["tokens"], 12000);
     assert_eq!(s3["summary"]["released"]["count"], 50);
 
@@ -1188,7 +1201,7 @@ fn test_stats_multi_session_pruning_json() {
         let row = sessions
             .iter()
             .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(sid))
-            .unwrap_or_else(|| panic!("should contain a {sid} row"));
+            .ok_or_else(|| format!("should contain a {sid} row"))?;
         assert_eq!(row["summary"], serde_json::Value::Null);
     }
 
@@ -1200,18 +1213,16 @@ fn test_stats_multi_session_pruning_json() {
     assert_eq!(total["released_count"], 50);
     assert_eq!(total["released_tokens"], 5000);
     assert_eq!(total["blocks"], 1);
+    Ok(())
 }
 
 #[test]
-fn test_stats_multi_session_pruning_table() {
-    let fix = TestFixture::new();
+fn test_stats_multi_session_pruning_table() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .zinspect()
         .args(["stats", "--sessions", "3", "--pruning", "--no-color"])
-        .output()
-        .expect(
-            "failed to run zinspect stats --sessions 3 --pruning --no-color",
-        );
+        .output()?;
     assert!(
         output.status.success(),
         "should exit 0, got {:?}",
@@ -1224,49 +1235,47 @@ fn test_stats_multi_session_pruning_table() {
     );
     assert!(stdout.contains("ses-003"), "output should list ses-003");
     assert!(stdout.contains("Total"), "output should contain totals row");
+    Ok(())
 }
 
 // ── Default aggregation across multiple databases ───────────────────────────
 
 /// Build a hermetic environment with both fixture DBs and an empty log
 /// directory, ready for an aggregation test that passes no `--db`.
-fn two_db_env() -> TestEnv {
-    let env = TestEnv::new();
-    TestFixture::create_db(&env.opencode_data().join("opencode.db"));
+fn two_db_env() -> Result<TestEnv, Box<dyn std::error::Error>> {
+    let env = TestEnv::new()?;
+    TestFixture::create_db(&env.opencode_data().join("opencode.db"))?;
     zutil::test_db::create_second_db(
         &env.opencode_data().join("opencode-stable.db"),
-    );
+    )?;
 
     // The aggregate fixture has no JSONL logs for ses-900; seed an empty
     // log dir so log resolution returns empty events instead of globbing
     // the real home directory.
     let _ = fs::create_dir_all(env.zoo_log_dir());
 
-    env
+    Ok(env)
 }
 
 #[test]
-fn test_stats_default_aggregates_two_databases() {
-    let env = two_db_env();
+fn test_stats_default_aggregates_two_databases() -> TestResult {
+    let env = two_db_env()?;
 
     // No --db: the session living only in the second DB must appear in
     // the multi-session stats query.
     let output = env
         .command(ZINSPECT_BIN)
         .args(["stats", "--sessions", "5", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats --sessions 5 (default)");
+        .output()?;
     assert!(
         output.status.success(),
         "default stats should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     let ids: Vec<&str> = parsed["sessions"]
         .as_array()
-        .unwrap()
+        .ok_or("sessions should be an array")?
         .iter()
         .filter_map(|s| s.get("id").and_then(|v| v.as_str()))
         .collect();
@@ -1278,11 +1287,12 @@ fn test_stats_default_aggregates_two_databases() {
         ids.contains(&"ses-001"),
         "first-DB sessions still included, got: {ids:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_stats_explicit_db_only_sees_that_db() {
-    let env = two_db_env();
+fn test_stats_explicit_db_only_sees_that_db() -> TestResult {
+    let env = two_db_env()?;
     let data_dir = env.opencode_data().to_string_lossy().to_string();
 
     // First DB only: ses-900 must be absent from the stats query.
@@ -1297,19 +1307,16 @@ fn test_stats_explicit_db_only_sees_that_db() {
             "--json",
             "--no-color",
         ])
-        .output()
-        .expect("failed to run zinspect stats --db first.db");
+        .output()?;
     assert!(
         output.status.success(),
         "explicit --db stats should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     let ids: Vec<&str> = parsed["sessions"]
         .as_array()
-        .unwrap()
+        .ok_or("sessions should be an array")?
         .iter()
         .filter_map(|s| s.get("id").and_then(|v| v.as_str()))
         .collect();
@@ -1330,39 +1337,40 @@ fn test_stats_explicit_db_only_sees_that_db() {
             "--json",
             "--no-color",
         ])
-        .output()
-        .expect("failed to run zinspect stats --db stable.db");
+        .output()?;
     assert!(
         output.status.success(),
         "explicit --db stable stats should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = parse_stdout_json(&output)?;
     let ids: Vec<&str> = parsed["sessions"]
         .as_array()
-        .unwrap()
+        .ok_or("sessions should be an array")?
         .iter()
         .filter_map(|s| s.get("id").and_then(|v| v.as_str()))
         .collect();
     assert_eq!(ids, vec!["ses-900"], "only the second-DB session visible");
+    Ok(())
 }
 
 // ── pi host tests ───────────────────────────────────────────────────────────
 
 /// Write a `pi-<sid>.log` zoo log fixture under the env's `~/.zoo/log`.
-fn write_pi_zoo_log(env: &TestEnv, sid: &str, events: &[Value]) {
+fn write_pi_zoo_log(
+    env: &TestEnv,
+    sid: &str,
+    events: &[Value],
+) -> std::io::Result<()> {
     let log_dir = env.zoo_log_dir();
-    fs::create_dir_all(&log_dir).expect("create zoo log dir");
+    fs::create_dir_all(&log_dir)?;
     let content: Vec<String> = events.iter().map(Value::to_string).collect();
     fs::write(log_dir.join(format!("pi-{sid}.log")), content.join("\n"))
-        .expect("write pi zoo log");
 }
 
 #[test]
-fn test_stats_pi_single_session_token_aggregation() {
-    let env = TestEnv::new();
+fn test_stats_pi_single_session_token_aggregation() -> TestResult {
+    let env = TestEnv::new()?;
 
     let lines = pi_session_lines(
         PI_UUID,
@@ -1390,7 +1398,7 @@ fn test_stats_pi_single_session_token_aggregation() {
             ),
         ],
     );
-    pi_data_dir(env.pi_data(), &[(PI_UUID, &lines)]);
+    pi_data_dir(env.pi_data(), &[(PI_UUID, &lines)])?;
     write_pi_zoo_log(
         &env,
         PI_UUID,
@@ -1398,34 +1406,34 @@ fn test_stats_pi_single_session_token_aggregation() {
             "hook": "subagent-prompt", "event": "validate", "level": "info",
             "timestamp": "2024-05-06T12:53:25Z", "sessionId": PI_UUID,
         })],
-    );
+    )?;
 
     let output = env
         .command(ZINSPECT_BIN)
         .args(["stats", PI_UUID, "--tokens", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats <uuid> --tokens --json");
+        .output()?;
     assert!(
         output.status.success(),
         "pi stats should exit 0, got {:?}",
         output.status.code()
     );
 
-    let parsed = parse_stdout_json(&output);
+    let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["total_input"], 7825.0);
     assert_eq!(parsed["total_output"], 341.0);
     assert_eq!(parsed["total_cache_read"], 300.0);
     assert_eq!(parsed["total_cache_write"], 400.0);
     assert_eq!(parsed["est_cost"], 0.003);
     assert_eq!(parsed["num_steps"], 2);
+    Ok(())
 }
 
 #[test]
-fn test_stats_sessions_merges_both_hosts() {
-    let env = TestEnv::new();
+fn test_stats_sessions_merges_both_hosts() -> TestResult {
+    let env = TestEnv::new()?;
 
     // OpenCode fixture: three root sessions with step-finish usage.
-    TestFixture::create_db(&env.opencode_data().join("opencode.db"));
+    TestFixture::create_db(&env.opencode_data().join("opencode.db"))?;
 
     // pi fixture: two sessions at interleaved start times.
     let pi_1 = "01a04bc0-fa14-76d5-95ec-b9e6f11a2233";
@@ -1458,22 +1466,21 @@ fn test_stats_sessions_merges_both_hosts() {
             None,
         )],
     );
-    pi_data_dir(env.pi_data(), &[(pi_1, &lines_1), (pi_2, &lines_2)]);
+    pi_data_dir(env.pi_data(), &[(pi_1, &lines_1), (pi_2, &lines_2)])?;
 
     let output = env
         .command(ZINSPECT_BIN)
         .args(["stats", "--sessions", "5", "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect stats --sessions 5");
+        .output()?;
     assert!(
         output.status.success(),
         "merged stats should exit 0, got {:?}",
         output.status.code()
     );
 
-    let parsed = parse_stdout_json(&output);
+    let parsed = parse_stdout_json(&output)?;
     let sessions =
-        parsed["sessions"].as_array().expect("sessions should be an array");
+        parsed["sessions"].as_array().ok_or("sessions should be an array")?;
     assert_eq!(sessions.len(), 5, "three opencode + two pi sessions");
     let ids: Vec<&str> = sessions
         .iter()
@@ -1487,7 +1494,7 @@ fn test_stats_sessions_merges_both_hosts() {
     let pi_2_row = sessions
         .iter()
         .find(|s| s.get("id").and_then(Value::as_str) == Some(pi_2))
-        .expect("pi-2 row present");
+        .ok_or("pi-2 row present")?;
     assert_eq!(pi_2_row["input"], 30.0);
     assert_eq!(pi_2_row["output"], 40.0);
 
@@ -1495,13 +1502,14 @@ fn test_stats_sessions_merges_both_hosts() {
     let oc_row = sessions
         .iter()
         .find(|s| s.get("id").and_then(Value::as_str) == Some("ses-001"))
-        .expect("ses-001 row present");
+        .ok_or("ses-001 row present")?;
     assert_eq!(oc_row["input"], 300.0);
+    Ok(())
 }
 
 #[test]
-fn test_impact_pi_session_tool_counts() {
-    let env = TestEnv::new();
+fn test_impact_pi_session_tool_counts() -> TestResult {
+    let env = TestEnv::new()?;
 
     // Two bash calls: use at T2/T5, results at T3/T6.
     let lines = pi_session_lines(
@@ -1545,7 +1553,7 @@ fn test_impact_pi_session_tool_counts() {
             ),
         ],
     );
-    pi_data_dir(env.pi_data(), &[(PI_UUID, &lines)]);
+    pi_data_dir(env.pi_data(), &[(PI_UUID, &lines)])?;
     write_pi_zoo_log(
         &env,
         PI_UUID,
@@ -1553,32 +1561,32 @@ fn test_impact_pi_session_tool_counts() {
             "hook": "subagent-prompt", "event": "validate", "level": "info",
             "timestamp": "2024-05-06T12:53:35Z", "sessionId": PI_UUID,
         })],
-    );
+    )?;
 
     let output = env
         .command(ZINSPECT_BIN)
         .args(["impact", PI_UUID, "--json", "--no-color"])
-        .output()
-        .expect("failed to run zinspect impact <uuid> --json");
+        .output()?;
     assert!(
         output.status.success(),
         "pi impact should exit 0, got {:?}",
         output.status.code()
     );
 
-    let parsed = parse_stdout_json(&output);
+    let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["sessions_analyzed"], json!([PI_UUID]));
     assert!(
         parsed["hook_aggregation"]
             .as_object()
-            .expect("hook_aggregation object")
+            .ok_or("hook_aggregation object")?
             .contains_key("subagent-prompt:validate"),
         "pi hooks must populate the aggregation"
     );
     let usage = parsed["tool_usage"]
         .as_array()
-        .expect("tool_usage should be present for a pi session with tools");
+        .ok_or("tool_usage should be present for a pi session with tools")?;
     assert_eq!(usage[0]["session_id"], PI_UUID);
     assert_eq!(usage[0]["tools"]["bash"]["calls"], 2);
     assert_eq!(usage[0]["tools"]["bash"]["duration_ms"], 15000);
+    Ok(())
 }

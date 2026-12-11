@@ -210,26 +210,33 @@ fn is_bundle_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ztest::TestResult;
 
     #[test]
-    fn test_page_path_parses_anchor_and_extension() {
-        let parsed = PagePath::parse("concepts/npc.md#stats").unwrap();
+    fn test_page_path_parses_anchor_and_extension() -> TestResult {
+        let parsed = PagePath::parse("concepts/npc.md#stats")
+            .ok_or("expected valid path")?;
         assert_eq!(parsed.as_str(), "concepts/npc.md");
 
-        let omitted = PagePath::parse("concepts/npc").unwrap();
+        let omitted =
+            PagePath::parse("concepts/npc").ok_or("expected valid path")?;
         assert_eq!(omitted.as_str(), "concepts/npc.md");
 
-        let relative = PagePath::parse("./concepts/npc.md").unwrap();
+        let relative = PagePath::parse("./concepts/npc.md")
+            .ok_or("expected valid path")?;
         assert_eq!(relative.as_str(), "concepts/npc.md");
+        Ok(())
     }
 
     #[test]
-    fn test_page_path_normalizes_the_extension() {
-        let upper = PagePath::parse("concepts/npc.MD").unwrap();
+    fn test_page_path_normalizes_the_extension() -> TestResult {
+        let upper =
+            PagePath::parse("concepts/npc.MD").ok_or("expected valid path")?;
         assert_eq!(upper.as_str(), "concepts/npc.md");
 
-        let mixed = PagePath::parse("A/B.Md").unwrap();
+        let mixed = PagePath::parse("A/B.Md").ok_or("expected valid path")?;
         assert_eq!(mixed.as_str(), "A/B.md", "only the extension is lowered");
+        Ok(())
     }
 
     #[test]
@@ -250,14 +257,20 @@ mod tests {
     }
 
     #[test]
-    fn test_reference_separates_bundle_and_path() {
-        let explicit = Reference::parse("@core/concepts/npc.md").unwrap();
-        assert_eq!(explicit.bundle().unwrap().name(), Some("core"));
+    fn test_reference_separates_bundle_and_path() -> TestResult {
+        let explicit = Reference::parse("@core/concepts/npc.md")
+            .ok_or("expected valid reference")?;
+        assert_eq!(
+            explicit.bundle().ok_or("expected bundle")?.name(),
+            Some("core")
+        );
         assert_eq!(explicit.path().as_str(), "concepts/npc.md");
 
-        let bare = Reference::parse("concepts/npc.md").unwrap();
+        let bare = Reference::parse("concepts/npc.md")
+            .ok_or("expected valid reference")?;
         assert!(bare.bundle().is_none());
         assert_eq!(bare.path().as_str(), "concepts/npc.md");
+        Ok(())
     }
 
     #[test]
@@ -270,25 +283,44 @@ mod tests {
     }
 
     #[test]
-    fn test_reference_reads_a_markdown_link_target() {
-        let linked = Reference::parse("[Name](concepts/npc.md)").unwrap();
+    fn test_reference_reads_a_markdown_link_target() -> TestResult {
+        let linked = Reference::parse("[Name](concepts/npc.md)")
+            .ok_or("expected valid reference")?;
         assert!(linked.bundle().is_none());
         assert_eq!(linked.path().as_str(), "concepts/npc.md");
-        assert_eq!(linked, Reference::parse("concepts/npc.md").unwrap());
+        assert_eq!(
+            linked,
+            Reference::parse("concepts/npc.md")
+                .ok_or("expected valid reference")?
+        );
 
-        let explicit = Reference::parse("[Name](@core/npc.md)").unwrap();
-        assert_eq!(explicit.bundle().unwrap().name(), Some("core"));
+        let explicit = Reference::parse("[Name](@core/npc.md)")
+            .ok_or("expected valid reference")?;
+        assert_eq!(
+            explicit.bundle().ok_or("expected bundle")?.name(),
+            Some("core")
+        );
         assert_eq!(explicit.path().as_str(), "npc.md");
+        Ok(())
     }
 
     #[test]
-    fn test_reference_matches_a_page_whatever_the_extension_case() {
-        let expected = Reference::parse("concepts/npc.md").unwrap();
-        assert_eq!(Reference::parse("concepts/npc.MD").unwrap(), expected);
+    fn test_reference_matches_a_page_whatever_the_extension_case() -> TestResult
+    {
+        let expected = Reference::parse("concepts/npc.md")
+            .ok_or("expected valid reference")?;
         assert_eq!(
-            Reference::parse("@core/concepts/npc.Md").unwrap(),
-            Reference::parse("@core/concepts/npc.md").unwrap()
+            Reference::parse("concepts/npc.MD")
+                .ok_or("expected valid reference")?,
+            expected
         );
+        assert_eq!(
+            Reference::parse("@core/concepts/npc.Md")
+                .ok_or("expected valid reference")?,
+            Reference::parse("@core/concepts/npc.md")
+                .ok_or("expected valid reference")?
+        );
+        Ok(())
     }
 
     #[test]
@@ -301,19 +333,23 @@ mod tests {
     }
 
     #[test]
-    fn test_page_id_renders_bundle_and_path() {
+    fn test_page_id_renders_bundle_and_path() -> TestResult {
         let bundle = BundleId::new("core");
-        let path = PagePath::parse("concepts/npc.md").unwrap();
+        let path =
+            PagePath::parse("concepts/npc.md").ok_or("expected valid path")?;
         let id = PageId::new(bundle, path);
         assert_eq!(id.to_string(), "@core/concepts/npc.md");
         assert_eq!(id.domain(), "concepts");
+        Ok(())
     }
 
     #[test]
-    fn test_root_scope_renders_the_plain_path() {
-        let path = PagePath::parse("concepts/npc.md").unwrap();
+    fn test_root_scope_renders_the_plain_path() -> TestResult {
+        let path =
+            PagePath::parse("concepts/npc.md").ok_or("expected valid path")?;
         let id = PageId::new(BundleId::root(), path);
         assert_eq!(id.to_string(), "concepts/npc.md");
         assert_eq!(id.bundle().name(), None);
+        Ok(())
     }
 }

@@ -136,6 +136,8 @@ impl fmt::Display for PageError {
     }
 }
 
+impl std::error::Error for PageError {}
+
 /// Load one page and parse its document.
 ///
 /// # Errors
@@ -404,9 +406,12 @@ pub fn validate_domain(
 ///
 /// Uses a `OnceLock<Regex>` to avoid recompiling the regex per call.
 pub fn parse_index_links(content: &str) -> Vec<String> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"\[.*?\]\(([^)]+\.md)\)").unwrap());
-    re.captures_iter(content).map(|c| c[1].to_string()).collect()
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\[.*?\]\(([^)]+\.md)\)").ok())
+        .as_ref()
+        .map_or_else(Vec::new, |re| {
+            re.captures_iter(content).map(|c| c[1].to_string()).collect()
+        })
 }
 
 /// Resolve a markdown link target to a path relative to `base`.
@@ -592,80 +597,70 @@ pub fn parse_timestamp(value: &str) -> Option<chrono::NaiveDateTime> {
 mod tests {
     use super::*;
     use crate::bundle::testutil::temp_dir;
-
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
+    use ztest::TestResult;
 
     /// Write `text` to `path`, creating parent directories.
-    fn write(path: &Path, text: &str) -> PathBuf {
+    fn write(path: &Path, text: &str) -> std::io::Result<PathBuf> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent dirs");
+            fs::create_dir_all(parent)?;
         }
-        fs::write(path, text).expect("failed to write file");
-        path.to_path_buf()
+        fs::write(path, text)?;
+        Ok(path.to_path_buf())
     }
 
-    // -------------------------------------------------------------------
-    // 1. read_file
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_reads_existing_file() {
-        let dir = temp_dir("read_file_exists");
-        let path = write(&dir.join("hello.md"), "Hello, world!\n");
+    fn test_reads_existing_file() -> TestResult {
+        let dir = temp_dir("read_file_exists")?;
+        let path = write(&dir.join("hello.md"), "Hello, world!\n")?;
         assert_eq!(read_file(&path), "Hello, world!\n");
+        Ok(())
     }
 
     #[test]
-    fn test_file_not_found_returns_empty() {
-        let dir = temp_dir("read_file_not_found");
+    fn test_file_not_found_returns_empty() -> TestResult {
+        let dir = temp_dir("read_file_not_found")?;
         let path = dir.join("nope.md");
         assert_eq!(read_file(&path), "");
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // 2. all_wiki_pages (tested via discover_pages)
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_all_wiki_pages_includes_regular_md() {
-        let dir = temp_dir("wiki_pages_regular");
-        write(&dir.join("concepts").join("foo.md"), "# Foo");
-        write(&dir.join("concepts").join("bar.md"), "# Bar");
+    fn test_all_wiki_pages_includes_regular_md() -> TestResult {
+        let dir = temp_dir("wiki_pages_regular")?;
+        write(&dir.join("concepts").join("foo.md"), "# Foo")?;
+        write(&dir.join("concepts").join("bar.md"), "# Bar")?;
 
         let pages = discover_pages(&dir);
         let names: Vec<String> = pages
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
             .collect();
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
         assert_eq!(names, vec!["bar.md", "foo.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_all_wiki_pages_excludes_meta_files() {
-        let dir = temp_dir("wiki_pages_meta");
-        write(&dir.join("regular.md"), "# Regular");
-        write(&dir.join("overview.md"), "# Overview");
-        // health-report.md and lint-report.md are regular pages, not meta
-        // files.
-        write(&dir.join("health-report.md"), "# Health Report");
-        write(&dir.join("lint-report.md"), "# Lint Report");
+    fn test_all_wiki_pages_excludes_meta_files() -> TestResult {
+        let dir = temp_dir("wiki_pages_meta")?;
+        write(&dir.join("regular.md"), "# Regular")?;
+        write(&dir.join("overview.md"), "# Overview")?;
+        write(&dir.join("health-report.md"), "# Health Report")?;
+        write(&dir.join("lint-report.md"), "# Lint Report")?;
         for meta in &["index.md", "SCHEMA.md", ".gitkeep"] {
-            write(&dir.join(meta), &format!("# {meta}"));
+            write(&dir.join(meta), &format!("# {meta}"))?;
         }
-        // logs/ is a directory excluded from page discovery
-        write(&dir.join("logs").join("2026-07.md"), "# Monthly log");
+        write(&dir.join("logs").join("2026-07.md"), "# Monthly log")?;
 
         let pages = discover_pages(&dir);
         let names: Vec<String> = pages
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
             .collect();
-        // overview.md is a real page, not a meta file.
         assert_eq!(
             names,
             vec![
@@ -675,67 +670,67 @@ mod tests {
                 "regular.md"
             ]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_all_wiki_pages_excludes_tools_dir() {
-        let dir = temp_dir("wiki_pages_tools");
-        write(&dir.join("regular.md"), "# Regular");
-        write(&dir.join("tools").join("helper.md"), "# Helper");
+    fn test_all_wiki_pages_excludes_tools_dir() -> TestResult {
+        let dir = temp_dir("wiki_pages_tools")?;
+        write(&dir.join("regular.md"), "# Regular")?;
+        write(&dir.join("tools").join("helper.md"), "# Helper")?;
 
         let pages = discover_pages(&dir);
         let names: Vec<String> = pages
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
             .collect();
         assert_eq!(names, vec!["regular.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_all_wiki_pages_excludes_raw_dir() {
-        let dir = temp_dir("wiki_pages_raw");
-        write(&dir.join("regular.md"), "# Regular");
-        write(&dir.join("raw").join("notes.md"), "# Notes");
+    fn test_all_wiki_pages_excludes_raw_dir() -> TestResult {
+        let dir = temp_dir("wiki_pages_raw")?;
+        write(&dir.join("regular.md"), "# Regular")?;
+        write(&dir.join("raw").join("notes.md"), "# Notes")?;
 
         let pages = discover_pages(&dir);
         let names: Vec<String> = pages
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
             .collect();
         assert_eq!(names, vec!["regular.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_all_wiki_pages_sorted_order() {
-        let dir = temp_dir("wiki_pages_sorted");
-        write(&dir.join("z.md"), "# Z");
-        write(&dir.join("a.md"), "# A");
-        write(&dir.join("m.md"), "# M");
+    fn test_all_wiki_pages_sorted_order() -> TestResult {
+        let dir = temp_dir("wiki_pages_sorted")?;
+        write(&dir.join("z.md"), "# Z")?;
+        write(&dir.join("a.md"), "# A")?;
+        write(&dir.join("m.md"), "# M")?;
 
         let pages = discover_pages(&dir);
         let names: Vec<String> = pages
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .filter_map(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
             .collect();
         assert_eq!(names, vec!["a.md", "m.md", "z.md"]);
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // 3. parse_timestamp
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_parse_timestamp_valid() {
+    fn test_parse_timestamp_valid() -> TestResult {
         let result = parse_timestamp("2024-06-01T12:30:45Z");
-        assert_eq!(
-            result,
-            Some(
-                chrono::NaiveDate::parse_from_str("2024-06-01", "%Y-%m-%d")
-                    .unwrap()
-                    .and_hms_opt(12, 30, 45)
-                    .unwrap()
-            )
-        );
+        let expected =
+            chrono::NaiveDate::parse_from_str("2024-06-01", "%Y-%m-%d")?
+                .and_hms_opt(12, 30, 45)
+                .ok_or("valid hms")?;
+        assert_eq!(result, Some(expected));
+        Ok(())
     }
 
     #[test]
@@ -765,54 +760,47 @@ mod tests {
         assert_eq!(parse_timestamp("2024-13-01T00:00:00Z"), None);
     }
 
-    // -------------------------------------------------------------------
-    // 4. validate_domain
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_validate_domain_valid() {
-        let dir = temp_dir("validate_domain_valid");
+    fn test_validate_domain_valid() -> TestResult {
+        let dir = temp_dir("validate_domain_valid")?;
         write(
             &dir.join("autoresearch").join("concepts").join("foo.md"),
             "# Foo",
-        );
-        write(&dir.join("shared").join("concepts").join("bar.md"), "# Bar");
-        let result = validate_domain("autoresearch", &dir, &bundles(&[]));
-        assert!(result.is_ok());
+        )?;
+        write(&dir.join("shared").join("concepts").join("bar.md"), "# Bar")?;
+        validate_domain("autoresearch", &dir, &bundles(&[]))?;
+        Ok(())
     }
 
     #[test]
-    fn test_validate_domain_case_insensitive() {
-        let dir = temp_dir("validate_domain_ci");
-        write(&dir.join("AutoResearch").join("foo.md"), "# Foo");
-        let result = validate_domain("autoresearch", &dir, &bundles(&[]));
-        assert!(result.is_ok());
+    fn test_validate_domain_case_insensitive() -> TestResult {
+        let dir = temp_dir("validate_domain_ci")?;
+        write(&dir.join("AutoResearch").join("foo.md"), "# Foo")?;
+        validate_domain("autoresearch", &dir, &bundles(&[]))?;
+        Ok(())
     }
 
     #[test]
-    fn test_validate_domain_invalid() {
-        let dir = temp_dir("validate_domain_invalid");
-        write(&dir.join("autoresearch").join("foo.md"), "# Foo");
-        let result = validate_domain("nonexistent", &dir, &bundles(&[]));
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("未知的 domain"));
+    fn test_validate_domain_invalid() -> TestResult {
+        let dir = temp_dir("validate_domain_invalid")?;
+        write(&dir.join("autoresearch").join("foo.md"), "# Foo")?;
+        let err = validate_domain("nonexistent", &dir, &bundles(&[]))
+            .err()
+            .ok_or("expected unknown domain")?;
+        assert!(err.contains("未知的 domain"));
+        Ok(())
     }
 
     #[test]
-    fn test_validate_domain_ignores_root_files() {
-        let dir = temp_dir("validate_domain_root");
-        write(&dir.join("root.md"), "# Root");
-        write(&dir.join("sub").join("page.md"), "# Page");
-        // "root" is not a domain — it's a root-level file.
+    fn test_validate_domain_ignores_root_files() -> TestResult {
+        let dir = temp_dir("validate_domain_root")?;
+        write(&dir.join("root.md"), "# Root")?;
+        write(&dir.join("sub").join("page.md"), "# Page")?;
         let result = validate_domain("root", &dir, &bundles(&[]));
         assert!(result.is_err());
-        let result2 = validate_domain("sub", &dir, &bundles(&[]));
-        assert!(result2.is_ok());
+        validate_domain("sub", &dir, &bundles(&[]))?;
+        Ok(())
     }
-
-    // -------------------------------------------------------------------
-    // 5. BundleSet::domain_of
-    // -------------------------------------------------------------------
 
     /// Build a `BundleSet` from explicit bundle names.
     fn bundles(names: &[&str]) -> BundleSet {
@@ -830,7 +818,6 @@ mod tests {
 
     #[test]
     fn test_domain_of_bundle_md_file_no_subdir() {
-        // A .md file at the bundle root has no domain subdirectory.
         let set = bundles(&["my-bundle"]);
         assert_eq!(set.domain_of("my-bundle/readme.md"), "");
     }
@@ -851,10 +838,6 @@ mod tests {
         assert_eq!(bundles(&[]).domain_of(""), "");
     }
 
-    // -------------------------------------------------------------------
-    // 6. page_matches_slice
-    // -------------------------------------------------------------------
-
     /// Page text carrying every required field.
     fn page_text(page_type: &str, tags: &str) -> String {
         format!(
@@ -864,15 +847,11 @@ mod tests {
         )
     }
 
-    // -------------------------------------------------------------------
-    // 7. PageSet
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_page_set_keeps_valid_pages_and_errors() {
-        let dir = temp_dir("page_set_mixed");
-        write(&dir.join("a.md"), &page_text("concept", "[]"));
-        write(&dir.join("broken.md"), "# No frontmatter\n");
+    fn test_page_set_keeps_valid_pages_and_errors() -> TestResult {
+        let dir = temp_dir("page_set_mixed")?;
+        write(&dir.join("a.md"), &page_text("concept", "[]"))?;
+        write(&dir.join("broken.md"), "# No frontmatter\n")?;
 
         let set = PageSet::load(&dir);
 
@@ -886,40 +865,43 @@ mod tests {
             "the error carries the parse failure: {}",
             set.errors()[0]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_page_set_requires_every_page() {
-        let dir = temp_dir("page_set_require_all");
-        write(&dir.join("a.md"), &page_text("concept", "[]"));
-        write(&dir.join("bad.md"), "---\ntitle: Bad\n---\n");
+    fn test_page_set_requires_every_page() -> TestResult {
+        let dir = temp_dir("page_set_require_all")?;
+        write(&dir.join("a.md"), &page_text("concept", "[]"))?;
+        write(&dir.join("bad.md"), "---\ntitle: Bad\n---\n")?;
         let set = PageSet::load(&dir);
 
-        let error = set.require_all().expect_err("an invalid page fails");
+        let error = set.require_all().err().ok_or("an invalid page fails")?;
         assert!(error.contains("bad.md"), "{error}");
 
-        let clean = temp_dir("page_set_require_ok");
-        write(&clean.join("a.md"), &page_text("concept", "[]"));
-        assert!(PageSet::load(&clean).require_all().is_ok());
+        let clean = temp_dir("page_set_require_ok")?;
+        write(&clean.join("a.md"), &page_text("concept", "[]"))?;
+        PageSet::load(&clean).require_all()?;
+        Ok(())
     }
 
     #[test]
-    fn test_page_matches_slice_no_filters() {
-        let dir = temp_dir("slice_no_filters");
+    fn test_page_matches_slice_no_filters() -> TestResult {
+        let dir = temp_dir("slice_no_filters")?;
         write(
             &dir.join("shared").join("a.md"),
             &page_text("concept", "[auth]"),
-        );
+        )?;
         let pages = discover_pages(&dir);
-        let page = read_page_at(&pages[0], &dir).expect("valid page");
+        let page = read_page_at(&pages[0], &dir)?;
         assert!(page_matches_slice(&page, None, None, None, &bundles(&[])));
+        Ok(())
     }
 
     #[test]
-    fn test_page_matches_slice_type_substring() {
-        let dir = temp_dir("slice_type");
-        write(&dir.join("a.md"), &page_text("concept", "[]"));
-        let page = read_page_at(&dir.join("a.md"), &dir).expect("valid page");
+    fn test_page_matches_slice_type_substring() -> TestResult {
+        let dir = temp_dir("slice_type")?;
+        write(&dir.join("a.md"), &page_text("concept", "[]"))?;
+        let page = read_page_at(&dir.join("a.md"), &dir)?;
         assert!(page_matches_slice(
             &page,
             Some("conc"),
@@ -934,13 +916,14 @@ mod tests {
             None,
             &bundles(&[])
         ));
+        Ok(())
     }
 
     #[test]
-    fn test_page_matches_slice_tag_substring() {
-        let dir = temp_dir("slice_tag");
-        write(&dir.join("a.md"), &page_text("concept", "[access-control]"));
-        let page = read_page_at(&dir.join("a.md"), &dir).expect("valid page");
+    fn test_page_matches_slice_tag_substring() -> TestResult {
+        let dir = temp_dir("slice_tag")?;
+        write(&dir.join("a.md"), &page_text("concept", "[access-control]"))?;
+        let page = read_page_at(&dir.join("a.md"), &dir)?;
         assert!(page_matches_slice(
             &page,
             None,
@@ -955,14 +938,14 @@ mod tests {
             None,
             &bundles(&[])
         ));
+        Ok(())
     }
 
     #[test]
-    fn test_page_matches_slice_domain_exact() {
-        let dir = temp_dir("slice_domain");
-        write(&dir.join("shared").join("a.md"), &page_text("concept", "[]"));
-        let page = read_page_at(&dir.join("shared").join("a.md"), &dir)
-            .expect("valid page");
+    fn test_page_matches_slice_domain_exact() -> TestResult {
+        let dir = temp_dir("slice_domain")?;
+        write(&dir.join("shared").join("a.md"), &page_text("concept", "[]"))?;
+        let page = read_page_at(&dir.join("shared").join("a.md"), &dir)?;
         assert!(page_matches_slice(
             &page,
             None,
@@ -977,21 +960,22 @@ mod tests {
             Some("other"),
             &bundles(&[])
         ));
+        Ok(())
     }
 
     #[test]
-    fn test_page_matches_slice_combined_and() {
-        let dir = temp_dir("slice_combined");
+    fn test_page_matches_slice_combined_and() -> TestResult {
+        let dir = temp_dir("slice_combined")?;
         write(
             &dir.join("shared").join("a.md"),
             &page_text("concept", "[auth]"),
-        );
-        write(&dir.join("shared").join("b.md"), &page_text("entity", "[auth]"));
-        let page_a = read_page_at(&dir.join("shared").join("a.md"), &dir)
-            .expect("valid page");
-        let page_b = read_page_at(&dir.join("shared").join("b.md"), &dir)
-            .expect("valid page");
-        // Both match domain+tag, only a matches type.
+        )?;
+        write(
+            &dir.join("shared").join("b.md"),
+            &page_text("entity", "[auth]"),
+        )?;
+        let page_a = read_page_at(&dir.join("shared").join("a.md"), &dir)?;
+        let page_b = read_page_at(&dir.join("shared").join("b.md"), &dir)?;
         assert!(page_matches_slice(
             &page_a,
             Some("concept"),
@@ -1006,5 +990,6 @@ mod tests {
             Some("shared"),
             &bundles(&[]),
         ));
+        Ok(())
     }
 }

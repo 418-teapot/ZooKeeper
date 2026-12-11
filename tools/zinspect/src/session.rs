@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
+use std::str::FromStr;
 
 use serde_json::{Number, Value, json};
 
@@ -20,14 +21,24 @@ use zutil::session::{
 };
 
 /// CLI `--host` selector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostArg {
     /// `OpenCode` sessions (`ses_...` ids)
-    #[value(name = "opencode")]
     OpenCode,
     /// pi sessions (UUID ids)
-    #[value(name = "pi")]
     Pi,
+}
+
+impl FromStr for HostArg {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "opencode" => Ok(Self::OpenCode),
+            "pi" => Ok(Self::Pi),
+            _ => Err(format!("invalid host '{s}' (expected opencode or pi)")),
+        }
+    }
 }
 
 impl HostArg {

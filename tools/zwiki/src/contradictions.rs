@@ -17,7 +17,6 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
 use zwiki::document::Contradiction;
 
 use crate::document_io::{load, store};
@@ -31,10 +30,9 @@ use crate::wiki;
 ///
 /// The stored field is `path`; JSON output names it `target` to match the
 /// command contract.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct ContradictionEntry {
     /// Wiki-relative path of the conflicting page.
-    #[serde(rename = "target")]
     pub path: String,
     /// List of contradictory claims.
     pub claims: Vec<String>,
@@ -42,6 +40,19 @@ pub struct ContradictionEntry {
     pub detected: String,
     /// Resolution status (`unresolved` or free-text description).
     pub resolution: String,
+}
+
+impl ContradictionEntry {
+    /// Convert this entry into a JSON object matching the command contract.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "target": self.path,
+            "claims": self.claims,
+            "detected": self.detected,
+            "resolution": self.resolution,
+        })
+    }
 }
 
 impl From<Contradiction> for ContradictionEntry {
@@ -56,13 +67,25 @@ impl From<Contradiction> for ContradictionEntry {
 }
 
 /// Contradictions found on a single wiki page (output struct).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct PageContradictions {
     /// Wiki-relative page path.
     pub page: String,
     /// Contradiction entries on this page.
-    #[serde(rename = "contradictions")]
     pub entries: Vec<ContradictionEntry>,
+}
+
+impl PageContradictions {
+    /// Convert this page's contradictions into a JSON object.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        let items: Vec<serde_json::Value> =
+            self.entries.iter().map(ContradictionEntry::to_json).collect();
+        serde_json::json!({
+            "page": self.page,
+            "contradictions": items,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +128,9 @@ pub fn collect_all(root: &Path) -> Result<Vec<PageContradictions>, String> {
 /// Format contradictions as a JSON array.
 #[must_use]
 pub fn format_json(results: &[PageContradictions]) -> String {
-    serde_json::to_string_pretty(results).unwrap_or_default()
+    let items: Vec<serde_json::Value> =
+        results.iter().map(PageContradictions::to_json).collect();
+    serde_json::to_string_pretty(&items).unwrap_or_default()
 }
 
 /// Format contradictions as a human-readable table.
@@ -176,7 +201,7 @@ pub fn cmd_list(root: &Path, json: bool) {
 // ===========================================================================
 
 /// A single contradiction pair from stdin JSON.
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 struct ContradictionInput {
     /// Wiki-relative path of the first page.
     page_a: String,
@@ -191,7 +216,7 @@ struct ContradictionInput {
 }
 
 /// Summary entry for a written contradiction (used in JSON output).
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 struct ApplyEntry {
     /// Wiki-relative path of page A.
     page_a: String,
@@ -201,14 +226,78 @@ struct ApplyEntry {
     claims: Vec<String>,
 }
 
+impl ApplyEntry {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page_a": self.page_a,
+            "page_b": self.page_b,
+            "claims": self.claims,
+        })
+    }
+}
+
+/// Extract a required string field from a JSON object.
+fn req_json_str(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<String, String> {
+    match obj.get(key) {
+        Some(serde_json::Value::String(s)) => Ok(s.clone()),
+        Some(_) => Err(format!("JSON 解析失败: 字段 `{key}` 必须是字符串")),
+        None => Err(format!("JSON 解析失败: 缺少字段 `{key}`")),
+    }
+}
+
+/// Extract a required string array field from a JSON object.
+fn req_json_str_list(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Result<Vec<String>, String> {
+    let Some(val) = obj.get(key) else {
+        return Err(format!("JSON 解析失败: 缺少字段 `{key}`"));
+    };
+    let serde_json::Value::Array(items) = val else {
+        return Err(format!("JSON 解析失败: 字段 `{key}` 必须是数组"));
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            serde_json::Value::String(s) => Ok(s.clone()),
+            _ => Err(format!("JSON 解析失败: 字段 `{key}` 元素必须是字符串")),
+        })
+        .collect()
+}
+
+/// Parse and validate contradiction inputs from JSON text.
+fn parse_inputs(input: &str) -> Result<Vec<ContradictionInput>, String> {
+    let val: serde_json::Value = serde_json::from_str(input)
+        .map_err(|e| format!("JSON 解析失败: {e}"))?;
+    let serde_json::Value::Array(items) = val else {
+        return Err("JSON 解析失败: 顶层必须是数组".to_string());
+    };
+    let mut parsed = Vec::with_capacity(items.len());
+    for item in items {
+        let serde_json::Value::Object(ref obj) = item else {
+            return Err("JSON 解析失败: 数组元素必须是对象".to_string());
+        };
+        parsed.push(ContradictionInput {
+            page_a: req_json_str(obj, "page_a")?,
+            page_b: req_json_str(obj, "page_b")?,
+            claims: req_json_str_list(obj, "claims")?,
+            detected: req_json_str(obj, "detected")?,
+            resolution: req_json_str(obj, "resolution")?,
+        });
+    }
+    Ok(parsed)
+}
+
 /// Read and parse the contradiction input from stdin.
 fn input_from_stdin() -> Result<Vec<ContradictionInput>, String> {
     let mut buffer = String::new();
     io::stdin()
         .read_to_string(&mut buffer)
         .map_err(|e| format!("读取标准输入失败: {e}"))?;
-    serde_json::from_str::<Vec<ContradictionInput>>(&buffer)
-        .map_err(|e| format!("JSON 解析失败: {e}"))
+    parse_inputs(&buffer)
 }
 
 /// Check whether two pages already point at each other.
@@ -347,13 +436,13 @@ pub fn cmd_apply(root: &Path, json: bool, note: Option<&str>) {
     }
 
     if json {
+        let json_entries: Vec<serde_json::Value> =
+            applied.iter().map(ApplyEntry::to_json).collect();
         let output = serde_json::json!({
             "applied": applied.len(),
-            "entries": applied,
+            "entries": json_entries,
         });
-        crate::print_stdout_line(
-            serde_json::to_string_pretty(&output).unwrap(),
-        );
+        crate::print_json(&output);
     }
 
     eprintln!(
@@ -370,21 +459,13 @@ pub fn cmd_apply(root: &Path, json: bool, note: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bundle::testutil::temp_dir;
+    use crate::bundle::testutil::{temp_dir, w};
     use std::fs;
     use zwiki::document::PageDocument;
 
     // -------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------
-
-    fn write(path: &std::path::Path, text: &str) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .expect("failed to create parent dirs");
-        }
-        std::fs::write(path, text).expect("failed to write file");
-    }
 
     /// Valid page with every required field and extra frontmatter lines.
     fn page(title: &str, extra: &str) -> String {
@@ -416,17 +497,18 @@ mod tests {
     // -------------------------------------------------------------------
 
     /// Contradiction entries of a valid page document.
-    fn entries(content: &str) -> Vec<Contradiction> {
-        PageDocument::parse(content)
-            .expect("valid page")
+    fn entries(
+        content: &str,
+    ) -> Result<Vec<Contradiction>, zwiki::document::Error> {
+        Ok(PageDocument::parse(content)?
             .metadata
             .contradictions
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     #[test]
-    fn test_parses_nested_yaml() {
-        let entries = entries(&page("Page A", CONTRADICTION));
+    fn test_parses_nested_yaml() -> ztest::TestResult {
+        let entries = entries(&page("Page A", CONTRADICTION))?;
 
         assert_eq!(
             entries,
@@ -437,10 +519,11 @@ mod tests {
                 resolution: "unresolved".to_string(),
             }]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_multiple_entries() {
+    fn test_multiple_entries() -> ztest::TestResult {
         let extra = "\
 contradictions:
   - path: first.md
@@ -455,49 +538,55 @@ contradictions:
     detected: 2026-02-01
     resolution: fixed by ADR-005
 ";
-        let entries = entries(&page("Page A", extra));
+        let entries = entries(&page("Page A", extra))?;
 
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].path, "first.md");
         assert_eq!(entries[1].path, "second.md");
         assert_eq!(entries[1].claims, vec!["B", "C"]);
         assert_eq!(entries[1].resolution, "fixed by ADR-005");
+        Ok(())
     }
 
     #[test]
-    fn test_no_contradictions_field() {
-        assert_eq!(entries(&page("Page A", "")), [] as [Contradiction; 0]);
+    fn test_no_contradictions_field() -> ztest::TestResult {
+        assert_eq!(entries(&page("Page A", ""))?, [] as [Contradiction; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_empty_contradictions() {
+    fn test_empty_contradictions() -> ztest::TestResult {
         let content = page("Page A", "contradictions: []\n");
-        assert_eq!(entries(&content), [] as [Contradiction; 0]);
+        assert_eq!(entries(&content)?, [] as [Contradiction; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_inline_array_format() {
+    fn test_inline_array_format() -> ztest::TestResult {
         let extra = "contradictions:\n  - {path: other.md, claims: [x, y], \
                      detected: '2026-07-01', resolution: unresolved}\n";
-        let entries = entries(&page("Page A", extra));
+        let entries = entries(&page("Page A", extra))?;
 
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "other.md");
         assert_eq!(entries[0].claims, vec!["x", "y"]);
+        Ok(())
     }
 
     #[test]
-    fn test_malformed_entry_reports_error() {
+    fn test_malformed_entry_reports_error() -> ztest::TestResult {
         let extra = "contradictions:\n  - path: other.md\n    detected: \
                      2026-07-01\nresolution: unresolved\n";
-        let error = PageDocument::parse(&page("Page A", extra))
-            .expect_err("claims missing")
-            .to_string();
+        let Err(err) = PageDocument::parse(&page("Page A", extra)) else {
+            return Err("claims missing".into());
+        };
+        let err = err.to_string();
 
         assert!(
-            error.contains("contradictions[0].claims"),
-            "unexpected error: {error}"
+            err.contains("contradictions[0].claims"),
+            "unexpected error: {err}"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -540,44 +629,45 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_collect_all_finds_contradictions() {
-        let dir = temp_dir("collect_all");
-        write(&dir.join("shared/a.md"), &page("Page A", CONTRADICTION));
-        write(&dir.join("shared/b.md"), &page("Page B", ""));
-        write(&dir.join("shared/c.md"), &page("Page C", ""));
+    fn test_collect_all_finds_contradictions() -> ztest::TestResult {
+        let dir = temp_dir("collect_all")?;
+        w(dir.join("shared/a.md"), &page("Page A", CONTRADICTION))?;
+        w(dir.join("shared/b.md"), &page("Page B", ""))?;
+        w(dir.join("shared/c.md"), &page("Page C", ""))?;
 
-        let results = collect_all(&dir).expect("collect");
-
-        assert_eq!(results.len(), 1);
-
-        let results = collect_all(&dir).expect("collect");
+        let results = collect_all(&dir)?;
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].page, "shared/a.md");
         assert_eq!(results[0].entries.len(), 1);
         assert_eq!(results[0].entries[0].path, "other.md");
+        Ok(())
     }
 
     #[test]
-    fn test_collect_all_empty() {
-        let dir = temp_dir("collect_all_empty");
-        write(&dir.join("a.md"), &page("Page A", ""));
+    fn test_collect_all_empty() -> ztest::TestResult {
+        let dir = temp_dir("collect_all_empty")?;
+        w(dir.join("a.md"), &page("Page A", ""))?;
 
-        assert!(collect_all(&dir).expect("collect").is_empty());
+        assert!(collect_all(&dir)?.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_collect_all_reports_invalid_page() {
-        let dir = temp_dir("collect_all_invalid");
-        write(
-            &dir.join("a.md"),
+    fn test_collect_all_reports_invalid_page() -> ztest::TestResult {
+        let dir = temp_dir("collect_all_invalid")?;
+        w(
+            dir.join("a.md"),
             "---\ntitle: Page A\ncontradictions: []\n---\n\nBody.",
-        );
+        )?;
 
-        let error = collect_all(&dir).expect_err("invalid page");
+        let Err(err) = collect_all(&dir) else {
+            return Err("expected invalid page error".into());
+        };
 
-        assert!(error.contains("a.md"), "unexpected error: {error}");
-        assert!(error.contains("缺少必需字段"), "unexpected error: {error}");
+        assert!(err.contains("a.md"), "unexpected error: {err}");
+        assert!(err.contains("缺少必需字段"), "unexpected error: {err}");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -623,22 +713,21 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_apply_writes_both_sides() {
-        let dir = temp_dir("apply_both_sides");
-        write(&dir.join("a.md"), &page("Page A", ""));
-        write(&dir.join("b.md"), &page("Page B", ""));
+    fn test_apply_writes_both_sides() -> ztest::TestResult {
+        let dir = temp_dir("apply_both_sides")?;
+        w(dir.join("a.md"), &page("Page A", ""))?;
+        w(dir.join("b.md"), &page("Page B", ""))?;
 
         let applied = apply_one_pair(
             &input("a.md", "b.md"),
             &dir,
             "2026-07-05T00:00:00Z",
-        )
-        .expect("apply")
-        .expect("new pair");
+        )?
+        .ok_or("expected new pair")?;
         assert_eq!(applied.page_a, "a.md");
         assert_eq!(applied.page_b, "b.md");
 
-        let document_a = load(&dir.join("a.md")).expect("page a");
+        let document_a = load(&dir.join("a.md"))?;
         assert_eq!(
             document_a.metadata.contradictions,
             Some(vec![Contradiction {
@@ -650,7 +739,7 @@ contradictions:
         );
         assert_eq!(document_a.metadata.timestamp, "2026-07-05T00:00:00Z");
 
-        let document_b = load(&dir.join("b.md")).expect("page b");
+        let document_b = load(&dir.join("b.md"))?;
         assert_eq!(
             document_b.metadata.contradictions,
             Some(vec![Contradiction {
@@ -661,63 +750,131 @@ contradictions:
             }])
         );
         assert_eq!(document_b.metadata.timestamp, "2026-07-05T00:00:00Z");
+        Ok(())
     }
 
     #[test]
-    fn test_apply_skips_existing_pair() {
-        let dir = temp_dir("apply_existing_pair");
-        write(&dir.join("a.md"), &page("Page A", ""));
-        write(&dir.join("b.md"), &page("Page B", ""));
-        apply_one_pair(&input("a.md", "b.md"), &dir, "2026-07-05T00:00:00Z")
-            .expect("first apply")
-            .expect("new pair");
-        let before = fs::read_to_string(dir.join("a.md")).expect("read");
+    fn test_apply_skips_existing_pair() -> ztest::TestResult {
+        let dir = temp_dir("apply_existing_pair")?;
+        w(dir.join("a.md"), &page("Page A", ""))?;
+        w(dir.join("b.md"), &page("Page B", ""))?;
+        let applied = apply_one_pair(
+            &input("a.md", "b.md"),
+            &dir,
+            "2026-07-05T00:00:00Z",
+        )?;
+        assert!(applied.is_some());
+        let before = fs::read_to_string(dir.join("a.md"))?;
 
         assert!(
             apply_one_pair(
                 &input("a.md", "b.md"),
                 &dir,
                 "2026-07-06T00:00:00Z"
-            )
-            .expect("second apply")
+            )?
             .is_none()
         );
-        assert_eq!(fs::read_to_string(dir.join("a.md")).expect("read"), before);
+        assert_eq!(fs::read_to_string(dir.join("a.md"))?, before);
+        Ok(())
     }
 
     #[test]
-    fn test_apply_keeps_existing_entries() {
-        let dir = temp_dir("apply_existing_entries");
-        write(&dir.join("a.md"), &page("Page A", CONTRADICTION));
-        write(&dir.join("b.md"), &page("Page B", ""));
+    fn test_apply_keeps_existing_entries() -> ztest::TestResult {
+        let dir = temp_dir("apply_existing_entries")?;
+        w(dir.join("a.md"), &page("Page A", CONTRADICTION))?;
+        w(dir.join("b.md"), &page("Page B", ""))?;
 
-        apply_one_pair(&input("a.md", "b.md"), &dir, "2026-07-05T00:00:00Z")
-            .expect("apply")
-            .expect("new pair");
-
-        let document_a = load(&dir.join("a.md")).expect("page a");
-        let entries =
-            document_a.metadata.contradictions.expect("contradictions present");
-        assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].path, "other.md");
-        assert_eq!(entries[1].path, "b.md");
-    }
-
-    #[test]
-    fn test_apply_reports_invalid_page() {
-        let dir = temp_dir("apply_invalid_page");
-        write(&dir.join("a.md"), &page("Page A", ""));
-        write(&dir.join("b.md"), "---\ntitle: Page B\n---\n\nBody.\n");
-        let before = fs::read_to_string(dir.join("a.md")).expect("read");
-
-        let error = apply_one_pair(
+        let applied = apply_one_pair(
             &input("a.md", "b.md"),
             &dir,
             "2026-07-05T00:00:00Z",
-        )
-        .expect_err("invalid page");
+        )?;
+        assert!(applied.is_some());
 
-        assert!(error.contains("缺少必需字段"), "unexpected error: {error}");
-        assert_eq!(fs::read_to_string(dir.join("a.md")).expect("read"), before);
+        let document_a = load(&dir.join("a.md"))?;
+        let entries = document_a
+            .metadata
+            .contradictions
+            .ok_or("contradictions present")?;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].path, "other.md");
+        assert_eq!(entries[1].path, "b.md");
+        Ok(())
+    }
+
+    #[test]
+    fn test_apply_reports_invalid_page() -> ztest::TestResult {
+        let dir = temp_dir("apply_invalid_page")?;
+        w(dir.join("a.md"), &page("Page A", ""))?;
+        w(dir.join("b.md"), "---\ntitle: Page B\n---\n\nBody.\n")?;
+        let before = fs::read_to_string(dir.join("a.md"))?;
+
+        let Err(err) = apply_one_pair(
+            &input("a.md", "b.md"),
+            &dir,
+            "2026-07-05T00:00:00Z",
+        ) else {
+            return Err("expected invalid page error".into());
+        };
+
+        assert!(err.contains("缺少必需字段"), "unexpected error: {err}");
+        assert_eq!(fs::read_to_string(dir.join("a.md"))?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_inputs_validates_schema() -> ztest::TestResult {
+        let valid = r#"[{
+            "page_a": "a.md",
+            "page_b": "b.md",
+            "claims": ["c1", "c2"],
+            "detected": "2026-07-01",
+            "resolution": "unresolved"
+        }]"#;
+        let parsed = parse_inputs(valid)?;
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].page_a, "a.md");
+        assert_eq!(parsed[0].claims, vec!["c1", "c2"]);
+
+        assert!(parse_inputs("{}").is_err());
+        assert!(parse_inputs("[123]").is_err());
+        assert!(parse_inputs("not-json").is_err());
+        assert!(parse_inputs(r#"[{"page_a": 123}]"#).is_err());
+        assert!(parse_inputs(r#"[{"page_a": "a.md"}]"#).is_err());
+        assert!(
+            parse_inputs(
+                r#"[{"page_a": "a.md", "page_b": "b.md", "claims": "not-arr", "detected": "d", "resolution": "r"}]"#
+            )
+            .is_err()
+        );
+        assert!(
+            parse_inputs(
+                r#"[{"page_a": "a.md", "page_b": "b.md", "claims": [1], "detected": "d", "resolution": "r"}]"#
+            )
+            .is_err()
+        );
+
+        let entry = ApplyEntry {
+            page_a: "a.md".to_string(),
+            page_b: "b.md".to_string(),
+            claims: vec!["c1".to_string()],
+        };
+        let entry_json = entry.to_json();
+        assert_eq!(entry_json["page_a"], "a.md");
+        assert_eq!(entry_json["claims"][0], "c1");
+
+        let human_empty = format_human(&[]);
+        assert_eq!(human_empty, "No contradictions found.");
+        let human = format_human(&[PageContradictions {
+            page: "a.md".to_string(),
+            entries: vec![ContradictionEntry {
+                path: "b.md".to_string(),
+                claims: vec!["c1".to_string()],
+                detected: "2026-07-01".to_string(),
+                resolution: "unresolved".to_string(),
+            }],
+        }]);
+        assert!(human.contains("a.md") && human.contains("b.md"));
+        Ok(())
     }
 }

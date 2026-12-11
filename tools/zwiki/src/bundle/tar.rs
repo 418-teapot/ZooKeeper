@@ -387,40 +387,32 @@ pub fn write_tar_gz(
 // ---------------------------------------------------------------------------
 
 /// Build raw tar.gz bytes for testing path traversal rejection.
-/// Unlike `Builder::append_data`, this does NOT validate the entry path,
-/// so we can test `safe_unpack` with truly malicious archives.
 #[cfg(test)]
-pub fn raw_tar_gz(path: &str, content: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-
-    let content_size = content.len() as u64;
+fn build_tar_header(
+    path: &str,
+    size: u64,
+    mode: [u8; 8],
+    typeflag: u8,
+    link_target: Option<&str>,
+) -> [u8; 512] {
     let mut hdr = [0u8; 512];
-
-    // Name (first 99 bytes + null)
     let name = path.as_bytes();
     let n = name.len().min(99);
     hdr[..n].copy_from_slice(&name[..n]);
-
-    // Mode, uid, gid (POSIX octal format)
-    hdr[100..108].copy_from_slice(b"0000644\0");
+    hdr[100..108].copy_from_slice(&mode);
     hdr[108..116].copy_from_slice(b"0000000\0");
     hdr[116..124].copy_from_slice(b"0000000\0");
-
-    // Size (11 octal digits + null)
-    let size_str = format!("{content_size:011o}");
+    let size_str = format!("{size:011o}");
     hdr[124..135].copy_from_slice(size_str.as_bytes());
     hdr[135] = b'\0';
-
-    // Mtime (11 octal digits + null = 12 bytes)
     hdr[136..148].copy_from_slice(b"00000000000\0");
-
-    // Typeflag: '0' = regular file
-    hdr[156] = b'0';
-
-    // UStar magic
+    hdr[156] = typeflag;
+    if let Some(target) = link_target {
+        let link = target.as_bytes();
+        let ln = link.len().min(99);
+        hdr[157..157 + ln].copy_from_slice(&link[..ln]);
+    }
     hdr[257..262].copy_from_slice(b"ustar");
-
-    // Compute checksum: sum all bytes with checksum field set to spaces
     for b in &mut hdr[148..156] {
         *b = b' ';
     }
@@ -429,70 +421,51 @@ pub fn raw_tar_gz(path: &str, content: &[u8]) -> Vec<u8> {
     hdr[148..154].copy_from_slice(chk.as_bytes());
     hdr[154] = b'\0';
     hdr[155] = b' ';
+    hdr
+}
 
-    // Build raw tar data: header + content (padded) + end-of-archive
-    let mut raw = Vec::new();
+#[cfg(test)]
+fn gzip_bytes(raw: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut compressed = Vec::new();
+    let mut encoder = GzEncoder::new(&mut compressed, Compression::default());
+    encoder.write_all(raw)?;
+    encoder.finish()?;
+    Ok(compressed)
+}
+
+#[cfg(test)]
+fn append_tar_file(raw: &mut Vec<u8>, path: &str, content: &[u8]) {
+    let hdr =
+        build_tar_header(path, content.len() as u64, *b"0000644\0", b'0', None);
     raw.extend_from_slice(&hdr);
     raw.extend_from_slice(content);
     let pad = (512 - (content.len() % 512)) % 512;
     raw.extend(std::iter::repeat_n(0u8, pad));
-    raw.extend(std::iter::repeat_n(0u8, 1024)); // two zero blocks = end
+}
 
-    // Gzip compress
-    let mut compressed = Vec::new();
-    let mut encoder = GzEncoder::new(&mut compressed, Compression::default());
-    encoder.write_all(&raw).unwrap();
-    encoder.finish().unwrap();
-    compressed
+/// Unlike `Builder::append_data`, this does NOT validate the entry path,
+/// so we can test `safe_unpack` with truly malicious archives.
+#[cfg(test)]
+pub fn raw_tar_gz(path: &str, content: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut raw = Vec::new();
+    append_tar_file(&mut raw, path, content);
+    raw.extend(std::iter::repeat_n(0u8, 1024));
+    gzip_bytes(&raw)
 }
 
 /// Build raw tar.gz bytes for a single symlink entry (typeflag '2').
 /// The entry has no content data (symlinks have size = 0).
 #[cfg(test)]
-pub fn raw_tar_symlink_gz(path: &str, link_target: &str) -> Vec<u8> {
-    use std::io::Write;
-
-    let mut hdr = [0u8; 512];
-
-    let name = path.as_bytes();
-    let n = name.len().min(99);
-    hdr[..n].copy_from_slice(&name[..n]);
-
-    hdr[100..108].copy_from_slice(b"0000777\0");
-    hdr[108..116].copy_from_slice(b"0000000\0");
-    hdr[116..124].copy_from_slice(b"0000000\0");
-
-    hdr[124..135].copy_from_slice(b"00000000000");
-    hdr[135] = b'\0';
-
-    hdr[136..148].copy_from_slice(b"00000000000\0");
-
-    hdr[156] = b'2';
-
-    let link = link_target.as_bytes();
-    let ln = link.len().min(99);
-    hdr[157..157 + ln].copy_from_slice(&link[..ln]);
-
-    hdr[257..262].copy_from_slice(b"ustar");
-
-    for b in &mut hdr[148..156] {
-        *b = b' ';
-    }
-    let sum: u32 = hdr.iter().map(|&b| u32::from(b)).sum();
-    let chk = format!("{sum:06o}");
-    hdr[148..154].copy_from_slice(chk.as_bytes());
-    hdr[154] = b'\0';
-    hdr[155] = b' ';
-
+pub fn raw_tar_symlink_gz(
+    path: &str,
+    link_target: &str,
+) -> std::io::Result<Vec<u8>> {
     let mut raw = Vec::new();
+    let hdr = build_tar_header(path, 0, *b"0000777\0", b'2', Some(link_target));
     raw.extend_from_slice(&hdr);
     raw.extend(std::iter::repeat_n(0u8, 1024));
-
-    let mut compressed = Vec::new();
-    let mut encoder = GzEncoder::new(&mut compressed, Compression::default());
-    encoder.write_all(&raw).unwrap();
-    encoder.finish().unwrap();
-    compressed
+    gzip_bytes(&raw)
 }
 
 /// Build raw tar.gz bytes with a symlink entry followed by a regular file
@@ -503,135 +476,32 @@ pub fn raw_tar_symlink_and_file_gz(
     symlink_target: &str,
     file_path: &str,
     file_content: &[u8],
-) -> Vec<u8> {
-    use std::io::Write;
-
+) -> std::io::Result<Vec<u8>> {
     let mut raw = Vec::new();
-
-    // Entry 1: symlink
-    {
-        let mut hdr = [0u8; 512];
-        let name = symlink_path.as_bytes();
-        let n = name.len().min(99);
-        hdr[..n].copy_from_slice(&name[..n]);
-        hdr[100..108].copy_from_slice(b"0000777\0");
-        hdr[108..116].copy_from_slice(b"0000000\0");
-        hdr[116..124].copy_from_slice(b"0000000\0");
-        hdr[124..135].copy_from_slice(b"00000000000");
-        hdr[135] = b'\0';
-        hdr[136..148].copy_from_slice(b"00000000000\0");
-        hdr[156] = b'2';
-        let link = symlink_target.as_bytes();
-        let ln = link.len().min(99);
-        hdr[157..157 + ln].copy_from_slice(&link[..ln]);
-        hdr[257..262].copy_from_slice(b"ustar");
-        for b in &mut hdr[148..156] {
-            *b = b' ';
-        }
-        let sum: u32 = hdr.iter().map(|&b| u32::from(b)).sum();
-        let chk = format!("{sum:06o}");
-        hdr[148..154].copy_from_slice(chk.as_bytes());
-        hdr[154] = b'\0';
-        hdr[155] = b' ';
-        raw.extend_from_slice(&hdr);
-    }
-
-    // Entry 2: regular file
-    {
-        let content_size = file_content.len() as u64;
-        let mut hdr = [0u8; 512];
-        let name = file_path.as_bytes();
-        let n = name.len().min(99);
-        hdr[..n].copy_from_slice(&name[..n]);
-        hdr[100..108].copy_from_slice(b"0000644\0");
-        hdr[108..116].copy_from_slice(b"0000000\0");
-        hdr[116..124].copy_from_slice(b"0000000\0");
-        let size_str = format!("{content_size:011o}");
-        hdr[124..135].copy_from_slice(size_str.as_bytes());
-        hdr[135] = b'\0';
-        hdr[136..148].copy_from_slice(b"00000000000\0");
-        hdr[156] = b'0';
-        hdr[257..262].copy_from_slice(b"ustar");
-        for b in &mut hdr[148..156] {
-            *b = b' ';
-        }
-        let sum: u32 = hdr.iter().map(|&b| u32::from(b)).sum();
-        let chk = format!("{sum:06o}");
-        hdr[148..154].copy_from_slice(chk.as_bytes());
-        hdr[154] = b'\0';
-        hdr[155] = b' ';
-        raw.extend_from_slice(&hdr);
-        raw.extend_from_slice(file_content);
-        let pad = (512 - (file_content.len() % 512)) % 512;
-        raw.extend(std::iter::repeat_n(0u8, pad));
-    }
-
-    // End of archive
+    let hdr = build_tar_header(
+        symlink_path,
+        0,
+        *b"0000777\0",
+        b'2',
+        Some(symlink_target),
+    );
+    raw.extend_from_slice(&hdr);
+    append_tar_file(&mut raw, file_path, file_content);
     raw.extend(std::iter::repeat_n(0u8, 1024));
-
-    // Gzip compress
-    let mut compressed = Vec::new();
-    let mut encoder = GzEncoder::new(&mut compressed, Compression::default());
-    encoder.write_all(&raw).unwrap();
-    encoder.finish().unwrap();
-    compressed
+    gzip_bytes(&raw)
 }
 
 /// Build raw tar.gz bytes with multiple file entries (paths limited to 99
 /// characters).  Each entry is a regular file (typeflag '0').  This is useful
 /// for creating valid bundle archives in integration tests.
 #[cfg(test)]
-pub fn raw_multi_tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    use std::io::Write;
-
+pub fn raw_multi_tar_gz(entries: &[(&str, &[u8])]) -> std::io::Result<Vec<u8>> {
     let mut raw = Vec::new();
-
     for (path, content) in entries {
-        let content_size = content.len() as u64;
-        let mut hdr = [0u8; 512];
-
-        let name = path.as_bytes();
-        let n = name.len().min(99);
-        hdr[..n].copy_from_slice(&name[..n]);
-
-        hdr[100..108].copy_from_slice(b"0000644\0");
-        hdr[108..116].copy_from_slice(b"0000000\0");
-        hdr[116..124].copy_from_slice(b"0000000\0");
-
-        let size_str = format!("{content_size:011o}");
-        hdr[124..135].copy_from_slice(size_str.as_bytes());
-        hdr[135] = b'\0';
-
-        hdr[136..148].copy_from_slice(b"00000000000\0");
-
-        hdr[156] = b'0';
-
-        hdr[257..262].copy_from_slice(b"ustar");
-
-        for b in &mut hdr[148..156] {
-            *b = b' ';
-        }
-        let sum: u32 = hdr.iter().map(|&b| u32::from(b)).sum();
-        let chk = format!("{sum:06o}");
-        hdr[148..154].copy_from_slice(chk.as_bytes());
-        hdr[154] = b'\0';
-        hdr[155] = b' ';
-
-        raw.extend_from_slice(&hdr);
-        raw.extend_from_slice(content);
-        let pad = (512 - (content.len() % 512)) % 512;
-        raw.extend(std::iter::repeat_n(0u8, pad));
+        append_tar_file(&mut raw, path, content);
     }
-
-    // End of archive
     raw.extend(std::iter::repeat_n(0u8, 1024));
-
-    // Gzip compress
-    let mut compressed = Vec::new();
-    let mut encoder = GzEncoder::new(&mut compressed, Compression::default());
-    encoder.write_all(&raw).unwrap();
-    encoder.finish().unwrap();
-    compressed
+    gzip_bytes(&raw)
 }
 
 #[cfg(test)]
@@ -641,152 +511,153 @@ mod tests {
     use flate2::read::GzDecoder;
 
     #[test]
-    fn test_copy_recursive_copies_files() {
-        let src = temp_dir("copy_recursive_src");
-        let dst = temp_dir("copy_recursive_dst");
+    fn test_copy_recursive_copies_files() -> ztest::TestResult {
+        let src = temp_dir("copy_recursive_src")?;
+        let dst = temp_dir("copy_recursive_dst")?;
 
-        std::fs::create_dir_all(src.join("subdir")).unwrap();
-        std::fs::write(src.join("a.md"), "a").unwrap();
-        std::fs::write(src.join("subdir").join("b.md"), "b").unwrap();
-        std::fs::write(src.join("bundle.toml"), "[package]\nname = \"test\"\n")
-            .unwrap();
+        std::fs::create_dir_all(src.join("subdir"))?;
+        std::fs::write(src.join("a.md"), "a")?;
+        std::fs::write(src.join("subdir").join("b.md"), "b")?;
+        std::fs::write(
+            src.join("bundle.toml"),
+            "[package]\nname = \"test\"\n",
+        )?;
 
-        copy_recursive(&src, &dst, false).unwrap();
+        copy_recursive(&src, &dst, false)?;
         assert!(dst.join("a.md").exists());
         assert!(dst.join("subdir").join("b.md").exists());
         assert!(dst.join("bundle.toml").exists());
+        Ok(())
     }
 
     #[test]
-    fn test_copy_recursive_skips_root_bundle_toml() {
-        let src = temp_dir("copy_recursive_skip");
-        let dst = temp_dir("copy_recursive_skip_dst");
+    fn test_copy_recursive_skips_root_bundle_toml() -> ztest::TestResult {
+        let src = temp_dir("copy_recursive_skip")?;
+        let dst = temp_dir("copy_recursive_skip_dst")?;
 
-        std::fs::write(src.join("a.md"), "a").unwrap();
-        std::fs::write(src.join("bundle.toml"), "[package]\nname = \"test\"\n")
-            .unwrap();
+        std::fs::write(src.join("a.md"), "a")?;
+        std::fs::write(
+            src.join("bundle.toml"),
+            "[package]\nname = \"test\"\n",
+        )?;
 
-        copy_recursive(&src, &dst, true).unwrap();
+        copy_recursive(&src, &dst, true)?;
         assert!(dst.join("a.md").exists());
         assert!(!dst.join("bundle.toml").exists());
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_rejects_path_traversal() {
-        let bytes = raw_tar_gz("../../../etc/passwd", b"hack");
+    fn test_safe_unpack_rejects_path_traversal() -> ztest::TestResult {
+        let bytes = raw_tar_gz("../../../etc/passwd", b"hack")?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
-        let entries: Vec<_> = std::fs::read_dir(dest.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
+        let entries: Vec<_> =
+            std::fs::read_dir(dest.path())?.filter_map(Result::ok).collect();
         assert!(
             entries.is_empty(),
             "no files should be extracted from a traversal-only tar"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_rejects_absolute_path() {
-        let bytes = raw_tar_gz("/tmp/evil.txt", b"bad");
+    fn test_safe_unpack_rejects_absolute_path() -> ztest::TestResult {
+        let bytes = raw_tar_gz("/tmp/evil.txt", b"bad")?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
-        let entries: Vec<_> = std::fs::read_dir(dest.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
+        let entries: Vec<_> =
+            std::fs::read_dir(dest.path())?.filter_map(Result::ok).collect();
         assert!(entries.is_empty(), "absolute-path entries should be skipped");
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_allows_safe_paths() {
-        let bytes = raw_tar_gz("pages/hello.md", b"hello");
+    fn test_safe_unpack_allows_safe_paths() -> ztest::TestResult {
+        let bytes = raw_tar_gz("pages/hello.md", b"hello")?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
         let safe_path = dest.path().join("pages/hello.md");
         assert!(safe_path.exists(), "safe relative path should be extracted");
         assert_eq!(
-            std::fs::read_to_string(&safe_path).unwrap(),
+            std::fs::read_to_string(&safe_path)?,
             "hello",
             "extracted content should match"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_rejects_symlink_traversal_target() {
-        let bytes = raw_tar_symlink_gz("safe_link.txt", "../escape");
+    fn test_safe_unpack_rejects_symlink_traversal_target() -> ztest::TestResult
+    {
+        let bytes = raw_tar_symlink_gz("safe_link.txt", "../escape")?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
-        let entries: Vec<_> = std::fs::read_dir(dest.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
+        let entries: Vec<_> =
+            std::fs::read_dir(dest.path())?.filter_map(Result::ok).collect();
         assert!(
             entries.is_empty(),
             "symlink with traversal target should be skipped"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_rejects_symlink_with_absolute_target() {
-        let bytes = raw_tar_symlink_gz("safe_link.txt", "/etc/passwd");
+    fn test_safe_unpack_rejects_symlink_with_absolute_target()
+    -> ztest::TestResult {
+        let bytes = raw_tar_symlink_gz("safe_link.txt", "/etc/passwd")?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
-        let entries: Vec<_> = std::fs::read_dir(dest.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
+        let entries: Vec<_> =
+            std::fs::read_dir(dest.path())?.filter_map(Result::ok).collect();
         assert!(
             entries.is_empty(),
             "symlink with absolute target should be skipped"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_allows_symlink_with_safe_target() {
+    fn test_safe_unpack_allows_symlink_with_safe_target() -> ztest::TestResult {
         let bytes = raw_tar_symlink_and_file_gz(
             "safe_link.txt",
             "safe_target.txt",
             "safe_target.txt",
             b"target content",
-        );
+        )?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
         let symlink_path = dest.path().join("safe_link.txt");
         assert!(
             symlink_path.exists(),
             "symlink with safe target should be extracted"
         );
-        assert!(
-            symlink_path.read_link().is_ok(),
-            "extracted entry should be a symlink"
-        );
         assert_eq!(
-            symlink_path.read_link().unwrap(),
+            symlink_path.read_link()?,
             Path::new("safe_target.txt"),
             "symlink target should match"
         );
@@ -794,25 +665,26 @@ mod tests {
         let target_path = dest.path().join("safe_target.txt");
         assert!(target_path.exists(), "target file should be extracted");
         assert_eq!(
-            std::fs::read_to_string(&target_path).unwrap(),
+            std::fs::read_to_string(&target_path)?,
             "target content",
             "target file content should match"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_safe_unpack_rejects_symlink_attack_chain() {
+    fn test_safe_unpack_rejects_symlink_attack_chain() -> ztest::TestResult {
         let bytes = raw_tar_symlink_and_file_gz(
             "safe_link",
             "../escape",
             "safe_link",
             b"pwned",
-        );
+        )?;
 
-        let dest = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir()?;
         let decoder = GzDecoder::new(bytes.as_slice());
         let mut archive = tar::Archive::new(decoder);
-        safe_unpack(&mut archive, dest.path()).unwrap();
+        safe_unpack(&mut archive, dest.path())?;
 
         let safe_path = dest.path().join("safe_link");
         assert!(
@@ -820,7 +692,7 @@ mod tests {
             "regular file should be extracted after symlink skip"
         );
         assert_eq!(
-            std::fs::read_to_string(&safe_path).unwrap(),
+            std::fs::read_to_string(&safe_path)?,
             "pwned",
             "regular file content should match"
         );
@@ -830,17 +702,17 @@ mod tests {
             !escape_path.exists(),
             "no file should be created outside dest via symlink"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_write_tar_gz_returns_err_on_unwritable_path() {
+    fn test_write_tar_gz_returns_err_on_unwritable_path() -> ztest::TestResult {
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let manifest = "[package]\nname = \"test\"\nversion = \"1.0\"\n\n[export]\ninclude = []\n";
 
-        std::fs::set_permissions(dir.path(), PermissionsExt::from_mode(0o444))
-            .unwrap();
+        std::fs::set_permissions(dir.path(), PermissionsExt::from_mode(0o444))?;
 
         let output_path = dir.path().join("out.tar.gz");
         let result = write_tar_gz(
@@ -860,11 +732,12 @@ mod tests {
             result.is_err(),
             "write_tar_gz should return Err on unwritable path"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_export_creates_tar_gz() {
-        let dir = temp_dir("export_test");
+    fn test_export_creates_tar_gz() -> ztest::TestResult {
+        let dir = temp_dir("export_test")?;
         let bundle_toml = r#"
 [package]
 name = "test-export-bundle"
@@ -873,39 +746,36 @@ version = "1.0.0"
 [export]
 include = ["pages/**/*.md"]
 "#;
-        std::fs::write(dir.join("bundle.toml"), bundle_toml).unwrap();
+        std::fs::write(dir.join("bundle.toml"), bundle_toml)?;
 
-        std::fs::create_dir_all(dir.join("pages")).unwrap();
-        std::fs::write(dir.join("pages").join("hello.md"), "# Hello").unwrap();
-        std::fs::write(dir.join("pages").join("world.md"), "# World").unwrap();
+        std::fs::create_dir_all(dir.join("pages"))?;
+        std::fs::write(dir.join("pages").join("hello.md"), "# Hello")?;
+        std::fs::write(dir.join("pages").join("world.md"), "# World")?;
 
         let output_path = dir.join("test-output.tar.gz");
         let manifest_content =
-            std::fs::read_to_string(dir.join("bundle.toml")).unwrap();
+            std::fs::read_to_string(dir.join("bundle.toml"))?;
         let files = collect_export_files(
             &dir,
             &["pages/**/*.md".to_string()],
             &[],
             false,
-        )
-        .unwrap();
+        )?;
         write_tar_gz(
             &output_path.to_string_lossy(),
             &dir,
             &manifest_content,
             &files,
             false,
-        )
-        .unwrap();
+        )?;
 
         assert!(output_path.exists(), "tar.gz should exist at {output_path:?}");
 
-        let file = std::fs::File::open(&output_path).unwrap();
+        let file = std::fs::File::open(&output_path)?;
         let decoder = GzDecoder::new(file);
         let mut archive = tar::Archive::new(decoder);
         let entries: Vec<String> = archive
-            .entries()
-            .unwrap()
+            .entries()?
             .filter_map(|e| {
                 e.ok().and_then(|e| {
                     e.path().ok().map(|p| p.to_string_lossy().to_string())
@@ -925,5 +795,61 @@ include = ["pages/**/*.md"]
             entries.contains(&"pages/world.md".to_string()),
             "archive should contain pages/world.md: {entries:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_collect_export_files_excludes_and_rejects_bad_globs()
+    -> ztest::TestResult {
+        let dir = temp_dir("tar_collect_edges")?;
+        std::fs::create_dir_all(dir.join("pages"))?;
+        std::fs::write(dir.join("pages/keep.md"), "# Keep")?;
+        std::fs::write(dir.join("pages/skip.md"), "# Skip")?;
+
+        let files = collect_export_files(
+            &dir,
+            &["pages/*.md".to_string()],
+            &["pages/skip.md".to_string()],
+            false,
+        )?;
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with("keep.md"));
+
+        assert!(
+            collect_export_files(&dir, &["[bad".to_string()], &[], true)
+                .is_err()
+        );
+        assert!(
+            collect_export_files(&dir, &["[bad".to_string()], &[], false)
+                .is_err()
+        );
+        assert!(
+            collect_export_files(
+                &dir,
+                &["pages/*.md".to_string()],
+                &["[bad".to_string()],
+                true
+            )
+            .is_ok()
+        );
+        assert!(
+            collect_export_files(
+                &dir,
+                &["pages/*.md".to_string()],
+                &["[bad".to_string()],
+                false
+            )
+            .is_ok()
+        );
+        assert!(
+            collect_export_files(
+                &dir,
+                &["no_such/*.md".to_string()],
+                &[],
+                false
+            )
+            .is_err()
+        );
+        Ok(())
     }
 }

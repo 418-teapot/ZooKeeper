@@ -399,11 +399,11 @@ mod tests {
     use crate::bundle::testutil::*;
 
     #[test]
-    fn test_cmd_check_inner_returns_err_on_mismatch() {
-        let wiki_root = temp_dir("check_inner_mismatch");
+    fn test_cmd_check_inner_returns_err_on_mismatch() -> ztest::TestResult {
+        let wiki_root = temp_dir("check_inner_mismatch")?;
         let bundle_dir = wiki_root.join("test-bundle");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("test.md"), "content").unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("test.md"), "content")?;
 
         let entry = lock::ZwikiLockEntry {
             name: "test-bundle".to_string(),
@@ -415,25 +415,21 @@ mod tests {
             description: None,
         };
         let l = lock::ZwikiLock { entries: vec![entry], ..Default::default() };
-        std::fs::write(
-            wiki_root.join("zwiki.lock"),
-            toml::to_string_pretty(&l).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(wiki_root.join("zwiki.lock"), l.to_toml_string()?)?;
 
         let result = cmd_check_inner(false, &wiki_root, false, false);
         assert!(result.is_err(), "mismatched integrity should return Err");
+        Ok(())
     }
 
     #[test]
-    fn test_cmd_check_inner_fix_cleans_orphans() {
-        let wiki_root = temp_dir("check_inner_fix_orphans");
+    fn test_cmd_check_inner_fix_cleans_orphans() -> ztest::TestResult {
+        let wiki_root = temp_dir("check_inner_fix_orphans")?;
         let store_dir = wiki_root.clone();
         let bundle_dir = store_dir.join("test-bundle");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("test.md"), "content").unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("test.md"), "content")?;
 
-        // Valid lock entry for test-bundle.
         let entry = lock::ZwikiLockEntry {
             name: "test-bundle".to_string(),
             version: "1.0.0".to_string(),
@@ -444,48 +440,36 @@ mod tests {
             description: None,
         };
         let l = lock::ZwikiLock { entries: vec![entry], ..Default::default() };
-        std::fs::write(
-            wiki_root.join("zwiki.lock"),
-            toml::to_string_pretty(&l).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(wiki_root.join("zwiki.lock"), l.to_toml_string()?)?;
 
-        // Orphan directory — a bundle with no lock entry.
         let orphan_dir = store_dir.join("orphan-bundle");
-        std::fs::create_dir_all(&orphan_dir).unwrap();
-        std::fs::write(orphan_dir.join("bundle.toml"), ".").unwrap();
-        std::fs::write(orphan_dir.join("orphan.md"), "orphan").unwrap();
+        std::fs::create_dir_all(&orphan_dir)?;
+        std::fs::write(orphan_dir.join("bundle.toml"), ".")?;
+        std::fs::write(orphan_dir.join("orphan.md"), "orphan")?;
 
-        // Stale temp directory from interrupted atomic_dir_swap.
         let stale_temp = wiki_root.join(".tmp_stale");
-        std::fs::create_dir_all(&stale_temp).unwrap();
-        std::fs::write(stale_temp.join("data.md"), "stale").unwrap();
+        std::fs::create_dir_all(&stale_temp)?;
+        std::fs::write(stale_temp.join("data.md"), "stale")?;
 
-        // Run fix.
-        let result = cmd_check_inner(false, &wiki_root, true, false);
-        assert!(result.is_ok(), "fix should succeed");
+        cmd_check_inner(false, &wiki_root, true, false)?;
 
-        // Assert orphan directory removed.
         assert!(!orphan_dir.exists(), "orphan directory should be removed");
-
-        // Assert stale temp directory removed.
         assert!(!stale_temp.exists(), "stale temp directory should be removed");
 
-        // Assert lock still valid — entry intact.
-        let lock_after = lock::read_lock_at(&wiki_root).unwrap();
+        let lock_after = lock::read_lock_at(&wiki_root)?;
         assert_eq!(lock_after.entries.len(), 1);
         assert_eq!(lock_after.entries[0].name, "test-bundle");
+        Ok(())
     }
 
     #[test]
-    fn test_cmd_check_inner_dry_run() {
-        let wiki_root = temp_dir("check_inner_dry_run");
+    fn test_cmd_check_inner_dry_run() -> ztest::TestResult {
+        let wiki_root = temp_dir("check_inner_dry_run")?;
         let store_dir = wiki_root.clone();
         let bundle_dir = store_dir.join("test-bundle");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("test.md"), "content").unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("test.md"), "content")?;
 
-        // Valid lock entry for test-bundle.
         let entry = lock::ZwikiLockEntry {
             name: "test-bundle".to_string(),
             version: "1.0.0".to_string(),
@@ -496,58 +480,41 @@ mod tests {
             description: None,
         };
         let l = lock::ZwikiLock { entries: vec![entry], ..Default::default() };
-        std::fs::write(
-            wiki_root.join("zwiki.lock"),
-            toml::to_string_pretty(&l).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(wiki_root.join("zwiki.lock"), l.to_toml_string()?)?;
 
-        // Create a valid store root index for check_root_index.
-        let index_content =
-            "---\nokf_version: \"0.1\"\n---\n\n- [test-bundle](test-bundle/index.md)\n"
-                .to_string();
-        std::fs::write(wiki_root.join("index.md"), &index_content).unwrap();
+        let index_content = "---\nokf_version: \"0.1\"\n---\n\n- [test-bundle](test-bundle/index.md)\n";
+        std::fs::write(wiki_root.join("index.md"), index_content)?;
 
-        // Orphan directory — a bundle with no lock entry.
         let orphan_dir = store_dir.join("orphan-bundle");
-        std::fs::create_dir_all(&orphan_dir).unwrap();
-        std::fs::write(orphan_dir.join("bundle.toml"), ".").unwrap();
-        std::fs::write(orphan_dir.join("orphan.md"), "orphan").unwrap();
+        std::fs::create_dir_all(&orphan_dir)?;
+        std::fs::write(orphan_dir.join("bundle.toml"), ".")?;
+        std::fs::write(orphan_dir.join("orphan.md"), "orphan")?;
 
-        // Stale temp directory from interrupted atomic_dir_swap.
         let stale_temp = wiki_root.join(".tmp_stale");
-        std::fs::create_dir_all(&stale_temp).unwrap();
-        std::fs::write(stale_temp.join("data.md"), "stale").unwrap();
+        std::fs::create_dir_all(&stale_temp)?;
+        std::fs::write(stale_temp.join("data.md"), "stale")?;
 
-        // Run dry-run.
-        let result = cmd_check_inner(false, &wiki_root, false, true);
-        assert!(result.is_ok(), "dry-run should succeed");
+        cmd_check_inner(false, &wiki_root, false, true)?;
 
-        // Assert orphan directory still exists (not removed).
         assert!(
             orphan_dir.exists(),
             "orphan directory should still exist in dry-run",
         );
-
-        // Assert stale temp directory still exists (not removed).
         assert!(
             stale_temp.exists(),
             "stale temp directory should still exist in dry-run",
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cmd_check_inner_dry_run_json_corrupt_root_index() {
-        // Verify that --fix --dry-run --json with a corrupt root index:
-        //   (1) returns Ok (no exit),
-        //   (2) does not modify files.
-        // The JSON "would_regenerate" signal is verified in
-        // test_push_root_index_dry_run_signal_would_regenerate.
-        let wiki_root = temp_dir("check_inner_dry_json_corrupt");
+    fn test_cmd_check_inner_dry_run_json_corrupt_root_index()
+    -> ztest::TestResult {
+        let wiki_root = temp_dir("check_inner_dry_json_corrupt")?;
         let store_dir = wiki_root.clone();
         let bundle_dir = store_dir.join("test-bundle");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("test.md"), "content").unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("test.md"), "content")?;
 
         let entry = lock::ZwikiLockEntry {
             name: "test-bundle".to_string(),
@@ -559,32 +526,21 @@ mod tests {
             description: None,
         };
         let l = lock::ZwikiLock { entries: vec![entry], ..Default::default() };
-        std::fs::write(
-            wiki_root.join("zwiki.lock"),
-            toml::to_string_pretty(&l).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(wiki_root.join("zwiki.lock"), l.to_toml_string()?)?;
 
-        // DO NOT create index.md — root index is missing (corrupt).
+        cmd_check_inner(true, &wiki_root, true, true)?;
 
-        // Run dry-run with JSON output.
-        let result = cmd_check_inner(true, &wiki_root, true, true);
-        assert!(result.is_ok(), "dry-run with JSON and fix should succeed");
-
-        // Verify no files were modified (dry-run).
         assert!(bundle_dir.join("test.md").exists());
-        // index.md was never created (dry-run does not generate it).
         assert!(
             !wiki_root.join("index.md").exists(),
             "index.md should not be created in dry-run"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_push_root_index_dry_run_signal_would_regenerate() {
-        // Verify that push_root_index_dry_run_signal adds a "would_regenerate"
-        // entry to the results vec when dry_run and use_json are both true
-        // and a root-index error message is provided.
+    fn test_push_root_index_dry_run_signal_would_regenerate()
+    -> ztest::TestResult {
         let mut results = Vec::new();
         push_root_index_dry_run_signal(
             &mut results,
@@ -596,18 +552,17 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0]["name"], "root_index");
         assert_eq!(results[0]["status"], "would_regenerate");
-        let note = results[0]["note"].as_str().unwrap();
+        let note = results[0]["note"].as_str().ok_or("note must be str")?;
         assert!(note.contains("将重建"), "note should mention rebuild: {note}");
 
-        // Verify the full JSON output includes the signal.
-        let json_str = format_check_json(&results, false).unwrap();
+        let json_str = format_check_json(&results, false)?;
         assert!(json_str.contains("would_regenerate"));
         assert!(json_str.contains("root_index"));
+        Ok(())
     }
 
     #[test]
     fn test_push_root_index_dry_run_signal_skipped_when_not_dry_run() {
-        // When dry_run is false, no entry is pushed.
         let mut results = Vec::new();
         push_root_index_dry_run_signal(
             &mut results,
@@ -620,22 +575,19 @@ mod tests {
 
     #[test]
     fn test_push_root_index_dry_run_signal_skipped_when_msg_none() {
-        // When msg is None, no entry is pushed.
         let mut results = Vec::new();
         push_root_index_dry_run_signal(&mut results, None, true, true);
         assert_eq!(results, [] as [serde_json::Value; 0]);
     }
 
     #[test]
-    fn test_cmd_check_inner_fix_regenerates_corrupt_index() {
-        // Verify that --fix mode regenerates a corrupt root index (one that
-        // does not reference the installed bundles) when the directory is
-        // writable.  The fix path recreates index.md from the lock.
-        let wiki_root = temp_dir("check_inner_fix_regenerates");
+    fn test_cmd_check_inner_fix_regenerates_corrupt_index() -> ztest::TestResult
+    {
+        let wiki_root = temp_dir("check_inner_fix_regenerates")?;
         let store_dir = wiki_root.clone();
         let bundle_dir = store_dir.join("test-bundle");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("test.md"), "content").unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("test.md"), "content")?;
 
         let entry = lock::ZwikiLockEntry {
             name: "test-bundle".to_string(),
@@ -647,26 +599,68 @@ mod tests {
             description: None,
         };
         let l = lock::ZwikiLock { entries: vec![entry], ..Default::default() };
-        std::fs::write(
-            wiki_root.join("zwiki.lock"),
-            toml::to_string_pretty(&l).unwrap(),
-        )
-        .unwrap();
+        std::fs::write(wiki_root.join("zwiki.lock"), l.to_toml_string()?)?;
 
-        // Create a corrupt root index (no markers).
-        std::fs::write(wiki_root.join("index.md"), "corrupt no markers\n")
-            .unwrap();
+        std::fs::write(wiki_root.join("index.md"), "corrupt no markers\n")?;
 
-        // Run fix — the regenerate will succeed (directory is writable).
-        let result = cmd_check_inner(false, &wiki_root, true, false);
-        assert!(result.is_ok(), "fix should succeed for corrupt root index");
+        cmd_check_inner(false, &wiki_root, true, false)?;
 
-        // After fix, index.md should exist and reference the bundle.
         let index_content =
-            std::fs::read_to_string(wiki_root.join("index.md")).unwrap();
+            std::fs::read_to_string(wiki_root.join("index.md"))?;
         assert!(
             index_content.contains("test-bundle/index.md"),
             "fix should regenerate root index referencing the bundle"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_cmd_check_inner_empty_missing_mismatch_and_orphan()
+    -> ztest::TestResult {
+        let empty_wiki = temp_dir("check_empty_lock")?;
+        std::fs::write(empty_wiki.join("zwiki.lock"), "bundles = []\n")?;
+        cmd_check_inner(true, &empty_wiki, false, false)?;
+        cmd_check_inner(false, &empty_wiki, false, false)?;
+
+        let wiki = temp_dir("check_states")?;
+        let present = wiki.join("present");
+        std::fs::create_dir_all(&present)?;
+        std::fs::write(present.join("doc.md"), "before")?;
+        let orphan = wiki.join("orphan-dir");
+        std::fs::create_dir_all(&orphan)?;
+        std::fs::write(orphan.join("x.md"), "x")?;
+
+        let l = lock::ZwikiLock {
+            entries: vec![
+                lock::ZwikiLockEntry {
+                    name: "present".to_string(),
+                    version: "1.0.0".to_string(),
+                    registry: String::new(),
+                    target: "present/".to_string(),
+                    integrity: lock::compute_integrity(&present),
+                    installed_at: "2026-01-01T00:00:00Z".to_string(),
+                    description: None,
+                },
+                lock::ZwikiLockEntry {
+                    name: "missing-b".to_string(),
+                    version: "1.0.0".to_string(),
+                    registry: String::new(),
+                    target: "missing-b/".to_string(),
+                    integrity: "sha256-000".to_string(),
+                    installed_at: "2026-01-01T00:00:00Z".to_string(),
+                    description: None,
+                },
+            ],
+            ..Default::default()
+        };
+        std::fs::write(wiki.join("zwiki.lock"), l.to_toml_string()?)?;
+        // Tamper with `present` to trigger mismatch.
+        std::fs::write(present.join("doc.md"), "tampered")?;
+
+        for use_json in [true, false] {
+            let err = cmd_check_inner(use_json, &wiki, true, true);
+            assert!(err.is_err());
+        }
+        Ok(())
     }
 }

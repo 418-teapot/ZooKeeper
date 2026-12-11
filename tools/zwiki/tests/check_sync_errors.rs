@@ -5,7 +5,6 @@
 //! non-zero.
 
 use std::process::Command;
-use ztest::temp_dir;
 
 pub mod common;
 
@@ -18,20 +17,17 @@ fn page(title: &str, body: &str) -> String {
 }
 
 #[test]
-fn test_check_reports_page_the_model_rejects() {
-    let root = temp_dir("check_sync_parse_error");
-    common::write_bundle_manifest(&root);
-    std::fs::create_dir_all(root.join("logs")).unwrap();
-    std::fs::write(root.join("logs").join(".gitkeep"), "").unwrap();
-    std::fs::write(root.join("valid.md"), page("Valid", "Some body text."))
-        .unwrap();
-    // No frontmatter: the document model rejects this page.
-    std::fs::write(root.join("broken.md"), "# Broken page\n").unwrap();
+fn test_check_reports_page_the_model_rejects() -> ztest::TestResult {
+    let root = ztest::temp_dir("check_sync_parse_error")?;
+    common::write_bundle_manifest(&root)?;
+    std::fs::create_dir_all(root.join("logs"))?;
+    std::fs::write(root.join("logs").join(".gitkeep"), "")?;
+    std::fs::write(root.join("valid.md"), page("Valid", "Some body text."))?;
+    std::fs::write(root.join("broken.md"), "# Broken page\n")?;
 
     let output = Command::new(env!("CARGO_BIN_EXE_zwiki"))
         .args(["--root", root.to_string_lossy().as_ref(), "check", "--json"])
-        .output()
-        .expect("run zwiki check --json");
+        .output()?;
 
     assert!(
         !output.status.success(),
@@ -39,8 +35,7 @@ fn test_check_reports_page_the_model_rejects() {
     );
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).expect("stdout keeps the JSON contract");
+    let report: serde_json::Value = serde_json::from_str(&stdout)?;
     assert_eq!(report["status"], "error");
     assert!(
         report["error"]
@@ -53,7 +48,7 @@ fn test_check_reports_page_the_model_rejects() {
         "the rejected page keeps its place in the page count: {stdout}"
     );
 
-    let issues = report["issues"].as_array().expect("issues is an array");
+    let issues = report["issues"].as_array().ok_or("issues is an array")?;
     let invalid: Vec<&serde_json::Value> =
         issues.iter().filter(|issue| issue["rule"] == "page_invalid").collect();
     assert_eq!(invalid.len(), 1, "one explicit page_invalid issue");
@@ -70,19 +65,18 @@ fn test_check_reports_page_the_model_rejects() {
         stderr.contains("broken.md"),
         "the failure must name the page: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_list_names_invalid_page() {
-    let root = temp_dir("list_invalid_page");
-    std::fs::write(root.join("valid.md"), page("Valid", "Some body text."))
-        .unwrap();
-    std::fs::write(root.join("broken.md"), "# Broken page\n").unwrap();
+fn test_list_names_invalid_page() -> ztest::TestResult {
+    let root = ztest::temp_dir("list_invalid_page")?;
+    std::fs::write(root.join("valid.md"), page("Valid", "Some body text."))?;
+    std::fs::write(root.join("broken.md"), "# Broken page\n")?;
 
     let output = Command::new(env!("CARGO_BIN_EXE_zwiki"))
         .args(["--root", root.to_string_lossy().as_ref(), "list"])
-        .output()
-        .expect("run zwiki list");
+        .output()?;
 
     assert!(
         !output.status.success(),
@@ -98,29 +92,25 @@ fn test_list_names_invalid_page() {
         stdout.trim().is_empty(),
         "a failed listing prints no entries: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_check_reports_write_failure() {
-    let root = temp_dir("check_sync_write_error");
-    common::write_bundle_manifest(&root);
-    std::fs::create_dir_all(root.join("logs")).unwrap();
-    std::fs::write(root.join("logs").join(".gitkeep"), "").unwrap();
+fn test_check_reports_write_failure() -> ztest::TestResult {
+    let root = ztest::temp_dir("check_sync_write_error")?;
+    common::write_bundle_manifest(&root)?;
+    std::fs::create_dir_all(root.join("logs"))?;
+    std::fs::write(root.join("logs").join(".gitkeep"), "")?;
     std::fs::write(
         root.join("linker.md"),
         page("Linker", "See [Target](target.md)."),
-    )
-    .unwrap();
-    std::fs::write(root.join("target.md"), page("Target", "Some body text."))
-        .unwrap();
-    // The atomic writer stores through a `target.md.tmp` sibling; a
-    // directory at that path rejects the write of the backlinks region.
-    std::fs::create_dir(root.join("target.md.tmp")).unwrap();
+    )?;
+    std::fs::write(root.join("target.md"), page("Target", "Some body text."))?;
+    std::fs::create_dir(root.join("target.md.tmp"))?;
 
     let output = Command::new(env!("CARGO_BIN_EXE_zwiki"))
         .args(["--root", root.to_string_lossy().as_ref(), "check", "--json"])
-        .output()
-        .expect("run zwiki check --json");
+        .output()?;
 
     assert!(!output.status.success(), "a rejected write must fail check");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -129,13 +119,10 @@ fn test_check_reports_write_failure() {
         "the failure must name the page: {stderr}"
     );
 
-    // The report carries every write the run stored before it failed, so
-    // the change set agrees with the state on disk.
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).expect("stdout keeps the JSON contract");
+    let report: serde_json::Value = serde_json::from_str(&stdout)?;
     assert_eq!(report["status"], "error");
-    let changes = report["changes"].as_array().expect("changes is an array");
+    let changes = report["changes"].as_array().ok_or("changes is an array")?;
     assert_eq!(
         report["summary"]["changes"],
         changes.len(),
@@ -156,16 +143,17 @@ fn test_check_reports_write_failure() {
         !changes.iter().any(|change| change["path"] == "target.md"),
         "the failed write is not recorded: {stdout}"
     );
-    let target = std::fs::read_to_string(root.join("target.md")).unwrap();
+    let target = std::fs::read_to_string(root.join("target.md"))?;
     assert!(
         !target.contains("## Backlinks"),
         "the failed page keeps its stored text: {target:?}"
     );
     for change in changes {
-        let path = root.join(change["path"].as_str().expect("path"));
+        let path = root.join(change["path"].as_str().ok_or("path")?);
         assert!(
             path.is_file(),
             "every reported change names a file on disk: {path:?}"
         );
     }
+    Ok(())
 }

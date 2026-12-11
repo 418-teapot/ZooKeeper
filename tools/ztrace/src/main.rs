@@ -1,17 +1,16 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
+//! `ZooKeeper` trace — full orchestration trace with timeline merging.
 
 use std::collections::HashMap;
+use std::str::FromStr;
 use std::sync::atomic::Ordering;
 
-use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Number, Value};
 
-use zutil::color::COLOR;
-use zutil::color::msg_print;
+use zutil::cli::{
+    ArgSpec, CommandSpec, OptSpec, ParseAction, opt_db, opt_host, opt_json,
+    opt_no_color,
+};
+use zutil::color::{COLOR, msg_print};
 use zutil::session::{
     Host, HostFilter, OpenCodeSessionProvider, PiSessionProvider, ResolveError,
     Session, SessionProvider, open_with,
@@ -26,19 +25,47 @@ mod trace_builder;
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
-#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExportFormat {
     Jaeger,
     Chrome,
 }
 
+impl FromStr for ExportFormat {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "jaeger" => Ok(Self::Jaeger),
+            "chrome" => Ok(Self::Chrome),
+            _ => {
+                Err(format!("invalid format '{s}' (expected jaeger or chrome)"))
+            }
+        }
+    }
+}
+
 /// Host selection for session lookups.
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HostChoice {
     Auto,
-    #[value(name = "opencode")]
     OpenCode,
     Pi,
+}
+
+impl FromStr for HostChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "auto" => Ok(Self::Auto),
+            "opencode" => Ok(Self::OpenCode),
+            "pi" => Ok(Self::Pi),
+            _ => Err(format!(
+                "invalid host '{s}' (expected auto, opencode, or pi)"
+            )),
+        }
+    }
 }
 
 impl HostChoice {
@@ -59,101 +86,98 @@ impl HostChoice {
     }
 }
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "ztrace",
-    about = "ZooKeeper trace -- full orchestration trace with timeline \
-             merging for OpenCode and pi sessions.",
-    disable_help_subcommand = true
-)]
+/// Shared global options resolved at the CLI root.
 struct Args {
-    /// Output results in JSON format
-    #[arg(short = 'j', long, global = true)]
     json: bool,
-
-    /// Path to the `OpenCode` `SQLite` database. When omitted, every
-    /// `opencode*.db` file in the opencode data directory
-    /// (`~/.local/share/opencode`, or `$ZOO_OPENCODE_DATA_DIR` when set)
-    /// is aggregated into one view. An explicit `--db` implies — and
-    /// wins over — `--host opencode`.
-    #[arg(long, global = true)]
     db: Option<String>,
-
-    /// Restrict the session lookup to a single host
-    /// (`auto` detects from the session id shape). Ignored when `--db`
-    /// is given, which always targets `OpenCode`.
-    #[arg(long, global = true, value_enum, default_value = "auto")]
     host: HostChoice,
-
-    /// Disable colored output
-    #[arg(long, global = true)]
-    no_color: bool,
-
-    #[command(subcommand)]
-    command: Option<Command>,
 }
 
-#[derive(Subcommand, Debug)]
-enum Command {
-    /// Show merged timeline for a session
-    Show {
-        /// Session ID
-        session_id: String,
+fn build_cli() -> CommandSpec {
+    CommandSpec::new("ztrace")
+        .about(
+            "ZooKeeper trace -- full orchestration trace with timeline \
+             merging for OpenCode and pi sessions.",
+        )
+        .options([
+            opt_json(),
+            opt_db(),
+            opt_host(&["auto", "opencode", "pi"], Some("auto")),
+            opt_no_color(),
+        ])
+        .subcommands([
+            CommandSpec::new("show")
+                .about("Show merged timeline for a session")
+                .arg(ArgSpec::required("session_id", "Session ID"))
+                .options([
+                    OptSpec::flag(
+                        "all",
+                        Some('a'),
+                        "Include all child sessions in the timeline",
+                    ),
+                    OptSpec::flag(
+                        "verbose",
+                        Some('v'),
+                        "Show full per-event timeline instead of grouped \
+                         summary",
+                    ),
+                ]),
+            CommandSpec::new("export")
+                .about(
+                    "Export merged timeline as JSON trace (Jaeger or Chrome)",
+                )
+                .arg(ArgSpec::required("session_id", "Session ID"))
+                .options([
+                    OptSpec::flag(
+                        "all",
+                        Some('a'),
+                        "Include all child sessions in the trace",
+                    ),
+                    OptSpec::opt(
+                        "format",
+                        None,
+                        "Export format (jaeger or chrome)",
+                    )
+                    .possible_values(&["jaeger", "chrome"])
+                    .default_value("jaeger"),
+                    OptSpec::opt("output", Some('o'), "Output JSON file path")
+                        .default_value("trace.json"),
+                ]),
+            CommandSpec::new("steps")
+                .about("Step-by-step token timeline")
+                .arg(ArgSpec::required("session_id", "Session ID"))
+                .options([
+                    OptSpec::optional_bool(
+                        "hook-overlays",
+                        None,
+                        "Overlay zoo hook events on steps (default: enabled). \
+                         Use `--hook-overlays false` to disable.",
+                    )
+                    .default_value("true"),
+                    OptSpec::flag(
+                        "all",
+                        Some('a'),
+                        "Include all child session steps",
+                    ),
+                    OptSpec::opt(
+                        "min-cache-drop",
+                        None,
+                        "Only show steps where Δ Cache < -N",
+                    )
+                    .value_name("N"),
+                ]),
+            CommandSpec::new("tokens")
+                .about(
+                    "Token distribution per LLM turn (one row per usage event)",
+                )
+                .arg(ArgSpec::required("session_id", "Session ID")),
+        ])
+}
 
-        /// Include all child sessions in the timeline
-        #[arg(short = 'a', long)]
-        all: bool,
-
-        /// Show full per-event timeline instead of grouped summary
-        #[arg(short, long)]
-        verbose: bool,
-    },
-    /// Export merged timeline as JSON trace (Jaeger or Chrome)
-    Export {
-        /// Session ID
-        session_id: String,
-
-        /// Include all child sessions in the trace
-        #[arg(short = 'a', long)]
-        all: bool,
-
-        /// Export format (jaeger or chrome)
-        #[arg(long, default_value = "jaeger", value_enum)]
-        format: ExportFormat,
-
-        /// Output JSON file path
-        #[arg(short, long, default_value = "trace.json")]
-        output: String,
-    },
-    /// Step-by-step token timeline
-    Steps {
-        /// Session ID
-        session_id: String,
-
-        /// Overlay zoo hook events on steps (default: enabled).
-        /// Use `--hook-overlays false` to disable.
-        #[arg(
-            long,
-            default_missing_value = "true",
-            default_value = "true",
-            num_args = 0..=1,
-            action = clap::ArgAction::Set
-        )]
-        hook_overlays: bool,
-
-        /// Include all child session steps
-        #[arg(short = 'a', long)]
-        all: bool,
-
-        /// Only show steps where Δ Cache < -N
-        #[arg(long, value_name = "N")]
-        min_cache_drop: Option<i64>,
-    },
-    /// Token distribution per LLM turn (one row per usage event)
-    Tokens {
-        /// Session ID
-        session_id: String,
-    },
+/// Print `Error: {msg}` to stderr and exit 2.
+fn fail(msg: &str) -> ! {
+    eprintln!("Error: {msg}");
+    std::process::exit(2);
 }
 
 // ── Provider plumbing ────────────────────────────────────────────────────────
@@ -231,11 +255,10 @@ fn provider_for(
     providers: &[(Host, Box<dyn SessionProvider>)],
     host: Host,
 ) -> &dyn SessionProvider {
-    providers
-        .iter()
-        .find(|(h, _)| *h == host)
-        .map(|(_, p)| p.as_ref())
-        .expect("resolved host must have a provider")
+    providers.iter().find(|(h, _)| *h == host).map_or_else(
+        || fail("resolved host has no provider"),
+        |(_, p)| p.as_ref(),
+    )
 }
 
 /// Root session plus (optionally) its transitive children.
@@ -510,8 +533,7 @@ fn compute_step_metrics(steps: &mut [Value]) {
             obj.insert(
                 "delta_cache".to_string(),
                 Value::Number(
-                    Number::from_f64(delta)
-                        .unwrap_or_else(|| Number::from_f64(0.0).unwrap()),
+                    Number::from_f64(delta).unwrap_or_else(|| Number::from(0)),
                 ),
             );
 
@@ -521,8 +543,7 @@ fn compute_step_metrics(steps: &mut [Value]) {
             obj.insert(
                 "cache_pct".to_string(),
                 Value::Number(
-                    Number::from_f64(pct)
-                        .unwrap_or_else(|| Number::from_f64(0.0).unwrap()),
+                    Number::from_f64(pct).unwrap_or_else(|| Number::from(0)),
                 ),
             );
 
@@ -653,34 +674,79 @@ fn cmd_tokens(args: &Args, session_id: &str) {
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 fn main() {
-    let args = Args::parse();
+    let cli = build_cli();
+    let matches = match cli.parse_env() {
+        Ok(ParseAction::Parsed(m)) => m,
+        Ok(ParseAction::Help(text) | ParseAction::Version(text)) => {
+            print!("{text}");
+            return;
+        }
+        Err(err) => fail(&err.to_string()),
+    };
 
-    let colors_enabled = !args.no_color;
+    let colors_enabled = !matches.flag("no-color");
     COLOR.store(colors_enabled, Ordering::SeqCst);
 
-    match &args.command {
-        Some(Command::Show { session_id, all, verbose }) => {
-            cmd_show(&args, session_id, *all, *verbose);
+    let host = match matches.req_parse::<HostChoice>("host") {
+        Ok(h) => h,
+        Err(err) => fail(&err.to_string()),
+    };
+    let args = Args {
+        json: matches.flag("json"),
+        db: matches.opt("db").map(str::to_string),
+        host,
+    };
+
+    match matches.subcommand() {
+        Some(("show", sub)) => {
+            let session_id = match sub.req("session_id") {
+                Ok(id) => id,
+                Err(err) => fail(&err.to_string()),
+            };
+            cmd_show(&args, session_id, sub.flag("all"), sub.flag("verbose"));
         }
-        Some(Command::Export { session_id, all, format, output }) => {
-            cmd_export(&args, session_id, *all, *format, output);
+        Some(("export", sub)) => {
+            let session_id = match sub.req("session_id") {
+                Ok(id) => id,
+                Err(err) => fail(&err.to_string()),
+            };
+            let format = match sub.req_parse::<ExportFormat>("format") {
+                Ok(fmt) => fmt,
+                Err(err) => fail(&err.to_string()),
+            };
+            let output = match sub.req("output") {
+                Ok(out) => out,
+                Err(err) => fail(&err.to_string()),
+            };
+            cmd_export(&args, session_id, sub.flag("all"), format, output);
         }
-        Some(Command::Steps {
-            session_id,
-            hook_overlays,
-            all,
-            min_cache_drop,
-        }) => {
-            cmd_steps(&args, session_id, *hook_overlays, *all, *min_cache_drop);
+        Some(("steps", sub)) => {
+            let session_id = match sub.req("session_id") {
+                Ok(id) => id,
+                Err(err) => fail(&err.to_string()),
+            };
+            let min_cache_drop = match sub.opt_parse::<i64>("min-cache-drop") {
+                Ok(v) => v,
+                Err(err) => fail(&err.to_string()),
+            };
+            cmd_steps(
+                &args,
+                session_id,
+                sub.flag("hook-overlays"),
+                sub.flag("all"),
+                min_cache_drop,
+            );
         }
-        Some(Command::Tokens { session_id }) => {
+        Some(("tokens", sub)) => {
+            let session_id = match sub.req("session_id") {
+                Ok(id) => id,
+                Err(err) => fail(&err.to_string()),
+            };
             cmd_tokens(&args, session_id);
         }
+        Some((other, _)) => fail(&format!("unknown subcommand '{other}'")),
         None => {
-            use clap::CommandFactory;
-            let mut cmd = Args::command();
-            let _ = cmd.print_help();
-            println!();
+            print!("{}", cli.render_help());
             std::process::exit(1);
         }
     }
@@ -689,96 +755,113 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::error::ErrorKind;
+    use ztest::TestResult;
+    use zutil::cli::{ErrorKind, ParseAction};
 
     #[test]
-    fn test_args_show() {
-        let args = Args::try_parse_from(["ztrace", "show", "ses-001"])
-            .expect("show should parse");
-        assert!(args.command.is_some());
-        if let Some(Command::Show { session_id, all, verbose }) = &args.command
-        {
-            assert_eq!(session_id, "ses-001");
-            assert!(!all);
-            assert!(!verbose);
-        } else {
-            panic!("expected Show command");
+    fn test_cli_show_and_tokens_subcommands() -> TestResult {
+        let cli = build_cli();
+
+        let ParseAction::Parsed(m_show) = cli.parse(["show", "ses-001"])?
+        else {
+            return Err("expected Parsed for show".into());
+        };
+        let (name, sub_show) =
+            m_show.subcommand().ok_or("expected show subcommand")?;
+        assert_eq!(name, "show");
+        assert_eq!(sub_show.req("session_id")?, "ses-001");
+        assert!(!sub_show.flag("all"));
+        assert!(!sub_show.flag("verbose"));
+
+        let ParseAction::Parsed(m_show_flags) =
+            cli.parse(["show", "ses-001", "-a", "-v"])?
+        else {
+            return Err("expected Parsed for show -a -v".into());
+        };
+        let (_, sub_flags) =
+            m_show_flags.subcommand().ok_or("expected show subcommand")?;
+        assert!(sub_flags.flag("all"));
+        assert!(sub_flags.flag("verbose"));
+
+        let ParseAction::Parsed(m_tok) = cli.parse(["tokens", "ses-001"])?
+        else {
+            return Err("expected Parsed for tokens".into());
+        };
+        let (tok_name, sub_tok) =
+            m_tok.subcommand().ok_or("expected tokens subcommand")?;
+        assert_eq!(tok_name, "tokens");
+        assert_eq!(sub_tok.req("session_id")?, "ses-001");
+
+        for subcmd in ["show", "export", "steps", "tokens"] {
+            let err = cli
+                .parse([subcmd])
+                .err()
+                .ok_or_else(|| format!("expected error for {subcmd}"))?;
+            assert_eq!(err.kind(), ErrorKind::MissingRequired);
+            assert!(err.to_string().contains("SESSION_ID"));
         }
+        Ok(())
     }
 
     #[test]
-    fn test_args_show_with_flags() {
-        let args =
-            Args::try_parse_from(["ztrace", "show", "ses-001", "-a", "-v"])
-                .expect("show with -a -v should parse");
-        if let Some(Command::Show { session_id: _, all, verbose }) =
-            &args.command
-        {
-            assert!(*all);
-            assert!(*verbose);
-        } else {
-            panic!("expected Show command");
-        }
-    }
+    fn test_cli_export_and_steps_subcommands() -> TestResult {
+        let cli = build_cli();
 
-    #[test]
-    fn test_args_export_defaults() {
-        let args = Args::try_parse_from(["ztrace", "export", "ses-001"])
-            .expect("export should parse");
-        if let Some(Command::Export { session_id, all, format, output }) =
-            &args.command
-        {
-            assert_eq!(session_id, "ses-001");
-            assert!(!all);
-            assert!(matches!(format, ExportFormat::Jaeger));
-            assert_eq!(output, "trace.json");
-        } else {
-            panic!("expected Export command");
-        }
-    }
+        let ParseAction::Parsed(m_exp_def) =
+            cli.parse(["export", "ses-001"])?
+        else {
+            return Err("expected Parsed for export defaults".into());
+        };
+        let (exp_name, sub_exp) =
+            m_exp_def.subcommand().ok_or("expected export subcommand")?;
+        assert_eq!(exp_name, "export");
+        assert_eq!(sub_exp.req("session_id")?, "ses-001");
+        assert!(!sub_exp.flag("all"));
+        assert_eq!(
+            sub_exp.req_parse::<ExportFormat>("format")?,
+            ExportFormat::Jaeger
+        );
+        assert_eq!(sub_exp.req("output")?, "trace.json");
 
-    #[test]
-    fn test_args_export_with_options() {
-        let args = Args::try_parse_from([
-            "ztrace", "export", "ses-001", "-a", "--format", "chrome", "-o",
-            "out.json",
-        ])
-        .expect("export with options should parse");
-        if let Some(Command::Export { session_id: _, all, format, output }) =
-            &args.command
-        {
-            assert!(*all);
-            assert!(matches!(format, ExportFormat::Chrome));
-            assert_eq!(output, "out.json");
-        } else {
-            panic!("expected Export command");
-        }
-    }
+        let ParseAction::Parsed(m_exp_opts) = cli.parse([
+            "export", "ses-001", "-a", "--format", "chrome", "-o", "out.json",
+        ])?
+        else {
+            return Err("expected Parsed for export with options".into());
+        };
+        let (_, sub_exp_opts) =
+            m_exp_opts.subcommand().ok_or("expected export subcommand")?;
+        assert!(sub_exp_opts.flag("all"));
+        assert_eq!(
+            sub_exp_opts.req_parse::<ExportFormat>("format")?,
+            ExportFormat::Chrome
+        );
+        assert_eq!(sub_exp_opts.req("output")?, "out.json");
 
-    #[test]
-    fn test_args_steps_defaults() {
-        let args = Args::try_parse_from(["ztrace", "steps", "ses-001"])
-            .expect("steps should parse");
-        if let Some(Command::Steps {
-            session_id,
-            hook_overlays,
-            all,
-            min_cache_drop,
-        }) = &args.command
-        {
-            assert_eq!(session_id, "ses-001");
-            assert!(*hook_overlays);
-            assert!(!all);
-            assert_eq!(*min_cache_drop, None);
-        } else {
-            panic!("expected Steps command");
-        }
-    }
+        let ParseAction::Parsed(m_steps_def) =
+            cli.parse(["steps", "ses-001"])?
+        else {
+            return Err("expected Parsed for steps defaults".into());
+        };
+        let (steps_name, sub_steps) =
+            m_steps_def.subcommand().ok_or("expected steps subcommand")?;
+        assert_eq!(steps_name, "steps");
+        assert_eq!(sub_steps.req("session_id")?, "ses-001");
+        assert!(sub_steps.flag("hook-overlays"));
+        assert!(!sub_steps.flag("all"));
+        assert_eq!(sub_steps.opt_parse::<i64>("min-cache-drop")?, None);
 
-    #[test]
-    fn test_args_steps_with_flags() {
-        let args = Args::try_parse_from([
-            "ztrace",
+        let ParseAction::Parsed(m_steps_bare) =
+            cli.parse(["steps", "--hook-overlays", "ses-001"])?
+        else {
+            return Err("expected Parsed for steps bare --hook-overlays".into());
+        };
+        let (_, sub_bare) =
+            m_steps_bare.subcommand().ok_or("expected steps subcommand")?;
+        assert_eq!(sub_bare.req("session_id")?, "ses-001");
+        assert!(sub_bare.flag("hook-overlays"));
+
+        let ParseAction::Parsed(m_steps_off) = cli.parse([
             "steps",
             "ses-001",
             "--hook-overlays",
@@ -786,70 +869,67 @@ mod tests {
             "--all",
             "--min-cache-drop",
             "500",
-        ])
-        .expect("steps with flags should parse");
-        if let Some(Command::Steps {
-            session_id: _,
-            hook_overlays,
-            all,
-            min_cache_drop,
-        }) = &args.command
-        {
-            assert!(!*hook_overlays);
-            assert!(*all);
-            assert_eq!(*min_cache_drop, Some(500));
-        } else {
-            panic!("expected Steps command");
-        }
+        ])?
+        else {
+            return Err("expected Parsed for steps with flags".into());
+        };
+        let (_, sub_off) =
+            m_steps_off.subcommand().ok_or("expected steps subcommand")?;
+        assert!(!sub_off.flag("hook-overlays"));
+        assert!(sub_off.flag("all"));
+        assert_eq!(sub_off.opt_parse::<i64>("min-cache-drop")?, Some(500));
+        Ok(())
     }
 
     #[test]
-    fn test_args_tokens() {
-        let args = Args::try_parse_from(["ztrace", "tokens", "ses-001"])
-            .expect("tokens should parse");
-        if let Some(Command::Tokens { session_id }) = &args.command {
-            assert_eq!(session_id, "ses-001");
-        } else {
-            panic!("expected Tokens command");
-        }
-    }
+    fn test_cli_globals_host_help_and_empty() -> TestResult {
+        let cli = build_cli();
 
-    #[test]
-    fn test_args_global_json() {
-        let args =
-            Args::try_parse_from(["ztrace", "--json", "show", "ses-001"])
-                .expect("--json should parse");
-        assert!(args.json);
-    }
+        let ParseAction::Parsed(m_def) = cli.parse(["show", "ses-001"])? else {
+            return Err("expected Parsed for default host".into());
+        };
+        assert_eq!(m_def.req_parse::<HostChoice>("host")?, HostChoice::Auto);
 
-    #[test]
-    fn test_args_global_no_color() {
-        let args =
-            Args::try_parse_from(["ztrace", "--no-color", "show", "ses-001"])
-                .expect("--no-color should parse");
-        assert!(args.no_color);
-    }
-
-    #[test]
-    fn test_args_global_host_defaults_to_auto() {
-        let args = Args::try_parse_from(["ztrace", "show", "ses-001"])
-            .expect("show should parse");
-        assert_eq!(args.host, HostChoice::Auto);
-    }
-
-    #[test]
-    fn test_args_global_host_choices() {
         for (value, expected) in [
             ("opencode", HostChoice::OpenCode),
             ("pi", HostChoice::Pi),
             ("auto", HostChoice::Auto),
         ] {
-            let args = Args::try_parse_from([
-                "ztrace", "--host", value, "show", "ses-001",
-            ])
-            .expect("host value should parse");
-            assert_eq!(args.host, expected, "value {value:?}");
+            let ParseAction::Parsed(m) = cli.parse([
+                "-j",
+                "--no-color",
+                "--host",
+                value,
+                "show",
+                "ses-001",
+            ])?
+            else {
+                return Err(format!("expected Parsed for host {value}").into());
+            };
+            assert!(m.flag("json"));
+            assert!(m.flag("no-color"));
+            assert_eq!(m.req_parse::<HostChoice>("host")?, expected);
         }
+
+        for args in [
+            &["--help"][..],
+            &["show", "--help"][..],
+            &["export", "--help"][..],
+            &["steps", "--help"][..],
+            &["tokens", "--help"][..],
+        ] {
+            let ParseAction::Help(text) = cli.parse(args)? else {
+                return Err(format!("expected Help for {args:?}").into());
+            };
+            assert_ne!(text, "");
+        }
+
+        let ParseAction::Parsed(m_empty) = cli.parse::<[&str; 0], &str>([])?
+        else {
+            return Err("expected Parsed for empty args".into());
+        };
+        assert!(m_empty.subcommand().is_none());
+        Ok(())
     }
 
     #[test]
@@ -870,48 +950,6 @@ mod tests {
             HostFilter::Only(Host::OpenCode)
         );
         assert_eq!(HostChoice::Pi.filter(None), HostFilter::Only(Host::Pi));
-    }
-
-    #[test]
-    fn test_args_help_shows_help() {
-        let err = Args::try_parse_from(["ztrace", "--help"])
-            .expect_err("--help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_show_help_shows_help() {
-        let err = Args::try_parse_from(["ztrace", "show", "--help"])
-            .expect_err("show --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_export_help_shows_help() {
-        let err = Args::try_parse_from(["ztrace", "export", "--help"])
-            .expect_err("export --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_steps_help_shows_help() {
-        let err = Args::try_parse_from(["ztrace", "steps", "--help"])
-            .expect_err("steps --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_tokens_help_shows_help() {
-        let err = Args::try_parse_from(["ztrace", "tokens", "--help"])
-            .expect_err("tokens --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_no_subcommand_parses_with_none() {
-        let args = Args::try_parse_from(["ztrace"])
-            .expect("no subcommand should parse with None command");
-        assert!(args.command.is_none());
     }
 
     // ── apply_filter (zoo events reuse) ─────────────────────────────────────
@@ -998,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn test_compute_step_metrics_keeps_provider_duration() {
+    fn test_compute_step_metrics_keeps_provider_duration() -> TestResult {
         // OpenCode derives the step duration from `Usage.duration_ms` in
         // the events layer; the metrics pass must keep that value.
         let mut steps = vec![serde_json::json!({
@@ -1010,6 +1048,9 @@ mod tests {
             "duration": 42.0,
         })];
         compute_step_metrics(&mut steps);
-        assert!((steps[0]["duration"].as_f64().unwrap() - 42.0).abs() < 0.01);
+        let dur =
+            steps[0]["duration"].as_f64().ok_or("expected f64 duration")?;
+        assert!((dur - 42.0).abs() < 0.01);
+        Ok(())
     }
 }

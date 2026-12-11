@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_session_steps_usage_based() {
+    fn test_build_session_steps_usage_based() -> ztest::TestResult {
         let events = vec![
             msg("user", "hello", 1),
             usage(2, 100, 50, 30, 10),
@@ -435,24 +435,56 @@ mod tests {
         ];
         let steps = build_session_steps(&events, "ses-001");
         assert_eq!(steps.len(), 2);
-        assert_eq!(steps[0]["session_id"].as_str().unwrap(), "ses-001");
-        assert_eq!(steps[0]["step_index"].as_u64().unwrap(), 1);
-        assert!((steps[0]["cache_read"].as_f64().unwrap() - 30.0).abs() < 0.01);
-        assert!(
-            (steps[0]["cache_write"].as_f64().unwrap() - 10.0).abs() < 0.01
+        assert_eq!(
+            steps[0]["session_id"].as_str().ok_or("expected session_id")?,
+            "ses-001"
+        );
+        assert_eq!(
+            steps[0]["step_index"].as_u64().ok_or("expected step_index")?,
+            1
         );
         assert!(
-            (steps[0]["input_tokens"].as_f64().unwrap() - 100.0).abs() < 0.01
+            (steps[0]["cache_read"].as_f64().ok_or("expected cache_read")?
+                - 30.0)
+                .abs()
+                < 0.01
         );
         assert!(
-            (steps[0]["output_tokens"].as_f64().unwrap() - 50.0).abs() < 0.01
+            (steps[0]["cache_write"].as_f64().ok_or("expected cache_write")?
+                - 10.0)
+                .abs()
+                < 0.01
         );
-        assert!((steps[0]["cost"].as_f64().unwrap() - 0.001).abs() < 0.00001);
+        assert!(
+            (steps[0]["input_tokens"]
+                .as_f64()
+                .ok_or("expected input_tokens")?
+                - 100.0)
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (steps[0]["output_tokens"]
+                .as_f64()
+                .ok_or("expected output_tokens")?
+                - 50.0)
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (steps[0]["cost"].as_f64().ok_or("expected cost")? - 0.001).abs()
+                < 0.00001
+        );
         // Tool use at ts=3 attaches to the nearer usage (step 2 at ts=4).
-        assert_eq!(steps[1]["step_index"].as_u64().unwrap(), 2);
-        let tools = steps[1]["tools"].as_array().unwrap();
+        assert_eq!(
+            steps[1]["step_index"].as_u64().ok_or("expected step_index")?,
+            2
+        );
+        let tools =
+            steps[1]["tools"].as_array().ok_or("expected tools array")?;
         assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].as_str().unwrap(), "read");
+        assert_eq!(tools[0].as_str().ok_or("expected tool string")?, "read");
+        Ok(())
     }
 
     #[test]
@@ -462,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_session_steps_restores_reason_fields() {
+    fn test_build_session_steps_restores_reason_fields() -> ztest::TestResult {
         // The step dict must carry the provider-reported reasoning tokens,
         // finish reason, message id and duration instead of placeholders.
         let events = vec![
@@ -483,34 +515,61 @@ mod tests {
         ];
         let steps = build_session_steps(&events, "ses-001");
         assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0]["message_id"].as_str().unwrap(), "msg-9");
+        assert_eq!(
+            steps[0]["message_id"].as_str().ok_or("expected message_id")?,
+            "msg-9"
+        );
         assert!(
-            (steps[0]["reasoning_tokens"].as_f64().unwrap() - 12.0).abs()
+            (steps[0]["reasoning_tokens"]
+                .as_f64()
+                .ok_or("expected reasoning_tokens")?
+                - 12.0)
+                .abs()
                 < 0.01
         );
-        assert_eq!(steps[0]["reason"].as_str().unwrap(), "completed");
-        assert_eq!(steps[0]["model"].as_str().unwrap(), "openai/gpt-4");
+        assert_eq!(
+            steps[0]["reason"].as_str().ok_or("expected reason")?,
+            "completed"
+        );
+        assert_eq!(
+            steps[0]["model"].as_str().ok_or("expected model")?,
+            "openai/gpt-4"
+        );
         // duration_ms → seconds in the step dict (80_000 ms = 80 s).
-        assert!((steps[0]["duration"].as_f64().unwrap() - 80.0).abs() < 0.01);
+        assert!(
+            (steps[0]["duration"].as_f64().ok_or("expected duration")? - 80.0)
+                .abs()
+                < 0.01
+        );
+        Ok(())
     }
 
     #[test]
-    fn test_build_session_steps_none_fields_placeholder() {
+    fn test_build_session_steps_none_fields_placeholder() -> ztest::TestResult {
         // Missing reason/message_id become empty placeholders, and an
         // absent duration_ms leaves no duration key for the metrics pass
         // to fall back on.
         let events = vec![usage(2, 100, 50, 30, 10)];
         let steps = build_session_steps(&events, "ses-001");
-        assert_eq!(steps[0]["message_id"].as_str().unwrap(), "");
-        assert!(
-            (steps[0]["reasoning_tokens"].as_f64().unwrap() - 0.0).abs() < 0.01
+        assert_eq!(
+            steps[0]["message_id"].as_str().ok_or("expected message_id")?,
+            ""
         );
-        assert_eq!(steps[0]["reason"].as_str().unwrap(), "");
+        assert!(
+            (steps[0]["reasoning_tokens"]
+                .as_f64()
+                .ok_or("expected reasoning_tokens")?
+                - 0.0)
+                .abs()
+                < 0.01
+        );
+        assert_eq!(steps[0]["reason"].as_str().ok_or("expected reason")?, "");
         assert!(steps[0].get("duration").is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_build_token_rows_from_usages() {
+    fn test_build_token_rows_from_usages() -> ztest::TestResult {
         let events = vec![
             msg("user", "prompt text", 1),
             msg("assistant", "first reply", 2),
@@ -522,16 +581,23 @@ mod tests {
         let session = Session { meta: session_meta(), events };
         let rows = build_token_rows(&session);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["role"].as_str().unwrap(), "assistant");
-        assert_eq!(rows[0]["tokens"].as_u64().unwrap(), 150);
-        assert_eq!(rows[0]["preview"].as_str().unwrap(), "first reply");
-        assert_eq!(rows[0]["segments"].as_u64().unwrap(), 0);
-        assert_eq!(rows[1]["tokens"].as_u64().unwrap(), 300);
         assert_eq!(
-            rows[1]["preview"].as_str().unwrap(),
+            rows[0]["role"].as_str().ok_or("expected role")?,
+            "assistant"
+        );
+        assert_eq!(rows[0]["tokens"].as_u64().ok_or("expected tokens")?, 150);
+        assert_eq!(
+            rows[0]["preview"].as_str().ok_or("expected preview")?,
+            "first reply"
+        );
+        assert_eq!(rows[0]["segments"].as_u64().ok_or("expected segments")?, 0);
+        assert_eq!(rows[1]["tokens"].as_u64().ok_or("expected tokens")?, 300);
+        assert_eq!(
+            rows[1]["preview"].as_str().ok_or("expected preview")?,
             "second reply with a tool"
         );
-        assert_eq!(rows[1]["segments"].as_u64().unwrap(), 1);
+        assert_eq!(rows[1]["segments"].as_u64().ok_or("expected segments")?, 1);
+        Ok(())
     }
 
     #[test]
@@ -541,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_token_rows_uses_real_message_id() {
+    fn test_build_token_rows_uses_real_message_id() -> ztest::TestResult {
         // Both providers fill `Usage.message_id`; it must win over the
         // synthetic `usage-N` id so the `zfind message <id>` cross-workflow
         // keeps working.
@@ -561,17 +627,19 @@ mod tests {
         let session = Session { meta: session_meta(), events };
         let rows = build_token_rows(&session);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["id"].as_str().unwrap(), "msg-9");
+        assert_eq!(rows[0]["id"].as_str().ok_or("expected id")?, "msg-9");
+        Ok(())
     }
 
     #[test]
-    fn test_build_token_rows_falls_back_to_synthetic_id() {
+    fn test_build_token_rows_falls_back_to_synthetic_id() -> ztest::TestResult {
         // A usage without a message id gets the synthetic `usage-N` id.
         let session = Session {
             meta: session_meta(),
             events: vec![usage(2, 100, 50, 0, 0)],
         };
         let rows = build_token_rows(&session);
-        assert_eq!(rows[0]["id"].as_str().unwrap(), "usage-1");
+        assert_eq!(rows[0]["id"].as_str().ok_or("expected id")?, "usage-1");
+        Ok(())
     }
 }

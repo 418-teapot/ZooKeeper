@@ -190,6 +190,7 @@ fn parse_submodules(workspace: &Path, output: &[u8]) -> Map<String, Value> {
 mod tests {
     use super::*;
     use std::fs;
+    use ztest::TestResult;
 
     /// Serialize tests that spawn Git children.
     fn guard() -> std::sync::MutexGuard<'static, ()> {
@@ -197,20 +198,21 @@ mod tests {
     }
 
     #[test]
-    fn test_non_git_directory_degrades() {
+    fn test_non_git_directory_degrades() -> TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let snapshot = capture_snapshot(dir.path(), &[]);
         assert_eq!(snapshot["kind"], "directory");
         assert!(snapshot.get("git").is_none());
         assert!(snapshot["path"].is_string());
+        Ok(())
     }
 
     #[test]
-    fn test_git_snapshot_clean_repo() {
+    fn test_git_snapshot_clean_repo() -> TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
-        init_repo(dir.path());
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path())?;
         let snapshot = capture_snapshot(dir.path(), &[]);
         assert_eq!(snapshot["kind"], "git");
         assert!(snapshot["git"]["head"].is_string());
@@ -218,33 +220,36 @@ mod tests {
         assert_eq!(snapshot["git"]["detached"], false);
         assert_eq!(snapshot["git"]["dirty"], false);
         assert_eq!(snapshot["git"]["status"], json!([]));
+        Ok(())
     }
 
     #[test]
-    fn test_git_snapshot_detects_untracked_file() {
+    fn test_git_snapshot_detects_untracked_file() -> TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
-        init_repo(dir.path());
-        fs::write(dir.path().join("new.txt"), "data").unwrap();
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path())?;
+        fs::write(dir.path().join("new.txt"), "data")?;
         let snapshot = capture_snapshot(dir.path(), &[]);
         assert_eq!(snapshot["git"]["dirty"], true);
+        let status = snapshot["git"]["status"]
+            .as_array()
+            .ok_or("git status must be an array")?;
         assert!(
-            snapshot["git"]["status"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|line| line.as_str().unwrap().contains("new.txt"))
+            status.iter().any(|line| line
+                .as_str()
+                .is_some_and(|s| s.contains("new.txt")))
         );
+        Ok(())
     }
 
     #[test]
-    fn test_exclude_path_ignores_state_directory() {
+    fn test_exclude_path_ignores_state_directory() -> TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
-        init_repo(dir.path());
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path())?;
         let state = dir.path().join(".zoo/debug");
-        fs::create_dir_all(&state).unwrap();
-        fs::write(state.join("event.jsonl"), "{}\n").unwrap();
+        fs::create_dir_all(&state)?;
+        fs::write(state.join("event.jsonl"), "{}\n")?;
 
         let included = capture_snapshot(dir.path(), &[]);
         assert_eq!(included["git"]["dirty"], true);
@@ -252,34 +257,53 @@ mod tests {
         let excluded = capture_snapshot(dir.path(), &[state]);
         assert_eq!(excluded["git"]["dirty"], false);
         assert_eq!(excluded["git"]["status"], json!([]));
+        Ok(())
     }
 
     #[test]
-    fn test_git_snapshot_detects_staged_changes() {
+    fn test_git_snapshot_detects_staged_changes() -> TestResult {
         let _guard = guard();
-        let dir = tempfile::tempdir().unwrap();
-        init_repo(dir.path());
-        fs::write(dir.path().join("tracked.txt"), "changed").unwrap();
-        git(dir.path(), &["add", "tracked.txt"]);
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path())?;
+        fs::write(dir.path().join("tracked.txt"), "changed")?;
+        git(dir.path(), &["add", "tracked.txt"])?;
         let snapshot = capture_snapshot(dir.path(), &[]);
         assert_eq!(snapshot["git"]["dirty"], true);
         assert_ne!(snapshot["git"]["staged_diff_sha256"], sha256_bytes(b""));
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_submodules_records_clean_and_dirty_entries() -> TestResult {
+        let _guard = guard();
+        let dir = tempfile::tempdir()?;
+        init_repo(dir.path())?;
+        let raw = b" abcdef1234567890 sub/clean (v1)\n+fedcba0987654321 sub/dirty (v2)\nshort\n\n";
+        let parsed = parse_submodules(dir.path(), raw);
+        assert_eq!(parsed["sub/clean"]["head"], "abcdef1234567890");
+        assert_eq!(parsed["sub/clean"]["dirty"], false);
+        assert_eq!(parsed["sub/dirty"]["head"], "fedcba0987654321");
+        assert_eq!(parsed["sub/dirty"]["dirty"], true);
+        assert_eq!(parsed.len(), 2);
+        Ok(())
     }
 
     /// Initialize a Git repository with one commit at `dir`.
-    fn init_repo(dir: &Path) {
-        git(dir, &["init", "-q"]);
-        git(dir, &["config", "user.email", "test@example.com"]);
-        git(dir, &["config", "user.name", "Test"]);
-        fs::write(dir.join("README.md"), "initial\n").unwrap();
-        git(dir, &["add", "README.md"]);
-        git(dir, &["commit", "-qm", "init"]);
+    fn init_repo(dir: &Path) -> TestResult {
+        git(dir, &["init", "-q"])?;
+        git(dir, &["config", "user.email", "test@example.com"])?;
+        git(dir, &["config", "user.name", "Test"])?;
+        fs::write(dir.join("README.md"), "initial\n")?;
+        git(dir, &["add", "README.md"])?;
+        git(dir, &["commit", "-qm", "init"])?;
+        Ok(())
     }
 
     /// Run a Git command in `dir`, asserting success.
-    fn git(dir: &Path, args: &[&str]) {
+    fn git(dir: &Path, args: &[&str]) -> TestResult {
         let status =
-            Command::new("git").arg("-C").arg(dir).args(args).status().unwrap();
+            Command::new("git").arg("-C").arg(dir).args(args).status()?;
         assert!(status.success(), "git {args:?} failed");
+        Ok(())
     }
 }

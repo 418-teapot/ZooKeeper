@@ -174,16 +174,19 @@ fn parse_log_entries(content: &str) -> HashSet<String> {
     let mut paths = HashSet::new();
 
     // Heading entries: ## [YYYY-MM-DD] op | path | action — note
-    let old_re =
-        Regex::new(r"(?m)^## \[\d{4}-\d{2}-\d{2}\] \w+ \| ([^|]+) \|").unwrap();
-    for cap in old_re.captures_iter(content) {
-        insert_log_paths(&mut paths, &cap[1]);
+    if let Ok(old_re) =
+        Regex::new(r"(?m)^## \[\d{4}-\d{2}-\d{2}\] \w+ \| ([^|]+) \|")
+    {
+        for cap in old_re.captures_iter(content) {
+            insert_log_paths(&mut paths, &cap[1]);
+        }
     }
 
     // List entries: * **verb**: path — note
-    let new_re = Regex::new(r"(?m)^\* \*\*[^*]+\*\*:\s*([^—\n]+)").unwrap();
-    for cap in new_re.captures_iter(content) {
-        insert_log_paths(&mut paths, &cap[1]);
+    if let Ok(new_re) = Regex::new(r"(?m)^\* \*\*[^*]+\*\*:\s*([^—\n]+)") {
+        for cap in new_re.captures_iter(content) {
+            insert_log_paths(&mut paths, &cap[1]);
+        }
     }
 
     paths
@@ -324,7 +327,9 @@ pub fn check_frontmatter(pages: &[Page]) -> Vec<Issue> {
 /// only place such references can be inspected.
 pub fn check_system_file_links(pages: &[Page]) -> Vec<Issue> {
     let system_names: HashSet<&str> = SYSTEM_FILES.iter().copied().collect();
-    let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
+    let Ok(link_re) = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)") else {
+        return Vec::new();
+    };
     let mut results: Vec<Issue> = Vec::new();
 
     for page in pages {
@@ -427,7 +432,9 @@ pub fn extract_anchor_map(
     pages: &[Page],
     catalog: &Catalog,
 ) -> HashMap<String, HashSet<String>> {
-    let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
+    let Ok(link_re) = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)") else {
+        return HashMap::new();
+    };
     let mut map: HashMap<String, HashSet<String>> = HashMap::new();
 
     for page in pages {
@@ -529,15 +536,19 @@ pub fn check_body_for_missing_links(
         return Vec::new();
     };
     let mut results: Vec<Issue> = Vec::new();
-    let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
+    let Ok(link_re) = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)") else {
+        return results;
+    };
 
     // Remove code blocks.
-    let code_re = Regex::new(r"(?s)```.*?```").unwrap();
-    let body = code_re.replace_all(body, "").to_string();
+    let body = Regex::new(r"(?s)```.*?```").map_or_else(
+        |_| body.to_string(),
+        |re| re.replace_all(body, "").to_string(),
+    );
 
     // Remove the page's own h1 heading.
-    let h1_re = Regex::new(r"(?m)^#\s+.+\n?").unwrap();
-    let body = h1_re.replace(&body, "").to_string();
+    let body = Regex::new(r"(?m)^#\s+.+\n?")
+        .map_or_else(|_| body.clone(), |re| re.replace(&body, "").to_string());
 
     // Keep only sections where links are expected.
     let body = body_sections_to_check(&body);
@@ -550,7 +561,7 @@ pub fn check_body_for_missing_links(
     let mut linked_texts: HashSet<(String, String)> = HashSet::new();
 
     for cap in link_re.captures_iter(&body) {
-        let whole = cap.get(0).unwrap();
+        let Some(whole) = cap.get(0) else { continue };
         link_spans.push((whole.start(), whole.end()));
         let target = cap[2].trim().to_string();
         if !Path::new(&target)
@@ -743,8 +754,12 @@ pub fn check_duplicate_inline_links(
     pages: &[Page],
     catalog: &Catalog,
 ) -> Vec<Issue> {
-    let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
-    let code_re = Regex::new(r"(?s)```.*?```").unwrap();
+    let Ok(link_re) = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)") else {
+        return Vec::new();
+    };
+    let Ok(code_re) = Regex::new(r"(?s)```.*?```") else {
+        return Vec::new();
+    };
     let mut results: Vec<Issue> = Vec::new();
 
     for page in pages {
@@ -778,10 +793,9 @@ pub fn check_duplicate_inline_links(
             }
 
             if let Some(rel_target) = catalog.resolve_rel(referrer, &target) {
+                let Some(whole) = cap.get(0) else { continue };
                 // 1-based line number within body (frontmatter already stripped).
-                let line_num =
-                    body[..cap.get(0).unwrap().start()].matches('\n').count()
-                        + 1;
+                let line_num = body[..whole.start()].matches('\n').count() + 1;
 
                 target_groups
                     .entry(rel_target.to_string())
@@ -878,28 +892,25 @@ mod tests {
     use crate::bundle::testutil::{setup_wiki, temp_dir};
     use std::fs;
     use std::path::PathBuf;
+    use ztest::TestResult;
 
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
-
-    fn write(path: &Path, text: &str) -> PathBuf {
+    fn write(path: &Path, text: &str) -> std::io::Result<PathBuf> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent");
+            fs::create_dir_all(parent)?;
         }
-        fs::write(path, text).expect("failed to write file");
-        path.to_path_buf()
+        fs::write(path, text)?;
+        Ok(path.to_path_buf())
     }
 
     /// Build a `Page` from complete page text.
-    fn make_page(rel: &str, content: &str) -> Page {
+    fn make_page(rel: &str, content: &str) -> Result<Page, String> {
         let document = zwiki::document::PageDocument::parse(content)
-            .unwrap_or_else(|e| panic!("invalid fixture {rel}: {e}"));
-        Page {
+            .map_err(|e| format!("invalid fixture {rel}: {e}"))?;
+        Ok(Page {
             path: wiki::wiki_dir().join(rel),
             rel: rel.to_string(),
             document,
-        }
+        })
     }
 
     /// Page text with the required fields and a `# title` heading.
@@ -911,54 +922,46 @@ mod tests {
         )
     }
 
-    fn page_paths_to_pages(paths: &[PathBuf], base: &Path) -> Vec<Page> {
-        paths
-            .iter()
-            .map(|p| {
-                wiki::read_page_at(p, base)
-                    .unwrap_or_else(|e| panic!("invalid fixture: {e}"))
-            })
-            .collect()
+    fn page_paths_to_pages(
+        paths: &[PathBuf],
+        base: &Path,
+    ) -> Result<Vec<Page>, wiki::PageError> {
+        paths.iter().map(|p| wiki::read_page_at(p, base)).collect()
     }
 
-    // =======================================================================
-    // check_empty_files
-    // =======================================================================
-
     #[test]
-    fn test_empty_files_stub() {
-        // Body < 100 chars -> stub
+    fn test_empty_files_stub() -> TestResult {
         let (_, pages) = setup_wiki(
             "empty_stub",
             &[(
                 "concepts/foo.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nShort body.",
             )],
-        );
+        )?;
         let issues = check_empty_files(&pages, 100);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].category, "stub");
         assert_eq!(issues[0].page, "concepts/foo.md");
+        Ok(())
     }
 
     #[test]
-    fn test_empty_files_empty() {
-        // Body == 0 chars -> empty
+    fn test_empty_files_empty() -> TestResult {
         let (_, pages) = setup_wiki(
             "empty_empty",
             &[(
                 "concepts/empty.md",
                 "---\ntitle: Empty\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---",
             )],
-        );
+        )?;
         let issues = check_empty_files(&pages, 100);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].category, "empty");
+        Ok(())
     }
 
     #[test]
-    fn test_empty_files_custom_threshold() {
-        // Body has 200 chars, threshold 50 -> no issue
+    fn test_empty_files_custom_threshold() -> TestResult {
         let long_body = "A".repeat(200);
         let (_, pages) = setup_wiki(
             "empty_threshold",
@@ -968,13 +971,14 @@ mod tests {
                     "---\ntitle: Long\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n{long_body}"
                 ),
             )],
-        );
+        )?;
         let issues = check_empty_files(&pages, 50);
         assert!(issues.is_empty(), "expected no issues for body >= threshold");
+        Ok(())
     }
 
     #[test]
-    fn test_empty_files_no_issues() {
+    fn test_empty_files_no_issues() -> TestResult {
         let long_body = "A".repeat(200);
         let (_, pages) = setup_wiki(
             "empty_no_issues",
@@ -984,25 +988,21 @@ mod tests {
                     "---\ntitle: Long\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n{long_body}"
                 ),
             )],
-        );
+        )?;
         let issues = check_empty_files(&pages, 100);
         assert!(issues.is_empty());
+        Ok(())
     }
 
-    // =======================================================================
-    // check_index_sync
-    // =======================================================================
-
     #[test]
-    fn test_index_sync_on_disk_not_in_index() {
-        let dir = temp_dir("index_on_disk_not_in_index");
-        // Create index.md without the page, but the page file exists.
-        write(&dir.join("index.md"), "# Index\n\n[Foo](concepts/foo.md)\n");
-        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"));
-        write(&dir.join("concepts").join("bar.md"), &page_md("Bar"));
-        write(&dir.join("concepts").join("baz.md"), &page_md("Baz"));
+    fn test_index_sync_on_disk_not_in_index() -> TestResult {
+        let dir = temp_dir("index_on_disk_not_in_index")?;
+        write(&dir.join("index.md"), "# Index\n\n[Foo](concepts/foo.md)\n")?;
+        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"))?;
+        write(&dir.join("concepts").join("bar.md"), &page_md("Bar"))?;
+        write(&dir.join("concepts").join("baz.md"), &page_md("Baz"))?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let result = check_index_sync(&pages, &dir, &HashMap::new());
         assert!(
             result
@@ -1019,19 +1019,19 @@ mod tests {
                 .on_disk_not_in_index
                 .contains(&"concepts/foo.md".to_string())
         );
+        Ok(())
     }
 
     #[test]
-    fn test_index_sync_in_index_not_on_disk() {
-        let dir = temp_dir("index_in_index_not_on_disk");
+    fn test_index_sync_in_index_not_on_disk() -> TestResult {
+        let dir = temp_dir("index_in_index_not_on_disk")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Foo](concepts/foo.md)\n[Bar](concepts/bar.md)\n",
-        );
-        // Only foo.md exists.
-        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"));
+        )?;
+        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"))?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let result = check_index_sync(&pages, &dir, &HashMap::new());
         assert!(
             result
@@ -1043,39 +1043,38 @@ mod tests {
                 .in_index_not_on_disk
                 .contains(&"concepts/foo.md".to_string())
         );
+        Ok(())
     }
 
     #[test]
-    fn test_index_sync_all_synced() {
-        let dir = temp_dir("index_all_synced");
+    fn test_index_sync_all_synced() -> TestResult {
+        let dir = temp_dir("index_all_synced")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Foo](concepts/foo.md)\n[Bar](concepts/bar.md)\n",
-        );
-        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"));
-        write(&dir.join("concepts").join("bar.md"), &page_md("Bar"));
+        )?;
+        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"))?;
+        write(&dir.join("concepts").join("bar.md"), &page_md("Bar"))?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let result = check_index_sync(&pages, &dir, &HashMap::new());
         assert_eq!(result.on_disk_not_in_index, [] as [String; 0]);
         assert_eq!(result.in_index_not_on_disk, [] as [String; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_index_sync_overview_is_regular_page() {
-        let dir = temp_dir("index_overview_regular");
-        // overview.md is a real synthesis page listed in the root index;
-        // it participates in index sync like any other page.
+    fn test_index_sync_overview_is_regular_page() -> TestResult {
+        let dir = temp_dir("index_overview_regular")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Overview](overview.md)\n[Foo](concepts/foo.md)\n",
-        );
-        write(&dir.join("overview.md"), &page_md("Overview"));
-        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"));
+        )?;
+        write(&dir.join("overview.md"), &page_md("Overview"))?;
+        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"))?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let result = check_index_sync(&pages, &dir, &HashMap::new());
-        // Both overview.md and concepts/foo.md are indexed and on disk.
         assert!(
             !result.in_index_not_on_disk.contains(&"overview.md".to_string()),
             "overview.md is on disk, should not be in_index_not_on_disk"
@@ -1084,27 +1083,25 @@ mod tests {
             !result.on_disk_not_in_index.contains(&"overview.md".to_string()),
             "overview.md is in index, should not be on_disk_not_in_index"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_index_sync_subdir_indexed_not_root() {
-        // Page indexed in subdirectory index.md but NOT in root index.md
-        // should NOT be reported as on_disk_not_in_index (OKF §6 progressive
-        // disclosure).
-        let dir = temp_dir("index_subdir_indexed_not_root");
+    fn test_index_sync_subdir_indexed_not_root() -> TestResult {
+        let dir = temp_dir("index_subdir_indexed_not_root")?;
         write(
             &dir.join("index.md"),
             "# Index\n\n[Concepts](concepts/index.md)\n",
-        );
-        fs::create_dir_all(dir.join("concepts")).unwrap();
+        )?;
+        fs::create_dir_all(dir.join("concepts"))?;
         write(
             &dir.join("concepts").join("index.md"),
             "# Concepts\n\n[Foo](foo.md)\n[Bar](bar.md)\n",
-        );
-        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"));
-        write(&dir.join("concepts").join("bar.md"), &page_md("Bar"));
+        )?;
+        write(&dir.join("concepts").join("foo.md"), &page_md("Foo"))?;
+        write(&dir.join("concepts").join("bar.md"), &page_md("Bar"))?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let result = check_index_sync(&pages, &dir, &HashMap::new());
         assert!(
             result.on_disk_not_in_index.is_empty(),
@@ -1112,10 +1109,11 @@ mod tests {
             result.on_disk_not_in_index
         );
         assert_eq!(result.in_index_not_on_disk, [] as [String; 0]);
+        Ok(())
     }
 
     /// Helper: discover pages under dir and return as `Vec<Page>`.
-    fn discover_local_pages(dir: &Path) -> Vec<Page> {
+    fn discover_local_pages(dir: &Path) -> Result<Vec<Page>, wiki::PageError> {
         page_paths_to_pages(&wiki::all_wiki_pages_at(dir), dir)
     }
 
@@ -1130,8 +1128,8 @@ mod tests {
     }
 
     /// Mark `dir` as the root of the bundle named `name`.
-    fn mark_bundle(dir: &Path, name: &str) {
-        fs::create_dir_all(dir).unwrap();
+    fn mark_bundle(dir: &Path, name: &str) -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
         fs::write(
             dir.join("bundle.toml"),
             format!(
@@ -1139,54 +1137,51 @@ mod tests {
                  [export]\ninclude = [\"**/*.md\"]\n"
             ),
         )
-        .unwrap();
     }
 
-    // =======================================================================
-    // check_log_coverage
-    // =======================================================================
-
     #[test]
-    fn test_log_coverage_covered() {
-        let dir = temp_dir("log_covered");
+    fn test_log_coverage_covered() -> TestResult {
+        let dir = temp_dir("log_covered")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "## [2024-06-01] ingest | autoresearch/sources/adr/adr-001.md | create — New\n",
-        );
+        )?;
         write(
             &dir.join("autoresearch")
                 .join("sources")
                 .join("adr")
                 .join("adr-001.md"),
             "---\ntitle: ADR-001\ntype: source\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert!(issues.is_empty(), "source page with log entry should pass");
+        Ok(())
     }
 
     #[test]
-    fn test_log_coverage_move_entry_covers_new_path() {
-        let dir = temp_dir("log_move_new_path");
+    fn test_log_coverage_move_entry_covers_new_path() -> TestResult {
+        let dir = temp_dir("log_move_new_path")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "# 目录更新日志\n\n## 2024-06-01\n* **移动**: inbox/adr-001.md → autoresearch/sources/adr/adr-001.md\n",
-        );
+        )?;
         write(
             &dir.join("autoresearch")
                 .join("sources")
                 .join("adr")
                 .join("adr-001.md"),
             "---\ntitle: ADR-001\ntype: source\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert!(
             issues.is_empty(),
             "the new path of a move entry must count as logged: {issues:?}"
         );
+        Ok(())
     }
 
     #[test]
@@ -1200,88 +1195,90 @@ mod tests {
     }
 
     #[test]
-    fn test_log_coverage_missing() {
-        let dir = temp_dir("log_missing");
+    fn test_log_coverage_missing() -> TestResult {
+        let dir = temp_dir("log_missing")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "## [2024-06-01] ingest | autoresearch/sources/adr/other.md | create\n",
-        );
+        )?;
         write(
             &dir.join("autoresearch")
                 .join("sources")
                 .join("adr")
                 .join("adr-001.md"),
             "---\ntitle: ADR-001\ntype: source\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "autoresearch/sources/adr/adr-001.md");
         assert_eq!(issues[0].details, "ADR-001");
+        Ok(())
     }
 
     #[test]
-    fn test_log_coverage_non_source_ignored() {
-        let dir = temp_dir("log_non_source");
+    fn test_log_coverage_non_source_ignored() -> TestResult {
+        let dir = temp_dir("log_non_source")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "## [2024-06-01] ingest | concepts/foo.md | create\n",
-        );
+        )?;
         write(
             &dir.join("concepts").join("foo.md"),
             "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert!(issues.is_empty(), "non-source pages should be ignored");
+        Ok(())
     }
 
     #[test]
-    fn test_log_coverage_empty_sources_dir() {
-        let dir = temp_dir("log_empty_sources");
+    fn test_log_coverage_empty_sources_dir() -> TestResult {
+        let dir = temp_dir("log_empty_sources")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "## [2024-06-01] ingest | concepts/foo.md | create\n",
-        );
-        // A non-domain sources/ dir with no source pages should not trigger
-        // the source-page filter (it does not match `<domain>/sources/`).
-        fs::create_dir_all(dir.join("sources")).ok();
+        )?;
+        fs::create_dir_all(dir.join("sources"))?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert!(issues.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_log_coverage_title_from_fm() {
-        let dir = temp_dir("log_title_fm");
+    fn test_log_coverage_title_from_fm() -> TestResult {
+        let dir = temp_dir("log_title_fm")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "## [2024-06-01] ingest | other.md | create\n",
-        );
+        )?;
         write(
             &dir.join("autoresearch")
                 .join("sources")
                 .join("rfc")
                 .join("rfc-001.md"),
             "---\ntitle: RFC 001 Custom Title\ntype: source\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].details, "RFC 001 Custom Title");
+        Ok(())
     }
 
     #[test]
-    fn test_log_coverage_reports_page_title() {
-        let dir = temp_dir("log_title_required");
+    fn test_log_coverage_reports_page_title() -> TestResult {
+        let dir = temp_dir("log_title_required")?;
         write(
             &dir.join("logs").join("2026-06.md"),
             "## [2024-06-01] ingest | other.md | create\n",
-        );
+        )?;
         write(
             &dir.join("autoresearch")
                 .join("sources")
@@ -1289,24 +1286,21 @@ mod tests {
                 .join("meeting-notes.md"),
             "---\ntitle: Meeting Notes\ntype: source\ntags: []\n\
              timestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = check_log_coverage(&pages, &dir);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].details, "Meeting Notes");
+        Ok(())
     }
 
-    // =======================================================================
-    // check_frontmatter
-    // =======================================================================
-
     #[test]
-    fn test_frontmatter_valid_passes() {
+    fn test_frontmatter_valid_passes() -> TestResult {
         let pages = vec![make_page(
             "concepts/valid.md",
             "---\ntitle: Valid\ntype: concept\ntimestamp: 2024-06-01T00:00:00Z\ntags: [test]\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_frontmatter(&pages);
         let field_issues: Vec<&Issue> = issues
             .iter()
@@ -1324,6 +1318,7 @@ mod tests {
             issues.iter().all(|i| !i.category.starts_with("invalid_date")),
             "a strict timestamp should pass"
         );
+        Ok(())
     }
 
     #[test]
@@ -1340,18 +1335,18 @@ mod tests {
     }
 
     #[test]
-    fn test_run_all_counts_invalid_page() {
-        let dir = temp_dir("run_all_invalid");
-        mark_bundle(&dir, "wiki");
+    fn test_run_all_counts_invalid_page() -> TestResult {
+        let dir = temp_dir("run_all_invalid")?;
+        mark_bundle(&dir, "wiki")?;
         write(
             &dir.join("concepts/valid.md"),
             "---\ntitle: Valid\ntype: concept\ntags: []\n\
              timestamp: 2026-01-01T00:00:00Z\n---\nBody.\n",
-        );
-        write(&dir.join("concepts/broken.md"), "# No frontmatter\n");
+        )?;
+        write(&dir.join("concepts/broken.md"), "# No frontmatter\n")?;
 
         let set = wiki::PageSet::load(&dir);
-        let results = run_all(&dir, &set, &HashMap::new()).expect("checks");
+        let results = run_all(&dir, &set, &HashMap::new())?;
 
         assert_eq!(results.total_pages, 2, "invalid page counts as a page");
         let invalid: Vec<&Issue> = results
@@ -1366,12 +1361,11 @@ mod tests {
             "issue must carry the load error: {}",
             invalid[0].details
         );
+        Ok(())
     }
 
     #[test]
-    fn test_frontmatter_timestamp_rejects_non_strict_forms() {
-        // Date-only, offset time zone, fractional second, and missing zone
-        // are all invalid; the whole field takes one form.
+    fn test_frontmatter_timestamp_rejects_non_strict_forms() -> TestResult {
         for value in [
             "2024-06-01",
             "2024-06-01T12:00:00+08:00",
@@ -1384,218 +1378,208 @@ mod tests {
                     "---\ntitle: Stamp\ntype: concept\n\
                      timestamp: {value}\ntags: [test]\n---\nBody.\n"
                 ),
-            )];
+            )?];
             let issues = check_frontmatter(&pages);
             assert!(
                 issues.iter().any(|i| i.category == "invalid_date:timestamp"),
                 "value '{value}' must be reported: {issues:?}"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn test_frontmatter_invalid_date() {
+    fn test_frontmatter_invalid_date() -> TestResult {
         let pages = vec![make_page(
             "concepts/baddate.md",
             "---\ntitle: Bad\ntype: concept\ntimestamp: not-a-date\ntags: [test]\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_frontmatter(&pages);
         assert!(
             issues.iter().any(|i| i.category == "invalid_date:timestamp"),
             "invalid date should be reported"
         );
+        Ok(())
     }
 
-    // =======================================================================
-    // check_system_file_links
-    // =======================================================================
-
     #[test]
-    fn test_system_file_links_valid() {
+    fn test_system_file_links_valid() -> TestResult {
         let pages = vec![make_page(
             "concepts/valid.md",
             "---\ntitle: Valid\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nSee [other](concepts/other.md).\n",
-        )];
+        )?];
         let issues = check_system_file_links(&pages);
         assert!(issues.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_system_file_links_markdown_link_to_system_file() {
+    fn test_system_file_links_markdown_link_to_system_file() -> TestResult {
         let pages = vec![make_page(
             "concepts/badlink.md",
             "---\ntitle: Bad\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nSee [schema](SCHEMA.md) and [index](index.md).\n",
-        )];
+        )?];
         let issues = check_system_file_links(&pages);
         assert!(
             issues.iter().any(|i| i.category == "markdown_link_to_system_file"),
             "should detect markdown link to system file"
         );
         assert_eq!(issues.len(), 2);
+        Ok(())
     }
 
     #[test]
-    fn test_system_file_links_external_ignored() {
+    fn test_system_file_links_external_ignored() -> TestResult {
         let pages = vec![make_page(
             "concepts/external.md",
             "---\ntitle: External\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nSee [example](https://example.com).\n",
-        )];
+        )?];
         let issues = check_system_file_links(&pages);
         assert!(issues.is_empty(), "external URLs should be ignored");
+        Ok(())
     }
 
-    // =======================================================================
-    // check_source_field
-    // =======================================================================
-
     #[test]
-    fn test_source_field_valid_url() {
+    fn test_source_field_valid_url() -> TestResult {
         let pages = vec![make_page(
             "autoresearch/sources/adr/adr-001.md",
             "---\ntitle: ADR-001\ntype: source\ntimestamp: 2026-01-01T00:00:00Z\nresource: https://example.com/doc\ntags: []\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_source_field(&pages);
         assert!(issues.is_empty(), "valid URL should pass");
+        Ok(())
     }
 
     #[test]
-    fn test_source_field_missing_resource() {
+    fn test_source_field_missing_resource() -> TestResult {
         let pages = vec![make_page(
             "autoresearch/sources/adr/adr-001.md",
             "---\ntitle: ADR-001\ntype: source\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_source_field(&pages);
         assert!(
             issues.iter().any(|i| i.category == "missing_resource_field"),
             "missing resource should be reported"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_source_field_invalid_resource() {
+    fn test_source_field_invalid_resource() -> TestResult {
         let pages = vec![make_page(
             "autoresearch/sources/adr/adr-001.md",
             "---\ntitle: ADR-001\ntype: source\ntimestamp: 2026-01-01T00:00:00Z\nresource: /local/path.txt\ntags: []\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_source_field(&pages);
         assert!(
             issues.iter().any(|i| i.category == "invalid_resource_url"),
             "non-URL/non-raw/ resource should be invalid"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_source_field_non_source_ignored() {
+    fn test_source_field_non_source_ignored() -> TestResult {
         let pages = vec![make_page(
             "concepts/foo.md",
             "---\ntitle: Foo\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_source_field(&pages);
         assert!(issues.is_empty(), "non-source pages should be ignored");
+        Ok(())
     }
 
     #[test]
-    fn test_source_field_raw_path_valid() {
+    fn test_source_field_raw_path_valid() -> TestResult {
         let pages = vec![make_page(
             "autoresearch/sources/notes/meeting.md",
             "---\ntitle: Meeting\ntype: source\ntimestamp: 2026-01-01T00:00:00Z\nresource: raw/notes/meeting.txt\ntags: []\n---\nBody.\n",
-        )];
+        )?];
         let issues = check_source_field(&pages);
         assert!(issues.is_empty(), "raw/ paths should be valid");
+        Ok(())
     }
 
-    // =======================================================================
-    // check_missing_inline_links — integration test via high-level
-    //    function.  Full anchor-map expansion is a complex cross-page check;
-    //    we test the public API with a minimal two-page scenario.
-    // =======================================================================
-
     #[test]
-    fn test_missing_inline_links_basic() {
-        let dir = temp_dir("missing_links_basic");
-        // Page A links to page B with display text "target page".
+    fn test_missing_inline_links_basic() -> TestResult {
+        let dir = temp_dir("missing_links_basic")?;
         write(
             &dir.join("page-a.md"),
             "---\ntitle: Page A\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [target page](page-b.md) for details.\n",
-        );
-        // Page B links to page C.
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [page c](page-c.md) for details.\n",
-        );
-        // Page C mentions "target page" (which links to page B) without a link.
+        )?;
         write(
             &dir.join("page-c.md"),
             "---\ntitle: Page C\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSome text that mentions target page but without a link.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = missing_links(&pages);
-        // "target page" appears in page-c.md without a link.
-        // The anchor map has "target page" → {page-b.md} from page-a.md.
         assert!(!issues.is_empty(), "should find at least one missing link");
         assert!(
             issues.iter().any(|i| i.page == "page-c.md"),
             "page-c.md should have a missing link report for 'target page'"
         );
+        Ok(())
     }
 
-    // =======================================================================
-    // check_duplicate_inline_links — minimal integration test.
-    // =======================================================================
-
     #[test]
-    fn test_duplicate_inline_links_detected() {
-        let dir = temp_dir("dup_links_detected");
+    fn test_duplicate_inline_links_detected() -> TestResult {
+        let dir = temp_dir("dup_links_detected")?;
         write(
             &dir.join("page.md"),
             "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [foo](page-b.md) and also [foo again](page-b.md).\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = duplicate_links(&pages);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].page, "page.md");
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_inline_links_no_duplicates() {
-        let dir = temp_dir("dup_links_none");
+    fn test_duplicate_inline_links_no_duplicates() -> TestResult {
+        let dir = temp_dir("dup_links_none")?;
         write(
             &dir.join("page.md"),
             "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [foo](page-b.md) and [bar](page-c.md).\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
         write(
             &dir.join("page-c.md"),
             "---\ntitle: C\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = duplicate_links(&pages);
         assert!(issues.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_inline_links_suggestion_keeps_first() {
-        let dir = temp_dir("dup_suggestion");
+    fn test_duplicate_inline_links_suggestion_keeps_first() -> TestResult {
+        let dir = temp_dir("dup_suggestion")?;
         write(
             &dir.join("page.md"),
             "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [foo](page-b.md) and also [foo again](page-b.md).\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = duplicate_links(&pages);
         assert_eq!(issues.len(), 1);
         assert!(
@@ -1603,56 +1587,53 @@ mod tests {
             "suggestion should keep the first occurrence: {}",
             issues[0].details
         );
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_inline_links_of_an_aggregate_root() {
-        // Both links name the page of the referrer's bundle, so one target
-        // carries two prose occurrences.
-        let dir = temp_dir("dup_links_aggregate");
-        mark_bundle(&dir.join("core"), "core");
+    fn test_duplicate_inline_links_of_an_aggregate_root() -> TestResult {
+        let dir = temp_dir("dup_links_aggregate")?;
+        mark_bundle(&dir.join("core"), "core")?;
         write(
             &dir.join("core/concepts/page.md"),
             "---\ntitle: Test\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [foo](concepts/b.md) and also [foo again](concepts/b.md).\n",
-        );
+        )?;
         write(
             &dir.join("core/concepts/b.md"),
             "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
 
         let set = wiki::PageSet::load(&dir);
-        let catalog = Catalog::new(&dir, &set).expect("catalog");
+        let catalog = Catalog::new(&dir, &set)?;
         let issues = check_duplicate_inline_links(set.pages(), &catalog);
         assert_eq!(issues.len(), 1, "one duplicated target: {issues:?}");
         assert_eq!(issues[0].page, "core/concepts/page.md");
         let details: serde_json::Value =
-            serde_json::from_str(&issues[0].details).unwrap();
+            serde_json::from_str(&issues[0].details)?;
         assert_eq!(
             details["target"], "core/concepts/b.md",
             "the target keeps the bundle-relative page path"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_missing_inline_links_no_prefix_expansion_noise() {
-        // "多 agent" is only a prefix of the anchor "多 agent 协作".
-        // Without prose-level prefix expansion it must not be reported as a
-        // missing link just because page-c mentions the prefix alone.
-        let dir = temp_dir("missing_links_no_prefix");
+    fn test_missing_inline_links_no_prefix_expansion_noise() -> TestResult {
+        let dir = temp_dir("missing_links_no_prefix")?;
         write(
             &dir.join("page-a.md"),
             "---\ntitle: Page A\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [多 agent 协作](page-b.md) for details.\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
         write(
             &dir.join("page-c.md"),
             "---\ntitle: Page C\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nThe 多 agent pattern is discussed elsewhere.\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = missing_links(&pages);
         assert!(
             !issues.iter().any(|i| {
@@ -1660,32 +1641,30 @@ mod tests {
             }),
             "prefix noise should not be reported: {issues:?}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_missing_inline_links_skips_link_text_occurrences() {
-        // The term "多 agent 研究架构" appears only inside the display text
-        // of another link.  That occurrence is already linked, so it must
-        // not be reported as an unlinked term.
-        let dir = temp_dir("missing_links_inside_link_text");
+    fn test_missing_inline_links_skips_link_text_occurrences() -> TestResult {
+        let dir = temp_dir("missing_links_inside_link_text")?;
         write(
             &dir.join("page-a.md"),
             "---\ntitle: Page A\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nSee [多 agent 研究架构](page-b.md) for details.\n",
-        );
+        )?;
         write(
             &dir.join("page-b.md"),
             "---\ntitle: Page B\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
         write(
             &dir.join("page-d.md"),
             "---\ntitle: Page D\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\nBody.\n",
-        );
+        )?;
         write(
             &dir.join("page-c.md"),
             "---\ntitle: Page C\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\n本文基于 Anthropic 的[多 agent 研究架构实践](page-d.md)。\n",
-        );
+        )?;
 
-        let pages = discover_local_pages(&dir);
+        let pages = discover_local_pages(&dir)?;
         let issues = missing_links(&pages);
         assert!(
             !issues.iter().any(|i| {
@@ -1693,14 +1672,15 @@ mod tests {
             }),
             "occurrences inside link text must be skipped: {issues:?}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_first_unlinked_occurrence_skips_link_spans() {
+    fn test_first_unlinked_occurrence_skips_link_spans() -> TestResult {
         let body = "[多 agent 系统](a.md) 与其他 多 agent 系统 的对比";
         let spans = vec![(0, "[多 agent 系统](a.md)".len())];
         let idx = first_unlinked_occurrence(body, "多 agent 系统", &spans)
-            .expect("second occurrence is unlinked");
+            .ok_or("second occurrence is unlinked")?;
         assert!(idx > spans[0].1);
 
         let only_linked = "[多 agent 系统](a.md)";
@@ -1710,6 +1690,7 @@ mod tests {
                 .is_none(),
             "a term that only appears inside a link has no unlinked hit"
         );
+        Ok(())
     }
 
     // =======================================================================

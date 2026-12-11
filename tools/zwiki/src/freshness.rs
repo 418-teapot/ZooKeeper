@@ -245,16 +245,16 @@ fn superseding_paths(page: &Page) -> Vec<String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
-
+    use ztest::TestResult;
     use zwiki::document::PageDocument;
 
     use crate::wiki::Page;
 
     /// Build a `Page` from complete page text; the text must be valid.
-    fn make_page(rel: &str, content: &str) -> Page {
+    fn make_page(rel: &str, content: &str) -> Result<Page, String> {
         let document = PageDocument::parse(content)
-            .unwrap_or_else(|e| panic!("invalid fixture {rel}: {e}"));
-        Page { path: PathBuf::from(rel), rel: rel.to_string(), document }
+            .map_err(|e| format!("invalid fixture {rel}: {e}"))?;
+        Ok(Page { path: PathBuf::from(rel), rel: rel.to_string(), document })
     }
 
     /// Page text with the required fields plus `extra` frontmatter lines.
@@ -275,7 +275,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_source_newer_flags_analysis() {
+    fn test_source_newer_flags_analysis() -> TestResult {
         let analysis = make_page(
             "shared/analysis/a.md",
             &page_text(
@@ -284,11 +284,11 @@ mod tests {
                 "sources: [shared/sources/bar.md]\n",
                 "Body.",
             ),
-        );
+        )?;
         let source = make_page(
             "shared/sources/bar.md",
             &page_text("source", "2026-06-01T00:00:00Z", "", "Body."),
-        );
+        )?;
         let pages = vec![analysis, source];
         let catalog = Catalog::flat(&pages);
         let ctx = FreshnessContext::new(&pages, &catalog);
@@ -297,10 +297,11 @@ mod tests {
             verdict.reasons().contains(&StaleReason::SourceNewer),
             "newer source should mark the analysis stale"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_source_newer_same_day_later_time() {
+    fn test_source_newer_same_day_later_time() -> TestResult {
         // Both timestamps name the same day; the later time still counts.
         let analysis = make_page(
             "shared/analysis/a.md",
@@ -310,11 +311,11 @@ mod tests {
                 "sources: [shared/sources/bar.md]\n",
                 "Body.",
             ),
-        );
+        )?;
         let source = make_page(
             "shared/sources/bar.md",
             &page_text("source", "2026-06-01T09:00:00Z", "", "Body."),
-        );
+        )?;
         let pages = vec![analysis, source];
         let catalog = Catalog::flat(&pages);
         let ctx = FreshnessContext::new(&pages, &catalog);
@@ -322,10 +323,11 @@ mod tests {
             ctx.judge(&pages[0]).reasons().contains(&StaleReason::SourceNewer),
             "a later time on the same day counts as newer"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_source_newer_accepts_any_source_type() {
+    fn test_source_newer_accepts_any_source_type() -> TestResult {
         for source_type in ["concept", "entity", "analysis", "synthesis"] {
             let analysis = make_page(
                 "shared/analysis/a.md",
@@ -335,11 +337,11 @@ mod tests {
                     "sources: [shared/pages/bar.md]\n",
                     "Body.",
                 ),
-            );
+            )?;
             let source = make_page(
                 "shared/pages/bar.md",
                 &page_text(source_type, "2026-06-01T00:00:00Z", "", "Body."),
-            );
+            )?;
             let pages = vec![analysis, source];
             let catalog = Catalog::flat(&pages);
             let ctx = FreshnessContext::new(&pages, &catalog);
@@ -350,10 +352,11 @@ mod tests {
                 "a source of type {source_type} still counts"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn test_source_spellings_report_one_source_newer() {
+    fn test_source_spellings_report_one_source_newer() -> TestResult {
         // A `sources` entry may carry a markdown link; its target is the
         // same page as the bare path, in the bare and explicit forms.
         let analysis = make_page(
@@ -366,11 +369,11 @@ mod tests {
                  - shared/sources/bar.md\n",
                 "Body.",
             ),
-        );
+        )?;
         let source = make_page(
             "shared/sources/bar.md",
             &page_text("source", "2026-06-01T00:00:00Z", "", "Body."),
-        );
+        )?;
         let pages = vec![analysis, source];
         let by_rel: HashMap<&str, &Page> =
             pages.iter().map(|p| (p.rel.as_str(), p)).collect();
@@ -384,10 +387,11 @@ mod tests {
             vec!["shared/sources/bar.md"],
             "every spelling of the entry names the same page once"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_source_newer_ignored_for_concept() {
+    fn test_source_newer_ignored_for_concept() -> TestResult {
         let concept = make_page(
             "shared/concepts/a.md",
             &page_text(
@@ -396,11 +400,11 @@ mod tests {
                 "sources: [shared/sources/bar.md]\n",
                 "Body.",
             ),
-        );
+        )?;
         let source = make_page(
             "shared/sources/bar.md",
             &page_text("source", "2026-09-01T00:00:00Z", "", "Body."),
-        );
+        )?;
         let pages = vec![concept, source];
         let catalog = Catalog::flat(&pages);
         let ctx = FreshnessContext::new(&pages, &catalog);
@@ -408,10 +412,11 @@ mod tests {
             !ctx.judge(&pages[0]).reasons().contains(&StaleReason::SourceNewer),
             "only derived pages track source freshness"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_source_newer_skips_invalid_timestamp() {
+    fn test_source_newer_skips_invalid_timestamp() -> TestResult {
         let analysis = make_page(
             "shared/analysis/a.md",
             &page_text(
@@ -420,11 +425,11 @@ mod tests {
                 "sources: [shared/sources/bar.md]\n",
                 "Body.",
             ),
-        );
+        )?;
         let source = make_page(
             "shared/sources/bar.md",
             &page_text("source", "2026-06-01", "", "Body."),
-        );
+        )?;
         let pages = vec![analysis, source];
         let catalog = Catalog::flat(&pages);
         let ctx = FreshnessContext::new(&pages, &catalog);
@@ -432,6 +437,7 @@ mod tests {
             ctx.judge(&pages[0]).reasons().is_empty(),
             "a date-only source timestamp is not comparable"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -461,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unreviewed_supersede_flags_referrer() {
+    fn test_unreviewed_supersede_flags_referrer() -> TestResult {
         let old = make_page(
             "shared/concepts/old.md",
             &page_text(
@@ -471,7 +477,7 @@ mod tests {
                  reason: replaced\n",
                 "# Old\n\nContent.",
             ),
-        );
+        )?;
         let referrer = make_page(
             "shared/concepts/referrer.md",
             &page_text(
@@ -480,11 +486,11 @@ mod tests {
                 "",
                 "# Referrer\n\nSee [old](shared/concepts/old.md).",
             ),
-        );
+        )?;
         let new = make_page(
             "shared/concepts/new.md",
             &page_text("concept", "2026-02-01T00:00:00Z", "", "# New\n\nYes."),
-        );
+        )?;
         let pages = vec![old, referrer, new];
         let catalog = Catalog::flat(&pages);
         let ctx = cascade_context(&pages, &catalog);
@@ -494,10 +500,11 @@ mod tests {
                 .contains(&StaleReason::UnreviewedSupersede),
             "unreviewed referrer should be flagged"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_reviewed_supersede_not_flagged() {
+    fn test_reviewed_supersede_not_flagged() -> TestResult {
         let old = make_page(
             "shared/concepts/old.md",
             &page_text(
@@ -507,7 +514,7 @@ mod tests {
                  reason: replaced\n",
                 "# Old\n\nContent.",
             ),
-        );
+        )?;
         let referrer = make_page(
             "shared/concepts/referrer.md",
             &page_text(
@@ -516,11 +523,11 @@ mod tests {
                 "",
                 "# Referrer\n\nSee [old](shared/concepts/old.md).",
             ),
-        );
+        )?;
         let new = make_page(
             "shared/concepts/new.md",
             &page_text("concept", "2026-06-01T00:00:00Z", "", "# New\n\nYes."),
-        );
+        )?;
         let pages = vec![old, referrer, new];
         let catalog = Catalog::flat(&pages);
         let ctx = cascade_context(&pages, &catalog);
@@ -530,10 +537,11 @@ mod tests {
                 .contains(&StaleReason::UnreviewedSupersede),
             "a referrer confirmed after the supersedure is reviewed"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_superseding_page_exempt() {
+    fn test_superseding_page_exempt() -> TestResult {
         let old = make_page(
             "shared/concepts/old.md",
             &page_text(
@@ -543,7 +551,7 @@ mod tests {
                  reason: replaced\n",
                 "# Old\n\nContent.",
             ),
-        );
+        )?;
         let new = make_page(
             "shared/concepts/new.md",
             &page_text(
@@ -552,7 +560,7 @@ mod tests {
                 "",
                 "# New\n\nSee [old](shared/concepts/old.md).",
             ),
-        );
+        )?;
         let pages = vec![old, new];
         let catalog = Catalog::flat(&pages);
         let ctx = cascade_context(&pages, &catalog);
@@ -562,10 +570,11 @@ mod tests {
                 .contains(&StaleReason::UnreviewedSupersede),
             "superseding page should be exempt"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_supersede_compares_full_timestamps() {
+    fn test_supersede_compares_full_timestamps() -> TestResult {
         // A referrer confirmed later on the same day counts as reviewed.
         let old = make_page(
             "shared/concepts/old.md",
@@ -576,7 +585,7 @@ mod tests {
                  reason: replaced\n",
                 "# Old\n\nContent.",
             ),
-        );
+        )?;
         let referrer = make_page(
             "shared/concepts/referrer.md",
             &page_text(
@@ -585,11 +594,11 @@ mod tests {
                 "",
                 "# Referrer\n\nSee [old](shared/concepts/old.md).",
             ),
-        );
+        )?;
         let new = make_page(
             "shared/concepts/new.md",
             &page_text("concept", "2026-01-01T00:00:00Z", "", "# New\n\nYes."),
-        );
+        )?;
         let pages = vec![old, referrer, new];
         let catalog = Catalog::flat(&pages);
         let ctx = cascade_context(&pages, &catalog);
@@ -599,5 +608,6 @@ mod tests {
                 .contains(&StaleReason::UnreviewedSupersede),
             "one second later is reviewed"
         );
+        Ok(())
     }
 }

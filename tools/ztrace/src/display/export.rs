@@ -46,8 +46,7 @@ fn build_step_json_row(
     m.insert(
         "cache_pct".to_string(),
         Value::Number(
-            Number::from_f64(cache_pct)
-                .unwrap_or_else(|| Number::from_f64(0.0).unwrap()),
+            Number::from_f64(cache_pct).unwrap_or_else(|| Number::from(0)),
         ),
     );
     // A step whose duration is unknown (pi records none) emits `null`,
@@ -183,10 +182,9 @@ pub fn output_steps_json(
         steps.iter().map(|s| build_step_json_row(s, hook_overlays)).collect();
     let summary = compute_steps_json_summary(steps, hook_overlays);
     let output = json!({ "steps": rows, "summary": summary });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&output).expect("JSON serialization")
-    );
+    if let Ok(text) = serde_json::to_string_pretty(&output) {
+        println!("{text}");
+    }
 }
 
 // ── Export tokens JSON ────────────────────────────────────────────────────────
@@ -286,8 +284,7 @@ pub fn output_tokens_json(rows: &[Value]) {
         },
     });
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&output).expect("JSON serialization")
-    );
+    if let Ok(text) = serde_json::to_string_pretty(&output) {
+        println!("{text}");
+    }
 }

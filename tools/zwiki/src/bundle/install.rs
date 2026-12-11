@@ -73,9 +73,7 @@ pub fn finalize_install_and_lock_at(
             "target": target_display,
             "integrity": integrity,
         });
-        crate::print_stdout_line(
-            serde_json::to_string_pretty(&output).unwrap(),
-        );
+        crate::print_json(&output);
     } else {
         crate::print_stdout_line(format!(
             "已安装: {} → {}",
@@ -423,9 +421,7 @@ pub fn cmd_install_at_inner(
                 "target": target_rel,
                 "would_overwrite": would_overwrite,
             });
-            crate::print_stdout_line(
-                serde_json::to_string_pretty(&output).unwrap(),
-            );
+            crate::print_json(&output);
         } else {
             crate::print_stdout(format!(
                 "DRY RUN: bundle '{}' v{} → {}",
@@ -459,9 +455,7 @@ pub fn cmd_install_at_inner(
                 "lint": lint_issues,
             });
             output["details"] = details;
-            crate::print_stdout_line(
-                serde_json::to_string_pretty(&output).unwrap(),
-            );
+            crate::print_json(&output);
         } else {
             eprintln!(
                 "{}",
@@ -511,8 +505,8 @@ mod tests {
     }
 
     #[test]
-    fn test_install_from_local_dir_full() {
-        let s = temp_dir("install_local_full_src");
+    fn test_install_from_local_dir_full() -> ztest::TestResult {
+        let s = temp_dir("install_local_full_src")?;
         let bundle_toml = r#"
 [package]
 name = "test-install-bundle"
@@ -522,14 +516,14 @@ description = "Install test bundle"
 [export]
 include = ["*.md"]
 "#;
-        w(s.join("bundle.toml"), bundle_toml);
-        w(s.join("doc.md"), DOC_M0);
-        w(s.join("readme.md"), RDM0);
-        w(s.join("notes.txt"), "not included");
-        w(s.join("index.md"), IDX0);
-        std::fs::create_dir_all(s.join("logs")).unwrap();
-        w(s.join("logs/2026-07.md"), "# Log\n");
-        let wiki_root = temp_dir("install_local_full_wiki");
+        w(s.join("bundle.toml"), bundle_toml)?;
+        w(s.join("doc.md"), DOC_M0)?;
+        w(s.join("readme.md"), RDM0)?;
+        w(s.join("notes.txt"), "not included")?;
+        w(s.join("index.md"), IDX0)?;
+        std::fs::create_dir_all(s.join("logs"))?;
+        w(s.join("logs/2026-07.md"), "# Log\n")?;
+        let wiki_root = temp_dir("install_local_full_wiki")?;
         let args = InstallArgs {
             source: s.to_string_lossy().to_string(),
             force: false,
@@ -552,16 +546,15 @@ include = ["*.md"]
             !bundle_dir.join("notes.txt").exists(),
             "notes.txt should NOT be copied"
         );
-        let doc_content =
-            std::fs::read_to_string(bundle_dir.join("doc.md")).unwrap();
+        let doc_content = std::fs::read_to_string(bundle_dir.join("doc.md"))?;
         assert!(
             doc_content.contains("# Doc Content"),
             "doc.md should contain the heading"
         );
         let lock_path = wiki_root.join("zwiki.lock");
         assert!(lock_path.exists(), "zwiki.lock should exist");
-        let lock_content = std::fs::read_to_string(&lock_path).unwrap();
-        let l: lock::ZwikiLock = toml::from_str(&lock_content).unwrap();
+        let lock_content = std::fs::read_to_string(&lock_path)?;
+        let l = lock::ZwikiLock::from_toml_str(&lock_content)?;
         assert_eq!(l.entries.len(), 1);
         assert_eq!(l.entries[0].name, "test-install-bundle");
         assert_eq!(l.entries[0].version, "1.0.0");
@@ -572,7 +565,7 @@ include = ["*.md"]
         );
         let index_path = wiki_root.join("index.md");
         assert!(index_path.exists(), "index.md should exist");
-        let index_content = std::fs::read_to_string(&index_path).unwrap();
+        let index_content = std::fs::read_to_string(&index_path)?;
         assert!(index_content.contains("test-install-bundle/index.md"));
         assert!(index_content.contains("test-install-bundle"));
         assert!(
@@ -581,9 +574,9 @@ include = ["*.md"]
             ),
             "store index should include the manifest description: {index_content}"
         );
-        w(s.join("doc.md"), DOC_U0);
-        w(s.join("new.md"), NEW_M0);
-        w(s.join("index.md"), IDX_U0);
+        w(s.join("doc.md"), DOC_U0)?;
+        w(s.join("new.md"), NEW_M0)?;
+        w(s.join("index.md"), IDX_U0)?;
         let args_force = InstallArgs {
             source: s.to_string_lossy().to_string(),
             force: true,
@@ -591,8 +584,7 @@ include = ["*.md"]
             dry_run: false,
         };
         cmd_install_at(&args_force, false, &wiki_root);
-        let doc_content =
-            std::fs::read_to_string(bundle_dir.join("doc.md")).unwrap();
+        let doc_content = std::fs::read_to_string(bundle_dir.join("doc.md"))?;
         assert!(
             doc_content.contains("# Updated Doc Content"),
             "doc.md should contain updated heading"
@@ -601,19 +593,20 @@ include = ["*.md"]
             bundle_dir.join("new.md").exists(),
             "new.md should be copied on reinstall"
         );
-        let lock_content = std::fs::read_to_string(&lock_path).unwrap();
-        let l: lock::ZwikiLock = toml::from_str(&lock_content).unwrap();
+        let lock_content = std::fs::read_to_string(&lock_path)?;
+        let l = lock::ZwikiLock::from_toml_str(&lock_content)?;
         assert_eq!(
             l.entries.len(),
             1,
             "lock should still have one entry after force reinstall"
         );
         assert_eq!(l.entries[0].version, "1.0.0");
+        Ok(())
     }
 
     #[test]
-    fn test_install_at_with_json_output() {
-        let src_dir = temp_dir("install_json_src");
+    fn test_install_at_with_json_output() -> ztest::TestResult {
+        let src_dir = temp_dir("install_json_src")?;
         let bundle_toml = r#"
 [package]
 name = "json-test-bundle"
@@ -622,19 +615,19 @@ version = "0.5.0"
 [export]
 include = ["*.md"]
 "#;
-        std::fs::write(src_dir.join("bundle.toml"), bundle_toml).unwrap();
+        std::fs::write(src_dir.join("bundle.toml"), bundle_toml)?;
         w(
             src_dir.join("page.md"),
             "---\ntitle: Page\ntype: concept\ntimestamp: {{timestamp}}\ntags: []\n---\n\n# JSON\n\nThis page has enough text to pass the health and lint checks that zwiki runs during bundle installation. It contains well over one hundred characters.\n",
-        );
+        )?;
         w(
             src_dir.join("index.md"),
             "---\ntitle: Index\ntype: concept\ntimestamp: {{timestamp}}\ntags: []\n---\n\n# Index\n\n- [Page](page.md)\n",
-        );
-        std::fs::create_dir_all(src_dir.join("logs")).unwrap();
-        std::fs::write(src_dir.join("logs/2026-07.md"), "# Log\n").unwrap();
+        )?;
+        std::fs::create_dir_all(src_dir.join("logs"))?;
+        std::fs::write(src_dir.join("logs/2026-07.md"), "# Log\n")?;
 
-        let wiki_root = temp_dir("install_json_wiki");
+        let wiki_root = temp_dir("install_json_wiki")?;
 
         let args = InstallArgs {
             source: src_dir.to_string_lossy().to_string(),
@@ -643,11 +636,7 @@ include = ["*.md"]
             dry_run: false,
         };
 
-        let output =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                cmd_install_at(&args, true, &wiki_root);
-            }));
-        assert!(output.is_ok(), "cmd_install_at with JSON should not panic");
+        cmd_install_at(&args, true, &wiki_root);
 
         let bundle_dir = wiki_root.join("json-test-bundle");
         assert!(bundle_dir.exists(), "org bundle dir should exist");
@@ -655,16 +644,17 @@ include = ["*.md"]
 
         let lock_path = wiki_root.join("zwiki.lock");
         assert!(lock_path.exists());
-        let lock_content = std::fs::read_to_string(&lock_path).unwrap();
-        let l: lock::ZwikiLock = toml::from_str(&lock_content).unwrap();
+        let lock_content = std::fs::read_to_string(&lock_path)?;
+        let l = lock::ZwikiLock::from_toml_str(&lock_content)?;
         assert_eq!(l.entries.len(), 1);
         assert_eq!(l.entries[0].name, "json-test-bundle");
         assert_eq!(l.entries[0].target, "json-test-bundle/");
+        Ok(())
     }
 
     #[test]
-    fn test_cmd_install_at_rejects_unhealthy_bundle() {
-        let s = temp_dir("install_unhealthy_src");
+    fn test_cmd_install_at_rejects_unhealthy_bundle() -> ztest::TestResult {
+        let s = temp_dir("install_unhealthy_src")?;
         let bundle_toml = r#"
 [package]
 name = "unhealthy-bundle"
@@ -673,17 +663,17 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        w(s.join("bundle.toml"), bundle_toml);
-        w(s.join("page.md"), "# Page\n");
-        w(s.join("index.md"), "# Index\n");
-        std::fs::create_dir_all(s.join("logs")).unwrap();
-        w(s.join("logs/2026-07.md"), "# Log\n");
+        w(s.join("bundle.toml"), bundle_toml)?;
+        w(s.join("page.md"), "# Page\n")?;
+        w(s.join("index.md"), "# Index\n")?;
+        std::fs::create_dir_all(s.join("logs"))?;
+        w(s.join("logs/2026-07.md"), "# Log\n")?;
 
-        let wiki_root = temp_dir("install_unhealthy_wiki");
+        let wiki_root = temp_dir("install_unhealthy_wiki")?;
 
         let src = s.to_string_lossy();
-        let (resolved, _manifest) =
-            load_and_validate_manifest(&src, false).unwrap();
+        let (resolved, _manifest) = load_and_validate_manifest(&src, false)
+            .map_err(|e| format!("manifest error: {e:?}"))?;
         let source_dir = resolved.path().to_path_buf();
 
         assert!(
@@ -692,8 +682,7 @@ include = ["*.md"]
         );
 
         let (_health_results, _lint_results, health_issues, lint_issues) =
-            crate::run_health_lint_at(&source_dir)
-                .expect("the bundle source holds a manifest");
+            crate::run_health_lint_at(&source_dir)?;
         let total = health_issues + lint_issues;
         assert!(
             total > 0,
@@ -711,11 +700,12 @@ include = ["*.md"]
             !lock_path.exists(),
             "lock file should not exist for rejected bundle"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_load_and_validate_manifest_valid_bundle() {
-        let src_dir = temp_dir("validate_valid_src");
+    fn test_load_and_validate_manifest_valid_bundle() -> ztest::TestResult {
+        let src_dir = temp_dir("validate_valid_src")?;
         let bundle_toml = r#"
 [package]
 name = "valid-bundle"
@@ -724,26 +714,29 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        std::fs::write(src_dir.join("bundle.toml"), bundle_toml).unwrap();
+        std::fs::write(src_dir.join("bundle.toml"), bundle_toml)?;
 
         let src = src_dir.to_string_lossy();
         let result = load_and_validate_manifest(&src, false);
         assert!(result.is_ok(), "valid bundle should return Ok");
+        Ok(())
     }
 
     #[test]
-    fn test_load_and_validate_manifest_missing_bundle_toml() {
-        let src_dir = temp_dir("validate_missing_src");
-        std::fs::create_dir_all(&src_dir).unwrap();
+    fn test_load_and_validate_manifest_missing_bundle_toml() -> ztest::TestResult
+    {
+        let src_dir = temp_dir("validate_missing_src")?;
+        std::fs::create_dir_all(&src_dir)?;
 
         let src = src_dir.to_string_lossy();
         let result = load_and_validate_manifest(&src, false);
         assert!(result.is_err(), "missing bundle.toml should return Err");
+        Ok(())
     }
 
     #[test]
-    fn test_load_and_validate_manifest_fatal_validation() {
-        let src_dir = temp_dir("validate_fatal_src");
+    fn test_load_and_validate_manifest_fatal_validation() -> ztest::TestResult {
+        let src_dir = temp_dir("validate_fatal_src")?;
         let bundle_toml = r#"
 [package]
 name = ""
@@ -752,13 +745,12 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        std::fs::write(src_dir.join("bundle.toml"), bundle_toml).unwrap();
+        std::fs::write(src_dir.join("bundle.toml"), bundle_toml)?;
 
         let src = src_dir.to_string_lossy();
-        let result = load_and_validate_manifest(&src, false);
-        assert!(result.is_err(), "empty name should return Err");
-
-        let Err(errors) = result else { unreachable!() };
+        let Err(errors) = load_and_validate_manifest(&src, false) else {
+            return Err("empty name should return Err".into());
+        };
         let has_name_fatal = errors.iter().any(|e| {
             e.severity == manifest::Severity::Fatal && e.field == "package.name"
         });
@@ -766,19 +758,24 @@ include = ["*.md"]
             has_name_fatal,
             "errors should contain a fatal on package.name"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_load_and_validate_manifest_drops_tempdir_on_parse_error() {
-        let dir = temp_dir("lv_manifest_parse_err");
-        std::fs::write(dir.join("bundle.toml"), "invalid toml {{{").unwrap();
-        let result = load_and_validate_manifest(dir.to_str().unwrap(), false);
+    fn test_load_and_validate_manifest_drops_tempdir_on_parse_error()
+    -> ztest::TestResult {
+        let dir = temp_dir("lv_manifest_parse_err")?;
+        std::fs::write(dir.join("bundle.toml"), "invalid toml {{{")?;
+        let src = dir.to_str().ok_or("non-utf8 dir")?;
+        let result = load_and_validate_manifest(src, false);
         assert!(result.is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_install_bundle_files_at_returns_err_on_already_installed() {
-        let src = temp_dir("install_err_already_installed_src");
+    fn test_install_bundle_files_at_returns_err_on_already_installed()
+    -> ztest::TestResult {
+        let src = temp_dir("install_err_already_installed_src")?;
         let bundle_toml = r#"
 [package]
 name = "err-test-bundle"
@@ -787,24 +784,23 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        w(src.join("bundle.toml"), bundle_toml);
-        w(src.join("index.md"), IDX0);
-        w(src.join("doc.md"), DOC_M0);
-        std::fs::create_dir_all(src.join("logs")).unwrap();
-        w(src.join("logs/2026-07.md"), "# Log\n");
+        w(src.join("bundle.toml"), bundle_toml)?;
+        w(src.join("index.md"), IDX0)?;
+        w(src.join("doc.md"), DOC_M0)?;
+        std::fs::create_dir_all(src.join("logs"))?;
+        w(src.join("logs/2026-07.md"), "# Log\n")?;
 
-        let wiki_root = temp_dir("install_err_already_installed_wiki");
+        let wiki_root = temp_dir("install_err_already_installed_wiki")?;
         let manifest = valid_manifest_with_name("err-test-bundle");
 
-        let result = install_bundle_files_at(
+        install_bundle_files_at(
             &src,
             &src.join("bundle.toml"),
             &manifest,
             false,
             false,
             &wiki_root,
-        );
-        assert!(result.is_ok(), "first install should succeed");
+        )?;
 
         let result = install_bundle_files_at(
             &src,
@@ -818,11 +814,13 @@ include = ["*.md"]
             result.is_err(),
             "install without --force when target exists should return Err"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_install_bundle_files_at_returns_err_on_copy_failure() {
-        let src = temp_dir("install_err_copy_failure_src");
+    fn test_install_bundle_files_at_returns_err_on_copy_failure()
+    -> ztest::TestResult {
+        let src = temp_dir("install_err_copy_failure_src")?;
         let bundle_toml = r#"
 [package]
 name = "copy-fail-bundle"
@@ -831,13 +829,13 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        w(src.join("bundle.toml"), bundle_toml);
-        w(src.join("index.md"), IDX0);
-        w(src.join("doc.md"), DOC_M0);
-        std::fs::create_dir_all(src.join("logs")).unwrap();
-        w(src.join("logs/2026-07.md"), "# Log\n");
+        w(src.join("bundle.toml"), bundle_toml)?;
+        w(src.join("index.md"), IDX0)?;
+        w(src.join("doc.md"), DOC_M0)?;
+        std::fs::create_dir_all(src.join("logs"))?;
+        w(src.join("logs/2026-07.md"), "# Log\n")?;
 
-        let wiki_root = temp_dir("install_err_copy_failure_wiki");
+        let wiki_root = temp_dir("install_err_copy_failure_wiki")?;
         let manifest = valid_manifest_with_name("copy-fail-bundle");
         let fake_manifest = src.join("nonexistent-bundle.toml");
 
@@ -853,11 +851,13 @@ include = ["*.md"]
             result.is_err(),
             "install with non-existent manifest_path should return Err"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cmd_install_at_inner_rejects_unhealthy_bundle() {
-        let s = temp_dir("install_inner_unhealthy_src");
+    fn test_cmd_install_at_inner_rejects_unhealthy_bundle() -> ztest::TestResult
+    {
+        let s = temp_dir("install_inner_unhealthy_src")?;
         let bundle_toml = r#"
 [package]
 name = "unhealthy-bundle"
@@ -866,13 +866,13 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        w(s.join("bundle.toml"), bundle_toml);
-        w(s.join("page.md"), "# Page\n");
-        w(s.join("index.md"), "# Index\n");
-        std::fs::create_dir_all(s.join("logs")).unwrap();
-        w(s.join("logs/2026-07.md"), "# Log\n");
+        w(s.join("bundle.toml"), bundle_toml)?;
+        w(s.join("page.md"), "# Page\n")?;
+        w(s.join("index.md"), "# Index\n")?;
+        std::fs::create_dir_all(s.join("logs"))?;
+        w(s.join("logs/2026-07.md"), "# Log\n")?;
 
-        let wiki_root = temp_dir("install_inner_unhealthy_wiki");
+        let wiki_root = temp_dir("install_inner_unhealthy_wiki")?;
         let src = s.to_string_lossy();
         let args = InstallArgs {
             source: src.to_string(),
@@ -883,31 +883,35 @@ include = ["*.md"]
 
         let result = cmd_install_at_inner(&args, false, &wiki_root);
         assert!(result.is_err(), "unhealthy bundle should be rejected");
+        Ok(())
     }
 
     #[test]
-    fn test_read_manifest_returns_err_on_missing_file() {
-        let dir = temp_dir("read_manifest_missing");
+    fn test_read_manifest_returns_err_on_missing_file() -> ztest::TestResult {
+        let dir = temp_dir("read_manifest_missing")?;
         let path = dir.join("bundle.toml");
-        let result = crate::bundle::read_manifest(&path, false);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("无法读取 bundle.toml"));
+        let Err(err) = crate::bundle::read_manifest(&path, false) else {
+            return Err("expected missing manifest error".into());
+        };
+        assert!(err.contains("无法读取 bundle.toml"), "{err}");
+        Ok(())
     }
 
     #[test]
-    fn test_read_manifest_returns_err_on_invalid_toml() {
-        let dir = temp_dir("read_manifest_invalid");
+    fn test_read_manifest_returns_err_on_invalid_toml() -> ztest::TestResult {
+        let dir = temp_dir("read_manifest_invalid")?;
         let path = dir.join("bundle.toml");
-        std::fs::write(&path, "invalid toml {{{").unwrap();
-        let result = crate::bundle::read_manifest(&path, false);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("无效的 bundle.toml"));
+        std::fs::write(&path, "invalid toml {{{")?;
+        let Err(err) = crate::bundle::read_manifest(&path, false) else {
+            return Err("expected invalid toml error".into());
+        };
+        assert!(err.contains("无效的 bundle.toml"), "{err}");
+        Ok(())
     }
 
     #[test]
-    fn test_install_into_empty_target_dir() {
-        // Create a source bundle with valid content.
-        let src = temp_dir("install_empty_target_src");
+    fn test_install_into_empty_target_dir() -> ztest::TestResult {
+        let src = temp_dir("install_empty_target_src")?;
         let bundle_toml = r#"
 [package]
 name = "empty-target-test-bundle"
@@ -916,19 +920,17 @@ version = "1.0.0"
 [export]
 include = ["*.md"]
 "#;
-        w(src.join("bundle.toml"), bundle_toml);
-        w(src.join("index.md"), IDX0);
-        w(src.join("doc.md"), DOC_M0);
+        w(src.join("bundle.toml"), bundle_toml)?;
+        w(src.join("index.md"), IDX0)?;
+        w(src.join("doc.md"), DOC_M0)?;
 
-        let wiki_root = temp_dir("install_empty_target_wiki");
+        let wiki_root = temp_dir("install_empty_target_wiki")?;
         let manifest = valid_manifest_with_name("empty-target-test-bundle");
 
-        // Pre-create an empty target directory (simulating the bug scenario).
         let target_rel = source::resolve_target_rel(&manifest);
         let target_abs = wiki_root.join(&target_rel);
-        std::fs::create_dir_all(&target_abs).unwrap();
+        std::fs::create_dir_all(&target_abs)?;
 
-        // Verify the target directory exists and is empty.
         assert!(target_abs.exists(), "pre-created target should exist");
         let has_files = walkdir::WalkDir::new(&target_abs)
             .into_iter()
@@ -936,19 +938,15 @@ include = ["*.md"]
             .any(|e| e.file_type().is_file());
         assert!(!has_files, "pre-created target should be empty");
 
-        // Install without --force — should succeed because the empty
-        // directory is removed and files are copied normally.
-        let result = install_bundle_files_at(
+        install_bundle_files_at(
             &src,
             &src.join("bundle.toml"),
             &manifest,
             false,
             false,
             &wiki_root,
-        );
-        assert!(result.is_ok(), "install into empty target dir should succeed");
+        )?;
 
-        // Verify the target directory now contains the expected files.
         assert!(target_abs.exists(), "target dir should exist after install");
         assert!(
             target_abs.join("index.md").exists(),
@@ -960,11 +958,10 @@ include = ["*.md"]
             "bundle.toml should be copied"
         );
 
-        // Verify the lock file registers the bundle.
         let lock_path = wiki_root.join("zwiki.lock");
         assert!(lock_path.exists(), "zwiki.lock should exist");
-        let lock_content = std::fs::read_to_string(&lock_path).unwrap();
-        let l: lock::ZwikiLock = toml::from_str(&lock_content).unwrap();
+        let lock_content = std::fs::read_to_string(&lock_path)?;
+        let l = lock::ZwikiLock::from_toml_str(&lock_content)?;
         assert_eq!(l.entries.len(), 1);
         assert_eq!(l.entries[0].name, "empty-target-test-bundle");
         assert_eq!(l.entries[0].version, "1.0.0");
@@ -973,5 +970,124 @@ include = ["*.md"]
             l.entries[0].integrity.starts_with("sha256-"),
             "integrity should be sha256- format"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_cmd_install_error_json_dry_overwrite_and_reinstall()
+    -> ztest::TestResult {
+        let wiki_root = temp_dir("install_edge_wiki")?;
+
+        // Invalid source in JSON mode.
+        let bad_args = InstallArgs {
+            source: "/no/such/bundle/dir".to_string(),
+            force: false,
+            json: true,
+            dry_run: false,
+        };
+        assert!(cmd_install_at_inner(&bad_args, true, &wiki_root).is_err());
+
+        // Invalid manifest in JSON mode.
+        let bad_manifest_src = temp_dir("install_bad_manifest")?;
+        w(
+            bad_manifest_src.join("bundle.toml"),
+            "[package]\nname = \"\"\nversion = \"1.0.0\"\n[export]\n",
+        )?;
+        let bad_m_args = InstallArgs {
+            source: bad_manifest_src.to_string_lossy().into_owned(),
+            force: false,
+            json: true,
+            dry_run: false,
+        };
+        assert!(cmd_install_at_inner(&bad_m_args, true, &wiki_root).is_err());
+
+        // Lint failure in JSON mode (stub page fails lint).
+        let stub_src = temp_dir("install_stub_lint_fail")?;
+        w(
+            stub_src.join("bundle.toml"),
+            "[package]\nname = \"stub-b\"\nversion = \"1.0.0\"\n\
+             [export]\ninclude = [\"**/*\"]\n",
+        )?;
+        w(stub_src.join("index.md"), IDX0)?;
+        w(stub_src.join("logs/.gitkeep"), "")?;
+        w(
+            stub_src.join("stub.md"),
+            "---\ntitle: Stub\ntype: concept\ntags: []\n\
+             timestamp: 2026-07-01T00:00:00Z\n---\n\n# Stub\n\nShort.\n",
+        )?;
+        let stub_args = InstallArgs {
+            source: stub_src.to_string_lossy().into_owned(),
+            force: false,
+            json: true,
+            dry_run: false,
+        };
+        assert!(cmd_install_at_inner(&stub_args, true, &wiki_root).is_err());
+
+        // Lock entry exists with missing target dir -> warns & installs.
+        let ok_src = temp_dir("install_reinstall_src")?;
+        w(
+            ok_src.join("bundle.toml"),
+            "[package]\nname = \"reinstall-b\"\nversion = \"1.0.0\"\n\
+             [export]\ninclude = [\"**/*\"]\n",
+        )?;
+        w(
+            ok_src.join("index.md"),
+            "---\ntitle: Ok\n---\n\n# Ok\n\n- [Doc](doc.md)\n",
+        )?;
+        w(ok_src.join("logs/.gitkeep"), "")?;
+        w(ok_src.join("doc.md"), DOC_M0)?;
+
+        let pre_lock = lock::ZwikiLock {
+            entries: vec![lock::ZwikiLockEntry {
+                name: "reinstall-b".to_string(),
+                version: "0.9.0".to_string(),
+                registry: String::new(),
+                target: "reinstall-b/".to_string(),
+                integrity: "sha256-old".to_string(),
+                installed_at: "2026-01-01T00:00:00Z".to_string(),
+                description: None,
+            }],
+            ..Default::default()
+        };
+        w(wiki_root.join("zwiki.lock"), &pre_lock.to_toml_string()?)?;
+
+        let ok_manifest = manifest::BundleManifest::from_toml_str(
+            &std::fs::read_to_string(ok_src.join("bundle.toml"))?,
+        )?;
+        finalize_install_and_lock_at(
+            &wiki_root.join("reinstall-b"),
+            "reinstall-b/".to_string(),
+            &ok_manifest,
+            false,
+            false,
+            &wiki_root,
+        )?;
+
+        let ok_args = InstallArgs {
+            source: ok_src.to_string_lossy().into_owned(),
+            force: false,
+            json: false,
+            dry_run: false,
+        };
+        assert!(cmd_install_at_inner(&ok_args, false, &wiki_root).is_err());
+
+        install_bundle_files_at(
+            &ok_src,
+            &ok_src.join("bundle.toml"),
+            &ok_manifest,
+            true,
+            false,
+            &wiki_root,
+        )?;
+
+        // Dry run with overwrite (target already exists) in text mode.
+        let dry_over = InstallArgs {
+            source: ok_src.to_string_lossy().into_owned(),
+            force: false,
+            json: false,
+            dry_run: true,
+        };
+        cmd_install_at_inner(&dry_over, false, &wiki_root)?;
+        Ok(())
     }
 }

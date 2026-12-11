@@ -643,139 +643,159 @@ mod tests {
     }
 
     #[test]
-    fn test_sha256_file_known_vector() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_sha256_file_known_vector() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("sample.txt");
-        fs::write(&path, b"abc").unwrap();
+        fs::write(&path, b"abc")?;
         assert_eq!(
-            sha256_file(&path).unwrap(),
+            sha256_file(&path)?,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_sha256_file_missing() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_sha256_file_missing() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let missing = dir.path().join("nope.bin");
         assert!(sha256_file(&missing).is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_atomic_write_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_atomic_write_roundtrip() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("nested/out.json");
-        atomic_write(&path, "hello").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "hello");
-        assert!(no_temp_files(path.parent().unwrap()));
+        atomic_write(&path, "hello")?;
+        assert_eq!(fs::read_to_string(&path)?, "hello");
+        let parent = path.parent().ok_or("out.json parent")?;
+        assert!(no_temp_files(parent)?);
+        Ok(())
     }
 
     #[test]
-    fn test_atomic_write_overwrites() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_atomic_write_overwrites() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("value.txt");
-        atomic_write(&path, "first").unwrap();
-        atomic_write(&path, "second").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
-        assert!(no_temp_files(dir.path()));
+        atomic_write(&path, "first")?;
+        atomic_write(&path, "second")?;
+        assert_eq!(fs::read_to_string(&path)?, "second");
+        assert!(no_temp_files(dir.path())?);
+        Ok(())
     }
 
     #[test]
-    fn test_copy_file_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_copy_file_roundtrip() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let source = dir.path().join("source.txt");
         let destination = dir.path().join("nested/dest.txt");
-        fs::write(&source, "payload").unwrap();
-        copy_file(&source, &destination).unwrap();
-        assert_eq!(fs::read_to_string(&destination).unwrap(), "payload");
-        assert!(no_temp_files(destination.parent().unwrap()));
+        fs::write(&source, "payload")?;
+        copy_file(&source, &destination)?;
+        assert_eq!(fs::read_to_string(&destination)?, "payload");
+        let parent = destination.parent().ok_or("dest parent")?;
+        assert!(no_temp_files(parent)?);
+        Ok(())
     }
 
     #[test]
-    fn test_copy_file_missing_source() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_copy_file_missing_source() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let source = dir.path().join("missing.txt");
         let destination = dir.path().join("dest.txt");
         assert!(copy_file(&source, &destination).is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_read_json_valid() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_json_valid() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("data.json");
-        fs::write(&path, r#"{"a":1}"#).unwrap();
-        assert_eq!(read_json(&path).unwrap(), json!({"a": 1}));
+        fs::write(&path, r#"{"a":1}"#)?;
+        assert_eq!(read_json(&path)?, json!({"a": 1}));
+        Ok(())
     }
 
     #[test]
-    fn test_read_json_missing_file() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_json_missing_file() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("absent.json");
-        let err = read_json(&path).unwrap_err();
+        let err = read_json(&path).err().ok_or("expected FILE_NOT_FOUND")?;
         assert_eq!(err.code(), "FILE_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_read_json_invalid() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_read_json_invalid() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let path = dir.path().join("broken.json");
-        fs::write(&path, "{not json").unwrap();
-        let err = read_json(&path).unwrap_err();
+        fs::write(&path, "{not json")?;
+        let err = read_json(&path).err().ok_or("expected INVALID_JSON")?;
         assert_eq!(err.code(), "INVALID_JSON");
+        Ok(())
     }
 
     #[test]
-    fn test_which_executable_requires_the_execute_bit() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_which_executable_requires_the_execute_bit() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let tool = dir.path().join("plain-tool");
-        fs::write(&tool, b"#!/bin/sh\n").unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&tool, b"#!/bin/sh\n")?;
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o644))?;
         let absolute = tool.to_string_lossy().into_owned();
         assert!(which_executable(&absolute).is_none());
 
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
         assert_eq!(which_executable(&absolute), Some(tool));
         assert!(which_executable("zdebug-definitely-missing-tool").is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_validate_id_accepts() {
-        assert_eq!(validate_id("case-1", "case").unwrap(), "case-1");
-        assert_eq!(validate_id("a.b_c-9", "case").unwrap(), "a.b_c-9");
+    fn test_validate_id_accepts() -> ztest::TestResult {
+        assert_eq!(validate_id("case-1", "case")?, "case-1");
+        assert_eq!(validate_id("a.b_c-9", "case")?, "a.b_c-9");
+        Ok(())
     }
 
     #[test]
-    fn test_validate_id_rejects() {
+    fn test_validate_id_rejects() -> ztest::TestResult {
         for bad in ["", "-lead", ".lead", "has space", "щ"] {
-            let err = validate_id(bad, "case").unwrap_err();
+            let err =
+                validate_id(bad, "case").err().ok_or("expected INVALID_ID")?;
             assert_eq!(err.code(), "INVALID_ID");
             assert!(err.details().contains_key("expected"));
         }
+        Ok(())
     }
 
     #[test]
-    fn test_path_within() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_path_within() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let root = dir.path();
         assert!(path_within(&root.join("a/b"), root));
         assert!(!path_within(&root.join("../escape"), root));
+        Ok(())
     }
 
     #[test]
-    fn test_relative_case_path_inside() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_relative_case_path_inside() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let root = dir.path();
         let nested = root.join("a/b.txt");
-        assert_eq!(relative_case_path(&nested, root).unwrap(), "a/b.txt");
+        assert_eq!(relative_case_path(&nested, root)?, "a/b.txt");
+        Ok(())
     }
 
     #[test]
-    fn test_relative_case_path_outside() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_relative_case_path_outside() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let root = dir.path().join("case");
-        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&root)?;
         let outside = dir.path().join("other.txt");
-        let err = relative_case_path(&outside, &root).unwrap_err();
+        let err = relative_case_path(&outside, &root)
+            .err()
+            .ok_or("expected PATH_OUTSIDE_CASE")?;
         assert_eq!(err.code(), "PATH_OUTSIDE_CASE");
+        Ok(())
     }
 
     #[test]
@@ -798,12 +818,12 @@ mod tests {
     }
 
     #[test]
-    fn test_expand_tilde_named_user() {
-        let current = User::from_uid(nix::unistd::getuid())
-            .unwrap()
-            .expect("current uid resolves to a user");
+    fn test_expand_tilde_named_user() -> ztest::TestResult {
+        let current = User::from_uid(nix::unistd::getuid())?
+            .ok_or("current uid resolves to a user")?;
         let named = PathBuf::from(format!("~{}/data", current.name));
         assert_eq!(expand_tilde(&named, None), current.dir.join("data"));
+        Ok(())
     }
 
     #[test]
@@ -874,11 +894,11 @@ mod tests {
     }
 
     /// Report whether `dir` is free of leftover temporary files.
-    fn no_temp_files(dir: &Path) -> bool {
-        fs::read_dir(dir).unwrap().all(|entry| {
+    fn no_temp_files(dir: &Path) -> io::Result<bool> {
+        Ok(fs::read_dir(dir)?.all(|entry| {
             entry.is_ok_and(|entry| {
                 !entry.file_name().to_string_lossy().ends_with(".tmp")
             })
-        })
+        }))
     }
 }

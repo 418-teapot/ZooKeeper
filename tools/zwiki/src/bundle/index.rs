@@ -171,25 +171,25 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_store_index_empty_lock() {
-        let tmp = temp_dir("store_index_empty");
+    fn test_store_index_empty_lock() -> ztest::TestResult {
+        let tmp = temp_dir("store_index_empty")?;
         let store_root = tmp.join(".zoo").join("wiki");
-        std::fs::create_dir_all(&store_root).unwrap();
+        std::fs::create_dir_all(&store_root)?;
 
         let lock = lock::ZwikiLock::default();
-        regenerate_store_root_index(&lock, &store_root).unwrap();
+        regenerate_store_root_index(&lock, &store_root)?;
 
-        let content =
-            std::fs::read_to_string(store_root.join("index.md")).unwrap();
+        let content = std::fs::read_to_string(store_root.join("index.md"))?;
         assert!(content.contains("okf_version"));
         assert!(!content.contains("- ["));
+        Ok(())
     }
 
     #[test]
-    fn test_store_index_lists_bundles_with_descriptions() {
-        let tmp = temp_dir("store_index_entries");
+    fn test_store_index_lists_bundles_with_descriptions() -> ztest::TestResult {
+        let tmp = temp_dir("store_index_entries")?;
         let store_root = tmp.join(".zoo").join("wiki");
-        std::fs::create_dir_all(&store_root).unwrap();
+        std::fs::create_dir_all(&store_root)?;
 
         let lock = lock::ZwikiLock {
             entries: vec![
@@ -198,79 +198,84 @@ mod tests {
             ],
             ..Default::default()
         };
-        regenerate_store_root_index(&lock, &store_root).unwrap();
+        regenerate_store_root_index(&lock, &store_root)?;
 
-        let content =
-            std::fs::read_to_string(store_root.join("index.md")).unwrap();
+        let content = std::fs::read_to_string(store_root.join("index.md"))?;
         assert!(content.contains("- [alpha](alpha/index.md)"));
         assert!(content.contains("- [zeta](zeta/index.md) — Zeta description"));
-        // Sorted by bundle name.
-        let alpha = content.find("- [alpha]").unwrap();
-        let zeta = content.find("- [zeta]").unwrap();
+        let alpha = content.find("- [alpha]").ok_or("missing alpha")?;
+        let zeta = content.find("- [zeta]").ok_or("missing zeta")?;
         assert!(alpha < zeta);
+        Ok(())
     }
 
     #[test]
-    fn test_store_index_overwrites_user_content() {
-        let tmp = temp_dir("store_index_overwrite");
+    fn test_store_index_overwrites_user_content() -> ztest::TestResult {
+        let tmp = temp_dir("store_index_overwrite")?;
         let store_root = tmp.join(".zoo").join("wiki");
-        std::fs::create_dir_all(&store_root).unwrap();
+        std::fs::create_dir_all(&store_root)?;
         std::fs::write(
             store_root.join("index.md"),
             "hand-written content that must be replaced\n",
-        )
-        .unwrap();
+        )?;
 
         let lock = lock::ZwikiLock {
             entries: vec![entry("one", "one/", None)],
             ..Default::default()
         };
-        regenerate_store_root_index(&lock, &store_root).unwrap();
+        regenerate_store_root_index(&lock, &store_root)?;
 
-        let content =
-            std::fs::read_to_string(store_root.join("index.md")).unwrap();
+        let content = std::fs::read_to_string(store_root.join("index.md"))?;
         assert!(content.contains("- [one](one/index.md)"));
         assert!(!content.contains("hand-written"));
+        Ok(())
     }
 
     #[test]
-    fn test_store_metadata_writes_schema() {
-        let tmp = temp_dir("store_metadata_schema");
+    fn test_store_metadata_writes_schema() -> ztest::TestResult {
+        let tmp = temp_dir("store_metadata_schema")?;
         let store_root = tmp.join(".zoo").join("wiki");
-        std::fs::create_dir_all(&store_root).unwrap();
+        std::fs::create_dir_all(&store_root)?;
 
         let lock = lock::ZwikiLock {
             entries: vec![entry("one", "one/", None)],
             ..Default::default()
         };
-        regenerate_store_metadata(&lock, &store_root).unwrap();
+        regenerate_store_metadata(&lock, &store_root)?;
 
         assert!(store_root.join("index.md").exists());
-        let schema =
-            std::fs::read_to_string(store_root.join("SCHEMA.md")).unwrap();
+        let schema = std::fs::read_to_string(store_root.join("SCHEMA.md"))?;
         assert_eq!(schema, crate::assets::SCHEMA);
+        Ok(())
     }
 
     #[test]
-    fn test_store_index_write_failure_returns_err() {
+    fn test_store_index_write_failure_returns_err() -> ztest::TestResult {
         use std::os::unix::fs::PermissionsExt;
-        let tmp = temp_dir("store_index_write_fail");
+        let tmp = temp_dir("store_index_write_fail")?;
         let store_root = tmp.join(".zoo").join("wiki");
-        std::fs::create_dir_all(&store_root).unwrap();
+        std::fs::create_dir_all(&store_root)?;
 
-        std::fs::set_permissions(&store_root, PermissionsExt::from_mode(0o444))
-            .unwrap();
+        std::fs::set_permissions(
+            &store_root,
+            PermissionsExt::from_mode(0o444),
+        )?;
 
         let result = regenerate_store_root_index(
             &lock::ZwikiLock::default(),
             &store_root,
         );
 
-        std::fs::set_permissions(&store_root, PermissionsExt::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(
+            &store_root,
+            PermissionsExt::from_mode(0o755),
+        )?;
 
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("无法写入索引文件"));
+        let Err(err) = result else {
+            return Err("expected write failure".into());
+        };
+        assert!(err.contains("无法写入索引文件"), "{err}");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -278,16 +283,19 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_check_root_index_missing() {
-        let dir = temp_dir("check_root_index_missing");
-        let result = check_root_index(&dir, &lock::ZwikiLock::default());
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("不存在"));
+    fn test_check_root_index_missing() -> ztest::TestResult {
+        let dir = temp_dir("check_root_index_missing")?;
+        let Err(err) = check_root_index(&dir, &lock::ZwikiLock::default())
+        else {
+            return Err("expected missing error".into());
+        };
+        assert!(err.contains("不存在"), "{err}");
+        Ok(())
     }
 
     #[test]
-    fn test_check_root_index_ok() {
-        let dir = temp_dir("check_root_index_ok");
+    fn test_check_root_index_ok() -> ztest::TestResult {
+        let dir = temp_dir("check_root_index_ok")?;
         let lock = lock::ZwikiLock {
             entries: vec![entry("test", "test/", None)],
             ..Default::default()
@@ -296,35 +304,42 @@ mod tests {
             dir.join("index.md"),
             "---\nokf_version: \"0.1\"\n---\n\n\
              - [test](test/index.md)\n",
-        )
-        .unwrap();
-        assert!(check_root_index(&dir, &lock).is_ok());
+        )?;
+        check_root_index(&dir, &lock)?;
+        Ok(())
     }
 
     #[test]
-    fn test_check_root_index_bundle_not_referenced() {
-        let dir = temp_dir("check_root_index_not_referenced");
+    fn test_check_root_index_bundle_not_referenced() -> ztest::TestResult {
+        let dir = temp_dir("check_root_index_not_referenced")?;
         let lock = lock::ZwikiLock {
             entries: vec![entry("test", "test/", None)],
             ..Default::default()
         };
-        std::fs::write(dir.join("index.md"), "other content\n").unwrap();
-        let result = check_root_index(&dir, &lock);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("未引用"));
+        std::fs::write(dir.join("index.md"), "other content\n")?;
+        let Err(err) = check_root_index(&dir, &lock) else {
+            return Err("expected unreferenced error".into());
+        };
+        assert!(err.contains("未引用"), "{err}");
+        Ok(())
     }
 
     #[test]
-    fn test_check_root_index_substring_no_false_positive() {
-        let dir = temp_dir("check_root_index_substring");
+    fn test_check_root_index_substring_no_false_positive() -> ztest::TestResult
+    {
+        let dir = temp_dir("check_root_index_substring")?;
         let lock = lock::ZwikiLock {
             entries: vec![entry("test", "test/", None)],
             ..Default::default()
         };
-        std::fs::write(dir.join("index.md"), "- [test-v2](test-v2/index.md)\n")
-            .unwrap();
-        let result = check_root_index(&dir, &lock);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("未引用"));
+        std::fs::write(
+            dir.join("index.md"),
+            "- [test-v2](test-v2/index.md)\n",
+        )?;
+        let Err(err) = check_root_index(&dir, &lock) else {
+            return Err("expected unreferenced error".into());
+        };
+        assert!(err.contains("未引用"), "{err}");
+        Ok(())
     }
 }

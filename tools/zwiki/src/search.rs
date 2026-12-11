@@ -13,14 +13,13 @@ use std::fmt::Write;
 
 use crate::contradictions::ContradictionEntry;
 use crate::wiki;
-use serde::Serialize;
 
 // ---------------------------------------------------------------------------
 // Data structures
 // ---------------------------------------------------------------------------
 
 /// A single search result.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct SearchResult {
     /// Wiki-relative path.
     pub path: String,
@@ -29,7 +28,6 @@ pub struct SearchResult {
     /// Accumulated score.
     pub score: usize,
     /// Page type from frontmatter.
-    #[serde(rename = "type")]
     pub page_type: String,
     /// Tags from frontmatter.
     pub tags: Vec<String>,
@@ -277,7 +275,25 @@ pub fn format_results(results: &[SearchResult]) -> String {
 
 /// Format search results as a 2-space pretty-printed JSON array.
 pub fn format_results_json(results: &[SearchResult]) -> String {
-    serde_json::to_string_pretty(results).unwrap_or_else(|_| "[]".to_string())
+    let items: Vec<serde_json::Value> = results
+        .iter()
+        .map(|r| {
+            let contradictions: Vec<serde_json::Value> = r
+                .contradictions
+                .iter()
+                .map(ContradictionEntry::to_json)
+                .collect();
+            serde_json::json!({
+                "path": r.path,
+                "title": r.title,
+                "score": r.score,
+                "type": r.page_type,
+                "tags": r.tags,
+                "contradictions": contradictions,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".to_string())
 }
 
 // ===========================================================================
@@ -298,12 +314,12 @@ mod tests {
     fn setup_engine(
         test_name: &str,
         pages: &[(&str, &str)],
-    ) -> (SearchEngine, PathBuf) {
-        let root = temp_dir(test_name);
+    ) -> std::io::Result<(SearchEngine, PathBuf)> {
+        let root = temp_dir(test_name)?;
         for (rel, content) in pages {
-            write_page(&root, rel, content);
+            write_page(&root, rel, content)?;
         }
-        (SearchEngine::new(root.clone()), root)
+        Ok((SearchEngine::new(root.clone()), root))
     }
 
     // -------------------------------------------------------------------
@@ -337,7 +353,6 @@ mod tests {
 
     #[test]
     fn test_count_substrings_overlap_not_double_counted() {
-        // "aaaa" contains "aa" at positions 0 and 2 when non-overlapping.
         assert_eq!(count_substrings("aaaa", "aa"), 2);
     }
 
@@ -346,137 +361,123 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_score_title_weight() {
+    fn test_score_title_weight() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_title",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Permission System\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Test\n\nBody about foo.",
             )],
-        );
-        // "Permission" matches title -> +4, nothing else.
-        let results =
-            engine.search("Permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("Permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 4);
+        Ok(())
     }
 
     #[test]
-    fn test_score_tag_weight() {
+    fn test_score_tag_weight() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_tag",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: [auth, permission, access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Test\n\nBody.",
             )],
-        );
-        // "mission" matches "permission" tag -> +3.
-        let results =
-            engine.search("mission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("mission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 3);
+        Ok(())
     }
 
     #[test]
-    fn test_score_tag_multiple_matches() {
+    fn test_score_tag_multiple_matches() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_tag_multi",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: [auth-tag, perm-tag]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Test\n\nBody.",
             )],
-        );
-        // "tag" matches both tags -> +3 +3 = +6.
-        let results =
-            engine.search("tag", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("tag", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 6);
+        Ok(())
     }
 
     #[test]
-    fn test_score_heading_weight() {
+    fn test_score_heading_weight() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_heading",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Intro\n\n## Permission Overview\n\nBody.",
             )],
-        );
-        // "Permission" matches heading -> +2.  The heading text is also
-        // part of body, so body count adds +1.  Total: 3.
-        let results =
-            engine.search("Permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("Permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 3);
+        Ok(())
     }
 
     #[test]
-    fn test_score_heading_multiple_lines() {
+    fn test_score_heading_multiple_lines() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_heading_multi",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Intro\n\n## Permission One\n\n## Permission Two\n\nBody.",
             )],
-        );
-        // Two headings match -> +2 +2 = +4.  Each heading line is also
-        // in the body, so body count adds +2.  Total: 6.
-        let results =
-            engine.search("Permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("Permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 6);
+        Ok(())
     }
 
     #[test]
-    fn test_score_body_weight() {
+    fn test_score_body_weight() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_body",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Test\n\nThe permission system handles access control.",
             )],
-        );
-        // "permission" appears once in body -> +1.
-        let results =
-            engine.search("permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 1);
+        Ok(())
     }
 
     #[test]
-    fn test_score_body_multiple_occurrences() {
+    fn test_score_body_multiple_occurrences() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_body_multi",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Test\n\npermission one. permission two. permission three.",
             )],
-        );
-        // "permission" appears three times -> +3.
-        let results =
-            engine.search("permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 3);
+        Ok(())
     }
 
     #[test]
-    fn test_score_accumulation_all_tiers() {
+    fn test_score_accumulation_all_tiers() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "score_all",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Permission System\ntype: concept\ntags: [permissions, auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Intro\n\n## Permission Overview\n\nThis page describes the permission system.",
             )],
-        );
-        // title "Permission" -> +4
-        // tags: "permissions" matches "mission" -> +3
-        // heading: "## Permission Overview" -> +2
-        // body: "permission" appears in heading (1) and body (1) -> +2
-        // Total: 4 + 3 + 2 + 2 = 11
-        let results =
-            engine.search("mission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("mission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 11);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -484,48 +485,48 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_case_insensitive_title() {
+    fn test_case_insensitive_title() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "ci_title",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Permission System\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results =
-            engine.search("permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 4);
+        Ok(())
     }
 
     #[test]
-    fn test_case_insensitive_tags() {
+    fn test_case_insensitive_tags() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "ci_tags",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: [AuthZ]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results =
-            engine.search("authz", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("authz", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 3);
+        Ok(())
     }
 
     #[test]
-    fn test_case_insensitive_body() {
+    fn test_case_insensitive_body() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "ci_body",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nPERMISSION is IMPORTANT.",
             )],
-        );
-        let results =
-            engine.search("permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("permission", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 1);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -533,22 +534,18 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_score_accumulation_tag_and_body() {
+    fn test_score_accumulation_tag_and_body() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "accum_tag_body",
             &[(
                 "concepts/test.md",
                 "---\ntitle: Foo\ntype: concept\ntags: [test-tag]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Test\n\ntest-tag is mentioned. Also test-tag again.",
             )],
-        );
-        // tags: "test-tag" matches "test" -> +3
-        // heading: "# Test" matches "test" -> +2
-        // body: "test" appears in heading (1) + "test-tag" (2) -> +3
-        // Total: 3 + 2 + 3 = 8
-        let results =
-            engine.search("test", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("test", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].score, 8);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -556,7 +553,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_type_filter_exact_match() {
+    fn test_type_filter_exact_match() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "type_exact",
             &[
@@ -569,42 +566,42 @@ mod tests {
                     "---\ntitle: Permission Entity\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
                 ),
             ],
-        );
-        let results = engine
-            .search("permission", Some("concept"), None, None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", Some("concept"), None, None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].page_type, "concept");
+        Ok(())
     }
 
     #[test]
-    fn test_type_filter_case_insensitive() {
+    fn test_type_filter_case_insensitive() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "type_ci",
             &[(
                 "concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", Some("Concept"), None, None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", Some("Concept"), None, None)?;
         assert_eq!(results.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_type_filter_no_match() {
+    fn test_type_filter_no_match() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "type_no_match",
             &[(
                 "concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", Some("entity"), None, None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", Some("entity"), None, None)?;
         assert_eq!(results.len(), 0);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -612,7 +609,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_tag_filter_exact_match() {
+    fn test_tag_filter_exact_match() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "tag_exact",
             &[
@@ -625,56 +622,55 @@ mod tests {
                     "---\ntitle: Foo\ntype: concept\ntags: [misc]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
                 ),
             ],
-        );
-        let results = engine
-            .search("permission", None, Some("auth"), None)
-            .expect("valid pages");
+        )?;
+        let results = engine.search("permission", None, Some("auth"), None)?;
         assert_eq!(results.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_tag_filter_substring() {
+    fn test_tag_filter_substring() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "tag_substr",
             &[(
                 "concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: [access-control]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", None, Some("access"), None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", None, Some("access"), None)?;
         assert_eq!(results.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_tag_filter_no_match() {
+    fn test_tag_filter_no_match() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "tag_no_match",
             &[(
                 "concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", None, Some("database"), None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", None, Some("database"), None)?;
         assert_eq!(results.len(), 0);
+        Ok(())
     }
 
     #[test]
-    fn test_tag_filter_case_insensitive() {
+    fn test_tag_filter_case_insensitive() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "tag_ci",
             &[(
                 "concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: [Access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", None, Some("access"), None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", None, Some("access"), None)?;
         assert_eq!(results.len(), 1);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -682,7 +678,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_type_and_tag_filter() {
+    fn test_type_and_tag_filter() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "type_and_tag",
             &[
@@ -699,13 +695,12 @@ mod tests {
                     "---\ntitle: No Auth\ntype: concept\ntags: [misc]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
                 ),
             ],
-        );
-        // Only concept pages with auth tag.
-        let results = engine
-            .search("permission", Some("concept"), Some("auth"), None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", Some("concept"), Some("auth"), None)?;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].page_type, "concept");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -713,7 +708,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_domain_filter_match() {
+    fn test_domain_filter_match() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "domain_match",
             &[
@@ -726,42 +721,42 @@ mod tests {
                     "---\ntitle: Permission\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
                 ),
             ],
-        );
-        let results = engine
-            .search("permission", None, None, Some("shared"))
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", None, None, Some("shared"))?;
         assert_eq!(results.len(), 1);
         assert!(results[0].path.starts_with("shared/"));
+        Ok(())
     }
 
     #[test]
-    fn test_domain_filter_case_insensitive() {
+    fn test_domain_filter_case_insensitive() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "domain_ci",
             &[(
                 "Shared/concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", None, None, Some("shared"))
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", None, None, Some("shared"))?;
         assert_eq!(results.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_domain_filter_no_match() {
+    fn test_domain_filter_no_match() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "domain_no_match",
             &[(
                 "shared/concepts/perm.md",
                 "---\ntitle: Permission\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine
-            .search("permission", None, None, Some("autoresearch"))
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("permission", None, None, Some("autoresearch"))?;
         assert_eq!(results.len(), 0);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -769,21 +764,21 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_result_contains_correct_fields() {
+    fn test_result_contains_correct_fields() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "result_fields",
             &[(
                 "concepts/test.md",
                 "---\ntitle: My Page\ntype: analysis\ntags: [tag1, tag2]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results =
-            engine.search("Body", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("Body", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert!(results[0].path.ends_with("concepts/test.md"));
         assert_eq!(results[0].title, "My Page");
         assert_eq!(results[0].page_type, "analysis");
         assert_eq!(results[0].tags, vec!["tag1", "tag2"]);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -791,31 +786,32 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_no_match_returns_empty() {
+    fn test_no_match_returns_empty() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "no_match",
             &[(
                 "concepts/foo.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nNothing here.",
             )],
-        );
-        let results = engine
-            .search("nonexistent_query_xyz123", None, None, None)
-            .expect("valid pages");
+        )?;
+        let results =
+            engine.search("nonexistent_query_xyz123", None, None, None)?;
         assert!(results.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_empty_query_returns_empty() {
+    fn test_empty_query_returns_empty() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "empty_query",
             &[(
                 "concepts/foo.md",
                 "---\ntitle: Foo\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.",
             )],
-        );
-        let results = engine.search("", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("", None, None, None)?;
         assert!(results.is_empty());
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -877,7 +873,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_results_sorted_by_score_descending() {
+    fn test_results_sorted_by_score_descending() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "sort_score",
             &[
@@ -890,15 +886,13 @@ mod tests {
                     "---\ntitle: Permission Title\ntype: concept\ntags: [permission]\ntimestamp: 2026-01-01T00:00:00Z\n---\n\npermission body.",
                 ),
             ],
-        );
-        let results =
-            engine.search("permission", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("permission", None, None, None)?;
         assert_eq!(results.len(), 2);
-        // high.md: title(4) + tag(3) + body(1) = 8
-        // low.md: body(1) = 1
         assert!(results[0].score >= results[1].score);
         assert!(results[0].path.ends_with("high.md"));
         assert!(results[1].path.ends_with("low.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -906,7 +900,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_in_process_fallback_matches() {
+    fn test_in_process_fallback_matches() -> ztest::TestResult {
         let (engine, _) = setup_engine(
             "inproc",
             &[
@@ -919,11 +913,11 @@ mod tests {
                     "---\ntitle: Beta\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nNothing.",
                 ),
             ],
-        );
-        let results =
-            engine.search("Target", None, None, None).expect("valid pages");
+        )?;
+        let results = engine.search("Target", None, None, None)?;
         assert_eq!(results.len(), 1);
         assert!(results[0].path.ends_with("concepts/a.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -931,9 +925,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_search_result_contains_contradictions() {
-        // Build page content with contradictions frontmatter.
-        // Use a single-line string to avoid any escaping issues.
+    fn test_search_result_contains_contradictions() -> ztest::TestResult {
         let page_a_content = concat!(
             "---\n",
             "title: Page A\n",
@@ -959,33 +951,31 @@ mod tests {
                     "---\ntitle: Page B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody about page B.",
                 ),
             ],
-        );
-        let results =
-            engine.search("Body", None, None, None).expect("valid pages");
-        // Both pages match "Body".
+        )?;
+        let results = engine.search("Body", None, None, None)?;
         assert_eq!(results.len(), 2);
 
-        // Find page-a result.
         let page_a = results
             .iter()
             .find(|r| r.path.ends_with("shared/page-a.md"))
-            .expect("page-a should be in results");
+            .ok_or("page-a should be in results")?;
         assert_eq!(page_a.contradictions.len(), 1);
         assert_eq!(page_a.contradictions[0].path, "shared/page-b.md");
         assert_eq!(page_a.contradictions[0].claims, vec!["claim one"]);
         assert_eq!(page_a.contradictions[0].detected, "2026-07-01");
         assert_eq!(page_a.contradictions[0].resolution, "unresolved");
 
-        // page-b has no contradictions.
         let page_b = results
             .iter()
             .find(|r| r.path.ends_with("shared/page-b.md"))
-            .expect("page-b should be in results");
+            .ok_or("page-b should be in results")?;
         assert!(page_b.contradictions.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_format_results_shows_contradiction_indicator() {
+    fn test_format_results_shows_contradiction_indicator() -> ztest::TestResult
+    {
         let results = vec![
             SearchResult {
                 path: "shared/a.md".to_string(),
@@ -1014,14 +1004,14 @@ mod tests {
             output.contains("[!×1]"),
             "should show [!×1] for page with 1 contradiction"
         );
-        // The line for page c (no contradictions) should NOT contain [!×.
         let line_c = output
             .lines()
             .find(|l| l.contains("shared/c.md"))
-            .expect("page c line should exist");
+            .ok_or("page c line should exist")?;
         assert!(
             !line_c.contains("[!×"),
             "page without contradictions should not have [!× indicator"
         );
+        Ok(())
     }
 }

@@ -158,6 +158,13 @@ pub fn print_session_meta(
     println!();
 }
 
+/// Serialize `envelope` as pretty JSON and print to stdout.
+fn print_json_envelope(envelope: &Value) {
+    if let Ok(text) = serde_json::to_string_pretty(envelope) {
+        println!("{text}");
+    }
+}
+
 /// Print session results as a JSON envelope with a keyword.
 pub fn print_json_sessions(results: &[Value], keyword: &str) {
     let envelope = serde_json::json!({
@@ -165,10 +172,7 @@ pub fn print_json_sessions(results: &[Value], keyword: &str) {
         "matches": results.len(),
         "sessions": results,
     });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&envelope).expect("JSON serialization")
-    );
+    print_json_envelope(&envelope);
 }
 
 /// Print message results as a JSON envelope with IDs.
@@ -179,10 +183,7 @@ pub fn print_json_messages(results: &[Value], ids: &[String]) {
         "matches": results.len(),
         "messages": results,
     });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&envelope).expect("JSON serialization")
-    );
+    print_json_envelope(&envelope);
 }
 
 /// Print session messages as a JSON envelope.
@@ -195,10 +196,7 @@ pub fn print_json_session_messages(
         "matches": rows.len(),
         "messages": rows,
     });
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&envelope).expect("JSON serialization")
-    );
+    print_json_envelope(&envelope);
 }
 
 /// Print a text or reasoning part.

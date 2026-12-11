@@ -429,20 +429,22 @@ mod tests {
     use super::*;
     use crate::model::{State, apply_event};
     use crate::util::sha256_bytes;
+    use ztest::TestResult;
 
     /// Create a Case directory inside a fresh temporary directory.
-    fn case_root() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
+    fn case_root()
+    -> Result<(tempfile::TempDir, PathBuf), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        fs::create_dir_all(&case_dir).unwrap();
-        (dir, case_dir)
+        fs::create_dir_all(&case_dir)?;
+        Ok((dir, case_dir))
     }
 
     #[test]
-    fn test_copy_storage_roundtrip() {
-        let (dir, case_dir) = case_root();
+    fn test_copy_storage_roundtrip() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("notes.txt");
-        fs::write(&source, b"hello").unwrap();
+        fs::write(&source, b"hello")?;
 
         let payload = create_artifact_payload(
             &case_dir,
@@ -450,8 +452,7 @@ mod tests {
             &source,
             Storage::Copy,
             &ArtifactOptions::default(),
-        )
-        .unwrap();
+        )?;
 
         assert_eq!(payload["id"], "AR-001");
         assert_eq!(payload["storage"], "copy");
@@ -459,16 +460,18 @@ mod tests {
         assert_eq!(payload["path"], "artifacts/imported/AR-001/notes.txt");
         assert_eq!(payload["size"], json!(5));
         assert_eq!(payload["sha256"], sha256_bytes(b"hello"));
-        let stored = case_dir.join(payload["path"].as_str().unwrap());
-        assert_eq!(fs::read(&stored).unwrap(), b"hello");
+        let rel = payload["path"].as_str().ok_or("artifact path str")?;
+        let stored = case_dir.join(rel);
+        assert_eq!(fs::read(&stored)?, b"hello");
         assert_eq!(verify_artifact(&case_dir, &payload), [] as [String; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_copy_destination_name_override() {
-        let (dir, case_dir) = case_root();
+    fn test_copy_destination_name_override() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("notes.txt");
-        fs::write(&source, b"hello").unwrap();
+        fs::write(&source, b"hello")?;
 
         let payload = create_artifact_payload(
             &case_dir,
@@ -479,34 +482,36 @@ mod tests {
                 destination_name: Some("deliverable.md".to_owned()),
                 ..ArtifactOptions::default()
             },
-        )
-        .unwrap();
+        )?;
 
         assert_eq!(payload["path"], "artifacts/imported/AR-002/deliverable.md");
+        Ok(())
     }
 
     #[test]
-    fn test_copy_requires_file() {
-        let (dir, case_dir) = case_root();
+    fn test_copy_requires_file() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("bundle");
-        fs::create_dir_all(&source).unwrap();
-        let err = create_source_error(&case_dir, &source, Storage::Copy);
+        fs::create_dir_all(&source)?;
+        let err = create_source_error(&case_dir, &source, Storage::Copy)?;
         assert_eq!(err.code(), "COPY_REQUIRES_FILE");
+        Ok(())
     }
 
     #[test]
-    fn test_source_missing() {
-        let (dir, case_dir) = case_root();
+    fn test_source_missing() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("missing.txt");
-        let err = create_source_error(&case_dir, &source, Storage::Copy);
+        let err = create_source_error(&case_dir, &source, Storage::Copy)?;
         assert_eq!(err.code(), "FILE_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_copy_destination_escape_rejected() {
-        let (dir, case_dir) = case_root();
+    fn test_copy_destination_escape_rejected() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("notes.txt");
-        fs::write(&source, b"hello").unwrap();
+        fs::write(&source, b"hello")?;
 
         let err = create_artifact_payload(
             &case_dir,
@@ -518,15 +523,17 @@ mod tests {
                 ..ArtifactOptions::default()
             },
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected PATH_OUTSIDE_CASE")?;
         assert_eq!(err.code(), "PATH_OUTSIDE_CASE");
+        Ok(())
     }
 
     #[test]
-    fn test_reference_storage_roundtrip() {
-        let (dir, case_dir) = case_root();
+    fn test_reference_storage_roundtrip() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("external.bin");
-        fs::write(&source, b"payload").unwrap();
+        fs::write(&source, b"payload")?;
 
         let payload = create_artifact_payload(
             &case_dir,
@@ -537,58 +544,59 @@ mod tests {
                 availability: "ephemeral".to_owned(),
                 ..ArtifactOptions::default()
             },
-        )
-        .unwrap();
+        )?;
 
         assert_eq!(payload["storage"], "reference");
         assert_eq!(payload["availability"], "ephemeral");
         assert_eq!(payload["path"], to_posix(&resolve_path(&source)));
         assert_eq!(payload["sha256"], sha256_bytes(b"payload"));
         assert_eq!(verify_artifact(&case_dir, &payload), [] as [String; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_reference_missing_source_reported() {
-        let (dir, case_dir) = case_root();
+    fn test_reference_missing_source_reported() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("external.bin");
-        fs::write(&source, b"payload").unwrap();
+        fs::write(&source, b"payload")?;
         let payload = create_artifact_payload(
             &case_dir,
             "AR-003",
             &source,
             Storage::Reference,
             &ArtifactOptions::default(),
-        )
-        .unwrap();
+        )?;
 
-        fs::remove_file(&source).unwrap();
+        fs::remove_file(&source)?;
         assert_eq!(
             verify_artifact(&case_dir, &payload),
             vec!["external artifact is missing".to_owned()]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_manifest_requires_directory() {
-        let (dir, case_dir) = case_root();
+    fn test_manifest_requires_directory() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("file.txt");
-        fs::write(&source, b"data").unwrap();
-        let err = create_source_error(&case_dir, &source, Storage::Manifest);
+        fs::write(&source, b"data")?;
+        let err = create_source_error(&case_dir, &source, Storage::Manifest)?;
         assert_eq!(err.code(), "MANIFEST_REQUIRES_DIRECTORY");
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn test_manifest_storage_records_files_and_symlinks() {
+    fn test_manifest_storage_records_files_and_symlinks() -> TestResult {
         use std::os::unix::fs::symlink;
 
-        let (dir, case_dir) = case_root();
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("bundle");
-        fs::create_dir_all(source.join("sub")).unwrap();
-        fs::write(source.join("root.txt"), b"root").unwrap();
-        fs::write(source.join("sub/nested.txt"), b"nested").unwrap();
-        symlink("root.txt", source.join("link.txt")).unwrap();
-        symlink("sub", source.join("linkdir")).unwrap();
+        fs::create_dir_all(source.join("sub"))?;
+        fs::write(source.join("root.txt"), b"root")?;
+        fs::write(source.join("sub/nested.txt"), b"nested")?;
+        symlink("root.txt", source.join("link.txt"))?;
+        symlink("sub", source.join("linkdir"))?;
 
         let payload = create_artifact_payload(
             &case_dir,
@@ -596,31 +604,33 @@ mod tests {
             &source,
             Storage::Manifest,
             &ArtifactOptions::default(),
-        )
-        .unwrap();
+        )?;
 
         assert_eq!(payload["storage"], "manifest");
         assert_eq!(payload["path"], to_posix(&resolve_path(&source)));
-        let files = payload["files"].as_array().unwrap();
+        let files = payload["files"].as_array().ok_or("files array")?;
         let paths: Vec<&str> =
-            files.iter().map(|item| item["path"].as_str().unwrap()).collect();
+            files.iter().filter_map(|item| item["path"].as_str()).collect();
         assert_eq!(paths, ["link.txt", "root.txt", "sub/nested.txt"]);
-        let link =
-            files.iter().find(|item| item["path"] == "link.txt").unwrap();
+        let link = files
+            .iter()
+            .find(|item| item["path"] == "link.txt")
+            .ok_or("missing link.txt entry")?;
         assert_eq!(link["symlink"], "root.txt");
         assert_eq!(verify_artifact(&case_dir, &payload), [] as [String; 0]);
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn test_manifest_verify_reports_content_and_symlink_drift() {
+    fn test_manifest_verify_reports_content_and_symlink_drift() -> TestResult {
         use std::os::unix::fs::symlink;
 
-        let (dir, case_dir) = case_root();
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("bundle");
-        fs::create_dir_all(source.join("sub")).unwrap();
-        fs::write(source.join("sub/nested.txt"), b"nested").unwrap();
-        symlink("sub/nested.txt", source.join("link.txt")).unwrap();
+        fs::create_dir_all(source.join("sub"))?;
+        fs::write(source.join("sub/nested.txt"), b"nested")?;
+        symlink("sub/nested.txt", source.join("link.txt"))?;
 
         let payload = create_artifact_payload(
             &case_dir,
@@ -628,51 +638,52 @@ mod tests {
             &source,
             Storage::Manifest,
             &ArtifactOptions::default(),
-        )
-        .unwrap();
+        )?;
 
-        fs::write(source.join("sub/nested.txt"), b"tampered").unwrap();
+        fs::write(source.join("sub/nested.txt"), b"tampered")?;
         let problems = verify_artifact(&case_dir, &payload);
         assert!(
             problems.contains(&"sha256 mismatch: sub/nested.txt".to_owned())
         );
 
-        fs::remove_file(source.join("link.txt")).unwrap();
-        fs::write(source.join("link.txt"), b"now a regular file").unwrap();
+        fs::remove_file(source.join("link.txt"))?;
+        fs::write(source.join("link.txt"), b"now a regular file")?;
         let problems = verify_artifact(&case_dir, &payload);
         assert!(problems.contains(&"symlink changed: link.txt".to_owned()));
+        Ok(())
     }
 
     #[test]
-    fn test_verify_copy_reports_drift() {
-        let (dir, case_dir) = case_root();
+    fn test_verify_copy_reports_drift() -> TestResult {
+        let (dir, case_dir) = case_root()?;
         let source = dir.path().join("notes.txt");
-        fs::write(&source, b"hello").unwrap();
+        fs::write(&source, b"hello")?;
         let payload = create_artifact_payload(
             &case_dir,
             "AR-001",
             &source,
             Storage::Copy,
             &ArtifactOptions::default(),
-        )
-        .unwrap();
-        let stored = case_dir.join(payload["path"].as_str().unwrap());
+        )?;
+        let rel = payload["path"].as_str().ok_or("artifact path str")?;
+        let stored = case_dir.join(rel);
 
-        fs::remove_file(&stored).unwrap();
+        fs::remove_file(&stored)?;
         assert_eq!(
             verify_artifact(&case_dir, &payload),
             vec!["self-contained artifact is missing".to_owned()]
         );
 
-        fs::write(&stored, b"tampered").unwrap();
+        fs::write(&stored, b"tampered")?;
         assert_eq!(
             verify_artifact(&case_dir, &payload),
             vec!["sha256 mismatch".to_owned()]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_invalidation_payload_rejects_invalidated_reference() {
+    fn test_invalidation_payload_rejects_invalidated_reference() -> TestResult {
         let mut state = State::default();
         apply_event(
             &mut state,
@@ -686,8 +697,7 @@ mod tests {
                     "baseline": [],
                 }),
             ),
-        )
-        .unwrap();
+        )?;
         apply_event(
             &mut state,
             &event(
@@ -700,8 +710,7 @@ mod tests {
                     "sha256": "deadbeef",
                 }),
             ),
-        )
-        .unwrap();
+        )?;
         assert!(!is_invalidated(&state.artifacts["AR-001"]));
 
         apply_event(
@@ -711,8 +720,7 @@ mod tests {
                 "artifact-invalidated",
                 invalidation_payload("AR-001", "stale"),
             ),
-        )
-        .unwrap();
+        )?;
         assert!(is_invalidated(&state.artifacts["AR-001"]));
         assert_eq!(state.artifacts["AR-001"]["invalidation_reason"], "stale");
 
@@ -729,8 +737,10 @@ mod tests {
                 }),
             ),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALIDATED_ARTIFACT")?;
         assert_eq!(err.code(), "INVALIDATED_ARTIFACT");
+        Ok(())
     }
 
     /// Build an event envelope at `seq` for the model layer.
@@ -752,13 +762,16 @@ mod tests {
     }
 
     #[test]
-    fn test_storage_parse() {
-        assert_eq!(Storage::parse("copy").unwrap(), Storage::Copy);
-        assert_eq!(Storage::parse("reference").unwrap(), Storage::Reference);
-        assert_eq!(Storage::parse("manifest").unwrap(), Storage::Manifest);
+    fn test_storage_parse() -> TestResult {
+        assert_eq!(Storage::parse("copy")?, Storage::Copy);
+        assert_eq!(Storage::parse("reference")?, Storage::Reference);
+        assert_eq!(Storage::parse("manifest")?, Storage::Manifest);
         assert_eq!(Storage::Copy.as_str(), "copy");
-        let err = Storage::parse("archive").unwrap_err();
+        let err = Storage::parse("archive")
+            .err()
+            .ok_or("expected INVALID_STORAGE")?;
         assert_eq!(err.code(), "INVALID_STORAGE");
+        Ok(())
     }
 
     /// Capture an artifact and return the error for a failing creation.
@@ -766,7 +779,7 @@ mod tests {
         case_dir: &Path,
         source: &Path,
         storage: Storage,
-    ) -> ZdebugError {
+    ) -> Result<ZdebugError, Box<dyn std::error::Error>> {
         create_artifact_payload(
             case_dir,
             "AR-001",
@@ -774,6 +787,7 @@ mod tests {
             storage,
             &ArtifactOptions::default(),
         )
-        .unwrap_err()
+        .err()
+        .ok_or_else(|| "expected artifact creation error".into())
     }
 }

@@ -58,10 +58,9 @@ fn level_style(level: &str) -> Style {
 
 /// Format a JSON value to stdout with a trailing newline.
 fn print_json(value: &Value) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(value).expect("JSON serialization")
-    );
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        println!("{text}");
+    }
 }
 
 /// Build JSON value for a token summary (pure, no I/O).
@@ -1572,7 +1571,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_json_token_summary_basic() {
+    fn test_build_json_token_summary_basic() -> ztest::TestResult {
         let steps = vec![
             make_step(100.0, 50.0, 30.0, 10.0, 0.005),
             make_step(200.0, 100.0, 50.0, 20.0, 0.003),
@@ -1588,8 +1587,11 @@ mod tests {
         assert_eq!(result["avg_input_per_turn"], 150.0);
         assert_eq!(result["avg_output_per_turn"], 75.0);
         // hit rate: 80 / (300 + 80) * 100 = 21.05...
-        let hr = result["cache_hit_rate"].as_f64().unwrap();
+        let hr = result["cache_hit_rate"]
+            .as_f64()
+            .ok_or("expected f64 cache_hit_rate")?;
         assert!((hr - 21.05).abs() < 0.01);
+        Ok(())
     }
 
     #[test]
@@ -1619,7 +1621,7 @@ mod tests {
     // ── build_json_hook_breakdown ────────────────────────────────────────────
 
     #[test]
-    fn test_build_json_hook_breakdown_basic() {
+    fn test_build_json_hook_breakdown_basic() -> ztest::TestResult {
         let events = vec![
             json!({"hook": "subagent-prompt", "event": "validate"}),
             json!({"hook": "subagent-prompt", "event": "validate"}),
@@ -1627,7 +1629,9 @@ mod tests {
         ];
         let result = build_json_hook_breakdown(&events, "ses-001");
         assert_eq!(result["session_id"], "ses-001");
-        let bd = result["hook_breakdown"].as_object().unwrap();
+        let bd = result["hook_breakdown"]
+            .as_object()
+            .ok_or("expected hook_breakdown object")?;
         // subagent-prompt should come first (count 2 > 1)
         assert!(bd.contains_key("subagent-prompt"));
         assert!(bd.contains_key("json-error-nudge"));
@@ -1637,14 +1641,18 @@ mod tests {
         let jen = &bd["json-error-nudge"];
         assert_eq!(jen["count"], 1);
         assert_eq!(jen["events"]["trigger"], 1);
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_hook_breakdown_empty() {
+    fn test_build_json_hook_breakdown_empty() -> ztest::TestResult {
         let result = build_json_hook_breakdown(&[], "ses-empty");
         assert_eq!(result["session_id"], "ses-empty");
-        let bd = result["hook_breakdown"].as_object().unwrap();
+        let bd = result["hook_breakdown"]
+            .as_object()
+            .ok_or("expected hook_breakdown object")?;
         assert!(bd.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -1662,7 +1670,7 @@ mod tests {
     // ── build_json_full_stats ────────────────────────────────────────────────
 
     #[test]
-    fn test_build_json_full_stats_basic() {
+    fn test_build_json_full_stats_basic() -> ztest::TestResult {
         let events = vec![
             json!({"level": "info", "sessionId": "ses-001", "hook": "subagent-prompt", "event": "validate", "timestamp": "2025-01-09T12:00:00Z"}),
             json!({"level": "warn", "sessionId": "ses-001", "hook": "json-error-nudge", "event": "trigger", "timestamp": "2025-01-09T14:30:00Z"}),
@@ -1680,25 +1688,38 @@ mod tests {
         assert_eq!(result["total_events"], 2);
         assert!(result["time_span"].is_string());
         assert!(result["active_session_ids"].is_array());
-        assert_eq!(result["active_session_ids"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            result["active_session_ids"]
+                .as_array()
+                .ok_or("expected active_session_ids array")?
+                .len(),
+            1
+        );
         // level distribution
-        let ld = result["level_distribution"].as_object().unwrap();
+        let ld = result["level_distribution"]
+            .as_object()
+            .ok_or("expected level_distribution object")?;
         assert_eq!(ld["info"], 1);
         assert_eq!(ld["warn"], 1);
         assert_eq!(ld["debug"], 0);
         assert_eq!(ld["error"], 0);
         // hook breakdown
-        let bd = result["hook_breakdown"].as_object().unwrap();
+        let bd = result["hook_breakdown"]
+            .as_object()
+            .ok_or("expected hook_breakdown object")?;
         assert!(bd.contains_key("subagent-prompt"));
         assert!(bd.contains_key("json-error-nudge"));
         // token summary
-        let ts = result["token_summary"].as_object().unwrap();
+        let ts = result["token_summary"]
+            .as_object()
+            .ok_or("expected token_summary object")?;
         assert_eq!(ts["total_input"], 100.0);
         assert_eq!(ts["num_steps"], 1);
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_full_stats_empty_events() {
+    fn test_build_json_full_stats_empty_events() -> ztest::TestResult {
         let result = build_json_full_stats(
             &[],
             &[],
@@ -1710,8 +1731,11 @@ mod tests {
         assert_eq!(result["time_span"], Value::Null);
         assert_eq!(result["active_session_ids"], Value::Null);
         assert_eq!(result["token_summary"], Value::Null);
-        let ld = result["level_distribution"].as_object().unwrap();
+        let ld = result["level_distribution"]
+            .as_object()
+            .ok_or("expected level_distribution object")?;
         assert_eq!(ld["info"], 0);
+        Ok(())
     }
 
     #[test]
@@ -1730,14 +1754,17 @@ mod tests {
     }
 
     #[test]
-    fn test_build_json_full_stats_multiple_session_ids() {
+    fn test_build_json_full_stats_multiple_session_ids() -> ztest::TestResult {
         let events = vec![
             json!({"level": "info", "sessionId": "ses-001", "timestamp": "2025-01-09T12:00:00Z"}),
             json!({"level": "debug", "sessionId": "ses-002", "timestamp": "2025-01-09T12:01:00Z"}),
         ];
         let result = build_json_full_stats(&events, &[], "", "ses-main", None);
-        let ids = result["active_session_ids"].as_array().unwrap();
+        let ids = result["active_session_ids"]
+            .as_array()
+            .ok_or("expected active_session_ids array")?;
         assert_eq!(ids.len(), 2);
+        Ok(())
     }
 
     // ── build_json_multi_pruning ─────────────────────────────────────────────
@@ -1786,7 +1813,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_json_multi_pruning_shape() {
+    fn test_build_json_multi_pruning_shape() -> ztest::TestResult {
         let summaries = vec![
             (
                 "ses-001".to_string(),
@@ -1796,32 +1823,33 @@ mod tests {
         ];
         let result = build_json_multi_pruning(&summaries);
         let pruning = &result["pruning"];
-        let sessions = pruning["sessions"].as_array().unwrap();
+        let sessions =
+            pruning["sessions"].as_array().ok_or("expected sessions array")?;
         assert_eq!(sessions.len(), 2);
         assert_eq!(sessions[0]["id"], "ses-001");
         assert!(sessions[0]["summary"].is_object());
         assert_eq!(sessions[1]["id"], "ses-002");
         assert_eq!(sessions[1]["summary"], Value::Null);
         assert_eq!(pruning["total"]["reclaimed_tokens"], 100);
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_multi_pruning_roundtrip() {
+    fn test_build_json_multi_pruning_roundtrip() -> ztest::TestResult {
         let summaries = vec![(
             "ses-001".to_string(),
             Some(json!({"reclaimed": {"tokens": 100}})),
         )];
         let value = build_json_multi_pruning(&summaries);
-        let json_str = serde_json::to_string_pretty(&value)
-            .expect("build_json_multi_pruning should serialize");
-        let _parsed: Value = serde_json::from_str(&json_str)
-            .expect("serialized output must be valid JSON");
+        let json_str = serde_json::to_string_pretty(&value)?;
+        let _parsed: Value = serde_json::from_str(&json_str)?;
+        Ok(())
     }
 
     // ── build_json_multi_stats ───────────────────────────────────────────────
 
     #[test]
-    fn test_build_json_multi_stats_basic() {
+    fn test_build_json_multi_stats_basic() -> ztest::TestResult {
         let sessions = vec![
             json!({"id": "ses-001", "input": 100.0, "output": 50.0}),
             json!({"id": "ses-002", "input": 200.0, "output": 100.0}),
@@ -1835,28 +1863,39 @@ mod tests {
         });
         let result = build_json_multi_stats(&sessions, &totals);
         assert!(result["sessions"].is_array());
-        assert_eq!(result["sessions"].as_array().unwrap().len(), 2);
-        let t = result["total"].as_object().unwrap();
+        assert_eq!(
+            result["sessions"]
+                .as_array()
+                .ok_or("expected sessions array")?
+                .len(),
+            2
+        );
+        let t = result["total"].as_object().ok_or("expected total object")?;
         assert_eq!(t["input"], 300);
         assert_eq!(t["output"], 150);
         assert_eq!(t["cache_read"], 80);
         assert_eq!(t["hook_events"], 5);
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_multi_stats_empty() {
+    fn test_build_json_multi_stats_empty() -> ztest::TestResult {
         let result = build_json_multi_stats(&[], &json!({}));
         assert_eq!(
-            result["sessions"].as_array().unwrap().as_slice(),
+            result["sessions"]
+                .as_array()
+                .ok_or("expected sessions array")?
+                .as_slice(),
             [] as [Value; 0]
         );
-        let t = result["total"].as_object().unwrap();
+        let t = result["total"].as_object().ok_or("expected total object")?;
         assert_eq!(t["input"], 0);
         assert_eq!(t["hit_rate"], 0.0);
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_multi_stats_hit_rate() {
+    fn test_build_json_multi_stats_hit_rate() -> ztest::TestResult {
         let totals = json!({
             "input": 100.0,
             "cache_read": 100.0,
@@ -1865,9 +1904,11 @@ mod tests {
         });
         let result = build_json_multi_stats(&[], &totals);
         // 100 / (100 + 100) * 100 = 50%
-        assert!(
-            (result["total"]["hit_rate"].as_f64().unwrap() - 50.0).abs() < 0.01
-        );
+        let hr = result["total"]["hit_rate"]
+            .as_f64()
+            .ok_or("expected f64 hit_rate")?;
+        assert!((hr - 50.0).abs() < 0.01);
+        Ok(())
     }
 
     // ── compute_time_span ────────────────────────────────────────────────────
@@ -1916,7 +1957,7 @@ mod tests {
     // ── build_pruning_summary ─────────────────────────────────────────
 
     #[test]
-    fn test_build_pruning_summary_mixed_stream() {
+    fn test_build_pruning_summary_mixed_stream() -> ztest::TestResult {
         let events = vec![
             json!({"event": "prune_completed", "prunedToolCount": 3, "totalReclaimedTokens": 1500}),
             json!({"event": "dedup_marked", "markedCount": 4, "markedTokens": 800}),
@@ -1930,7 +1971,7 @@ mod tests {
             json!({"event": "some_unknown_event", "foo": 1}),
         ];
         let summary =
-            build_pruning_summary(&events).expect("summary should exist");
+            build_pruning_summary(&events).ok_or("summary should exist")?;
 
         // Reclaimed: last prune_completed snapshot.
         assert_eq!(summary["reclaimed"]["tokens"], 1500);
@@ -1959,14 +2000,18 @@ mod tests {
         assert_eq!(compress["messages"], 30);
         assert_eq!(compress["in_tokens"], 5000);
         assert_eq!(compress["out_tokens"], 1500);
-        let ratio = compress["ratio"].as_f64().unwrap();
+        let ratio = compress["ratio"].as_f64().ok_or("expected f64 ratio")?;
         assert!((ratio - 3.33).abs() < 0.01);
-        let reduction = compress["reduction_pct"].as_f64().unwrap();
+        let reduction = compress["reduction_pct"]
+            .as_f64()
+            .ok_or("expected f64 reduction_pct")?;
         assert!((reduction - 70.0).abs() < 0.1);
+        Ok(())
     }
 
     #[test]
-    fn test_build_pruning_summary_keeps_last_prune_completed() {
+    fn test_build_pruning_summary_keeps_last_prune_completed()
+    -> ztest::TestResult {
         // prune_completed is emitted every transform round; only the last
         // occurrence is the cumulative snapshot.
         let events = vec![
@@ -1974,9 +2019,10 @@ mod tests {
             json!({"event": "prune_completed", "prunedToolCount": 4, "totalReclaimedTokens": 900}),
         ];
         let summary =
-            build_pruning_summary(&events).expect("summary should exist");
+            build_pruning_summary(&events).ok_or("summary should exist")?;
         assert_eq!(summary["reclaimed"]["tokens"], 900);
         assert_eq!(summary["reclaimed"]["tools"], 4);
+        Ok(())
     }
 
     #[test]
@@ -1990,47 +2036,52 @@ mod tests {
     }
 
     #[test]
-    fn test_build_pruning_summary_forced_counting() {
+    fn test_build_pruning_summary_forced_counting() -> ztest::TestResult {
         let events = vec![
             json!({"event": "marks_released", "releasedCount": 2, "releasedTokens": 100, "forced": "view_change"}),
             json!({"event": "marks_released", "releasedCount": 1, "releasedTokens": 50}),
         ];
         let summary =
-            build_pruning_summary(&events).expect("summary should exist");
+            build_pruning_summary(&events).ok_or("summary should exist")?;
         assert_eq!(summary["released"]["batches"], 2);
         assert_eq!(summary["released"]["count"], 3);
         assert_eq!(summary["released"]["tokens"], 150);
         assert_eq!(summary["released"]["forced"], 1);
+        Ok(())
     }
 
     #[test]
-    fn test_build_pruning_summary_compress_ratio_fields() {
+    fn test_build_pruning_summary_compress_ratio_fields() -> ztest::TestResult {
         let events = vec![
             json!({"event": "compress_created", "blockId": 1, "messageCount": 12, "inTokens": 4000, "outTokens": 1000}),
         ];
         let summary =
-            build_pruning_summary(&events).expect("summary should exist");
+            build_pruning_summary(&events).ok_or("summary should exist")?;
         let compress = &summary["compress_blocks"];
         assert_eq!(compress["blocks"], 1);
         assert_eq!(compress["messages"], 12);
         assert_eq!(compress["in_tokens"], 4000);
         assert_eq!(compress["out_tokens"], 1000);
-        let ratio = compress["ratio"].as_f64().unwrap();
+        let ratio = compress["ratio"].as_f64().ok_or("expected f64 ratio")?;
         assert!((ratio - 4.0).abs() < 0.01);
-        let reduction = compress["reduction_pct"].as_f64().unwrap();
+        let reduction = compress["reduction_pct"]
+            .as_f64()
+            .ok_or("expected f64 reduction_pct")?;
         assert!((reduction - 75.0).abs() < 0.1);
+        Ok(())
     }
 
     #[test]
-    fn test_print_json_pruning_serializes() {
+    fn test_print_json_pruning_serializes() -> ztest::TestResult {
         // Smoke test for the standalone JSON printer: emits valid JSON for
         // a pruning event stream (output is captured by the test harness).
         let events = vec![
             json!({"event": "marks_released", "releasedCount": 2, "releasedTokens": 100}),
         ];
         let summary =
-            build_pruning_summary(&events).expect("summary should exist");
+            build_pruning_summary(&events).ok_or("summary should exist")?;
         print_json_pruning(&summary);
+        Ok(())
     }
 
     #[test]
@@ -2059,44 +2110,40 @@ mod tests {
     /// Verify that the `build_json` functions produce values that serialize to
     /// valid JSON (same output the print functions would produce).
     #[test]
-    fn test_build_json_token_summary_roundtrip() {
+    fn test_build_json_token_summary_roundtrip() -> ztest::TestResult {
         let steps = vec![make_step(10.0, 5.0, 2.0, 1.0, 0.001)];
         let value = build_json_token_summary(&steps);
-        let json_str = serde_json::to_string_pretty(&value)
-            .expect("build_json_token_summary should serialize");
-        let _parsed: Value = serde_json::from_str(&json_str)
-            .expect("serialized output must be valid JSON");
+        let json_str = serde_json::to_string_pretty(&value)?;
+        let _parsed: Value = serde_json::from_str(&json_str)?;
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_hook_breakdown_roundtrip() {
+    fn test_build_json_hook_breakdown_roundtrip() -> ztest::TestResult {
         let events =
             vec![json!({"hook": "subagent-prompt", "event": "trigger"})];
         let value = build_json_hook_breakdown(&events, "ses-test");
-        let json_str = serde_json::to_string_pretty(&value)
-            .expect("build_json_hook_breakdown should serialize");
-        let _parsed: Value = serde_json::from_str(&json_str)
-            .expect("serialized output must be valid JSON");
+        let json_str = serde_json::to_string_pretty(&value)?;
+        let _parsed: Value = serde_json::from_str(&json_str)?;
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_full_stats_roundtrip() {
+    fn test_build_json_full_stats_roundtrip() -> ztest::TestResult {
         let value =
             build_json_full_stats(&[], &[], "/tmp/test.log", "ses-test", None);
-        let json_str = serde_json::to_string_pretty(&value)
-            .expect("build_json_full_stats should serialize");
-        let _parsed: Value = serde_json::from_str(&json_str)
-            .expect("serialized output must be valid JSON");
+        let json_str = serde_json::to_string_pretty(&value)?;
+        let _parsed: Value = serde_json::from_str(&json_str)?;
+        Ok(())
     }
 
     #[test]
-    fn test_build_json_multi_stats_roundtrip() {
+    fn test_build_json_multi_stats_roundtrip() -> ztest::TestResult {
         let sessions = vec![json!({"id": "ses-001"})];
         let totals = json!({"input": 0.0, "output": 0.0, "cache_read": 0.0, "cost": 0.0, "hook_events": 0.0});
         let value = build_json_multi_stats(&sessions, &totals);
-        let json_str = serde_json::to_string_pretty(&value)
-            .expect("build_json_multi_stats should serialize");
-        let _parsed: Value = serde_json::from_str(&json_str)
-            .expect("serialized output must be valid JSON");
+        let json_str = serde_json::to_string_pretty(&value)?;
+        let _parsed: Value = serde_json::from_str(&json_str)?;
+        Ok(())
     }
 }

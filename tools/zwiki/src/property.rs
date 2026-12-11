@@ -95,14 +95,18 @@ mod tests {
         "Body content.\n",
     );
 
-    fn make_page(dir: &Path, filename: &str, text: &str) -> PathBuf {
+    fn make_page(
+        dir: &Path,
+        filename: &str,
+        text: &str,
+    ) -> std::io::Result<PathBuf> {
         let path = dir.join(filename);
-        fs::write(&path, text).expect("failed to write test page");
-        path
+        fs::write(&path, text)?;
+        Ok(path)
     }
 
-    fn read(path: &Path) -> String {
-        fs::read_to_string(path).expect("failed to read test page")
+    fn read(path: &Path) -> std::io::Result<String> {
+        fs::read_to_string(path)
     }
 
     // -------------------------------------------------------------------
@@ -110,72 +114,79 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_get_existing_field() {
-        let dir = temp_dir("get_existing");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        let result = get(&path, "timestamp");
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), Some("2026-07-01T00:00:00Z".to_string()));
+    fn test_get_existing_field() -> ztest::TestResult {
+        let dir = temp_dir("get_existing")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        assert_eq!(
+            get(&path, "timestamp")?,
+            Some("2026-07-01T00:00:00Z".to_string())
+        );
+        Ok(())
     }
 
     #[test]
-    fn test_get_missing_field() {
-        let dir = temp_dir("get_missing");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        let result = get(&path, "resource");
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), None);
+    fn test_get_missing_field() -> ztest::TestResult {
+        let dir = temp_dir("get_missing")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        assert_eq!(get(&path, "resource")?, None);
+        Ok(())
     }
 
     #[test]
-    fn test_get_no_frontmatter() {
-        let dir = temp_dir("get_no_fm");
-        let path = make_page(&dir, "test.md", "# Just body\n");
-        let result = get(&path, "title");
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), None);
+    fn test_get_no_frontmatter() -> ztest::TestResult {
+        let dir = temp_dir("get_no_fm")?;
+        let path = make_page(&dir, "test.md", "# Just body\n")?;
+        assert_eq!(get(&path, "title")?, None);
+        Ok(())
     }
 
     #[test]
-    fn test_get_field_on_partial_page() {
-        let dir = temp_dir("get_partial");
+    fn test_get_field_on_partial_page() -> ztest::TestResult {
+        let dir = temp_dir("get_partial")?;
         let path =
-            make_page(&dir, "test.md", "---\ntitle: Hello\n---\n\nBody.");
-        assert_eq!(get(&path, "title").unwrap(), Some("Hello".to_string()));
-        assert_eq!(get(&path, "tags").unwrap(), None);
+            make_page(&dir, "test.md", "---\ntitle: Hello\n---\n\nBody.")?;
+        assert_eq!(get(&path, "title")?, Some("Hello".to_string()));
+        assert_eq!(get(&path, "tags")?, None);
+        Ok(())
     }
 
     #[test]
-    fn test_get_list_field() {
-        let dir = temp_dir("get_list");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        assert_eq!(get(&path, "tags").unwrap(), Some("- a\n- b".to_string()));
+    fn test_get_list_field() -> ztest::TestResult {
+        let dir = temp_dir("get_list")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        assert_eq!(get(&path, "tags")?, Some("- a\n- b".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_get_integer_field() {
-        let dir = temp_dir("get_integer");
+    fn test_get_integer_field() -> ztest::TestResult {
+        let dir = temp_dir("get_integer")?;
         let page =
             SAMPLE.replace("tags: [a, b]\n", "tags: [a, b]\npriority: 90\n");
-        let path = make_page(&dir, "test.md", &page);
-        assert_eq!(get(&path, "priority").unwrap(), Some("90".to_string()));
+        let path = make_page(&dir, "test.md", &page)?;
+        assert_eq!(get(&path, "priority")?, Some("90".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_get_extension_field() {
-        let dir = temp_dir("get_extension");
+    fn test_get_extension_field() -> ztest::TestResult {
+        let dir = temp_dir("get_extension")?;
         let page = SAMPLE
             .replace("tags: [a, b]\n", "tags: [a, b]\nokf_version: \"0.1\"\n");
-        let path = make_page(&dir, "test.md", &page);
-        assert_eq!(get(&path, "okf_version").unwrap(), Some("0.1".to_string()));
+        let path = make_page(&dir, "test.md", &page)?;
+        assert_eq!(get(&path, "okf_version")?, Some("0.1".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_get_rejects_broken_yaml() {
-        let dir = temp_dir("get_broken_yaml");
-        let path = make_page(&dir, "test.md", "---\ntitle: [\n---\n");
-        let error = get(&path, "title").expect_err("broken yaml");
+    fn test_get_rejects_broken_yaml() -> ztest::TestResult {
+        let dir = temp_dir("get_broken_yaml")?;
+        let path = make_page(&dir, "test.md", "---\ntitle: [\n---\n")?;
+        let Err(error) = get(&path, "title") else {
+            return Err("broken yaml should fail".into());
+        };
         assert!(error.contains("frontmatter"), "unexpected error: {error}");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -183,13 +194,13 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_set_writes_deterministic_frontmatter() {
-        let dir = temp_dir("set_deterministic");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        set(&path, "resource", "https://example.com/a").unwrap();
+    fn test_set_writes_deterministic_frontmatter() -> ztest::TestResult {
+        let dir = temp_dir("set_deterministic")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        set(&path, "resource", "https://example.com/a")?;
 
         assert_eq!(
-            read(&path),
+            read(&path)?,
             concat!(
                 "---\n",
                 "title: Test Page\n",
@@ -207,89 +218,101 @@ mod tests {
                 "Body content.\n",
             )
         );
+        Ok(())
     }
 
     #[test]
-    fn test_set_existing_field() {
-        let dir = temp_dir("set_existing");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        set(&path, "resource", "https://example.com/a").unwrap();
+    fn test_set_existing_field() -> ztest::TestResult {
+        let dir = temp_dir("set_existing")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        set(&path, "resource", "https://example.com/a")?;
 
         assert_eq!(
-            get(&path, "resource").unwrap(),
+            get(&path, "resource")?,
             Some("https://example.com/a".to_string())
         );
-        assert_eq!(get(&path, "title").unwrap(), Some("Test Page".to_string()));
-        assert!(read(&path).contains("Body content."));
+        assert_eq!(get(&path, "title")?, Some("Test Page".to_string()));
+        assert!(read(&path)?.contains("Body content."));
+        Ok(())
     }
 
     #[test]
-    fn test_set_field_no_frontmatter() {
-        let dir = temp_dir("set_no_fm");
-        let path = make_page(&dir, "test.md", "# Just body\n");
+    fn test_set_field_no_frontmatter() -> ztest::TestResult {
+        let dir = temp_dir("set_no_fm")?;
+        let path = make_page(&dir, "test.md", "# Just body\n")?;
         assert!(set(&path, "title", "Hello").is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_set_list_field() {
-        let dir = temp_dir("set_list");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        set(&path, "sources", "[shared/a.md, shared/b.md]").unwrap();
+    fn test_set_list_field() -> ztest::TestResult {
+        let dir = temp_dir("set_list")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        set(&path, "sources", "[shared/a.md, shared/b.md]")?;
 
         assert_eq!(
-            get(&path, "sources").unwrap(),
+            get(&path, "sources")?,
             Some("- shared/a.md\n- shared/b.md".to_string())
         );
-        let text = read(&path);
+        let text = read(&path)?;
         assert!(text.contains("sources:\n  - shared/a.md\n  - shared/b.md\n"));
         assert!(text.contains("tags:\n  - a\n  - b\n"), "{text}");
+        Ok(())
     }
 
     #[test]
-    fn test_set_integer_field() {
-        let dir = temp_dir("set_integer");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        set(&path, "priority", "90").unwrap();
+    fn test_set_integer_field() -> ztest::TestResult {
+        let dir = temp_dir("set_integer")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        set(&path, "priority", "90")?;
 
-        assert_eq!(get(&path, "priority").unwrap(), Some("90".to_string()));
-        assert!(read(&path).contains("priority: 90\n"));
+        assert_eq!(get(&path, "priority")?, Some("90".to_string()));
+        assert!(read(&path)?.contains("priority: 90\n"));
+        Ok(())
     }
 
     #[test]
-    fn test_set_extension_field() {
-        let dir = temp_dir("set_extension");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        set(&path, "owner", "team-a").unwrap();
+    fn test_set_extension_field() -> ztest::TestResult {
+        let dir = temp_dir("set_extension")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        set(&path, "owner", "team-a")?;
 
-        assert_eq!(get(&path, "owner").unwrap(), Some("team-a".to_string()));
-        let text = read(&path);
+        assert_eq!(get(&path, "owner")?, Some("team-a".to_string()));
+        let text = read(&path)?;
         assert!(text.contains("\nowner: team-a\n"), "{text}");
-        assert_eq!(get(&path, "title").unwrap(), Some("Test Page".to_string()));
+        assert_eq!(get(&path, "title")?, Some("Test Page".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_set_rejects_wrong_type() {
-        let dir = temp_dir("set_wrong_type");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        let error = set(&path, "tags", "permission").expect_err("scalar tags");
+    fn test_set_rejects_wrong_type() -> ztest::TestResult {
+        let dir = temp_dir("set_wrong_type")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        let Err(error) = set(&path, "tags", "permission") else {
+            return Err("scalar tags should fail".into());
+        };
 
         assert!(error.contains("tags"), "unexpected error: {error}");
-        assert_eq!(read(&path), SAMPLE);
+        assert_eq!(read(&path)?, SAMPLE);
+        Ok(())
     }
 
     #[test]
-    fn test_set_rejects_invalid_yaml() {
-        let dir = temp_dir("set_invalid_yaml");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        let error = set(&path, "owner", "[unclosed").expect_err("invalid yaml");
+    fn test_set_rejects_invalid_yaml() -> ztest::TestResult {
+        let dir = temp_dir("set_invalid_yaml")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        let Err(error) = set(&path, "owner", "[unclosed") else {
+            return Err("invalid yaml should fail".into());
+        };
 
         assert!(error.contains("无法解析属性值"), "unexpected error: {error}");
-        assert_eq!(read(&path), SAMPLE);
+        assert_eq!(read(&path)?, SAMPLE);
+        Ok(())
     }
 
     #[test]
-    fn test_set_keeps_body_and_backlinks() {
-        let dir = temp_dir("set_backlinks");
+    fn test_set_keeps_body_and_backlinks() -> ztest::TestResult {
+        let dir = temp_dir("set_backlinks")?;
         let page = concat!(
             "---\n",
             "title: Test Page\n",
@@ -312,11 +335,11 @@ mod tests {
             "\n",
             "- 来源\n",
         );
-        let path = make_page(&dir, "test.md", page);
-        set(&path, "description", "摘要").unwrap();
+        let path = make_page(&dir, "test.md", page)?;
+        set(&path, "description", "摘要")?;
 
         assert_eq!(
-            read(&path),
+            read(&path)?,
             concat!(
                 "---\n",
                 "title: Test Page\n",
@@ -340,6 +363,7 @@ mod tests {
                 "- 来源\n",
             )
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -347,48 +371,55 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_delete_field() {
-        let dir = temp_dir("delete_field");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        delete(&path, "description").unwrap();
+    fn test_delete_field() -> ztest::TestResult {
+        let dir = temp_dir("delete_field")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        delete(&path, "description")?;
 
-        assert_eq!(get(&path, "description").unwrap(), None);
-        assert_eq!(get(&path, "title").unwrap(), Some("Test Page".to_string()));
-        assert!(read(&path).contains("Body content."));
+        assert_eq!(get(&path, "description")?, None);
+        assert_eq!(get(&path, "title")?, Some("Test Page".to_string()));
+        assert!(read(&path)?.contains("Body content."));
+        Ok(())
     }
 
     #[test]
-    fn test_delete_nonexistent_field() {
-        let dir = temp_dir("delete_nonexistent");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        delete(&path, "resource").unwrap();
+    fn test_delete_nonexistent_field() -> ztest::TestResult {
+        let dir = temp_dir("delete_nonexistent")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        delete(&path, "resource")?;
 
         assert_eq!(
-            read(&path),
+            read(&path)?,
             SAMPLE.replace("tags: [a, b]", "tags:\n  - a\n  - b")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_delete_field_no_frontmatter() {
-        let dir = temp_dir("delete_no_fm");
-        let path = make_page(&dir, "test.md", "# Just body\n");
+    fn test_delete_field_no_frontmatter() -> ztest::TestResult {
+        let dir = temp_dir("delete_no_fm")?;
+        let path = make_page(&dir, "test.md", "# Just body\n")?;
         assert!(delete(&path, "title").is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_delete_required_field_rejected() {
-        let dir = temp_dir("delete_required");
-        let path = make_page(&dir, "test.md", SAMPLE);
-        let error = delete(&path, "timestamp").expect_err("required field");
+    fn test_delete_required_field_rejected() -> ztest::TestResult {
+        let dir = temp_dir("delete_required")?;
+        let path = make_page(&dir, "test.md", SAMPLE)?;
+        let Err(error) = delete(&path, "timestamp") else {
+            return Err("required field should fail".into());
+        };
 
         assert!(error.contains("timestamp"), "unexpected error: {error}");
-        assert_eq!(read(&path), SAMPLE);
+        assert_eq!(read(&path)?, SAMPLE);
+        Ok(())
     }
 
     #[test]
-    fn test_delete_structured_field_removes_nested_lines() {
-        let dir = temp_dir("delete_structured");
+    fn test_delete_structured_field_removes_nested_lines() -> ztest::TestResult
+    {
+        let dir = temp_dir("delete_structured")?;
         let page = concat!(
             "---\n",
             "title: Test Page\n",
@@ -404,18 +435,19 @@ mod tests {
             "\n",
             "Body content.\n",
         );
-        let path = make_page(&dir, "test.md", page);
-        delete(&path, "supersedes").unwrap();
+        let path = make_page(&dir, "test.md", page)?;
+        delete(&path, "supersedes")?;
 
-        let text = read(&path);
+        let text = read(&path)?;
         assert!(!text.contains("path:"), "nested line leaked:\n{text}");
         assert!(!text.contains("reason:"), "nested line leaked:\n{text}");
-        assert_eq!(get(&path, "title").unwrap(), Some("Test Page".to_string()));
+        assert_eq!(get(&path, "title")?, Some("Test Page".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_set_dotted_name_does_not_edit_nested_field() {
-        let dir = temp_dir("set_dotted");
+    fn test_set_dotted_name_does_not_edit_nested_field() -> ztest::TestResult {
+        let dir = temp_dir("set_dotted")?;
         let page = concat!(
             "---\n",
             "title: Test Page\n",
@@ -431,11 +463,12 @@ mod tests {
             "\n",
             "Body content.\n",
         );
-        let path = make_page(&dir, "test.md", page);
-        set(&path, "path", "shared/b.md").unwrap();
+        let path = make_page(&dir, "test.md", page)?;
+        set(&path, "path", "shared/b.md")?;
 
-        let text = read(&path);
+        let text = read(&path)?;
         assert!(text.contains("- path: shared/a.md\n"), "{text}");
         assert!(text.contains("\npath: shared/b.md\n"), "{text}");
+        Ok(())
     }
 }

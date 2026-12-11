@@ -1,8 +1,4 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
+//! `ZooKeeper` wiki CLI — manage `~/.zoo/wiki/` knowledge from the command line.
 
 mod aggregate;
 mod assets;
@@ -29,12 +25,14 @@ mod verify;
 mod wiki;
 
 use crate::report::ChangeKind;
-use clap::{Args, Parser, Subcommand};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use tempfile::TempDir;
+use zutil::cli::{
+    ArgSpec, CommandSpec, ErrorKind, Matches, OptSpec, ParseAction, ParseError,
+};
 use zwiki::document::PageDocument;
 
 /// Resolved wiki root — either a writable local directory or a read-only
@@ -293,41 +291,25 @@ fn resolve_wiki_root(
     Ok(WikiRoot::Temp(tmp))
 }
 
-#[derive(Parser)]
-#[command(
-    name = "zwiki",
-    about = "ZooKeeper wiki — manage ~/.zoo/wiki/ knowledge from the command line.",
-    disable_help_subcommand = true
-)]
 struct ZwikiArgs {
-    /// Wiki root directory, tar.gz path, or URL (default: ~/.zoo/wiki/)
-    #[arg(long, global = true)]
+    /// Wiki root directory, tar.gz path, or URL (default: `~/.zoo/wiki/`).
     root: Option<String>,
-
-    /// Output as JSON
-    #[arg(long, global = true)]
+    /// Output as JSON.
     json: bool,
-
-    #[command(subcommand)]
+    /// Matched subcommand, if any.
     command: Option<Command>,
 }
 
-#[derive(Subcommand)]
 enum ContradictionsCommand {
     /// List known contradictions across all wiki pages.
     List,
     /// Apply/record contradictions from stdin JSON.
-    ///
-    /// Reads a JSON array of contradiction pairs from stdin and records
-    /// the contradictions on both pages with a `timestamp` update.
     Apply(ContradictionsApplyArgs),
 }
 
 /// Record contradictions from stdin, with an optional change-log note.
-#[derive(Args)]
 pub struct ContradictionsApplyArgs {
-    /// Free-text note recorded in the change log
-    #[arg(long)]
+    /// Free-text note recorded in the change log.
     pub note: Option<String>,
 }
 
@@ -335,112 +317,76 @@ pub struct ContradictionsApplyArgs {
 // Page command family — show, set, unset, create, move
 // ---------------------------------------------------------------------------
 
-/// Show a wiki page (full content, property, outline, or backlinks)
-#[derive(Args)]
+/// Show a wiki page (full content, property, outline, or backlinks).
 pub struct PageShowArgs {
-    /// Wiki-relative page path
+    /// Wiki-relative page path.
     pub path: String,
-
-    /// Print only a specific frontmatter property
-    #[arg(long)]
+    /// Print only a specific frontmatter property.
     pub property: Option<String>,
-
-    /// Print heading tree (## headings only)
-    #[arg(long)]
+    /// Print heading tree (`##` headings only).
     pub outline: bool,
-
-    /// Show backlinks to this page
-    #[arg(long)]
+    /// Show backlinks to this page.
     pub backlinks: bool,
 }
 
-/// Set a frontmatter property on a page
-#[derive(Args)]
+/// Set a frontmatter property on a page.
 pub struct PageSetArgs {
-    /// Wiki-relative page path
+    /// Wiki-relative page path.
     pub path: String,
-
-    /// Property name (e.g. description, resource, tags)
+    /// Property name (e.g. `description`, `resource`, `tags`).
     pub prop: String,
-
-    /// Value to set
+    /// Value to set.
     pub value: Option<String>,
-
-    /// Free-text note recorded in the change log
-    #[arg(long)]
+    /// Free-text note recorded in the change log.
     pub note: Option<String>,
 }
 
-/// Delete a frontmatter property from a page
-#[derive(Args)]
+/// Delete a frontmatter property from a page.
 pub struct PageUnsetArgs {
-    /// Wiki-relative page path
+    /// Wiki-relative page path.
     pub path: String,
-    /// Property name to delete
+    /// Property name to delete.
     pub prop: String,
-
-    /// Free-text note recorded in the change log
-    #[arg(long)]
+    /// Free-text note recorded in the change log.
     pub note: Option<String>,
 }
 
-/// Create a new wiki page from template
-#[derive(Args)]
+/// Create a new wiki page from template.
 pub struct PageCreateArgs {
-    /// Domain: an existing wiki subdirectory (required)
-    #[arg(long)]
+    /// Domain: an existing wiki subdirectory (required).
     pub domain: String,
-
-    /// Page type: concept, entity, source, analysis, synthesis
-    #[arg(long)]
+    /// Page type: `concept`, `entity`, `source`, `analysis`, `synthesis`.
     pub r#type: String,
-
-    /// Page title
-    #[arg(long)]
+    /// Page title.
     pub title: String,
-
-    /// Custom filename slug (required for non-Latin titles)
-    #[arg(long)]
+    /// Custom filename slug (required for non-Latin titles).
     pub slug: Option<String>,
-
-    /// Source sub-type: adr, rfc, notes (required when --type=source)
-    #[arg(long)]
+    /// Source sub-type: `adr`, `rfc`, `notes` (required when `--type=source`).
     pub source_type: Option<String>,
-
-    /// Free-text note recorded in the change log
-    #[arg(long)]
+    /// Free-text note recorded in the change log.
     pub note: Option<String>,
 }
 
-/// Move / rename a wiki page
-#[derive(Args)]
+/// Move / rename a wiki page.
 pub struct PageMoveArgs {
-    /// Current wiki-relative page path
+    /// Current wiki-relative page path.
     pub old: String,
-    /// New wiki-relative page path
+    /// New wiki-relative page path.
     pub new: String,
-
-    /// Free-text note recorded in the change log
-    #[arg(long)]
+    /// Free-text note recorded in the change log.
     pub note: Option<String>,
 }
 
-#[derive(Subcommand)]
 enum PageCommand {
-    /// Display a wiki page (full content, or with --property/--outline/--backlinks)
+    /// Display a wiki page.
     Show(PageShowArgs),
-
-    /// Set a frontmatter property on a page
+    /// Set a frontmatter property on a page.
     Set(PageSetArgs),
-
-    /// Delete a frontmatter property from a page
+    /// Delete a frontmatter property from a page.
     Unset(PageUnsetArgs),
-
-    /// Create a new wiki page from template
+    /// Create a new wiki page from template.
     Create(PageCreateArgs),
-
-    /// Move / rename a wiki page, updating all references and index entries
-    #[command(name = "move")]
+    /// Move / rename a wiki page, updating all references and index entries.
     Move(PageMoveArgs),
 }
 
@@ -449,19 +395,15 @@ enum PageCommand {
 // ---------------------------------------------------------------------------
 
 /// Scaffold a new domain with the standard directory layout and index.
-#[derive(Args)]
 pub struct DomainCreateArgs {
-    /// Domain name (kebab-case, e.g. agent-design)
+    /// Domain name (kebab-case, e.g. `agent-design`).
     pub name: String,
-
-    /// Free-text note recorded in the change log
-    #[arg(long)]
+    /// Free-text note recorded in the change log.
     pub note: Option<String>,
 }
 
-#[derive(Subcommand)]
 enum DomainCommand {
-    /// Scaffold a new domain with the standard subdirectories and index.md
+    /// Scaffold a new domain with the standard subdirectories and `index.md`.
     Create(DomainCreateArgs),
 }
 
@@ -469,150 +411,483 @@ enum DomainCommand {
 // Top-level command enum
 // ---------------------------------------------------------------------------
 
-#[derive(Subcommand)]
 enum Command {
-    /// Run all health and lint checks
+    /// Run all health and lint checks.
     Check,
-
-    /// Print an embedded page template to stdout
-    Template {
-        /// Template type: concept, entity, source, analysis, synthesis
-        r#type: String,
-    },
-
-    /// Print the embedded OKF schema document (SCHEMA.md) to stdout
+    /// Print an embedded page template to stdout.
+    Template { r#type: String },
+    /// Print the embedded OKF schema document (`SCHEMA.md`) to stdout.
     Schema,
-
-    /// Read a wiki page or manage page properties
-    #[command(subcommand)]
+    /// Read a wiki page or manage page properties.
     Page(PageCommand),
-
-    /// Scaffold and manage wiki domains
-    #[command(subcommand)]
+    /// Scaffold and manage wiki domains.
     Domain(DomainCommand),
-
-    /// Bundle distribution commands
-    #[command(subcommand)]
+    /// Bundle distribution commands.
     Bundle(bundle::BundleCommand),
-
-    /// Search wiki pages for a query
+    /// Search wiki pages for a query.
     Search {
-        /// Literal substring to search for
         query: String,
-
-        /// Filter by page type (concept, entity, source, analysis, synthesis)
-        #[arg(long)]
         r#type: Option<String>,
-
-        /// Filter by tag (case-insensitive substring match)
-        #[arg(long)]
         tag: Option<String>,
-
-        /// Filter by top-level domain (e.g. autoresearch, shared)
-        #[arg(long)]
         domain: Option<String>,
     },
-
-    /// List wiki pages with optional field-based filters
-    List {
-        /// Filter by page type (substring, case-insensitive)
-        #[arg(long)]
-        r#type: Option<String>,
-
-        /// Filter by tag (case-insensitive substring match)
-        #[arg(long)]
-        tag: Option<String>,
-
-        /// Filter by top-level domain (e.g. autoresearch, shared)
-        #[arg(long)]
-        domain: Option<String>,
-    },
-
-    /// Show wiki health overview with optional slice filters
+    /// List wiki pages with optional field-based filters.
+    List { r#type: Option<String>, tag: Option<String>, domain: Option<String> },
+    /// Show wiki health overview with optional slice filters.
     Status {
-        /// Slice by page type (substring, case-insensitive)
-        #[arg(long)]
         r#type: Option<String>,
-
-        /// Slice by tag (case-insensitive substring match)
-        #[arg(long)]
         tag: Option<String>,
-
-        /// Slice by top-level domain (e.g. autoresearch, shared)
-        #[arg(long)]
         domain: Option<String>,
     },
-
-    /// Check which derived pages have stale sources
-    Verify {
-        /// Filter by top-level domain (e.g. autoresearch, shared)
-        #[arg(long)]
-        domain: Option<String>,
-    },
-
-    /// List all tags with page counts
-    Tags {
-        /// Filter by page type (substring, case-insensitive)
-        #[arg(long)]
-        r#type: Option<String>,
-
-        /// Filter by top-level domain (e.g. autoresearch, shared)
-        #[arg(long)]
-        domain: Option<String>,
-    },
-
-    /// List all page types with page counts
-    Types {
-        /// Filter by tag (case-insensitive substring match)
-        #[arg(long)]
-        tag: Option<String>,
-
-        /// Filter by top-level domain (e.g. autoresearch, shared)
-        #[arg(long)]
-        domain: Option<String>,
-    },
-
-    /// List all domains with page counts
-    Domains {
-        /// Filter by page type (substring, case-insensitive)
-        #[arg(long)]
-        r#type: Option<String>,
-
-        /// Filter by tag (case-insensitive substring match)
-        #[arg(long)]
-        tag: Option<String>,
-    },
-
-    /// Record a supersede relationship between two pages
-    Supersede {
-        /// Wiki-relative path of the superseded (old) page
-        #[arg(long)]
-        old: String,
-
-        /// Wiki-relative path of the superseding (new) page
-        #[arg(long)]
-        new: String,
-
-        /// Reason for the supersede relationship
-        #[arg(long)]
-        reason: String,
-
-        /// Free-text note recorded in the change log
-        #[arg(long)]
-        note: Option<String>,
-    },
-
-    /// Find and manage contradictory claims between wiki pages
-    #[command(subcommand)]
+    /// Check which derived pages have stale sources.
+    Verify { domain: Option<String> },
+    /// List all tags with page counts.
+    Tags { r#type: Option<String>, domain: Option<String> },
+    /// List all page types with page counts.
+    Types { tag: Option<String>, domain: Option<String> },
+    /// List all domains with page counts.
+    Domains { r#type: Option<String>, tag: Option<String> },
+    /// Record a supersede relationship between two pages.
+    Supersede { old: String, new: String, reason: String, note: Option<String> },
+    /// Find and manage contradictory claims between wiki pages.
     Contradictions(ContradictionsCommand),
 }
 
-fn main() {
-    let args = ZwikiArgs::parse();
-    dispatch(args);
+/// Build the `zwiki` CLI specification.
+#[must_use]
+fn build_cli() -> CommandSpec {
+    let mut cmds = vec![
+        CommandSpec::new("check").about("Run all health and lint checks"),
+        CommandSpec::new("template")
+            .about("Print an embedded page template to stdout")
+            .arg(ArgSpec::required(
+                "type",
+                "Template type: concept, entity, source, analysis, synthesis",
+            )),
+        CommandSpec::new("schema").about(
+            "Print the embedded OKF schema document (SCHEMA.md) to stdout",
+        ),
+        build_page_cli(),
+        build_domain_cli(),
+        bundle::args::bundle_command_spec(),
+    ];
+    cmds.extend(build_query_and_mutation_cli());
+    cmds.push(build_contradictions_cli());
+    CommandSpec::new("zwiki")
+        .about("ZooKeeper wiki — manage ~/.zoo/wiki/ knowledge from the command line.")
+        .options([
+            OptSpec::opt(
+                "root",
+                None,
+                "Wiki root directory, tar.gz path, or URL (default: ~/.zoo/wiki/)",
+            )
+            .global(),
+            OptSpec::flag("json", None, "Output as JSON").global(),
+        ])
+        .subcommands(cmds)
 }
 
-fn dispatch(args: ZwikiArgs) {
+/// Build the search, listing, status, verify, aggregate, and supersede commands.
+fn build_query_and_mutation_cli() -> [CommandSpec; 8] {
+    let opt_type = |help: &'static str| OptSpec::opt("type", None, help);
+    let opt_tag = || {
+        OptSpec::opt(
+            "tag",
+            None,
+            "Filter by tag (case-insensitive substring match)",
+        )
+    };
+    let opt_domain = || {
+        OptSpec::opt(
+            "domain",
+            None,
+            "Filter by top-level domain (e.g. autoresearch, shared)",
+        )
+    };
+    [
+        CommandSpec::new("search")
+            .about("Search wiki pages for a query")
+            .arg(ArgSpec::required("query", "Literal substring to search for"))
+            .options([
+                opt_type(
+                    "Filter by page type (concept, entity, source, analysis, synthesis)",
+                ),
+                opt_tag(),
+                opt_domain(),
+            ]),
+        CommandSpec::new("list")
+            .about("List wiki pages with optional field-based filters")
+            .options([
+                opt_type("Filter by page type (substring, case-insensitive)"),
+                opt_tag(),
+                opt_domain(),
+            ]),
+        CommandSpec::new("status")
+            .about("Show wiki health overview with optional slice filters")
+            .options([
+                opt_type("Slice by page type (substring, case-insensitive)"),
+                OptSpec::opt(
+                    "tag",
+                    None,
+                    "Slice by tag (case-insensitive substring match)",
+                ),
+                OptSpec::opt(
+                    "domain",
+                    None,
+                    "Slice by top-level domain (e.g. autoresearch, shared)",
+                ),
+            ]),
+        CommandSpec::new("verify")
+            .about("Check which derived pages have stale sources")
+            .option(opt_domain()),
+        CommandSpec::new("tags")
+            .about("List all tags with page counts")
+            .options([
+                opt_type("Filter by page type (substring, case-insensitive)"),
+                opt_domain(),
+            ]),
+        CommandSpec::new("types")
+            .about("List all page types with page counts")
+            .options([opt_tag(), opt_domain()]),
+        CommandSpec::new("domains")
+            .about("List all domains with page counts")
+            .options([
+                opt_type("Filter by page type (substring, case-insensitive)"),
+                opt_tag(),
+            ]),
+        CommandSpec::new("supersede")
+            .about("Record a supersede relationship between two pages")
+            .options([
+                OptSpec::opt(
+                    "old",
+                    None,
+                    "Wiki-relative path of the superseded (old) page",
+                )
+                .required(),
+                OptSpec::opt(
+                    "new",
+                    None,
+                    "Wiki-relative path of the superseding (new) page",
+                )
+                .required(),
+                OptSpec::opt(
+                    "reason",
+                    None,
+                    "Reason for the supersede relationship",
+                )
+                .required(),
+                OptSpec::opt(
+                    "note",
+                    None,
+                    "Free-text note recorded in the change log",
+                ),
+            ]),
+    ]
+}
+
+/// Build the `zwiki page` command group specification.
+fn build_page_cli() -> CommandSpec {
+    let opt_note = || {
+        OptSpec::opt("note", None, "Free-text note recorded in the change log")
+    };
+    CommandSpec::new("page")
+        .about("Read a wiki page or manage page properties")
+        .require_subcommand(true)
+        .subcommands([
+            CommandSpec::new("show")
+                .about(
+                    "Display a wiki page (full content, or with --property/--outline/--backlinks)",
+                )
+                .arg(ArgSpec::required("path", "Wiki-relative page path"))
+                .options([
+                    OptSpec::opt(
+                        "property",
+                        None,
+                        "Print only a specific frontmatter property",
+                    ),
+                    OptSpec::flag(
+                        "outline",
+                        None,
+                        "Print heading tree (## headings only)",
+                    ),
+                    OptSpec::flag(
+                        "backlinks",
+                        None,
+                        "Show backlinks to this page",
+                    ),
+                ]),
+            CommandSpec::new("set")
+                .about("Set a frontmatter property on a page")
+                .arg(ArgSpec::required("path", "Wiki-relative page path"))
+                .arg(ArgSpec::required(
+                    "prop",
+                    "Property name (e.g. description, resource, tags)",
+                ))
+                .arg(ArgSpec::optional("value", "Value to set"))
+                .option(opt_note()),
+            CommandSpec::new("unset")
+                .about("Delete a frontmatter property from a page")
+                .arg(ArgSpec::required("path", "Wiki-relative page path"))
+                .arg(ArgSpec::required("prop", "Property name to delete"))
+                .option(opt_note()),
+            CommandSpec::new("create")
+                .about("Create a new wiki page from template")
+                .options([
+                    OptSpec::opt(
+                        "domain",
+                        None,
+                        "Domain: an existing wiki subdirectory (required)",
+                    )
+                    .required(),
+                    OptSpec::opt(
+                        "type",
+                        None,
+                        "Page type: concept, entity, source, analysis, synthesis",
+                    )
+                    .required(),
+                    OptSpec::opt("title", None, "Page title").required(),
+                    OptSpec::opt(
+                        "slug",
+                        None,
+                        "Custom filename slug (required for non-Latin titles)",
+                    ),
+                    OptSpec::opt(
+                        "source-type",
+                        None,
+                        "Source sub-type: adr, rfc, notes (required when --type=source)",
+                    ),
+                    opt_note(),
+                ]),
+            CommandSpec::new("move")
+                .about(
+                    "Move / rename a wiki page, updating all references and index entries",
+                )
+                .arg(ArgSpec::required("old", "Current wiki-relative page path"))
+                .arg(ArgSpec::required("new", "New wiki-relative page path"))
+                .option(opt_note()),
+        ])
+}
+
+/// Build the `zwiki domain` command group specification.
+fn build_domain_cli() -> CommandSpec {
+    CommandSpec::new("domain")
+        .about("Scaffold and manage wiki domains")
+        .require_subcommand(true)
+        .subcommand(
+            CommandSpec::new("create")
+                .about(
+                    "Scaffold a new domain with the standard subdirectories and index.md",
+                )
+                .arg(ArgSpec::required(
+                    "name",
+                    "Domain name (kebab-case, e.g. agent-design)",
+                ))
+                .option(OptSpec::opt(
+                    "note",
+                    None,
+                    "Free-text note recorded in the change log",
+                )),
+        )
+}
+
+/// Build the `zwiki contradictions` command group specification.
+fn build_contradictions_cli() -> CommandSpec {
+    CommandSpec::new("contradictions")
+        .about("Find and manage contradictory claims between wiki pages")
+        .require_subcommand(true)
+        .subcommands([
+            CommandSpec::new("list")
+                .about("List known contradictions across all wiki pages"),
+            CommandSpec::new("apply")
+                .about("Apply/record contradictions from stdin JSON")
+                .option(OptSpec::opt(
+                    "note",
+                    None,
+                    "Free-text note recorded in the change log",
+                )),
+        ])
+}
+
+impl ZwikiArgs {
+    /// Convert top-level [`Matches`] into typed [`ZwikiArgs`].
+    fn from_matches(matches: &Matches) -> Result<Self, ParseError> {
+        let root = matches.opt("root").map(str::to_string);
+        let json = matches.flag("json");
+        let command = match matches.subcommand() {
+            None => None,
+            Some((name, sub)) => Some(Command::from_matches(name, sub)?),
+        };
+        Ok(Self { root, json, command })
+    }
+}
+
+fn require_subcommand<'a>(
+    matches: &'a Matches,
+    parent: &str,
+) -> Result<(&'a str, &'a Matches), ParseError> {
+    matches.subcommand().ok_or_else(|| {
+        ParseError::new(
+            ErrorKind::MissingSubcommand,
+            format!("missing required subcommand for '{parent}'"),
+        )
+    })
+}
+
+fn unknown_subcommand(other: &str) -> ParseError {
+    ParseError::new(
+        ErrorKind::UnknownSubcommand,
+        format!("unknown subcommand '{other}'"),
+    )
+}
+
+impl Command {
+    /// Convert a matched subcommand name and [`Matches`] into [`Command`].
+    fn from_matches(name: &str, sub: &Matches) -> Result<Self, ParseError> {
+        match name {
+            "check" => Ok(Self::Check),
+            "template" => {
+                Ok(Self::Template { r#type: sub.req("type")?.to_string() })
+            }
+            "schema" => Ok(Self::Schema),
+            "page" => Ok(Self::Page(PageCommand::from_matches(sub)?)),
+            "domain" => Ok(Self::Domain(DomainCommand::from_matches(sub)?)),
+            "bundle" => {
+                Ok(Self::Bundle(bundle::BundleCommand::from_matches(sub)?))
+            }
+            "search" => Ok(Self::Search {
+                query: sub.req("query")?.to_string(),
+                r#type: sub.opt("type").map(str::to_string),
+                tag: sub.opt("tag").map(str::to_string),
+                domain: sub.opt("domain").map(str::to_string),
+            }),
+            "list" => Ok(Self::List {
+                r#type: sub.opt("type").map(str::to_string),
+                tag: sub.opt("tag").map(str::to_string),
+                domain: sub.opt("domain").map(str::to_string),
+            }),
+            "status" => Ok(Self::Status {
+                r#type: sub.opt("type").map(str::to_string),
+                tag: sub.opt("tag").map(str::to_string),
+                domain: sub.opt("domain").map(str::to_string),
+            }),
+            "verify" => Ok(Self::Verify {
+                domain: sub.opt("domain").map(str::to_string),
+            }),
+            "tags" => Ok(Self::Tags {
+                r#type: sub.opt("type").map(str::to_string),
+                domain: sub.opt("domain").map(str::to_string),
+            }),
+            "types" => Ok(Self::Types {
+                tag: sub.opt("tag").map(str::to_string),
+                domain: sub.opt("domain").map(str::to_string),
+            }),
+            "domains" => Ok(Self::Domains {
+                r#type: sub.opt("type").map(str::to_string),
+                tag: sub.opt("tag").map(str::to_string),
+            }),
+            "supersede" => Ok(Self::Supersede {
+                old: sub.req("old")?.to_string(),
+                new: sub.req("new")?.to_string(),
+                reason: sub.req("reason")?.to_string(),
+                note: sub.opt("note").map(str::to_string),
+            }),
+            "contradictions" => Ok(Self::Contradictions(
+                ContradictionsCommand::from_matches(sub)?,
+            )),
+            other => Err(unknown_subcommand(other)),
+        }
+    }
+}
+
+impl PageCommand {
+    fn from_matches(matches: &Matches) -> Result<Self, ParseError> {
+        let (name, sub) = require_subcommand(matches, "page")?;
+        match name {
+            "show" => Ok(Self::Show(PageShowArgs {
+                path: sub.req("path")?.to_string(),
+                property: sub.opt("property").map(str::to_string),
+                outline: sub.flag("outline"),
+                backlinks: sub.flag("backlinks"),
+            })),
+            "set" => Ok(Self::Set(PageSetArgs {
+                path: sub.req("path")?.to_string(),
+                prop: sub.req("prop")?.to_string(),
+                value: sub.opt("value").map(str::to_string),
+                note: sub.opt("note").map(str::to_string),
+            })),
+            "unset" => Ok(Self::Unset(PageUnsetArgs {
+                path: sub.req("path")?.to_string(),
+                prop: sub.req("prop")?.to_string(),
+                note: sub.opt("note").map(str::to_string),
+            })),
+            "create" => Ok(Self::Create(PageCreateArgs {
+                domain: sub.req("domain")?.to_string(),
+                r#type: sub.req("type")?.to_string(),
+                title: sub.req("title")?.to_string(),
+                slug: sub.opt("slug").map(str::to_string),
+                source_type: sub.opt("source-type").map(str::to_string),
+                note: sub.opt("note").map(str::to_string),
+            })),
+            "move" => Ok(Self::Move(PageMoveArgs {
+                old: sub.req("old")?.to_string(),
+                new: sub.req("new")?.to_string(),
+                note: sub.opt("note").map(str::to_string),
+            })),
+            other => Err(unknown_subcommand(other)),
+        }
+    }
+}
+
+impl DomainCommand {
+    fn from_matches(matches: &Matches) -> Result<Self, ParseError> {
+        let (name, sub) = require_subcommand(matches, "domain")?;
+        match name {
+            "create" => Ok(Self::Create(DomainCreateArgs {
+                name: sub.req("name")?.to_string(),
+                note: sub.opt("note").map(str::to_string),
+            })),
+            other => Err(unknown_subcommand(other)),
+        }
+    }
+}
+
+impl ContradictionsCommand {
+    fn from_matches(matches: &Matches) -> Result<Self, ParseError> {
+        let (name, sub) = require_subcommand(matches, "contradictions")?;
+        match name {
+            "list" => Ok(Self::List),
+            "apply" => Ok(Self::Apply(ContradictionsApplyArgs {
+                note: sub.opt("note").map(str::to_string),
+            })),
+            other => Err(unknown_subcommand(other)),
+        }
+    }
+}
+
+fn main() {
+    let cli = build_cli();
+    let matches = match cli.parse_env() {
+        Ok(ParseAction::Parsed(m)) => m,
+        Ok(ParseAction::Help(text) | ParseAction::Version(text)) => {
+            print_stdout(text);
+            return;
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            process::exit(2);
+        }
+    };
+    let args = match ZwikiArgs::from_matches(&matches) {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("{err}");
+            process::exit(2);
+        }
+    };
+    dispatch(&cli, args);
+}
+
+fn dispatch(cli: &CommandSpec, args: ZwikiArgs) {
     let use_json = args.json;
 
     // Write commands must name their target explicitly.  This check runs
@@ -628,9 +903,7 @@ fn dispatch(args: ZwikiArgs) {
         );
         if use_json {
             let output = serde_json::json!({"status": "error", "error": msg});
-            crate::print_stdout_line(
-                serde_json::to_string_pretty(&output).unwrap(),
-            );
+            print_json(&output);
         } else {
             eprintln!("错误: {msg}");
         }
@@ -642,9 +915,7 @@ fn dispatch(args: ZwikiArgs) {
         Err(e) => {
             if use_json {
                 let output = serde_json::json!({"status": "error", "error": e});
-                crate::print_stdout_line(
-                    serde_json::to_string_pretty(&output).unwrap(),
-                );
+                print_json(&output);
             } else {
                 eprintln!("{e}");
             }
@@ -654,10 +925,7 @@ fn dispatch(args: ZwikiArgs) {
 
     match args.command {
         None => {
-            use clap::CommandFactory;
-            let mut cmd = ZwikiArgs::command();
-            let _ = cmd.print_help();
-            crate::print_stdout_line("");
+            print_stdout(cli.render_help());
             process::exit(1);
         }
         Some(Command::Check) => {
@@ -703,7 +971,7 @@ fn dispatch(args: ZwikiArgs) {
                 args.json,
             );
         }
-        ref cmd => dispatch_tail(&wiki_root, &args, cmd.as_ref().unwrap()),
+        Some(ref cmd) => dispatch_tail(&wiki_root, &args, cmd),
     }
 }
 
@@ -737,6 +1005,13 @@ pub(crate) fn print_stdout_line(text: impl std::fmt::Display) {
     finish_stdout(writeln!(handle, "{text}").and_then(|()| handle.flush()));
 }
 
+/// Serialize `value` as pretty-printed JSON and write it to stdout.
+pub(crate) fn print_json(value: &serde_json::Value) {
+    let text = serde_json::to_string_pretty(value)
+        .unwrap_or_else(|_| value.to_string());
+    print_stdout_line(text);
+}
+
 /// Print an embedded page template to stdout.
 fn cmd_template(page_type: &str, json: bool) {
     if let Some(content) = assets::template(page_type) {
@@ -745,9 +1020,7 @@ fn cmd_template(page_type: &str, json: bool) {
                 "type": page_type,
                 "content": content,
             });
-            crate::print_stdout_line(
-                serde_json::to_string_pretty(&output).unwrap(),
-            );
+            print_json(&output);
         } else {
             print_stdout(content);
         }
@@ -756,9 +1029,7 @@ fn cmd_template(page_type: &str, json: bool) {
         let msg = format!("未知的模板类型: {page_type} — 有效类型: {valid}");
         if json {
             let output = serde_json::json!({"status": "error", "error": msg});
-            crate::print_stdout_line(
-                serde_json::to_string_pretty(&output).unwrap(),
-            );
+            print_json(&output);
         } else {
             eprintln!("错误: {msg}");
         }
@@ -770,9 +1041,7 @@ fn cmd_template(page_type: &str, json: bool) {
 fn cmd_schema(json: bool) {
     if json {
         let output = serde_json::json!({"content": assets::SCHEMA});
-        crate::print_stdout_line(
-            serde_json::to_string_pretty(&output).unwrap(),
-        );
+        print_json(&output);
     } else {
         print_stdout(assets::SCHEMA);
     }
@@ -925,9 +1194,7 @@ fn cmd_move(
                     "updated_indexes": result.updated_indexes,
                     "backlinks_synced": result.backlinks_synced,
                 });
-                crate::print_stdout_line(
-                    serde_json::to_string_pretty(&output).unwrap(),
-                );
+                print_json(&output);
             } else {
                 crate::print_stdout_line(format!("已移动: {}", result.moved));
                 if !result.updated_refs.is_empty() {
@@ -1181,8 +1448,7 @@ fn run_check(
 /// reads only the error stream still sees it.
 fn print_report(report: &report::Report, json_mode: bool) {
     if json_mode {
-        let document = serde_json::to_string_pretty(&report.to_json()).unwrap();
-        crate::print_stdout_line(document);
+        print_json(&report.to_json());
     } else {
         crate::print_stdout_line(report::text::render(report));
     }
@@ -1231,6 +1497,14 @@ struct CheckWriteError {
     /// Failure that stopped the write.
     message: String,
 }
+
+impl std::fmt::Display for CheckWriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CheckWriteError {}
 
 /// Apply the automatic writes a writable bundle source accepts, then reload
 /// the pages.
@@ -1622,9 +1896,7 @@ fn cmd_page_show(
                 );
             }
             let out = serde_json::json!({"total_pages": total, "pages_with_backlinks": with_bl, "backlinks": map});
-            crate::print_stdout_line(
-                serde_json::to_string_pretty(&out).unwrap(),
-            );
+            print_json(&out);
         } else {
             // Compact single-page view — not the full-wiki report frame.
             let title = page_title(path, root);
@@ -1891,57 +2163,177 @@ fn cmd_aggregate(
 }
 
 #[cfg(test)]
+impl ZwikiArgs {
+    /// Parse a `["zwiki", ...]` argument list in tests using `zutil::cli`.
+    fn try_parse_from<I, S>(args: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut iter = args.into_iter();
+        let first = iter.next();
+        let rest: Vec<String> = match first {
+            Some(ref s) if s.as_ref() == "zwiki" => {
+                iter.map(|a| a.as_ref().to_string()).collect()
+            }
+            Some(s) => std::iter::once(s.as_ref().to_string())
+                .chain(iter.map(|a| a.as_ref().to_string()))
+                .collect(),
+            None => Vec::new(),
+        };
+        match build_cli().parse(rest).map_err(|e| e.to_string())? {
+            ParseAction::Parsed(m) => {
+                Self::from_matches(&m).map_err(|e| e.to_string())
+            }
+            ParseAction::Help(h) | ParseAction::Version(h) => Err(h),
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::bundle::testutil::temp_dir;
+    use ztest::TestResult;
+
+    #[test]
+    fn test_cli_spec_covers_all_26_leaves_and_exit_semantics() -> TestResult {
+        // Count all leaf commands recursively: expect 11 + 5 + 1 + 7 + 2 = 26.
+        fn count_leaves(cmd: &CommandSpec) -> usize {
+            if cmd.subcommands.is_empty() {
+                1
+            } else {
+                cmd.subcommands.iter().map(count_leaves).sum()
+            }
+        }
+        let cli = build_cli();
+        assert_eq!(count_leaves(&cli), 26);
+
+        // --help and -h return Help action.
+        assert!(matches!(cli.parse(["--help"])?, ParseAction::Help(_)));
+        assert!(matches!(cli.parse(["-h"])?, ParseAction::Help(_)));
+
+        // Empty args parse with no subcommand (caller prints help & exit(1)).
+        let ParseAction::Parsed(empty) = cli.parse::<[&str; 0], &str>([])?
+        else {
+            return Err("expected Parsed for empty args".into());
+        };
+        assert!(empty.subcommand().is_none());
+
+        // Unknown subcommand / missing required subcommand return Err.
+        assert_eq!(
+            cli.parse(["bogus"]).err().ok_or("expected error")?.kind(),
+            ErrorKind::UnknownSubcommand
+        );
+        assert_eq!(
+            cli.parse(["page"]).err().ok_or("expected error")?.kind(),
+            ErrorKind::MissingSubcommand
+        );
+
+        // Positional-independent global --root and --json with nested move.
+        let ParseAction::Parsed(m_move) = cli.parse([
+            "page", "move", "a.md", "b.md", "--root", "/w", "--json",
+        ])?
+        else {
+            return Err("expected Parsed".into());
+        };
+        let args_move = ZwikiArgs::from_matches(&m_move)?;
+        assert_eq!(args_move.root.as_deref(), Some("/w"));
+        assert!(args_move.json);
+        assert!(matches!(
+            args_move.command,
+            Some(Command::Page(PageCommand::Move(_)))
+        ));
+
+        // Optional value in `page set`.
+        let args_set_no_val = ZwikiArgs::try_parse_from([
+            "zwiki", "page", "set", "a.md", "status",
+        ])?;
+        assert!(matches!(
+            args_set_no_val.command,
+            Some(Command::Page(PageCommand::Set(PageSetArgs {
+                value: None,
+                ..
+            })))
+        ));
+
+        // `template`, `domain create`, `contradictions list/apply`.
+        assert!(matches!(
+            ZwikiArgs::try_parse_from(["zwiki", "template", "concept"])?
+                .command,
+            Some(Command::Template { .. })
+        ));
+        assert!(matches!(
+            ZwikiArgs::try_parse_from(["zwiki", "domain", "create", "d"])?
+                .command,
+            Some(Command::Domain(DomainCommand::Create(_)))
+        ));
+        assert!(matches!(
+            ZwikiArgs::try_parse_from(["zwiki", "contradictions", "list"])?
+                .command,
+            Some(Command::Contradictions(ContradictionsCommand::List))
+        ));
+        assert!(matches!(
+            ZwikiArgs::try_parse_from([
+                "zwiki",
+                "contradictions",
+                "apply",
+                "--note",
+                "n",
+            ])?
+            .command,
+            Some(Command::Contradictions(ContradictionsCommand::Apply(_)))
+        ));
+        Ok(())
+    }
 
     #[test]
     fn test_help_exits_ok() {
         let result = ZwikiArgs::try_parse_from(["zwiki", "--help"]);
-        // --help short-circuits with an error that clap handles
         assert!(result.is_err());
     }
 
     #[test]
-    fn test_no_subcommand_shows_help() {
-        let result = ZwikiArgs::try_parse_from(["zwiki"]);
-        assert!(result.is_ok());
-        let args = result.unwrap();
+    fn test_no_subcommand_shows_help() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki"])?;
         assert!(args.command.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_check_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "check"]).unwrap();
+    fn test_check_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "check"])?;
         assert!(matches!(args.command, Some(Command::Check)));
+        Ok(())
     }
 
     #[test]
-    fn test_check_requires_no_args() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "check"]).unwrap();
+    fn test_check_requires_no_args() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "check"])?;
         assert!(matches!(args.command, Some(Command::Check)));
+        Ok(())
     }
 
     #[test]
-    fn test_check_with_root_before() {
+    fn test_check_with_root_before() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--root", "./wiki", "check"])
-                .unwrap();
+            ZwikiArgs::try_parse_from(["zwiki", "--root", "./wiki", "check"])?;
         assert_eq!(args.root, Some("./wiki".to_string()));
         assert!(matches!(args.command, Some(Command::Check)));
+        Ok(())
     }
 
     #[test]
-    fn test_check_with_root_after() {
+    fn test_check_with_root_after() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "check", "--root", "./wiki"])
-                .unwrap();
+            ZwikiArgs::try_parse_from(["zwiki", "check", "--root", "./wiki"])?;
         assert_eq!(args.root, Some("./wiki".to_string()));
         assert!(matches!(args.command, Some(Command::Check)));
+        Ok(())
     }
 
     #[test]
-    fn test_write_command_desc_classifies_commands() {
+    fn test_write_command_desc_classifies_commands() -> TestResult {
         let cases: &[(&[&str], bool)] = &[
             (&["zwiki", "check"], false),
             (&["zwiki", "page", "show", "a.md"], false),
@@ -1974,39 +2366,36 @@ mod tests {
             (&["zwiki", "bundle", "list"], false),
         ];
         for (argv, expect_write) in cases {
-            let args = ZwikiArgs::try_parse_from(*argv).unwrap();
+            let args = ZwikiArgs::try_parse_from(*argv)?;
             let is_write =
                 args.command.as_ref().and_then(write_command_desc).is_some();
             assert_eq!(is_write, *expect_write, "argv: {argv:?}");
         }
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_path_helpers() {
-        let base = temp_dir("bundle_helpers");
+    fn test_bundle_path_helpers() -> TestResult {
+        let base = temp_dir("bundle_helpers")?;
         let store = base.join("store");
         let bundle_root = store.join("myteam");
-        std::fs::create_dir_all(&bundle_root).unwrap();
-        std::fs::write(bundle_root.join("bundle.toml"), ".").unwrap();
-        std::fs::write(store.join("zwiki.lock"), "").unwrap();
+        std::fs::create_dir_all(&bundle_root)?;
+        std::fs::write(bundle_root.join("bundle.toml"), ".")?;
+        std::fs::write(store.join("zwiki.lock"), "")?;
 
-        // A nested directory inside the bundle is owned by it.
         let nested = bundle_root.join("concepts");
-        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&nested)?;
         assert_eq!(wiki::installed_bundle(&nested), Some("myteam".to_string()));
         assert_eq!(
             wiki::installed_bundle(&bundle_root),
             Some("myteam".to_string())
         );
-        // The store root itself has no owning bundle.
         assert_eq!(wiki::installed_bundle(&store), None);
-        // A standalone bundle source (no store ancestor) is writable.
         let source = base.join("source");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("bundle.toml"), ".").unwrap();
+        std::fs::create_dir_all(&source)?;
+        std::fs::write(source.join("bundle.toml"), ".")?;
         assert_eq!(wiki::installed_bundle(&source), None);
 
-        // A page below a bundle directory is detected by probe.
         assert_eq!(
             wiki::bundle_on_path(&store, "myteam/concepts/page.md"),
             Some("myteam".to_string())
@@ -2016,6 +2405,7 @@ mod tests {
             Some("myteam".to_string())
         );
         assert_eq!(wiki::bundle_on_path(&source, "concepts/page.md"), None);
+        Ok(())
     }
 
     #[test]
@@ -2036,27 +2426,25 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_page_show_parses() {
+    fn test_page_show_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
             "show",
             "concepts/npc.md",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Show(ref s))) => {
-                assert_eq!(s.path, "concepts/npc.md");
-                assert!(!s.outline);
-                assert!(!s.backlinks);
-                assert!(s.property.is_none());
-            }
-            _ => panic!("expected Page::Show"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Show(ref s))) = args.command else {
+            return Err("expected Page::Show".into());
+        };
+        assert_eq!(s.path, "concepts/npc.md");
+        assert!(!s.outline);
+        assert!(!s.backlinks);
+        assert!(s.property.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_page_show_with_property_parses() {
+    fn test_page_show_with_property_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
@@ -2064,54 +2452,48 @@ mod tests {
             "concepts/npc.md",
             "--property",
             "status",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Show(ref s))) => {
-                assert_eq!(s.property, Some("status".to_string()));
-            }
-            _ => panic!("expected Page::Show"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Show(ref s))) = args.command else {
+            return Err("expected Page::Show".into());
+        };
+        assert_eq!(s.property, Some("status".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_page_show_with_outline_parses() {
+    fn test_page_show_with_outline_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
             "show",
             "concepts/npc.md",
             "--outline",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Show(ref s))) => {
-                assert!(s.outline);
-            }
-            _ => panic!("expected Page::Show with outline"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Show(ref s))) = args.command else {
+            return Err("expected Page::Show with outline".into());
+        };
+        assert!(s.outline);
+        Ok(())
     }
 
     #[test]
-    fn test_page_show_with_backlinks_parses() {
+    fn test_page_show_with_backlinks_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
             "show",
             "concepts/npc.md",
             "--backlinks",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Show(ref s))) => {
-                assert!(s.backlinks);
-            }
-            _ => panic!("expected Page::Show with backlinks"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Show(ref s))) = args.command else {
+            return Err("expected Page::Show with backlinks".into());
+        };
+        assert!(s.backlinks);
+        Ok(())
     }
 
     #[test]
-    fn test_page_show_with_root_before() {
+    fn test_page_show_with_root_before() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "--root",
@@ -2119,15 +2501,13 @@ mod tests {
             "page",
             "show",
             "concepts/npc.md",
-        ])
-        .unwrap();
+        ])?;
         assert_eq!(args.root, Some("./wiki".to_string()));
-        match args.command {
-            Some(Command::Page(PageCommand::Show(ref s))) => {
-                assert_eq!(s.path, "concepts/npc.md");
-            }
-            _ => panic!("expected Page::Show"),
-        }
+        let Some(Command::Page(PageCommand::Show(ref s))) = args.command else {
+            return Err("expected Page::Show".into());
+        };
+        assert_eq!(s.path, "concepts/npc.md");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2135,7 +2515,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_page_set_parses() {
+    fn test_page_set_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
@@ -2143,16 +2523,14 @@ mod tests {
             "concepts/npc.md",
             "description",
             "new summary",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Set(ref a))) => {
-                assert_eq!(a.path, "concepts/npc.md");
-                assert_eq!(a.prop, "description");
-                assert_eq!(a.value, Some("new summary".to_string()));
-            }
-            _ => panic!("expected Page::Set"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Set(ref a))) = args.command else {
+            return Err("expected Page::Set".into());
+        };
+        assert_eq!(a.path, "concepts/npc.md");
+        assert_eq!(a.prop, "description");
+        assert_eq!(a.value, Some("new summary".to_string()));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2160,22 +2538,21 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_page_unset_parses() {
+    fn test_page_unset_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
             "unset",
             "concepts/npc.md",
             "description",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Unset(ref a))) => {
-                assert_eq!(a.path, "concepts/npc.md");
-                assert_eq!(a.prop, "description");
-            }
-            _ => panic!("expected Page::Unset"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Unset(ref a))) = args.command
+        else {
+            return Err("expected Page::Unset".into());
+        };
+        assert_eq!(a.path, "concepts/npc.md");
+        assert_eq!(a.prop, "description");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2183,7 +2560,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_page_create_parses() {
+    fn test_page_create_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
@@ -2194,20 +2571,19 @@ mod tests {
             "Test Page",
             "--domain",
             "autoresearch",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Create(ref a))) => {
-                assert_eq!(a.domain, "autoresearch");
-                assert_eq!(a.r#type, "concept");
-                assert_eq!(a.title, "Test Page");
-            }
-            _ => panic!("expected Page::Create"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Create(ref a))) = args.command
+        else {
+            return Err("expected Page::Create".into());
+        };
+        assert_eq!(a.domain, "autoresearch");
+        assert_eq!(a.r#type, "concept");
+        assert_eq!(a.title, "Test Page");
+        Ok(())
     }
 
     #[test]
-    fn test_page_create_with_slug_parses() {
+    fn test_page_create_with_slug_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
@@ -2222,18 +2598,17 @@ mod tests {
             "adr",
             "--slug",
             "adr-001",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Create(ref a))) => {
-                assert_eq!(a.domain, "wiki-system");
-                assert_eq!(a.r#type, "source");
-                assert_eq!(a.title, "ADR-001");
-                assert_eq!(a.slug, Some("adr-001".to_string()));
-                assert_eq!(a.source_type, Some("adr".to_string()));
-            }
-            _ => panic!("expected Page::Create"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Create(ref a))) = args.command
+        else {
+            return Err("expected Page::Create".into());
+        };
+        assert_eq!(a.domain, "wiki-system");
+        assert_eq!(a.r#type, "source");
+        assert_eq!(a.title, "ADR-001");
+        assert_eq!(a.slug, Some("adr-001".to_string()));
+        assert_eq!(a.source_type, Some("adr".to_string()));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2241,22 +2616,20 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_page_move_parses() {
+    fn test_page_move_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "page", "move", "old.md", "new.md",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Move(ref a))) => {
-                assert_eq!(a.old, "old.md");
-                assert_eq!(a.new, "new.md");
-            }
-            _ => panic!("expected Page::Move"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Move(ref a))) = args.command else {
+            return Err("expected Page::Move".into());
+        };
+        assert_eq!(a.old, "old.md");
+        assert_eq!(a.new, "new.md");
+        Ok(())
     }
 
     #[test]
-    fn test_page_move_with_json_flag_parses() {
+    fn test_page_move_with_json_flag_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "--json",
@@ -2264,20 +2637,18 @@ mod tests {
             "move",
             "concepts/foo.md",
             "concepts/bar.md",
-        ])
-        .unwrap();
+        ])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Page(PageCommand::Move(ref a))) => {
-                assert_eq!(a.old, "concepts/foo.md");
-                assert_eq!(a.new, "concepts/bar.md");
-            }
-            _ => panic!("expected Page::Move with json"),
-        }
+        let Some(Command::Page(PageCommand::Move(ref a))) = args.command else {
+            return Err("expected Page::Move with json".into());
+        };
+        assert_eq!(a.old, "concepts/foo.md");
+        assert_eq!(a.new, "concepts/bar.md");
+        Ok(())
     }
 
     #[test]
-    fn test_page_move_parses_note() {
+    fn test_page_move_parses_note() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "page",
@@ -2286,91 +2657,84 @@ mod tests {
             "new.md",
             "--note",
             "重命名",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Page(PageCommand::Move(ref a))) => {
-                assert_eq!(a.note.as_deref(), Some("重命名"));
-            }
-            _ => panic!("expected Page::Move with note"),
-        }
+        ])?;
+        let Some(Command::Page(PageCommand::Move(ref a))) = args.command else {
+            return Err("expected Page::Move with note".into());
+        };
+        assert_eq!(a.note.as_deref(), Some("重命名"));
+        Ok(())
     }
 
     #[test]
-    fn test_global_json_flag() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "check"]).unwrap();
+    fn test_global_json_flag() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "check"])?;
         assert!(args.json);
+        Ok(())
     }
 
     #[test]
-    fn test_search_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "search", "permission"])
-            .unwrap();
-        match args.command {
-            Some(Command::Search { query, r#type, tag, domain: _ }) => {
-                assert_eq!(query, "permission");
-                assert!(r#type.is_none());
-                assert!(tag.is_none());
-            }
-            _ => panic!("expected Search"),
-        }
+    fn test_search_parses() -> TestResult {
+        let args =
+            ZwikiArgs::try_parse_from(["zwiki", "search", "permission"])?;
+        let Some(Command::Search { query, r#type, tag, domain: _ }) =
+            args.command
+        else {
+            return Err("expected Search".into());
+        };
+        assert_eq!(query, "permission");
+        assert!(r#type.is_none());
+        assert!(tag.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_search_with_type_parses() {
+    fn test_search_with_type_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "search",
             "permission",
             "--type",
             "concept",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Search { query, r#type, .. }) => {
-                assert_eq!(query, "permission");
-                assert_eq!(r#type, Some("concept".to_string()));
-            }
-            _ => panic!("expected Search"),
-        }
+        ])?;
+        let Some(Command::Search { query, r#type, .. }) = args.command else {
+            return Err("expected Search".into());
+        };
+        assert_eq!(query, "permission");
+        assert_eq!(r#type, Some("concept".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_search_with_tag_parses() {
+    fn test_search_with_tag_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "search",
             "permission",
             "--tag",
             "auth",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Search { query, tag, .. }) => {
-                assert_eq!(query, "permission");
-                assert_eq!(tag, Some("auth".to_string()));
-            }
-            _ => panic!("expected Search"),
-        }
+        ])?;
+        let Some(Command::Search { query, tag, .. }) = args.command else {
+            return Err("expected Search".into());
+        };
+        assert_eq!(query, "permission");
+        assert_eq!(tag, Some("auth".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_search_with_json_parses() {
+    fn test_search_with_json_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "--json",
             "search",
             "permission",
-        ])
-        .unwrap();
+        ])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Search { query, .. }) => {
-                assert_eq!(query, "permission");
-            }
-            _ => panic!("expected Search"),
-        }
+        let Some(Command::Search { query, .. }) = args.command else {
+            return Err("expected Search".into());
+        };
+        assert_eq!(query, "permission");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2378,83 +2742,73 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_list_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "list"]).unwrap();
-        match args.command {
-            Some(Command::List { r#type, tag, domain }) => {
-                assert!(r#type.is_none());
-                assert!(tag.is_none());
-                assert!(domain.is_none());
-            }
-            _ => panic!("expected List"),
-        }
+    fn test_list_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "list"])?;
+        let Some(Command::List { r#type, tag, domain }) = args.command else {
+            return Err("expected List".into());
+        };
+        assert!(r#type.is_none());
+        assert!(tag.is_none());
+        assert!(domain.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_list_with_type_parses() {
+    fn test_list_with_type_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "list", "--type", "concept"])
-                .unwrap();
-        match args.command {
-            Some(Command::List { r#type, .. }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-            }
-            _ => panic!("expected List"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "list", "--type", "concept"])?;
+        let Some(Command::List { r#type, .. }) = args.command else {
+            return Err("expected List".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_list_with_tag_parses() {
+    fn test_list_with_tag_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "list", "--tag", "auth"])
-                .unwrap();
-        match args.command {
-            Some(Command::List { tag, .. }) => {
-                assert_eq!(tag, Some("auth".to_string()));
-            }
-            _ => panic!("expected List"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "list", "--tag", "auth"])?;
+        let Some(Command::List { tag, .. }) = args.command else {
+            return Err("expected List".into());
+        };
+        assert_eq!(tag, Some("auth".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_list_with_domain_parses() {
+    fn test_list_with_domain_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "list", "--domain", "shared"])
-                .unwrap();
-        match args.command {
-            Some(Command::List { domain, .. }) => {
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected List"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "list", "--domain", "shared"])?;
+        let Some(Command::List { domain, .. }) = args.command else {
+            return Err("expected List".into());
+        };
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_list_with_all_flags_parses() {
+    fn test_list_with_all_flags_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "list", "--type", "concept", "--tag", "auth", "--domain",
             "shared",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::List { r#type, tag, domain }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-                assert_eq!(tag, Some("auth".to_string()));
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected List"),
-        }
+        ])?;
+        let Some(Command::List { r#type, tag, domain }) = args.command else {
+            return Err("expected List".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        assert_eq!(tag, Some("auth".to_string()));
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_list_with_json_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "list"]).unwrap();
+    fn test_list_with_json_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "list"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::List { .. }) => {}
-            _ => panic!("expected List"),
-        }
+        let Some(Command::List { .. }) = args.command else {
+            return Err("expected List".into());
+        };
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2462,84 +2816,75 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_status_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "status"]).unwrap();
-        match args.command {
-            Some(Command::Status { r#type, tag, domain }) => {
-                assert!(r#type.is_none());
-                assert!(tag.is_none());
-                assert!(domain.is_none());
-            }
-            _ => panic!("expected Status"),
-        }
+    fn test_status_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "status"])?;
+        let Some(Command::Status { r#type, tag, domain }) = args.command else {
+            return Err("expected Status".into());
+        };
+        assert!(r#type.is_none());
+        assert!(tag.is_none());
+        assert!(domain.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_status_with_type_parses() {
+    fn test_status_with_type_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from([
+            "zwiki", "status", "--type", "concept",
+        ])?;
+        let Some(Command::Status { r#type, .. }) = args.command else {
+            return Err("expected Status".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn test_status_with_tag_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "status", "--type", "concept"])
-                .unwrap();
-        match args.command {
-            Some(Command::Status { r#type, .. }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-            }
-            _ => panic!("expected Status"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "status", "--tag", "auth"])?;
+        let Some(Command::Status { tag, .. }) = args.command else {
+            return Err("expected Status".into());
+        };
+        assert_eq!(tag, Some("auth".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_status_with_tag_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "status", "--tag", "auth"])
-                .unwrap();
-        match args.command {
-            Some(Command::Status { tag, .. }) => {
-                assert_eq!(tag, Some("auth".to_string()));
-            }
-            _ => panic!("expected Status"),
-        }
-    }
-
-    #[test]
-    fn test_status_with_domain_parses() {
+    fn test_status_with_domain_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "status", "--domain", "shared",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Status { domain, .. }) => {
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Status"),
-        }
+        ])?;
+        let Some(Command::Status { domain, .. }) = args.command else {
+            return Err("expected Status".into());
+        };
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_status_with_all_flags_parses() {
+    fn test_status_with_all_flags_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "status", "--type", "concept", "--tag", "auth",
             "--domain", "shared",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Status { r#type, tag, domain }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-                assert_eq!(tag, Some("auth".to_string()));
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Status"),
-        }
+        ])?;
+        let Some(Command::Status { r#type, tag, domain }) = args.command else {
+            return Err("expected Status".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        assert_eq!(tag, Some("auth".to_string()));
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_status_with_json_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "status"]).unwrap();
+    fn test_status_with_json_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "status"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Status { .. }) => {}
-            _ => panic!("expected Status"),
-        }
+        let Some(Command::Status { .. }) = args.command else {
+            return Err("expected Status".into());
+        };
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2547,67 +2892,59 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_tags_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "tags"]).unwrap();
-        match args.command {
-            Some(Command::Tags { r#type, domain }) => {
-                assert!(r#type.is_none());
-                assert!(domain.is_none());
-            }
-            _ => panic!("expected Tags"),
-        }
+    fn test_tags_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "tags"])?;
+        let Some(Command::Tags { r#type, domain }) = args.command else {
+            return Err("expected Tags".into());
+        };
+        assert!(r#type.is_none());
+        assert!(domain.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_tags_with_type_parses() {
+    fn test_tags_with_type_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "tags", "--type", "concept"])
-                .unwrap();
-        match args.command {
-            Some(Command::Tags { r#type, .. }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-            }
-            _ => panic!("expected Tags"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "tags", "--type", "concept"])?;
+        let Some(Command::Tags { r#type, .. }) = args.command else {
+            return Err("expected Tags".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_tags_with_domain_parses() {
+    fn test_tags_with_domain_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "tags", "--domain", "shared"])
-                .unwrap();
-        match args.command {
-            Some(Command::Tags { domain, .. }) => {
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Tags"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "tags", "--domain", "shared"])?;
+        let Some(Command::Tags { domain, .. }) = args.command else {
+            return Err("expected Tags".into());
+        };
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_tags_with_all_flags_parses() {
+    fn test_tags_with_all_flags_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "tags", "--type", "concept", "--domain", "shared",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Tags { r#type, domain }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Tags"),
-        }
+        ])?;
+        let Some(Command::Tags { r#type, domain }) = args.command else {
+            return Err("expected Tags".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_tags_with_json_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "tags"]).unwrap();
+    fn test_tags_with_json_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "tags"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Tags { .. }) => {}
-            _ => panic!("expected Tags"),
-        }
+        let Some(Command::Tags { .. }) = args.command else {
+            return Err("expected Tags".into());
+        };
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2615,67 +2952,60 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_types_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "types"]).unwrap();
-        match args.command {
-            Some(Command::Types { tag, domain }) => {
-                assert!(tag.is_none());
-                assert!(domain.is_none());
-            }
-            _ => panic!("expected Types"),
-        }
+    fn test_types_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "types"])?;
+        let Some(Command::Types { tag, domain }) = args.command else {
+            return Err("expected Types".into());
+        };
+        assert!(tag.is_none());
+        assert!(domain.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_types_with_tag_parses() {
+    fn test_types_with_tag_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "types", "--tag", "auth"])
-                .unwrap();
-        match args.command {
-            Some(Command::Types { tag, .. }) => {
-                assert_eq!(tag, Some("auth".to_string()));
-            }
-            _ => panic!("expected Types"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "types", "--tag", "auth"])?;
+        let Some(Command::Types { tag, .. }) = args.command else {
+            return Err("expected Types".into());
+        };
+        assert_eq!(tag, Some("auth".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_types_with_domain_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "types", "--domain", "shared"])
-                .unwrap();
-        match args.command {
-            Some(Command::Types { domain, .. }) => {
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Types"),
-        }
+    fn test_types_with_domain_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from([
+            "zwiki", "types", "--domain", "shared",
+        ])?;
+        let Some(Command::Types { domain, .. }) = args.command else {
+            return Err("expected Types".into());
+        };
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_types_with_all_flags_parses() {
+    fn test_types_with_all_flags_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "types", "--tag", "auth", "--domain", "shared",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Types { tag, domain }) => {
-                assert_eq!(tag, Some("auth".to_string()));
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Types"),
-        }
+        ])?;
+        let Some(Command::Types { tag, domain }) = args.command else {
+            return Err("expected Types".into());
+        };
+        assert_eq!(tag, Some("auth".to_string()));
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_types_with_json_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "types"]).unwrap();
+    fn test_types_with_json_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "types"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Types { .. }) => {}
-            _ => panic!("expected Types"),
-        }
+        let Some(Command::Types { .. }) = args.command else {
+            return Err("expected Types".into());
+        };
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2683,68 +3013,60 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_domains_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "domains"]).unwrap();
-        match args.command {
-            Some(Command::Domains { r#type, tag }) => {
-                assert!(r#type.is_none());
-                assert!(tag.is_none());
-            }
-            _ => panic!("expected Domains"),
-        }
+    fn test_domains_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "domains"])?;
+        let Some(Command::Domains { r#type, tag }) = args.command else {
+            return Err("expected Domains".into());
+        };
+        assert!(r#type.is_none());
+        assert!(tag.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_domains_with_type_parses() {
+    fn test_domains_with_type_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "domains", "--type", "concept",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Domains { r#type, .. }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-            }
-            _ => panic!("expected Domains"),
-        }
+        ])?;
+        let Some(Command::Domains { r#type, .. }) = args.command else {
+            return Err("expected Domains".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_domains_with_tag_parses() {
+    fn test_domains_with_tag_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "domains", "--tag", "auth"])
-                .unwrap();
-        match args.command {
-            Some(Command::Domains { tag, .. }) => {
-                assert_eq!(tag, Some("auth".to_string()));
-            }
-            _ => panic!("expected Domains"),
-        }
+            ZwikiArgs::try_parse_from(["zwiki", "domains", "--tag", "auth"])?;
+        let Some(Command::Domains { tag, .. }) = args.command else {
+            return Err("expected Domains".into());
+        };
+        assert_eq!(tag, Some("auth".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_domains_with_all_flags_parses() {
+    fn test_domains_with_all_flags_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "domains", "--type", "concept", "--tag", "auth",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Domains { r#type, tag }) => {
-                assert_eq!(r#type, Some("concept".to_string()));
-                assert_eq!(tag, Some("auth".to_string()));
-            }
-            _ => panic!("expected Domains"),
-        }
+        ])?;
+        let Some(Command::Domains { r#type, tag }) = args.command else {
+            return Err("expected Domains".into());
+        };
+        assert_eq!(r#type, Some("concept".to_string()));
+        assert_eq!(tag, Some("auth".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_domains_with_json_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "domains"]).unwrap();
+    fn test_domains_with_json_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "domains"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Domains { .. }) => {}
-            _ => panic!("expected Domains"),
-        }
+        let Some(Command::Domains { .. }) = args.command else {
+            return Err("expected Domains".into());
+        };
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2752,7 +3074,7 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_supersede_parses() {
+    fn test_supersede_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "supersede",
@@ -2762,16 +3084,15 @@ mod tests {
             "new.md",
             "--reason",
             "replaces old content",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Supersede { old, new, reason, .. }) => {
-                assert_eq!(old, "old.md");
-                assert_eq!(new, "new.md");
-                assert_eq!(reason, "replaces old content");
-            }
-            _ => panic!("expected Supersede"),
-        }
+        ])?;
+        let Some(Command::Supersede { old, new, reason, .. }) = args.command
+        else {
+            return Err("expected Supersede".into());
+        };
+        assert_eq!(old, "old.md");
+        assert_eq!(new, "new.md");
+        assert_eq!(reason, "replaces old content");
+        Ok(())
     }
 
     #[test]
@@ -2792,59 +3113,52 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_verify_parses() {
-        let args = ZwikiArgs::try_parse_from(["zwiki", "verify"]).unwrap();
-        match args.command {
-            Some(Command::Verify { domain }) => {
-                assert!(domain.is_none());
-            }
-            _ => panic!("expected Verify"),
-        }
+    fn test_verify_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "verify"])?;
+        let Some(Command::Verify { domain }) = args.command else {
+            return Err("expected Verify".into());
+        };
+        assert!(domain.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_verify_with_json_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "verify"]).unwrap();
+    fn test_verify_with_json_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "--json", "verify"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Verify { domain }) => {
-                assert!(domain.is_none());
-            }
-            _ => panic!("expected Verify with json"),
-        }
+        let Some(Command::Verify { domain }) = args.command else {
+            return Err("expected Verify with json".into());
+        };
+        assert!(domain.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_verify_with_domain_parses() {
+    fn test_verify_with_domain_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "verify",
             "--domain",
             "autoresearch",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Verify { domain }) => {
-                assert_eq!(domain, Some("autoresearch".to_string()));
-            }
-            _ => panic!("expected Verify with domain"),
-        }
+        ])?;
+        let Some(Command::Verify { domain }) = args.command else {
+            return Err("expected Verify with domain".into());
+        };
+        assert_eq!(domain, Some("autoresearch".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_verify_with_json_and_domain_parses() {
+    fn test_verify_with_json_and_domain_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki", "--json", "verify", "--domain", "shared",
-        ])
-        .unwrap();
+        ])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Verify { domain }) => {
-                assert_eq!(domain, Some("shared".to_string()));
-            }
-            _ => panic!("expected Verify with json and domain"),
-        }
+        let Some(Command::Verify { domain }) = args.command else {
+            return Err("expected Verify with json and domain".into());
+        };
+        assert_eq!(domain, Some("shared".to_string()));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -2852,35 +3166,36 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_bundle_init_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "bundle", "init"]).unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Init(..))) => {}
-            _ => panic!("expected Bundle::Init"),
-        }
+    fn test_bundle_init_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "bundle", "init"])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Init(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::Init".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_init_with_name_parses() {
+    fn test_bundle_init_with_name_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "bundle",
             "init",
             "--name",
             "my-bundle",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Init(ref a))) => {
-                assert_eq!(a.name, Some("my-bundle".to_string()));
-            }
-            _ => panic!("expected Bundle::Init"),
-        }
+        ])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Init(ref a))) =
+            args.command
+        else {
+            return Err("expected Bundle::Init".into());
+        };
+        assert_eq!(a.name, Some("my-bundle".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_init_with_all_flags_parses() {
+    fn test_bundle_init_with_all_flags_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "bundle",
@@ -2900,169 +3215,175 @@ mod tests {
             "--exclude",
             "drafts/**",
             "--json",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Init(ref a))) => {
-                assert_eq!(a.name, Some("my-bundle".to_string()));
-                assert_eq!(a.version, "1.0.0");
-                assert_eq!(a.okf_version, "0.2");
-                assert_eq!(
-                    a.registry,
-                    Some("https://reg.example.com".to_string())
-                );
-                assert_eq!(a.include, vec!["*.md", "assets/**"]);
-                assert_eq!(a.exclude, vec!["drafts/**"]);
-                assert!(a.json);
-            }
-            _ => panic!("expected Bundle::Init"),
-        }
+        ])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Init(ref a))) =
+            args.command
+        else {
+            return Err("expected Bundle::Init".into());
+        };
+        assert_eq!(a.name, Some("my-bundle".to_string()));
+        assert_eq!(a.version, "1.0.0");
+        assert_eq!(a.okf_version, "0.2");
+        assert_eq!(a.registry, Some("https://reg.example.com".to_string()));
+        assert_eq!(a.include, vec!["*.md", "assets/**"]);
+        assert_eq!(a.exclude, vec!["drafts/**"]);
+        assert!(a.json);
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_export_parses() {
+    fn test_bundle_export_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "bundle",
             "export",
             "/some/dir",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Export(_))) => {}
-            _ => panic!("expected Bundle::Export"),
-        }
+        ])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Export(_))) =
+            args.command
+        else {
+            return Err("expected Bundle::Export".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_install_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "bundle", "install", "source"])
-                .unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Install(_))) => {}
-            _ => panic!("expected Bundle::Install"),
-        }
+    fn test_bundle_install_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from([
+            "zwiki", "bundle", "install", "source",
+        ])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Install(_))) =
+            args.command
+        else {
+            return Err("expected Bundle::Install".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_list_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "bundle", "list"]).unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::List(..))) => {}
-            _ => panic!("expected Bundle::List"),
-        }
+    fn test_bundle_list_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "bundle", "list"])?;
+        let Some(Command::Bundle(bundle::BundleCommand::List(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::List".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_list_with_json_parses() {
+    fn test_bundle_list_with_json_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "bundle", "list"])
-                .unwrap();
+            ZwikiArgs::try_parse_from(["zwiki", "--json", "bundle", "list"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::List(..))) => {}
-            _ => panic!("expected Bundle::List with json"),
-        }
+        let Some(Command::Bundle(bundle::BundleCommand::List(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::List with json".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_check_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "bundle", "check"]).unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Check(..))) => {}
-            _ => panic!("expected Bundle::Check"),
-        }
+    fn test_bundle_check_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "bundle", "check"])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Check(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::Check".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_check_with_json_parses() {
+    fn test_bundle_check_with_json_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "bundle", "check"])
-                .unwrap();
+            ZwikiArgs::try_parse_from(["zwiki", "--json", "bundle", "check"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Check(..))) => {}
-            _ => panic!("expected Bundle::Check with json"),
-        }
+        let Some(Command::Bundle(bundle::BundleCommand::Check(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::Check with json".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_update_parses() {
-        let args =
-            ZwikiArgs::try_parse_from(["zwiki", "bundle", "update"]).unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Update(..))) => {}
-            _ => panic!("expected Bundle::Update"),
-        }
+    fn test_bundle_update_parses() -> TestResult {
+        let args = ZwikiArgs::try_parse_from(["zwiki", "bundle", "update"])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Update(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::Update".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_update_with_name_parses() {
+    fn test_bundle_update_with_name_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "bundle",
             "update",
             "--name",
             "my-bundle",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Update(ref a))) => {
-                assert_eq!(a.name, Some("my-bundle".to_string()));
-            }
-            _ => panic!("expected Bundle::Update with name"),
-        }
+        ])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Update(ref a))) =
+            args.command
+        else {
+            return Err("expected Bundle::Update with name".into());
+        };
+        assert_eq!(a.name, Some("my-bundle".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_update_with_json_parses() {
+    fn test_bundle_update_with_json_parses() -> TestResult {
         let args =
-            ZwikiArgs::try_parse_from(["zwiki", "--json", "bundle", "update"])
-                .unwrap();
+            ZwikiArgs::try_parse_from(["zwiki", "--json", "bundle", "update"])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Update(..))) => {}
-            _ => panic!("expected Bundle::Update with json"),
-        }
+        let Some(Command::Bundle(bundle::BundleCommand::Update(..))) =
+            args.command
+        else {
+            return Err("expected Bundle::Update with json".into());
+        };
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_uninstall_parses() {
+    fn test_bundle_uninstall_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "bundle",
             "uninstall",
             "my-bundle",
-        ])
-        .unwrap();
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Uninstall(ref a))) => {
-                assert_eq!(a.name, "my-bundle");
-            }
-            _ => panic!("expected Bundle::Uninstall"),
-        }
+        ])?;
+        let Some(Command::Bundle(bundle::BundleCommand::Uninstall(ref a))) =
+            args.command
+        else {
+            return Err("expected Bundle::Uninstall".into());
+        };
+        assert_eq!(a.name, "my-bundle");
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_uninstall_with_json_parses() {
+    fn test_bundle_uninstall_with_json_parses() -> TestResult {
         let args = ZwikiArgs::try_parse_from([
             "zwiki",
             "--json",
             "bundle",
             "uninstall",
             "my-bundle",
-        ])
-        .unwrap();
+        ])?;
         assert!(args.json);
-        match args.command {
-            Some(Command::Bundle(bundle::BundleCommand::Uninstall(ref a))) => {
-                assert_eq!(a.name, "my-bundle");
-            }
-            _ => panic!("expected Bundle::Uninstall with json"),
-        }
+        let Some(Command::Bundle(bundle::BundleCommand::Uninstall(ref a))) =
+            args.command
+        else {
+            return Err("expected Bundle::Uninstall with json".into());
+        };
+        assert_eq!(a.name, "my-bundle");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -3074,22 +3395,19 @@ mod tests {
          [export]\ninclude = [\"**/*.md\"]\n";
 
     #[test]
-    fn test_run_health_lint_shares_one_snapshot() {
-        // Health and lint see the same snapshot: the rejected page is one
-        // invalid_document issue, and its links are missing targets for lint.
-        let dir = temp_dir("shared_snapshot");
-        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST).unwrap();
+    fn test_run_health_lint_shares_one_snapshot() -> TestResult {
+        let dir = temp_dir("shared_snapshot")?;
+        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST)?;
         std::fs::write(
             dir.join("linker.md"),
             "---\ntitle: Linker\ntype: concept\ntags: []\n\
              timestamp: 2026-01-01T00:00:00Z\n---\n\n\
              See [Broken](broken.md).\n",
-        )
-        .unwrap();
-        std::fs::write(dir.join("broken.md"), "# Broken page\n").unwrap();
+        )?;
+        std::fs::write(dir.join("broken.md"), "# Broken page\n")?;
 
         let (health, lint, health_issues, lint_issues) =
-            run_health_lint_at(&dir).expect("the root holds a manifest");
+            run_health_lint_at(&dir)?;
 
         assert_eq!(health.total_pages, 2, "both pages are counted");
         assert!(
@@ -3106,30 +3424,29 @@ mod tests {
             "lint misses the rejected page as a link target"
         );
         assert!(health_issues > 0 && lint_issues > 0);
+        Ok(())
     }
 
     #[test]
-    fn test_run_check_reports_the_generated_index_unapplied() {
-        // A bare directory accepts no write, so the index a bundle source
-        // would generate stays unapplied.
-        let dir = temp_dir("check_root_empty");
-        std::fs::create_dir_all(dir.join("logs")).unwrap();
+    fn test_run_check_reports_the_generated_index_unapplied() -> TestResult {
+        let dir = temp_dir("check_root_empty")?;
+        std::fs::create_dir_all(dir.join("logs"))?;
         let code = run_check(&dir, true, Vec::new(), false);
         assert_eq!(code, 1, "an unapplied index fails the run");
         assert!(
             !dir.join("index.md").exists(),
             "the read-only root is never written"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_store_root_issues_report_a_missing_bundle() {
-        let dir = temp_dir("check_store_missing");
+    fn test_store_root_issues_report_a_missing_bundle() -> TestResult {
+        let dir = temp_dir("check_store_missing")?;
         std::fs::write(
             dir.join("index.md"),
             "- [missing](bundles/missing/index.md)\n",
-        )
-        .unwrap();
+        )?;
 
         let lock = bundle::ZwikiLock {
             entries: vec![bundle::ZwikiLockEntry {
@@ -3148,15 +3465,16 @@ mod tests {
         assert_eq!(issues.len(), 1, "one issue per missing bundle: {issues:?}");
         assert_eq!(issues[0].rule, report::rules::Rule::BundleMissing);
         assert_eq!(issues[0].path, "bundles/missing");
+        Ok(())
     }
 
     #[test]
-    fn test_store_root_issues_report_an_unlinked_index() {
-        let dir = temp_dir("check_store_unlinked");
-        std::fs::write(dir.join("index.md"), "# Index\n").unwrap();
+    fn test_store_root_issues_report_an_unlinked_index() -> TestResult {
+        let dir = temp_dir("check_store_unlinked")?;
+        std::fs::write(dir.join("index.md"), "# Index\n")?;
         let bundle_dir = dir.join("bundles").join("test");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("bundle.toml"), TEST_MANIFEST).unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("bundle.toml"), TEST_MANIFEST)?;
 
         let lock = bundle::ZwikiLock {
             entries: vec![bundle::ZwikiLockEntry {
@@ -3180,23 +3498,23 @@ mod tests {
             "the issue names the unreferenced bundle: {}",
             issues[0].message
         );
+        Ok(())
     }
 
     #[test]
-    fn test_run_check_does_not_write_timestamp() {
-        // A writable root normalizes the layout and keeps the stored
-        // `timestamp`: only an agent edit may refresh it.
-        let dir = temp_dir("check_writable_timestamp");
-        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST).unwrap();
-        std::fs::create_dir_all(dir.join("logs")).unwrap();
-        std::fs::write(dir.join("logs/.gitkeep"), "").unwrap();
+    fn test_run_check_does_not_write_timestamp() -> TestResult {
+        let dir = temp_dir("check_writable_timestamp")?;
+        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST)?;
+        std::fs::create_dir_all(dir.join("logs"))?;
+        std::fs::write(dir.join("logs/.gitkeep"), "")?;
 
         let stamp = "2020-01-01T00:00:00Z";
         let body = "This document has enough text to pass the health and lint \
                     checks that zwiki runs during validation.  See \
                     [Linker](shared/linker.md).\n";
         let path = dir.join("shared").join("doc.md");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let parent = path.parent().ok_or("missing parent")?;
+        std::fs::create_dir_all(parent)?;
         std::fs::write(
             &path,
             format!(
@@ -3204,8 +3522,7 @@ mod tests {
                  timestamp: {stamp}\ntags: []\n---\n\n\
                  # Timestamp Test\n\n{body}\n"
             ),
-        )
-        .unwrap();
+        )?;
         std::fs::write(
             dir.join("shared/linker.md"),
             format!(
@@ -3215,40 +3532,38 @@ mod tests {
                  lint checks that zwiki runs during validation, so the \
                  fixture leaves no finding of its own.\n"
             ),
-        )
-        .unwrap();
+        )?;
 
         let code = run_check(&dir, false, Vec::new(), false);
 
         assert_eq!(code, 0, "a normalized page leaves no issue");
-        let content = std::fs::read_to_string(&path).unwrap();
+        let content = std::fs::read_to_string(&path)?;
         assert!(
             content.contains(&format!("timestamp: {stamp}")),
             "check must not rewrite the timestamp: {content:?}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_run_check_propagates_a_page_failure() {
-        let dir = temp_dir("check_page_failure");
-        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST).unwrap();
-        // No frontmatter: the document model rejects the page.
-        std::fs::write(dir.join("page.md"), "# Page\n").unwrap();
+    fn test_run_check_propagates_a_page_failure() -> TestResult {
+        let dir = temp_dir("check_page_failure")?;
+        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST)?;
+        std::fs::write(dir.join("page.md"), "# Page\n")?;
 
         let code = run_check(&dir, false, Vec::new(), false);
 
         assert_eq!(code, 1, "a page the model rejects fails the run");
+        Ok(())
     }
 
     #[test]
-    fn test_apply_check_writes_stores_backlinks() {
-        // A page with an inbound link gains the generated region.
-        let dir = temp_dir("sync_bl");
-        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST).unwrap();
-        std::fs::create_dir_all(dir.join("logs")).unwrap();
-        std::fs::write(dir.join("logs/.gitkeep"), "").unwrap();
+    fn test_apply_check_writes_stores_backlinks() -> TestResult {
+        let dir = temp_dir("sync_bl")?;
+        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST)?;
+        std::fs::create_dir_all(dir.join("logs"))?;
+        std::fs::write(dir.join("logs/.gitkeep"), "")?;
 
-        // Page A links to page B via an inline link.
         let page_a = format!(
             "---
 title: Page A
@@ -3266,7 +3581,7 @@ See also [Page B](page_b.md) for related information.
              It contains well over one hundred characters to satisfy stub \
              thresholds and other quality gates for validation.\n"
         );
-        std::fs::write(dir.join("page_a.md"), &page_a).unwrap();
+        std::fs::write(dir.join("page_a.md"), &page_a)?;
 
         let page_b = format!(
             "---
@@ -3288,11 +3603,10 @@ Detailed information about page B goes here.
              It contains well over one hundred characters to satisfy stub \
              thresholds and other quality gates for validation."
         );
-        std::fs::write(dir.join("page_b.md"), &page_b).unwrap();
+        std::fs::write(dir.join("page_b.md"), &page_b)?;
 
         let (changes, _) =
-            apply_check_writes(&dir, &wiki::PageSet::load(&dir), false)
-                .expect("apply writes");
+            apply_check_writes(&dir, &wiki::PageSet::load(&dir), false)?;
         assert!(
             changes
                 .iter()
@@ -3301,8 +3615,7 @@ Detailed information about page B goes here.
             "the change names the page that gained backlinks: {changes:?}"
         );
 
-        // The write stores the region, not only the report entry.
-        let content_b = std::fs::read_to_string(dir.join("page_b.md")).unwrap();
+        let content_b = std::fs::read_to_string(dir.join("page_b.md"))?;
         assert!(
             content_b.contains("## Backlinks"),
             "page_b.md should have Backlinks after check"
@@ -3312,34 +3625,32 @@ Detailed information about page B goes here.
             "page_b.md Backlinks should reference Page A"
         );
 
-        // A page with no inbound link stays unchanged.
-        let content_a = std::fs::read_to_string(dir.join("page_a.md")).unwrap();
+        let content_a = std::fs::read_to_string(dir.join("page_a.md"))?;
         assert!(
             !content_a.contains("## Backlinks"),
             "page_a.md should NOT have Backlinks (no inbound links)"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_root_flag_before_and_after_check() {
-        // Verify --root is accepted both before and after subcommand.
+    fn test_root_flag_before_and_after_check() -> TestResult {
         let before = ZwikiArgs::try_parse_from([
             "zwiki",
             "--root",
             "/tmp/test",
             "check",
-        ]);
-        assert!(before.is_ok());
-        assert_eq!(before.unwrap().root, Some("/tmp/test".to_string()));
+        ])?;
+        assert_eq!(before.root, Some("/tmp/test".to_string()));
 
         let after = ZwikiArgs::try_parse_from([
             "zwiki",
             "check",
             "--root",
             "/tmp/test",
-        ]);
-        assert!(after.is_ok());
-        assert_eq!(after.unwrap().root, Some("/tmp/test".to_string()));
+        ])?;
+        assert_eq!(after.root, Some("/tmp/test".to_string()));
+        Ok(())
     }
 
     /// Page text with every required field.
@@ -3351,43 +3662,41 @@ Detailed information about page B goes here.
     }
 
     /// The page at `rel` in `set`.
-    fn page_at<'a>(set: &'a wiki::PageSet, rel: &str) -> &'a wiki::Page {
+    fn page_at<'a>(
+        set: &'a wiki::PageSet,
+        rel: &str,
+    ) -> Result<&'a wiki::Page, String> {
         set.pages()
             .iter()
             .find(|page| page.rel == rel)
-            .unwrap_or_else(|| panic!("no page at {rel}"))
+            .ok_or_else(|| format!("no page at {rel}"))
     }
 
     /// A bundle source with `target.md`, plus a linker that references it.
-    fn link_fixture(dir_name: &str, target: &str) -> PathBuf {
-        let dir = temp_dir(dir_name);
-        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST).unwrap();
-        std::fs::create_dir_all(dir.join("logs")).unwrap();
-        std::fs::write(dir.join("logs/.gitkeep"), "").unwrap();
+    fn link_fixture(dir_name: &str, target: &str) -> std::io::Result<PathBuf> {
+        let dir = temp_dir(dir_name)?;
+        std::fs::write(dir.join("bundle.toml"), TEST_MANIFEST)?;
+        std::fs::create_dir_all(dir.join("logs"))?;
+        std::fs::write(dir.join("logs/.gitkeep"), "")?;
         let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         std::fs::write(
             dir.join("linker.md"),
             page_text("Linker", &now, "See [Target](target.md)."),
-        )
-        .unwrap();
-        std::fs::write(dir.join("target.md"), target).unwrap();
-        dir
+        )?;
+        std::fs::write(dir.join("target.md"), target)?;
+        Ok(dir)
     }
 
     #[test]
-    fn test_apply_check_writes_merges_page_updates() {
-        // One page needs backlinks and a layout normalization at once: the
-        // record holds one entry, and the reloaded snapshot carries both
-        // updates.
+    fn test_apply_check_writes_merges_page_updates() -> TestResult {
         let dir = link_fixture(
             "check_merged_write",
             &page_text("Target", "2020-01-01T00:00:00Z", "Target body.")
                 .replace("tags: []", "tags: [a]"),
-        );
+        )?;
         let before = wiki::PageSet::load(&dir);
 
-        let (changes, after) =
-            apply_check_writes(&dir, &before, true).expect("apply writes");
+        let (changes, after) = apply_check_writes(&dir, &before, true)?;
 
         let target: Vec<&report::Change> =
             changes.iter().filter(|c| c.path == "target.md").collect();
@@ -3404,10 +3713,10 @@ Detailed information about page B goes here.
         );
 
         assert!(
-            page_at(&before, "target.md").document.body.backlinks().is_none(),
+            page_at(&before, "target.md")?.document.body.backlinks().is_none(),
             "the snapshot before the write has no generated region"
         );
-        let stored = &page_at(&after, "target.md").document;
+        let stored = &page_at(&after, "target.md")?.document;
         assert!(
             stored.body.backlinks().is_some(),
             "the reloaded snapshot carries the generated region"
@@ -3416,18 +3725,16 @@ Detailed information about page B goes here.
             stored.metadata.timestamp, "2020-01-01T00:00:00Z",
             "check never rewrites the timestamp"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_apply_check_writes_records_layout_normalization() {
-        // A rewritten page whose stored text is not canonical reports both
-        // the update and the layout the write normalizes.
+    fn test_apply_check_writes_records_layout_normalization() -> TestResult {
         let target = page_text("Target", "2020-01-01T00:00:00Z", "Body.");
-        let dir = link_fixture("check_format", &format!("{target}\n\n"));
+        let dir = link_fixture("check_format", &format!("{target}\n\n"))?;
 
         let (changes, _) =
-            apply_check_writes(&dir, &wiki::PageSet::load(&dir), true)
-                .expect("apply writes");
+            apply_check_writes(&dir, &wiki::PageSet::load(&dir), true)?;
 
         let kinds: Vec<ChangeKind> = changes
             .iter()
@@ -3439,39 +3746,172 @@ Detailed information about page B goes here.
             vec![ChangeKind::Backlinks, ChangeKind::Format],
             "the stale validation date is already stored as stale"
         );
-        let text = std::fs::read_to_string(dir.join("target.md")).unwrap();
+        let text = std::fs::read_to_string(dir.join("target.md"))?;
         assert!(
             !text.contains("\n\n\n"),
             "the write drops the trailing blank lines: {text:?}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_apply_check_writes_is_idempotent() {
-        // A second run finds nothing to write and leaves every file alone.
+    fn test_apply_check_writes_is_idempotent() -> TestResult {
         let dir = link_fixture(
             "check_idempotent",
             &page_text("Target", "2020-01-01T00:00:00Z", "Target body.")
                 .replace("tags: []", "tags: [a]"),
-        );
+        )?;
 
         let (first, _) =
-            apply_check_writes(&dir, &wiki::PageSet::load(&dir), true)
-                .expect("first run");
+            apply_check_writes(&dir, &wiki::PageSet::load(&dir), true)?;
         assert!(!first.is_empty(), "the first run writes");
-        let stored = std::fs::read_to_string(dir.join("target.md")).unwrap();
+        let stored = std::fs::read_to_string(dir.join("target.md"))?;
 
         let (second, _) =
-            apply_check_writes(&dir, &wiki::PageSet::load(&dir), true)
-                .expect("second run");
+            apply_check_writes(&dir, &wiki::PageSet::load(&dir), true)?;
         assert!(
             second.is_empty(),
             "a synchronized root needs no write: {second:?}"
         );
         assert_eq!(
-            std::fs::read_to_string(dir.join("target.md")).unwrap(),
+            std::fs::read_to_string(dir.join("target.md"))?,
             stored,
             "the second run keeps the stored page"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_cli_parse_errors_and_nested_subcommands() -> TestResult {
+        for argv in [
+            vec!["zwiki", "bogus"],
+            vec!["zwiki", "page"],
+            vec!["zwiki", "page", "bogus"],
+            vec!["zwiki", "domain"],
+            vec!["zwiki", "domain", "bogus"],
+            vec!["zwiki", "bundle"],
+            vec!["zwiki", "bundle", "bogus"],
+            vec!["zwiki", "contradictions"],
+            vec!["zwiki", "contradictions", "bogus"],
+        ] {
+            let Err(err) = ZwikiArgs::try_parse_from(argv) else {
+                return Err("expected parse error".into());
+            };
+            assert!(
+                err.contains("unknown") || err.contains("missing"),
+                "unexpected error message: {err}"
+            );
+        }
+
+        let parsed = ZwikiArgs::try_parse_from([
+            "zwiki", "--json", "search", "auth", "--type", "concept", "--tag",
+            "sec", "--domain", "core",
+        ])?;
+        assert!(parsed.json);
+        assert!(matches!(parsed.command, Some(Command::Search { .. })));
+
+        let tags = ZwikiArgs::try_parse_from([
+            "zwiki", "tags", "--type", "concept", "--domain", "core",
+        ])?;
+        assert!(matches!(tags.command, Some(Command::Tags { .. })));
+
+        let types = ZwikiArgs::try_parse_from([
+            "zwiki", "types", "--tag", "sec", "--domain", "core",
+        ])?;
+        assert!(matches!(types.command, Some(Command::Types { .. })));
+
+        let domains = ZwikiArgs::try_parse_from([
+            "zwiki", "domains", "--type", "concept", "--tag", "sec",
+        ])?;
+        assert!(matches!(domains.command, Some(Command::Domains { .. })));
+
+        let list = ZwikiArgs::try_parse_from(["zwiki", "list", "--type", "a"])?;
+        assert!(matches!(list.command, Some(Command::List { .. })));
+
+        let status = ZwikiArgs::try_parse_from(["zwiki", "status"])?;
+        assert!(matches!(status.command, Some(Command::Status { .. })));
+
+        let sup = ZwikiArgs::try_parse_from([
+            "zwiki",
+            "supersede",
+            "--old",
+            "a.md",
+            "--new",
+            "b.md",
+            "--reason",
+            "reason",
+            "--note",
+            "n",
+        ])?;
+        assert!(matches!(sup.command, Some(Command::Supersede { .. })));
+
+        let cl =
+            ZwikiArgs::try_parse_from(["zwiki", "contradictions", "list"])?;
+        assert!(matches!(
+            cl.command,
+            Some(Command::Contradictions(ContradictionsCommand::List))
+        ));
+
+        let ca = ZwikiArgs::try_parse_from([
+            "zwiki",
+            "contradictions",
+            "apply",
+            "--note",
+            "sync",
+        ])?;
+        assert!(matches!(
+            ca.command,
+            Some(Command::Contradictions(ContradictionsCommand::Apply(_)))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn test_normalize_page_path_absolute_paths() -> TestResult {
+        let dir = temp_dir("norm_abs_path")?;
+        std::fs::create_dir_all(dir.join("concepts"))?;
+        std::fs::write(
+            dir.join("concepts/item.md"),
+            page_text("Item", "2026-01-01T00:00:00Z", "Body."),
+        )?;
+        let abs = dir.canonicalize()?.join("concepts/item.md");
+        let norm = normalize_page_path(&dir, &abs.to_string_lossy())?;
+        assert_eq!(norm, "concepts/item.md");
+
+        let outside = temp_dir("norm_abs_outside")?;
+        let Err(err) = normalize_page_path(
+            &dir,
+            &outside.join("other.md").to_string_lossy(),
+        ) else {
+            return Err("expected outside root error".into());
+        };
+        assert!(err.contains("不在 wiki 根目录下"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn test_format_health_lint_json_shapes_output() {
+        let health = display::CheckResults {
+            total_pages: 3,
+            empty_files: vec![display::Issue {
+                page: "empty.md".to_string(),
+                category: "empty_file".to_string(),
+                details: "empty".to_string(),
+            }],
+            ..Default::default()
+        };
+        let lint = display::LintResults {
+            sparse_pages: vec![display::Issue {
+                page: "stub.md".to_string(),
+                category: "sparse_page".to_string(),
+                details: "short".to_string(),
+            }],
+            ..Default::default()
+        };
+
+        let val = format_health_lint_json(&health, &lint);
+        assert_eq!(val["health"]["total_pages"], 3);
+        assert_eq!(val["health"]["empty_files"][0]["page"], "empty.md");
+        assert_eq!(val["lint"]["sparse_pages"][0]["page"], "stub.md");
     }
 }

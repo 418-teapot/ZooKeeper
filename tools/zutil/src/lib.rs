@@ -1,8 +1,4 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
+//! Shared utility library for `ZooKeeper` CLI tools.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,8 +6,13 @@ use std::process::{Command, Stdio};
 use chrono::TimeZone;
 use serde_json::Value;
 
+/// Zero-dependency command-line parser for `ZooKeeper` tools.
+pub mod cli;
+
+/// ANSI color and rich-markup output helpers.
 pub mod color;
 
+/// `SQLite` database discovery and query helpers for `OpenCode` sessions.
 #[cfg(feature = "db-helpers")]
 pub mod db_helpers;
 
@@ -394,6 +395,7 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> String {
     format!("{truncated}...")
 }
 
+/// Fixture builders for `OpenCode` `SQLite` session databases.
 #[cfg(feature = "db-helpers")]
 pub mod test_db;
 
@@ -427,6 +429,7 @@ pub fn get_terminal_width() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ztest::TestResult;
 
     #[test]
     fn test_format_number() {
@@ -668,86 +671,88 @@ mod tests {
     // ── resolve_session_path ──────────────────────────────────────────
 
     /// Create a fresh temp dir for `resolve_session_path` tests.
-    fn session_resolve_dir(tag: &str) -> std::path::PathBuf {
-        ztest::temp_dir(&format!("zutil-resolve-{tag}"))
+    fn session_resolve_dir(
+        tag: &str,
+    ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+        Ok(ztest::temp_dir(&format!("zutil-resolve-{tag}"))?)
     }
 
     #[test]
-    fn test_resolve_session_path_opencode_prefix() {
-        let dir = session_resolve_dir("opencode");
-        std::fs::write(dir.join("opencode-ses-001.log"), "x").unwrap();
+    fn test_resolve_session_path_opencode_prefix() -> TestResult {
+        let dir = session_resolve_dir("opencode")?;
+        std::fs::write(dir.join("opencode-ses-001.log"), "x")?;
         // Host-level file must never match a session lookup.
-        std::fs::write(dir.join("opencode.log"), "x").unwrap();
+        std::fs::write(dir.join("opencode.log"), "x")?;
 
-        let result = resolve_session_path("ses-001", dir.to_str().unwrap());
-        assert_eq!(
-            result.as_deref(),
-            Some(dir.join("opencode-ses-001.log").to_str().unwrap())
-        );
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        let result = resolve_session_path("ses-001", dir_str);
+        let expected = dir.join("opencode-ses-001.log");
+        assert_eq!(result.as_deref(), expected.to_str());
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_path_pi_prefix() {
-        let dir = session_resolve_dir("pi");
-        std::fs::write(dir.join("pi-ses-002.log"), "x").unwrap();
+    fn test_resolve_session_path_pi_prefix() -> TestResult {
+        let dir = session_resolve_dir("pi")?;
+        std::fs::write(dir.join("pi-ses-002.log"), "x")?;
         // Host-level file must never match a session lookup.
-        std::fs::write(dir.join("pi.log"), "x").unwrap();
+        std::fs::write(dir.join("pi.log"), "x")?;
 
-        let result = resolve_session_path("ses-002", dir.to_str().unwrap());
-        assert_eq!(
-            result.as_deref(),
-            Some(dir.join("pi-ses-002.log").to_str().unwrap())
-        );
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        let result = resolve_session_path("ses-002", dir_str);
+        let expected = dir.join("pi-ses-002.log");
+        assert_eq!(result.as_deref(), expected.to_str());
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_path_host_level_never_matches() {
-        let dir = session_resolve_dir("host-level");
-        std::fs::write(dir.join("opencode.log"), "x").unwrap();
-        std::fs::write(dir.join("pi.log"), "x").unwrap();
+    fn test_resolve_session_path_host_level_never_matches() -> TestResult {
+        let dir = session_resolve_dir("host-level")?;
+        std::fs::write(dir.join("opencode.log"), "x")?;
+        std::fs::write(dir.join("pi.log"), "x")?;
 
-        assert_eq!(
-            resolve_session_path("ses-001", dir.to_str().unwrap()),
-            None
-        );
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        assert_eq!(resolve_session_path("ses-001", dir_str), None);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_path_prefers_opencode_on_collision() {
-        let dir = session_resolve_dir("collision");
-        std::fs::write(dir.join("opencode-ses-003.log"), "oc").unwrap();
-        std::fs::write(dir.join("pi-ses-003.log"), "pi").unwrap();
+    fn test_resolve_session_path_prefers_opencode_on_collision() -> TestResult {
+        let dir = session_resolve_dir("collision")?;
+        std::fs::write(dir.join("opencode-ses-003.log"), "oc")?;
+        std::fs::write(dir.join("pi-ses-003.log"), "pi")?;
 
-        let result = resolve_session_path("ses-003", dir.to_str().unwrap());
-        assert_eq!(
-            result.as_deref(),
-            Some(dir.join("opencode-ses-003.log").to_str().unwrap())
-        );
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        let result = resolve_session_path("ses-003", dir_str);
+        let expected = dir.join("opencode-ses-003.log");
+        assert_eq!(result.as_deref(), expected.to_str());
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_path_ambiguous_prefix_returns_none() {
-        let dir = session_resolve_dir("ambiguous");
-        std::fs::write(dir.join("opencode-ses-001.log"), "x").unwrap();
-        std::fs::write(dir.join("opencode-ses-002.log"), "x").unwrap();
+    fn test_resolve_session_path_ambiguous_prefix_returns_none() -> TestResult {
+        let dir = session_resolve_dir("ambiguous")?;
+        std::fs::write(dir.join("opencode-ses-001.log"), "x")?;
+        std::fs::write(dir.join("opencode-ses-002.log"), "x")?;
 
         // "ses-" matches both ses-001 and ses-002 → ambiguous.
-        assert_eq!(resolve_session_path("ses-", dir.to_str().unwrap()), None);
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        assert_eq!(resolve_session_path("ses-", dir_str), None);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_path_no_match_returns_none() {
-        let dir = session_resolve_dir("nomatch");
-        assert_eq!(
-            resolve_session_path("ses-999", dir.to_str().unwrap()),
-            None
-        );
+    fn test_resolve_session_path_no_match_returns_none() -> TestResult {
+        let dir = session_resolve_dir("nomatch")?;
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        assert_eq!(resolve_session_path("ses-999", dir_str), None);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     // ── jq_path ─────────────────────────────────────────────────────

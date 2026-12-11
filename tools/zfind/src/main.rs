@@ -1,14 +1,12 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
+//! `ZooKeeper` session finder — search `OpenCode` and pi sessions and messages.
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
-use clap::{Parser, Subcommand};
-
+use zutil::cli::{
+    ArgSpec, CommandSpec, OptSpec, ParseAction, opt_db, opt_host, opt_json,
+    opt_no_color,
+};
 use zutil::color::COLOR;
 use zutil::session::{Host, HostFilter, ResolveError, Session, SessionMeta};
 
@@ -28,85 +26,80 @@ const DEFAULT_LIST_LIMIT: usize = 5000;
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
-#[derive(Parser)]
-#[command(
-    name = "zfind",
-    about = "ZooKeeper session finder -- search OpenCode and pi sessions \
+fn build_cli() -> CommandSpec {
+    CommandSpec::new("zfind")
+        .about(
+            "ZooKeeper session finder -- search OpenCode and pi sessions \
              and messages.",
-    disable_help_subcommand = true
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Option<Command>,
-
-    /// Output results as a JSON envelope
-    #[arg(short = 'j', long, global = true)]
-    json: bool,
-
-    /// Path to the `OpenCode` `SQLite` database. When omitted, every
-    /// `opencode*.db` file in the opencode data directory
-    /// (`~/.local/share/opencode`, or `$ZOO_OPENCODE_DATA_DIR` when set)
-    /// is aggregated into one view. Implies `--host opencode`.
-    #[arg(long, global = true)]
-    db: Option<String>,
-
-    /// Restrict the session lookup to a single host. Defaults to
-    /// auto-detection (`ses_` ids come from `OpenCode`, UUIDs from pi);
-    /// an explicit `--db` implies `opencode`.
-    #[arg(long, global = true, value_enum)]
-    host: Option<HostArg>,
-
-    /// Disable colored output
-    #[arg(long, global = true)]
-    no_color: bool,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Fuzzy search session titles by keyword, or exact title match with
-    /// --exact
-    Search {
-        /// Keyword to search for in session titles
-        keyword: Option<String>,
-
-        /// Search sessions with exact title match
-        #[arg(long, value_name = "TITLE")]
-        exact: Option<String>,
-
-        /// Maximum number of sessions to return
-        #[arg(long, default_value_t = 5000)]
-        session_list_limit: usize,
-    },
-
-    /// List sessions, most recent first (root sessions by default; use --all
-    /// to include sub-sessions)
-    List {
-        /// Include sub-sessions in the listing
-        #[arg(short = 'a', long)]
-        all: bool,
-    },
-
-    /// List events of a session
-    Show {
-        /// Session ID
-        session_id: String,
-    },
-
-    /// Retrieve one or more messages by ID (supports prefix matching
-    /// across both hosts)
-    Message {
-        /// Message ID(s) to retrieve
-        #[arg(required = true, num_args = 1.., value_name = "ID")]
-        ids: Vec<String>,
-
-        /// Session ID to scope the search (speeds up lookup)
-        #[arg(long, value_name = "SID")]
-        session: Option<String>,
-
-        /// Number of recent sessions to scan when --session not given
-        #[arg(long, default_value_t = 200)]
-        scan: usize,
-    },
+        )
+        .options([
+            opt_json(),
+            opt_db(),
+            opt_host(&["opencode", "pi"], None),
+            opt_no_color(),
+        ])
+        .subcommands([
+            CommandSpec::new("search")
+                .about(
+                    "Fuzzy search session titles by keyword, or exact title \
+                     match with --exact",
+                )
+                .arg(ArgSpec::optional(
+                    "keyword",
+                    "Keyword to search for in session titles",
+                ))
+                .options([
+                    OptSpec::opt(
+                        "exact",
+                        None,
+                        "Search sessions with exact title match",
+                    )
+                    .value_name("TITLE"),
+                    OptSpec::opt(
+                        "session-list-limit",
+                        None,
+                        "Maximum number of sessions to return",
+                    )
+                    .default_value("5000"),
+                ]),
+            CommandSpec::new("list")
+                .about(
+                    "List sessions, most recent first (root sessions by \
+                     default; use --all to include sub-sessions)",
+                )
+                .option(OptSpec::flag(
+                    "all",
+                    Some('a'),
+                    "Include sub-sessions in the listing",
+                )),
+            CommandSpec::new("show")
+                .about("List events of a session")
+                .arg(ArgSpec::required("session_id", "Session ID")),
+            CommandSpec::new("message")
+                .about(
+                    "Retrieve one or more messages by ID (supports prefix \
+                     matching across both hosts)",
+                )
+                .arg(
+                    ArgSpec::variadic("ids", true, "Message ID(s) to retrieve")
+                        .value_name("ID"),
+                )
+                .options([
+                    OptSpec::opt(
+                        "session",
+                        None,
+                        "Session ID to scope the search (speeds up lookup)",
+                    )
+                    .value_name("SID"),
+                    OptSpec::opt(
+                        "scan",
+                        None,
+                        "Number of recent sessions to scan when --session not \
+                         given",
+                    )
+                    .default_value("200"),
+                ]),
+        ])
 }
 
 // ── Error exits ──────────────────────────────────────────────────────────────
@@ -175,9 +168,7 @@ fn cmd_search(
             let mut hits = session::search_sessions(filter, db, title)
                 .unwrap_or_else(|e| fail(&format!("search failed: {e}")));
             hits.retain(|(_, meta)| {
-                // Compare the full, untruncated title: hosts may shorten
-                // the display label (pi truncates long first messages),
-                // which must not affect exact matching.
+                // Compare full untruncated title; hosts may shorten labels.
                 meta.parent_id.is_none() && meta.title.as_deref() == Some(title)
             });
             (hits, title)
@@ -185,8 +176,6 @@ fn cmd_search(
         (None, Some(kw)) => {
             let hits = session::search_sessions(filter, db, kw)
                 .unwrap_or_else(|e| fail(&format!("search failed: {e}")));
-            // Keyword search may match child sessions; `session_rows`
-            // below narrows the display to root sessions.
             (hits, kw)
         }
         (None, None) => {
@@ -272,8 +261,6 @@ fn cmd_message(
         let (host, session) = open_or_die(filter, db, sid);
         results.extend(session::message_rows(host, &session, ids));
     } else {
-        // Batch lookup across the hosts: each provider scans its recent
-        // sessions for matching event ids without fully opening them.
         let found = session::find_events_across(filter, db, ids, scan)
             .unwrap_or_else(|e| fail(&format!("search failed: {e}")));
         for (host, meta, events) in found {
@@ -282,8 +269,6 @@ fn cmd_message(
         }
     }
 
-    // Deterministic ordering: by timestamp, then id (stable within a
-    // session keeps use/result stream order).
     results.sort_by(|a, b| {
         let ta = a.get("timestamp").and_then(|v| v.as_str()).unwrap_or("");
         let tb = b.get("timestamp").and_then(|v| v.as_str()).unwrap_or("");
@@ -306,38 +291,151 @@ fn cmd_message(
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 fn main() {
-    let args = Cli::parse();
+    let cli = build_cli();
+    let matches = match cli.parse_env() {
+        Ok(ParseAction::Parsed(m)) => m,
+        Ok(ParseAction::Help(text) | ParseAction::Version(text)) => {
+            print!("{text}");
+            return;
+        }
+        Err(err) => fail(&err.to_string()),
+    };
 
-    let colors_enabled = !args.no_color;
+    let colors_enabled = !matches.flag("no-color");
     COLOR.store(colors_enabled, Ordering::SeqCst);
 
-    let filter = session::host_filter(args.host, args.db.as_deref());
-    let db = args.db.as_deref();
+    let host = match matches.opt_parse::<HostArg>("host") {
+        Ok(h) => h,
+        Err(err) => fail(&err.to_string()),
+    };
+    let db = matches.opt("db");
+    let json = matches.flag("json");
+    let filter = session::host_filter(host, db);
 
-    match &args.command {
-        Some(Command::Search { keyword, exact, session_list_limit }) => {
+    match matches.subcommand() {
+        Some(("search", sub)) => {
+            let limit = match sub.req_parse::<usize>("session-list-limit") {
+                Ok(n) => n,
+                Err(err) => fail(&err.to_string()),
+            };
             cmd_search(
-                keyword.as_deref(),
-                exact.as_deref(),
+                sub.opt("keyword"),
+                sub.opt("exact"),
                 filter,
                 db,
-                args.json,
-                *session_list_limit,
+                json,
+                limit,
             );
         }
-        Some(Command::List { all }) => cmd_list(filter, db, args.json, *all),
-        Some(Command::Show { session_id }) => {
-            cmd_show(session_id, filter, db, args.json);
+        Some(("list", sub)) => cmd_list(filter, db, json, sub.flag("all")),
+        Some(("show", sub)) => {
+            let session_id = match sub.req("session_id") {
+                Ok(id) => id,
+                Err(err) => fail(&err.to_string()),
+            };
+            cmd_show(session_id, filter, db, json);
         }
-        Some(Command::Message { ids, session, scan }) => {
-            cmd_message(ids, session.as_deref(), filter, db, args.json, *scan);
+        Some(("message", sub)) => {
+            let scan = match sub.req_parse::<usize>("scan") {
+                Ok(n) => n,
+                Err(err) => fail(&err.to_string()),
+            };
+            cmd_message(
+                sub.many("ids"),
+                sub.opt("session"),
+                filter,
+                db,
+                json,
+                scan,
+            );
         }
+        Some((other, _)) => fail(&format!("unknown subcommand '{other}'")),
         None => {
-            use clap::CommandFactory;
-            let mut cmd = Cli::command();
-            let _ = cmd.print_help();
-            println!();
+            print!("{}", cli.render_help());
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ztest::TestResult;
+    use zutil::cli::ParseAction;
+
+    #[test]
+    fn test_cli_spec_parses_all_subcommands_defaults_and_errors() -> TestResult
+    {
+        let cli = build_cli();
+
+        // search: defaults + --exact + --session-list-limit
+        let ParseAction::Parsed(m_search) = cli.parse([
+            "-j",
+            "--no-color",
+            "search",
+            "--exact",
+            "My Title",
+            "--session-list-limit",
+            "42",
+        ])?
+        else {
+            return Err("expected Parsed for search".into());
+        };
+        assert!(m_search.flag("json"));
+        assert!(m_search.flag("no-color"));
+        let (sub_name, sub_search) =
+            m_search.subcommand().ok_or("expected search subcommand")?;
+        assert_eq!(sub_name, "search");
+        assert_eq!(sub_search.opt("keyword"), None);
+        assert_eq!(sub_search.opt("exact"), Some("My Title"));
+        assert_eq!(sub_search.req_parse::<usize>("session-list-limit")?, 42);
+
+        // search default limit = 5000
+        let ParseAction::Parsed(m_search_def) =
+            cli.parse(["search", "auth"])?
+        else {
+            return Err("expected Parsed for search default".into());
+        };
+        let (_, sub_def) =
+            m_search_def.subcommand().ok_or("expected search")?;
+        assert_eq!(sub_def.opt("keyword"), Some("auth"));
+        assert_eq!(sub_def.req_parse::<usize>("session-list-limit")?, 5000);
+
+        // list -a
+        let ParseAction::Parsed(m_list) =
+            cli.parse(["--host", "pi", "list", "-a"])?
+        else {
+            return Err("expected Parsed for list".into());
+        };
+        assert_eq!(m_list.opt_parse::<HostArg>("host")?, Some(HostArg::Pi));
+        let (_, sub_list) = m_list.subcommand().ok_or("expected list")?;
+        assert!(sub_list.flag("all"));
+
+        // message variadic ids + --session + default scan 200
+        let ParseAction::Parsed(m_msg) =
+            cli.parse(["message", "id-1", "id-2", "--session", "ses-1"])?
+        else {
+            return Err("expected Parsed for message".into());
+        };
+        let (_, sub_msg) = m_msg.subcommand().ok_or("expected message")?;
+        assert_eq!(sub_msg.many("ids"), &["id-1", "id-2"]);
+        assert_eq!(sub_msg.opt("session"), Some("ses-1"));
+        assert_eq!(sub_msg.req_parse::<usize>("scan")?, 200);
+
+        // missing required positional args for show & message
+        let show_err = cli
+            .parse(["show"])
+            .err()
+            .ok_or("expected error for show without SESSION_ID")?;
+        assert!(show_err.to_string().contains("SESSION_ID"));
+        let msg_err = cli
+            .parse(["message"])
+            .err()
+            .ok_or("expected error for message without ID")?;
+        assert!(msg_err.to_string().contains("ID"));
+
+        // invalid --host value
+        assert!(cli.parse(["--host", "bogus", "list"]).is_err());
+        Ok(())
     }
 }

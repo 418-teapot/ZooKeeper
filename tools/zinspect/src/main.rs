@@ -1,127 +1,142 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
+//! `ZooKeeper` session inspector — stats, timeline, and impact analysis.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::Ordering;
 
-use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
 mod display;
 mod helpers;
 mod session;
 
-use std::sync::atomic::Ordering;
-
-use zutil::color::COLOR;
-use zutil::color::msg_print;
-use zutil::session::Host;
-use zutil::session::HostFilter;
+use zutil::cli::{
+    ArgSpec, CommandSpec, OptSpec, ParseAction, opt_db, opt_host, opt_json,
+    opt_no_color,
+};
+use zutil::color::{COLOR, msg_print};
+use zutil::session::{Host, HostFilter};
 
 use crate::display::count_as_f64;
 use crate::session::HostArg;
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
-#[derive(Parser, Debug)]
-#[command(
-    name = "zinspect",
-    about = "ZooKeeper session inspector -- stats, timeline, \
-             and impact analysis for OpenCode and pi sessions.",
-    disable_help_subcommand = true
-)]
+/// Shared global options resolved at the CLI root.
 struct Args {
-    /// Output results in JSON format
-    #[arg(short = 'j', long, global = true)]
     json: bool,
-
-    /// Path to the `OpenCode` `SQLite` database. When omitted, every
-    /// `opencode*.db` file in the opencode data directory
-    /// (`~/.local/share/opencode`, or `$ZOO_OPENCODE_DATA_DIR` when set)
-    /// is aggregated into one view. Implies `--host opencode`.
-    #[arg(long, global = true)]
     db: Option<String>,
-
-    /// Restrict session access to one host; auto-detects by session id
-    /// shape when omitted
-    #[arg(long, global = true, value_enum, value_name = "opencode|pi")]
     host: Option<HostArg>,
-
-    /// Disable colored output
-    #[arg(long, global = true)]
-    no_color: bool,
-
-    #[command(subcommand)]
-    command: Option<Command>,
 }
 
-#[derive(Subcommand, Debug)]
-enum Command {
-    /// Show statistics for a session or multiple sessions
-    Stats {
-        /// Session ID (full or prefix)
-        session_id: Option<String>,
+fn build_cli() -> CommandSpec {
+    CommandSpec::new("zinspect")
+        .about(
+            "ZooKeeper session inspector -- stats, timeline, \
+             and impact analysis for OpenCode and pi sessions.",
+        )
+        .options([
+            opt_json(),
+            opt_db(),
+            opt_host(&["opencode", "pi"], None).value_name("opencode|pi"),
+            opt_no_color(),
+        ])
+        .subcommands([
+            CommandSpec::new("stats")
+                .about("Show statistics for a session or multiple sessions")
+                .arg(ArgSpec::optional(
+                    "session_id",
+                    "Session ID (full or prefix)",
+                ))
+                .options([
+                    OptSpec::opt(
+                        "sessions",
+                        None,
+                        "Show cross-session token summary for last N sessions",
+                    )
+                    .value_name("N"),
+                    OptSpec::flag(
+                        "all",
+                        Some('a'),
+                        "Include child sessions in multi-session mode",
+                    ),
+                    OptSpec::flag(
+                        "tokens",
+                        None,
+                        "Show only the token summary section",
+                    ),
+                    OptSpec::flag(
+                        "hooks",
+                        None,
+                        "Show only the hook breakdown section",
+                    ),
+                    OptSpec::flag(
+                        "pruning",
+                        None,
+                        "Show only the pruning reclamation section",
+                    ),
+                ]),
+            CommandSpec::new("timeline")
+                .about("Show event timeline for a session")
+                .arg(ArgSpec::required(
+                    "session_id",
+                    "Session ID (full or prefix)",
+                ))
+                .option(OptSpec::flag(
+                    "all-events",
+                    None,
+                    "Show all events (no row limit)",
+                )),
+            CommandSpec::new("impact")
+                .about("Analyze how zoo hook triggers affect cache hit rates")
+                .arg(ArgSpec::optional(
+                    "session_id",
+                    "Session ID (full or prefix). If omitted, uses \
+                     --sessions <N> multi-session mode.",
+                ))
+                .options([
+                    OptSpec::opt(
+                        "sessions",
+                        None,
+                        "Number of recent sessions to analyze in \
+                         multi-session mode",
+                    )
+                    .default_value("5")
+                    .value_name("N"),
+                    OptSpec::flag("all", Some('a'), "Include child sessions"),
+                    OptSpec::opt(
+                        "hook",
+                        None,
+                        "Filter to a specific hook type",
+                    )
+                    .value_name("NAME"),
+                    OptSpec::opt(
+                        "window",
+                        None,
+                        "Observation window steps before/after hook",
+                    )
+                    .default_value("6")
+                    .value_name("N"),
+                    OptSpec::flag("cost", None, "Show cost estimation table"),
+                    OptSpec::flag(
+                        "verbose",
+                        Some('v'),
+                        "Show per-event detail",
+                    ),
+                ]),
+        ])
+}
 
-        /// Show cross-session token summary for last N sessions
-        #[arg(long, value_name = "N")]
-        sessions: Option<i64>,
+/// Print `Error: {msg}` to stderr and exit 2.
+fn fail(msg: &str) -> ! {
+    eprintln!("Error: {msg}");
+    std::process::exit(2);
+}
 
-        /// Include child sessions in multi-session mode
-        #[arg(short = 'a', long)]
-        all: bool,
-
-        /// Show only the token summary section
-        #[arg(long)]
-        tokens: bool,
-
-        /// Show only the hook breakdown section
-        #[arg(long)]
-        hooks: bool,
-
-        /// Show only the pruning reclamation section
-        #[arg(long)]
-        pruning: bool,
-    },
-    /// Show event timeline for a session
-    Timeline {
-        /// Session ID (full or prefix)
-        session_id: String,
-
-        /// Show all events (no row limit)
-        #[arg(long)]
-        all_events: bool,
-    },
-    /// Analyze how zoo hook triggers affect cache hit rates
-    Impact {
-        /// Session ID (full or prefix). If omitted, uses --sessions <N> multi-session mode.
-        session_id: Option<String>,
-
-        /// Number of recent sessions to analyze in multi-session mode (default: 5)
-        #[arg(long, default_value_t = 5, value_name = "N")]
-        sessions: i64,
-
-        /// Include child sessions
-        #[arg(short = 'a', long)]
-        all: bool,
-
-        /// Filter to a specific hook type
-        #[arg(long, value_name = "NAME")]
-        hook: Option<String>,
-
-        /// Observation window steps before/after hook (default: 6)
-        #[arg(long, default_value_t = 6, value_name = "N")]
-        window: i64,
-
-        /// Show cost estimation table
-        #[arg(long)]
-        cost: bool,
-
-        /// Show per-event detail
-        #[arg(short = 'v', long)]
-        verbose: bool,
-    },
+/// Serialize `value` as pretty JSON and print to stdout.
+fn print_json(value: &Value) {
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        println!("{text}");
+    }
 }
 
 // ── Command Handlers ─────────────────────────────────────────────────────────
@@ -147,11 +162,7 @@ fn print_single_pruning(args: &Args, events: &[Value]) {
             let warning = json!({
                 "warning": "No pruning events found in session log."
             });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&warning)
-                    .expect("JSON serialization")
-            );
+            print_json(&warning);
         } else {
             msg_print(
                 "[yellow]No pruning events found in session log.[/yellow]",
@@ -178,11 +189,7 @@ fn print_multi_pruning(
             let warning = json!({
                 "warning": "No pruning events found in session logs."
             });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&warning)
-                    .expect("JSON serialization")
-            );
+            print_json(&warning);
         } else {
             msg_print(
                 "[yellow]No pruning events found in session logs.[/yellow]",
@@ -933,11 +940,7 @@ fn resolve_impact_multi_sessions(
             if args.json {
                 let error =
                     json!({"error": format!("Session query failed: {e}")});
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&error)
-                        .expect("JSON serialization")
-                );
+                print_json(&error);
             } else {
                 let msg = format!("[red]Session query failed: {e}[/red]");
                 msg_print(&msg);
@@ -951,11 +954,7 @@ fn resolve_impact_multi_sessions(
                 "sessions_analyzed": [],
                 "warning": "No sessions found in database."
             });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&warning)
-                    .expect("JSON serialization")
-            );
+            print_json(&warning);
         } else {
             msg_print("[yellow]No sessions found in database.[/yellow]");
         }
@@ -1020,11 +1019,7 @@ fn cmd_impact(args: &Args, impact: &ImpactArgs<'_>) {
                 "sessions_analyzed": session_ids,
                 "warning": "No hook events found in session logs matching the filter."
             });
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&warning)
-                    .expect("JSON serialization")
-            );
+            print_json(&warning);
         } else {
             msg_print(
                 "[yellow]No hook events found in session logs \
@@ -1058,62 +1053,79 @@ fn cmd_impact(args: &Args, impact: &ImpactArgs<'_>) {
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 fn main() {
-    let args = Args::parse();
+    let cli = build_cli();
+    let matches = match cli.parse_env() {
+        Ok(ParseAction::Parsed(m)) => m,
+        Ok(ParseAction::Help(text) | ParseAction::Version(text)) => {
+            print!("{text}");
+            return;
+        }
+        Err(err) => fail(&err.to_string()),
+    };
 
-    let colors_enabled = !args.no_color;
+    let colors_enabled = !matches.flag("no-color");
     COLOR.store(colors_enabled, Ordering::SeqCst);
 
-    match &args.command {
-        Some(Command::Stats {
-            session_id,
-            sessions,
-            all,
-            tokens,
-            hooks,
-            pruning,
-        }) => {
+    let host = match matches.opt_parse::<HostArg>("host") {
+        Ok(h) => h,
+        Err(err) => fail(&err.to_string()),
+    };
+    let args = Args {
+        json: matches.flag("json"),
+        db: matches.opt("db").map(str::to_string),
+        host,
+    };
+
+    match matches.subcommand() {
+        Some(("stats", sub)) => {
+            let sessions = match sub.opt_parse::<i64>("sessions") {
+                Ok(n) => n,
+                Err(err) => fail(&err.to_string()),
+            };
             cmd_stats(
                 &args,
-                session_id.as_deref(),
-                *sessions,
-                *all,
+                sub.opt("session_id"),
+                sessions,
+                sub.flag("all"),
                 StatsSections {
-                    tokens: *tokens,
-                    hooks: *hooks,
-                    pruning: *pruning,
+                    tokens: sub.flag("tokens"),
+                    hooks: sub.flag("hooks"),
+                    pruning: sub.flag("pruning"),
                 },
             );
         }
-        Some(Command::Timeline { session_id, all_events }) => {
-            cmd_timeline(&args, session_id, *all_events);
+        Some(("timeline", sub)) => {
+            let session_id = match sub.req("session_id") {
+                Ok(id) => id,
+                Err(err) => fail(&err.to_string()),
+            };
+            cmd_timeline(&args, session_id, sub.flag("all-events"));
         }
-        Some(Command::Impact {
-            session_id,
-            sessions,
-            all,
-            hook,
-            window,
-            cost,
-            verbose,
-        }) => {
+        Some(("impact", sub)) => {
+            let sessions = match sub.req_parse::<i64>("sessions") {
+                Ok(n) => n,
+                Err(err) => fail(&err.to_string()),
+            };
+            let window = match sub.req_parse::<i64>("window") {
+                Ok(n) => n,
+                Err(err) => fail(&err.to_string()),
+            };
             cmd_impact(
                 &args,
                 &ImpactArgs {
-                    sessions_n: *sessions,
-                    single_session: session_id.as_deref(),
-                    include_all: *all,
-                    hook_filter: hook.as_deref(),
-                    window: *window,
-                    show_cost: *cost,
-                    verbose: *verbose,
+                    sessions_n: sessions,
+                    single_session: sub.opt("session_id"),
+                    include_all: sub.flag("all"),
+                    hook_filter: sub.opt("hook"),
+                    window,
+                    show_cost: sub.flag("cost"),
+                    verbose: sub.flag("verbose"),
                 },
             );
         }
+        Some((other, _)) => fail(&format!("unknown subcommand '{other}'")),
         None => {
-            use clap::CommandFactory;
-            let mut cmd = Args::command();
-            let _ = cmd.print_help();
-            println!();
+            print!("{}", cli.render_help());
             std::process::exit(1);
         }
     }
@@ -1122,300 +1134,188 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::error::ErrorKind;
+    use ztest::TestResult;
+    use zutil::cli::{ErrorKind, ParseAction};
 
     #[test]
-    fn test_args_stats_with_session_id() {
-        let args = Args::try_parse_from(["zinspect", "stats", "ses-001"])
-            .expect("stats with session should parse");
-        assert!(args.command.is_some());
-        if let Some(Command::Stats {
-            session_id,
-            sessions,
-            all: _,
-            tokens: _,
-            hooks: _,
-            pruning: _,
-        }) = &args.command
-        {
-            assert_eq!(session_id.as_deref(), Some("ses-001"));
-            assert_eq!(*sessions, None);
-        } else {
-            panic!("expected Stats command");
-        }
-    }
+    fn test_cli_stats_subcommand_parsing() -> TestResult {
+        let cli = build_cli();
 
-    #[test]
-    fn test_args_stats_with_sessions() {
-        let args =
-            Args::try_parse_from(["zinspect", "stats", "--sessions", "5"])
-                .expect("stats with --sessions should parse");
-        if let Some(Command::Stats { session_id: _, sessions, .. }) =
-            &args.command
-        {
-            assert_eq!(*sessions, Some(5));
-        } else {
-            panic!("expected Stats command");
-        }
-    }
+        let ParseAction::Parsed(m) = cli.parse(["stats", "ses-001"])? else {
+            return Err("expected Parsed for stats".into());
+        };
+        let (name, sub) = m.subcommand().ok_or("expected stats subcommand")?;
+        assert_eq!(name, "stats");
+        assert_eq!(sub.opt("session_id"), Some("ses-001"));
+        assert_eq!(sub.opt_parse::<i64>("sessions")?, None);
+        assert!(!sub.flag("all"));
+        assert!(!sub.flag("tokens"));
+        assert!(!sub.flag("hooks"));
+        assert!(!sub.flag("pruning"));
 
-    #[test]
-    fn test_args_stats_with_flags() {
-        let args = Args::try_parse_from([
-            "zinspect", "stats", "ses-001", "--tokens", "--hooks",
-        ])
-        .expect("stats with --tokens --hooks should parse");
-        if let Some(Command::Stats { tokens, hooks, .. }) = &args.command {
-            assert!(*tokens);
-            assert!(*hooks);
-        } else {
-            panic!("expected Stats command");
-        }
-    }
+        let ParseAction::Parsed(m_multi) =
+            cli.parse(["stats", "--sessions", "5", "-a"])?
+        else {
+            return Err("expected Parsed for stats --sessions".into());
+        };
+        let (_, sub_multi) =
+            m_multi.subcommand().ok_or("expected stats subcommand")?;
+        assert_eq!(sub_multi.opt("session_id"), None);
+        assert_eq!(sub_multi.opt_parse::<i64>("sessions")?, Some(5));
+        assert!(sub_multi.flag("all"));
 
-    #[test]
-    fn test_args_stats_with_pruning_flag() {
-        let args =
-            Args::try_parse_from(["zinspect", "stats", "ses-001", "--pruning"])
-                .expect("stats with --pruning should parse");
-        if let Some(Command::Stats { pruning, .. }) = &args.command {
-            assert!(*pruning);
-        } else {
-            panic!("expected Stats command");
-        }
-    }
-
-    #[test]
-    fn test_args_timeline() {
-        let args = Args::try_parse_from(["zinspect", "timeline", "ses-001"])
-            .expect("timeline should parse");
-        if let Some(Command::Timeline { session_id, all_events }) =
-            &args.command
-        {
-            assert_eq!(session_id, "ses-001");
-            assert!(!all_events);
-        } else {
-            panic!("expected Timeline command");
-        }
-    }
-
-    #[test]
-    fn test_args_timeline_with_all() {
-        let args = Args::try_parse_from([
-            "zinspect",
-            "timeline",
+        let ParseAction::Parsed(m_flags) = cli.parse([
+            "stats",
             "ses-001",
-            "--all-events",
-        ])
-        .expect("timeline --all-events should parse");
-        if let Some(Command::Timeline { session_id, all_events }) =
-            &args.command
-        {
-            assert_eq!(session_id, "ses-001");
-            assert!(*all_events);
-        } else {
-            panic!("expected Timeline command");
-        }
+            "--tokens",
+            "--hooks",
+            "--pruning",
+        ])?
+        else {
+            return Err("expected Parsed for stats flags".into());
+        };
+        let (_, sub_flags) =
+            m_flags.subcommand().ok_or("expected stats subcommand")?;
+        assert!(sub_flags.flag("tokens"));
+        assert!(sub_flags.flag("hooks"));
+        assert!(sub_flags.flag("pruning"));
+        Ok(())
     }
 
     #[test]
-    fn test_args_impact_default() {
-        let args = Args::try_parse_from(["zinspect", "impact"])
-            .expect("impact should parse");
-        if let Some(Command::Impact {
-            session_id,
-            sessions,
-            window,
-            cost,
-            verbose,
-            ..
-        }) = &args.command
-        {
-            assert_eq!(*sessions, 5);
-            assert_eq!(*session_id, None);
-            assert_eq!(*window, 6);
-            assert!(!*cost);
-            assert!(!*verbose);
-        } else {
-            panic!("expected Impact command");
-        }
+    fn test_cli_timeline_subcommand_parsing() -> TestResult {
+        let cli = build_cli();
+
+        let ParseAction::Parsed(m) = cli.parse(["timeline", "ses-001"])? else {
+            return Err("expected Parsed for timeline".into());
+        };
+        let (name, sub) =
+            m.subcommand().ok_or("expected timeline subcommand")?;
+        assert_eq!(name, "timeline");
+        assert_eq!(sub.req("session_id")?, "ses-001");
+        assert!(!sub.flag("all-events"));
+
+        let ParseAction::Parsed(m_all) =
+            cli.parse(["timeline", "ses-001", "--all-events"])?
+        else {
+            return Err("expected Parsed for timeline --all-events".into());
+        };
+        let (_, sub_all) =
+            m_all.subcommand().ok_or("expected timeline subcommand")?;
+        assert!(sub_all.flag("all-events"));
+
+        let err = cli
+            .parse(["timeline"])
+            .err()
+            .ok_or("expected error for timeline without SESSION_ID")?;
+        assert_eq!(err.kind(), ErrorKind::MissingRequired);
+        assert!(err.to_string().contains("SESSION_ID"));
+        Ok(())
     }
 
     #[test]
-    fn test_args_impact_with_session_id() {
-        let args = Args::try_parse_from(["zinspect", "impact", "ses-001"])
-            .expect("impact with session_id should parse");
-        if let Some(Command::Impact {
-            session_id,
-            sessions,
-            window,
-            cost,
-            verbose,
-            ..
-        }) = &args.command
-        {
-            assert_eq!(session_id.as_deref(), Some("ses-001"));
-            assert_eq!(*sessions, 5);
-            assert_eq!(*window, 6);
-            assert!(!*cost);
-            assert!(!*verbose);
-        } else {
-            panic!("expected Impact command");
-        }
-    }
+    fn test_cli_impact_subcommand_parsing() -> TestResult {
+        let cli = build_cli();
 
-    #[test]
-    fn test_args_impact_with_options() {
-        let args = Args::try_parse_from([
-            "zinspect",
+        let ParseAction::Parsed(m_def) = cli.parse(["impact"])? else {
+            return Err("expected Parsed for impact default".into());
+        };
+        let (name, sub_def) =
+            m_def.subcommand().ok_or("expected impact subcommand")?;
+        assert_eq!(name, "impact");
+        assert_eq!(sub_def.opt("session_id"), None);
+        assert_eq!(sub_def.req_parse::<i64>("sessions")?, 5);
+        assert_eq!(sub_def.req_parse::<i64>("window")?, 6);
+        assert!(!sub_def.flag("all"));
+        assert!(!sub_def.flag("cost"));
+        assert!(!sub_def.flag("verbose"));
+
+        let ParseAction::Parsed(m_opts) = cli.parse([
             "impact",
+            "ses-001",
+            "-a",
             "--sessions",
             "10",
             "--window",
             "3",
             "--cost",
-            "--verbose",
+            "-v",
             "--hook",
             "subagent-prompt",
-        ])
-        .expect("impact with options should parse");
-        if let Some(Command::Impact {
-            session_id,
-            sessions,
-            window,
-            cost,
-            verbose,
-            hook,
-            ..
-        }) = &args.command
-        {
-            assert_eq!(*session_id, None);
-            assert_eq!(*sessions, 10);
-            assert_eq!(*window, 3);
-            assert!(*cost);
-            assert!(*verbose);
-            assert_eq!(hook.as_deref(), Some("subagent-prompt"));
-        } else {
-            panic!("expected Impact command");
-        }
+        ])?
+        else {
+            return Err("expected Parsed for impact with options".into());
+        };
+        let (_, sub_opts) =
+            m_opts.subcommand().ok_or("expected impact subcommand")?;
+        assert_eq!(sub_opts.opt("session_id"), Some("ses-001"));
+        assert!(sub_opts.flag("all"));
+        assert_eq!(sub_opts.req_parse::<i64>("sessions")?, 10);
+        assert_eq!(sub_opts.req_parse::<i64>("window")?, 3);
+        assert!(sub_opts.flag("cost"));
+        assert!(sub_opts.flag("verbose"));
+        assert_eq!(sub_opts.opt("hook"), Some("subagent-prompt"));
+        Ok(())
     }
 
     #[test]
-    fn test_args_global_json() {
-        let args =
-            Args::try_parse_from(["zinspect", "--json", "stats", "ses-001"])
-                .expect("--json should parse");
-        assert!(args.json);
-    }
+    fn test_cli_globals_host_and_help() -> TestResult {
+        let cli = build_cli();
 
-    #[test]
-    fn test_args_global_no_color() {
-        let args = Args::try_parse_from([
-            "zinspect",
+        let ParseAction::Parsed(m) = cli.parse([
+            "-j",
             "--no-color",
-            "stats",
-            "ses-001",
-        ])
-        .expect("--no-color should parse");
-        assert!(args.no_color);
-    }
-
-    #[test]
-    fn test_args_global_host_pi() {
-        let args = Args::try_parse_from([
-            "zinspect",
+            "--db",
+            "/tmp/test.db",
             "--host",
             "pi",
             "stats",
             "01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
-        ])
-        .expect("--host pi should parse");
-        assert_eq!(args.host, Some(HostArg::Pi));
-    }
+        ])?
+        else {
+            return Err("expected Parsed for globals".into());
+        };
+        assert!(m.flag("json"));
+        assert!(m.flag("no-color"));
+        assert_eq!(m.opt("db"), Some("/tmp/test.db"));
+        assert_eq!(m.opt_parse::<HostArg>("host")?, Some(HostArg::Pi));
 
-    #[test]
-    fn test_args_global_host_opencode() {
-        let args = Args::try_parse_from([
-            "zinspect", "--host", "opencode", "timeline", "ses-001",
-        ])
-        .expect("--host opencode should parse");
-        assert_eq!(args.host, Some(HostArg::OpenCode));
-    }
+        let ParseAction::Parsed(m_oc) =
+            cli.parse(["--host", "opencode", "timeline", "ses-001"])?
+        else {
+            return Err("expected Parsed for --host opencode".into());
+        };
+        assert_eq!(m_oc.opt_parse::<HostArg>("host")?, Some(HostArg::OpenCode));
 
-    #[test]
-    fn test_args_global_host_invalid_value() {
-        let err =
-            Args::try_parse_from(["zinspect", "--host", "bogus", "stats", "x"])
-                .expect_err("--host bogus should fail");
+        let ParseAction::Parsed(m_none) = cli.parse(["stats", "ses-001"])?
+        else {
+            return Err("expected Parsed for default host".into());
+        };
+        assert_eq!(m_none.opt_parse::<HostArg>("host")?, None);
+
+        let err = cli
+            .parse(["--host", "bogus", "stats", "x"])
+            .err()
+            .ok_or("expected error for --host bogus")?;
         assert_eq!(err.kind(), ErrorKind::InvalidValue);
-    }
 
-    #[test]
-    fn test_args_global_host_defaults_none() {
-        let args = Args::try_parse_from(["zinspect", "stats", "ses-001"])
-            .expect("stats should parse");
-        assert_eq!(args.host, None);
-    }
-
-    #[test]
-    fn test_args_help_shows_help() {
-        let err = Args::try_parse_from(["zinspect", "--help"])
-            .expect_err("--help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_stats_help_shows_help() {
-        let err = Args::try_parse_from(["zinspect", "stats", "--help"])
-            .expect_err("stats --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_timeline_help_shows_help() {
-        let err = Args::try_parse_from(["zinspect", "timeline", "--help"])
-            .expect_err("timeline --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_impact_help_shows_help() {
-        let err = Args::try_parse_from(["zinspect", "impact", "--help"])
-            .expect_err("impact --help should produce error");
-        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
-    }
-
-    #[test]
-    fn test_args_stats_all_short_flag() {
-        let args = Args::try_parse_from([
-            "zinspect",
-            "stats",
-            "--sessions",
-            "3",
-            "-a",
-        ])
-        .expect("stats --sessions 3 -a should parse");
-        if let Some(Command::Stats { all, .. }) = &args.command {
-            assert!(*all);
-        } else {
-            panic!("expected Stats command");
+        for args in [
+            &["--help"][..],
+            &["stats", "--help"][..],
+            &["timeline", "--help"][..],
+            &["impact", "--help"][..],
+        ] {
+            let ParseAction::Help(text) = cli.parse(args)? else {
+                return Err(format!("expected Help for {args:?}").into());
+            };
+            assert_ne!(text, "");
         }
-    }
 
-    #[test]
-    fn test_args_impact_all_short_flag() {
-        let args = Args::try_parse_from([
-            "zinspect",
-            "impact",
-            "-a",
-            "--sessions",
-            "3",
-        ])
-        .expect("impact -a --sessions 3 should parse");
-        if let Some(Command::Impact { all, .. }) = &args.command {
-            assert!(*all);
-        } else {
-            panic!("expected Impact command");
-        }
+        let ParseAction::Parsed(m_empty) = cli.parse::<[&str; 0], &str>([])?
+        else {
+            return Err("expected Parsed for empty args".into());
+        };
+        assert!(m_empty.subcommand().is_none());
+        Ok(())
     }
 }

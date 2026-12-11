@@ -2,14 +2,17 @@
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
+use crate::bundle::{
+    opt_toml_str, opt_toml_str_list, reject_unknown_toml_fields, req_toml_str,
+    req_toml_str_list, req_toml_table,
+};
 
 // ---------------------------------------------------------------------------
 // Severity — three-tier validation
 // ---------------------------------------------------------------------------
 
 /// Validation severity level.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Severity {
     /// Hard error that rejects the operation.
     Fatal,
@@ -18,10 +21,13 @@ pub enum Severity {
 }
 
 /// A single validation result.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct ValidationError {
+    /// Severity of the validation issue.
     pub severity: Severity,
+    /// Dot-separated field path where the issue occurred.
     pub field: String,
+    /// Human-readable error message.
     pub message: String,
 }
 
@@ -30,35 +36,35 @@ pub struct ValidationError {
 // ---------------------------------------------------------------------------
 
 /// The top-level bundle manifest.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct BundleManifest {
-    #[serde(rename = "package")]
+    /// Package identity and metadata (`[package]`).
     pub package: PackageSection,
-    #[serde(rename = "export")]
+    /// Export file filter patterns (`[export]`).
     pub export: ExportSection,
 }
 
 /// `[package]` section of the bundle manifest.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct PackageSection {
+    /// Bundle package name.
     pub name: String,
+    /// Semantic version string.
     pub version: String,
-    #[serde(default = "default_okf_version")]
+    /// OKF schema version (defaults to `"0.1"`).
     pub okf_version: String,
+    /// Optional source registry URL.
     pub registry: Option<String>,
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Optional human-readable description.
     pub description: Option<String>,
 }
 
 /// `[export]` section of the bundle manifest.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct ExportSection {
+    /// Glob patterns for files to include in exported archives.
     pub include: Vec<String>,
-    #[serde(default)]
+    /// Glob patterns for files to exclude from exported archives.
     pub exclude: Vec<String>,
 }
 
@@ -68,6 +74,152 @@ fn default_okf_version() -> String {
 }
 
 impl BundleManifest {
+    /// Parse a `BundleManifest` from TOML text with strict field validation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TOML syntax is invalid, required fields are
+    /// missing, field types mismatch, or unknown fields are present.
+    pub fn from_toml_str(input: &str) -> Result<Self, String> {
+        let root: toml::Table =
+            toml::from_str(input).map_err(|e| e.to_string())?;
+        reject_unknown_toml_fields(
+            &root,
+            &["package", "export"],
+            "bundle manifest",
+        )?;
+
+        let pkg_tbl = req_toml_table(&root, "package", "bundle manifest")?;
+        reject_unknown_toml_fields(
+            pkg_tbl,
+            &["name", "version", "okf_version", "registry", "description"],
+            "[package]",
+        )?;
+        let package = PackageSection {
+            name: req_toml_str(pkg_tbl, "name", "[package]")?,
+            version: req_toml_str(pkg_tbl, "version", "[package]")?,
+            okf_version: opt_toml_str(pkg_tbl, "okf_version", "[package]")?
+                .unwrap_or_else(default_okf_version),
+            registry: opt_toml_str(pkg_tbl, "registry", "[package]")?,
+            description: opt_toml_str(pkg_tbl, "description", "[package]")?,
+        };
+
+        let exp_tbl = req_toml_table(&root, "export", "bundle manifest")?;
+        reject_unknown_toml_fields(
+            exp_tbl,
+            &["include", "exclude"],
+            "[export]",
+        )?;
+        let export = ExportSection {
+            include: req_toml_str_list(exp_tbl, "include", "[export]")?,
+            exclude: opt_toml_str_list(exp_tbl, "exclude", "[export]")?,
+        };
+
+        Ok(Self { package, export })
+    }
+
+    /// Serialize this manifest into pretty-printed TOML text.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if TOML serialization fails.
+    pub fn to_toml_string(&self) -> Result<String, String> {
+        let mut pkg = toml::Table::new();
+        pkg.insert(
+            "name".to_string(),
+            toml::Value::String(self.package.name.clone()),
+        );
+        pkg.insert(
+            "version".to_string(),
+            toml::Value::String(self.package.version.clone()),
+        );
+        pkg.insert(
+            "okf_version".to_string(),
+            toml::Value::String(self.package.okf_version.clone()),
+        );
+        if let Some(ref registry) = self.package.registry {
+            pkg.insert(
+                "registry".to_string(),
+                toml::Value::String(registry.clone()),
+            );
+        }
+        if let Some(ref desc) = self.package.description {
+            pkg.insert(
+                "description".to_string(),
+                toml::Value::String(desc.clone()),
+            );
+        }
+
+        let mut exp = toml::Table::new();
+        exp.insert(
+            "include".to_string(),
+            toml::Value::Array(
+                self.export
+                    .include
+                    .iter()
+                    .cloned()
+                    .map(toml::Value::String)
+                    .collect(),
+            ),
+        );
+        exp.insert(
+            "exclude".to_string(),
+            toml::Value::Array(
+                self.export
+                    .exclude
+                    .iter()
+                    .cloned()
+                    .map(toml::Value::String)
+                    .collect(),
+            ),
+        );
+
+        let mut root = toml::Table::new();
+        root.insert("package".to_string(), toml::Value::Table(pkg));
+        root.insert("export".to_string(), toml::Value::Table(exp));
+        toml::to_string_pretty(&root).map_err(|e| e.to_string())
+    }
+
+    /// Convert this manifest into a JSON value preserving the output schema.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut pkg = serde_json::Map::new();
+        pkg.insert(
+            "name".to_string(),
+            serde_json::Value::String(self.package.name.clone()),
+        );
+        pkg.insert(
+            "version".to_string(),
+            serde_json::Value::String(self.package.version.clone()),
+        );
+        pkg.insert(
+            "okf_version".to_string(),
+            serde_json::Value::String(self.package.okf_version.clone()),
+        );
+        pkg.insert(
+            "registry".to_string(),
+            self.package
+                .registry
+                .as_ref()
+                .map_or(serde_json::Value::Null, |r| {
+                    serde_json::Value::String(r.clone())
+                }),
+        );
+        if let Some(ref desc) = self.package.description {
+            pkg.insert(
+                "description".to_string(),
+                serde_json::Value::String(desc.clone()),
+            );
+        }
+
+        serde_json::json!({
+            "package": serde_json::Value::Object(pkg),
+            "export": {
+                "include": self.export.include,
+                "exclude": self.export.exclude,
+            },
+        })
+    }
     /// Validate the manifest, returning a list of all issues found.
     ///
     /// Two-tier severity: **Fatal** rejects the operation, **Warning** is a
@@ -279,7 +431,7 @@ mod tests {
     fn test_deserialize_rejects_unknown_package_fields() {
         // An unknown `[package]` field must fail loudly rather than being
         // silently ignored.
-        let result: Result<BundleManifest, _> = toml::from_str(
+        let result = BundleManifest::from_toml_str(
             "[package]\nname = \"core\"\nversion = \"0.1.0\"\n\
              kind = \"team\"\n\n[export]\ninclude = [\"**/*\"]\n",
         );
@@ -379,5 +531,50 @@ mod tests {
         assert!(errors.iter().any(
             |e| e.severity == Severity::Fatal && e.field == "package.name"
         ));
+    }
+
+    #[test]
+    fn test_manifest_toml_and_json_roundtrip() -> ztest::TestResult {
+        let raw = r#"
+[package]
+name = "core"
+version = "1.2.3"
+registry = "https://example.com"
+
+[export]
+include = ["**/*.md"]
+"#;
+        let parsed = BundleManifest::from_toml_str(raw)?;
+        assert_eq!(parsed.package.name, "core");
+        assert_eq!(parsed.package.version, "1.2.3");
+        assert_eq!(parsed.package.okf_version, "0.1");
+        assert_eq!(
+            parsed.package.registry.as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(parsed.package.description, None);
+        assert_eq!(parsed.export.include, vec!["**/*.md"]);
+        assert_eq!(parsed.export.exclude, Vec::<String>::new());
+
+        let toml_out = parsed.to_toml_string()?;
+        let reparsed = BundleManifest::from_toml_str(&toml_out)?;
+        assert_eq!(reparsed.package.name, "core");
+        assert_eq!(reparsed.package.okf_version, "0.1");
+
+        let json_val = parsed.to_json();
+        assert_eq!(json_val["package"]["name"], "core");
+        assert!(json_val["package"].get("description").is_none());
+        assert_eq!(json_val["package"]["registry"], "https://example.com");
+
+        let unknown_top = BundleManifest::from_toml_str(
+            "[package]\nname = \"a\"\nversion = \"1\"\n[export]\ninclude = [\"*\"]\n[extra]\nx = 1\n",
+        );
+        assert!(unknown_top.is_err());
+
+        let unknown_export = BundleManifest::from_toml_str(
+            "[package]\nname = \"a\"\nversion = \"1\"\n[export]\ninclude = [\"*\"]\nbogus = 1\n",
+        );
+        assert!(unknown_export.is_err());
+        Ok(())
     }
 }

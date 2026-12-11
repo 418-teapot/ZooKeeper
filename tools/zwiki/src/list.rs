@@ -6,8 +6,6 @@
 
 use std::path::Path;
 
-use serde::Serialize;
-
 use crate::wiki;
 
 // ---------------------------------------------------------------------------
@@ -15,14 +13,13 @@ use crate::wiki;
 // ---------------------------------------------------------------------------
 
 /// A single list entry.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct ListEntry {
     /// Wiki-relative path.
     pub path: String,
     /// Page title.
     pub title: String,
     /// Page type.
-    #[serde(rename = "type")]
     pub page_type: String,
     /// Page tags.
     pub tags: Vec<String>,
@@ -98,7 +95,18 @@ pub fn format_list(entries: &[ListEntry]) -> String {
 
 /// Format list entries as a 2-space pretty-printed JSON array.
 pub fn format_list_json(entries: &[ListEntry]) -> String {
-    serde_json::to_string_pretty(entries).unwrap_or_else(|_| "[]".to_string())
+    let items: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "path": entry.path,
+                "title": entry.title,
+                "type": entry.page_type,
+                "tags": entry.tags,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".to_string())
 }
 
 // ===========================================================================
@@ -109,298 +117,260 @@ pub fn format_list_json(entries: &[ListEntry]) -> String {
 mod tests {
     use super::*;
     use crate::bundle::testutil::{temp_dir, write_page};
+    use ztest::TestResult;
 
     /// An empty bundle set for a plain (non-aggregated) root.
     fn no_bundles() -> wiki::BundleSet {
         wiki::BundleSet::default()
     }
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
-
-    // -------------------------------------------------------------------
-    // Empty wiki
-    // -------------------------------------------------------------------
 
     #[test]
-    fn test_empty_wiki() {
-        let dir = temp_dir("empty");
-        let entries = list_pages(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+    fn test_empty_wiki() -> TestResult {
+        let dir = temp_dir("empty")?;
+        let entries = list_pages(&dir, None, None, None, &no_bundles())?;
         assert!(entries.is_empty());
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // List all pages
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_all_pages() {
-        let dir = temp_dir("all");
+    fn test_list_all_pages() -> TestResult {
+        let dir = temp_dir("all")?;
         write_page(
             &dir,
             "concepts/npc.md",
             "---\ntitle: NPC\ntype: concept\ntags: [rpg]\ntimestamp: 2026-01-01T00:00:00Z\n---\n# NPC\n",
-        );
+        )?;
         write_page(
             &dir,
             "entities/weapon.md",
             "---\ntitle: Weapon\ntype: entity\ntags: [item]\ntimestamp: 2026-01-01T00:00:00Z\n---\n# Weapon\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/overview.md",
             "---\ntitle: Shared\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n# Shared\n",
-        );
+        )?;
 
-        let entries = list_pages(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+        let entries = list_pages(&dir, None, None, None, &no_bundles())?;
         assert_eq!(entries.len(), 3);
-        // Sorted by path.
         assert_eq!(entries[0].path, "concepts/npc.md");
         assert_eq!(entries[1].path, "entities/weapon.md");
         assert_eq!(entries[2].path, "shared/overview.md");
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // --type filter
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_type_filter() {
-        let dir = temp_dir("type");
+    fn test_list_type_filter() -> TestResult {
+        let dir = temp_dir("type")?;
         write_page(
             &dir,
             "concepts/one.md",
             "---\ntitle: One\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "entities/one.md",
             "---\ntitle: Entity One\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let entries =
-            list_pages(&dir, Some("concept"), None, None, &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, Some("concept"), None, None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].page_type, "concept");
+        Ok(())
     }
 
     #[test]
-    fn test_list_type_filter_case_insensitive() {
-        let dir = temp_dir("type_ci");
+    fn test_list_type_filter_case_insensitive() -> TestResult {
+        let dir = temp_dir("type_ci")?;
         write_page(
             &dir,
             "concepts/one.md",
             "---\ntitle: One\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let entries =
-            list_pages(&dir, Some("Concept"), None, None, &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, Some("Concept"), None, None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_list_type_filter_substring() {
-        let dir = temp_dir("type_sub");
+    fn test_list_type_filter_substring() -> TestResult {
+        let dir = temp_dir("type_sub")?;
         write_page(
             &dir,
             "concepts/one.md",
             "---\ntitle: One\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "analysis/two.md",
             "---\ntitle: Two\ntype: analysis\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
-        let entries = list_pages(&dir, Some("ana"), None, None, &no_bundles())
-            .expect("valid pages");
+        )?;
+        let entries = list_pages(&dir, Some("ana"), None, None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].page_type, "analysis");
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // --tag filter
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_tag_filter() {
-        let dir = temp_dir("tag");
+    fn test_list_tag_filter() -> TestResult {
+        let dir = temp_dir("tag")?;
         write_page(
             &dir,
             "concepts/auth.md",
             "---\ntitle: Auth\ntype: concept\ntags: [access-control]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "concepts/misc.md",
             "---\ntitle: Misc\ntype: concept\ntags: [other]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let entries =
-            list_pages(&dir, None, Some("access"), None, &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, None, Some("access"), None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_list_tag_filter_substring() {
-        let dir = temp_dir("tag_sub");
+    fn test_list_tag_filter_substring() -> TestResult {
+        let dir = temp_dir("tag_sub")?;
         write_page(
             &dir,
             "concepts/auth.md",
             "---\ntitle: Auth\ntype: concept\ntags: [access-control]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let entries =
-            list_pages(&dir, None, Some("control"), None, &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, None, Some("control"), None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_list_tag_filter_case_insensitive() {
-        let dir = temp_dir("tag_ci");
+    fn test_list_tag_filter_case_insensitive() -> TestResult {
+        let dir = temp_dir("tag_ci")?;
         write_page(
             &dir,
             "concepts/auth.md",
             "---\ntitle: Auth\ntype: concept\ntags: [Access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let entries =
-            list_pages(&dir, None, Some("access"), None, &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, None, Some("access"), None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // --domain filter
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_domain_filter() {
-        let dir = temp_dir("domain");
+    fn test_list_domain_filter() -> TestResult {
+        let dir = temp_dir("domain")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/concepts/b.md",
             "---\ntitle: B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let entries =
-            list_pages(&dir, None, None, Some("shared"), &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, None, None, Some("shared"), &no_bundles())?;
         assert_eq!(entries.len(), 1);
         assert!(entries[0].path.starts_with("shared/"));
+        Ok(())
     }
 
     #[test]
-    fn test_list_domain_filter_case_insensitive() {
-        let dir = temp_dir("domain_ci");
+    fn test_list_domain_filter_case_insensitive() -> TestResult {
+        let dir = temp_dir("domain_ci")?;
         write_page(
             &dir,
             "Shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let entries =
-            list_pages(&dir, None, None, Some("shared"), &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, None, None, Some("shared"), &no_bundles())?;
         assert_eq!(entries.len(), 1);
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Combined filters (AND)
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_combined_filters() {
-        let dir = temp_dir("combined");
+    fn test_list_combined_filters() -> TestResult {
+        let dir = temp_dir("combined")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: [access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/entities/b.md",
             "---\ntitle: B\ntype: entity\ntags: [access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/concepts/c.md",
             "---\ntitle: C\ntype: concept\ntags: [misc]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
-        // Only concept pages in shared domain with "access" tag.
         let entries = list_pages(
             &dir,
             Some("concept"),
             Some("access"),
             Some("shared"),
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path, "shared/concepts/a.md");
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // No match
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_no_match() {
-        let dir = temp_dir("no_match");
+    fn test_list_no_match() -> TestResult {
+        let dir = temp_dir("no_match")?;
         write_page(
             &dir,
             "concepts/one.md",
             "---\ntitle: One\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let entries =
-            list_pages(&dir, Some("entity"), None, None, &no_bundles())
-                .expect("valid pages");
+            list_pages(&dir, Some("entity"), None, None, &no_bundles())?;
         assert!(entries.is_empty());
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // ListEntry fields
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_entry_fields() {
-        let dir = temp_dir("fields");
+    fn test_list_entry_fields() -> TestResult {
+        let dir = temp_dir("fields")?;
         write_page(
             &dir,
             "concepts/test.md",
             "---\ntitle: My Page\ntype: analysis\ntags: [tag1, tag2]\ntimestamp: 2026-01-01T00:00:00Z\n---\nBody.",
-        );
-        let entries = list_pages(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+        )?;
+        let entries = list_pages(&dir, None, None, None, &no_bundles())?;
         assert_eq!(entries.len(), 1);
         assert!(entries[0].path.ends_with("concepts/test.md"));
         assert_eq!(entries[0].title, "My Page");
         assert_eq!(entries[0].page_type, "analysis");
         assert_eq!(entries[0].tags, vec!["tag1", "tag2"]);
+        Ok(())
     }
 
     #[test]
-    fn test_list_invalid_page_fails() {
-        let dir = temp_dir("invalid_page");
-        write_page(&dir, "concepts/nofrontmatter.md", "# No Frontmatter\n");
+    fn test_list_invalid_page_fails() -> TestResult {
+        let dir = temp_dir("invalid_page")?;
+        write_page(&dir, "concepts/nofrontmatter.md", "# No Frontmatter\n")?;
         let error = list_pages(&dir, None, None, None, &no_bundles())
-            .expect_err("invalid page must fail the listing");
+            .err()
+            .ok_or("invalid page must fail the listing")?;
         assert!(
             error.contains("concepts/nofrontmatter.md"),
             "error must name the page: {error}"
         );
+        Ok(())
     }
-
-    // -------------------------------------------------------------------
-    // format_list
-    // -------------------------------------------------------------------
 
     #[test]
     fn test_format_list_empty() {
@@ -420,13 +390,8 @@ mod tests {
         let output = format_list(&entries);
         assert!(output.contains("concepts/test.md"));
         assert!(output.contains("Test Page"));
-        // Should NOT contain score.
         assert!(!output.contains("[score:"));
     }
-
-    // -------------------------------------------------------------------
-    // format_list_json
-    // -------------------------------------------------------------------
 
     #[test]
     fn test_format_list_json_empty() {
@@ -452,34 +417,30 @@ mod tests {
         assert!(output.contains("\"b\""));
     }
 
-    // -------------------------------------------------------------------
-    // Sorting
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_list_sorted_by_path() {
-        let dir = temp_dir("sort");
+    fn test_list_sorted_by_path() -> TestResult {
+        let dir = temp_dir("sort")?;
         write_page(
             &dir,
             "z/concepts/a.md",
             "---\ntitle: Z-A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "a/concepts/b.md",
             "---\ntitle: A-B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "m/concepts/c.md",
             "---\ntitle: M-C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
-        let entries = list_pages(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+        let entries = list_pages(&dir, None, None, None, &no_bundles())?;
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].path, "a/concepts/b.md");
         assert_eq!(entries[1].path, "m/concepts/c.md");
         assert_eq!(entries[2].path, "z/concepts/a.md");
+        Ok(())
     }
 }

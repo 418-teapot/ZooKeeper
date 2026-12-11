@@ -102,7 +102,7 @@ pub fn render_table(width: usize, table: &Table) {
 }
 
 /// Print a terminal-width panel.
-pub fn render_panel(width: usize, panel: &Panel) {
+pub fn render_panel(width: usize, panel: &Panel<'_>) {
     let segments = panel.render(width);
     println!("{}", render_segments_to_ansi(&segments));
 }

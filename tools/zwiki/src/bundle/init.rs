@@ -59,10 +59,11 @@ pub fn cmd_init_inner(args: &InitArgs, use_json: bool) -> Result<(), String> {
     }
 
     let serialized = if use_json {
-        serde_json::to_string_pretty(&manifest)
+        serde_json::to_string_pretty(&manifest.to_json())
             .map_err(|e| format!("JSON 序列化失败: {e}"))?
     } else {
-        toml::to_string_pretty(&manifest)
+        manifest
+            .to_toml_string()
             .map_err(|e| format!("TOML 序列化失败: {e}"))?
     };
 

@@ -76,8 +76,8 @@ pub fn read_manifest(
         }
     })?;
 
-    let manifest: manifest::BundleManifest =
-        toml::from_str(&content).map_err(|e| {
+    let manifest =
+        manifest::BundleManifest::from_toml_str(&content).map_err(|e| {
             if use_json {
                 format!("invalid bundle.toml: {e}")
             } else {
@@ -86,6 +86,111 @@ pub fn read_manifest(
         })?;
 
     Ok((content, manifest))
+}
+
+/// Reject any key in `table` that is not in `allowed`.
+pub fn reject_unknown_toml_fields(
+    table: &toml::Table,
+    allowed: &[&str],
+    context: &str,
+) -> Result<(), String> {
+    for key in table.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("unknown field `{key}` in {context}"));
+        }
+    }
+    Ok(())
+}
+
+/// Extract a required string field from a TOML table.
+pub fn req_toml_str(
+    table: &toml::Table,
+    key: &str,
+    context: &str,
+) -> Result<String, String> {
+    match table.get(key) {
+        Some(toml::Value::String(s)) => Ok(s.clone()),
+        Some(_) => Err(format!(
+            "invalid type for `{key}` in {context}: expected string"
+        )),
+        None => Err(format!("missing field `{key}` in {context}")),
+    }
+}
+
+/// Extract an optional string field from a TOML table.
+pub fn opt_toml_str(
+    table: &toml::Table,
+    key: &str,
+    context: &str,
+) -> Result<Option<String>, String> {
+    match table.get(key) {
+        Some(toml::Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(format!(
+            "invalid type for `{key}` in {context}: expected string"
+        )),
+        None => Ok(None),
+    }
+}
+
+/// Extract a required subtable from a TOML table.
+pub fn req_toml_table<'a>(
+    table: &'a toml::Table,
+    key: &str,
+    context: &str,
+) -> Result<&'a toml::Table, String> {
+    match table.get(key) {
+        Some(toml::Value::Table(sub)) => Ok(sub),
+        Some(_) => Err(format!(
+            "invalid type for `{key}` in {context}: expected table"
+        )),
+        None => Err(format!("missing section `[{key}]` in {context}")),
+    }
+}
+
+/// Extract a required array of strings from a TOML table.
+pub fn req_toml_str_list(
+    table: &toml::Table,
+    key: &str,
+    context: &str,
+) -> Result<Vec<String>, String> {
+    let Some(val) = table.get(key) else {
+        return Err(format!("missing field `{key}` in {context}"));
+    };
+    parse_toml_str_array(val, key, context)
+}
+
+/// Extract an optional array of strings from a TOML table.
+pub fn opt_toml_str_list(
+    table: &toml::Table,
+    key: &str,
+    context: &str,
+) -> Result<Vec<String>, String> {
+    table.get(key).map_or_else(
+        || Ok(Vec::new()),
+        |val| parse_toml_str_array(val, key, context),
+    )
+}
+
+/// Parse a TOML value as a list of strings.
+fn parse_toml_str_array(
+    val: &toml::Value,
+    key: &str,
+    context: &str,
+) -> Result<Vec<String>, String> {
+    let toml::Value::Array(items) = val else {
+        return Err(format!(
+            "invalid type for `{key}` in {context}: expected array"
+        ));
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            toml::Value::String(s) => Ok(s.clone()),
+            _ => Err(format!(
+                "invalid element in `{key}` in {context}: expected string"
+            )),
+        })
+        .collect()
 }
 
 /// Validate the manifest, print errors, and return whether the caller
@@ -120,9 +225,7 @@ pub fn report_manifest_errors(
                     "error": summary,
                     "errors": errs,
                 });
-                crate::print_stdout_line(
-                    serde_json::to_string_pretty(&output).unwrap(),
-                );
+                crate::print_json(&output);
             } else {
                 let warnings: Vec<serde_json::Value> = errors
                     .iter()
@@ -137,9 +240,7 @@ pub fn report_manifest_errors(
                     "status": "ok",
                     "warnings": warnings,
                 });
-                crate::print_stdout_line(
-                    serde_json::to_string_pretty(&output).unwrap(),
-                );
+                crate::print_json(&output);
             }
         } else {
             for err in errors {
@@ -164,6 +265,7 @@ pub fn report_manifest_errors(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::bundle::args::{
         ExportArgs, InitArgs, InstallArgs, ListArgs, UninstallArgs,
     };
@@ -172,20 +274,19 @@ mod tests {
     /// End-to-end lifecycle: init → export → install → check → list → uninstall
     /// using default parameters (empty `include` triggers `["**/*"]`).
     #[test]
-    fn test_bundle_lifecycle_default_path() -> Result<(), String> {
+    fn test_bundle_lifecycle_default_path() -> ztest::TestResult {
         // 1. Create temp source bundle directory.
-        let source_dir = temp_dir("integration_source");
+        let source_dir = temp_dir("integration_source")?;
 
         // 2. Write source files (index.md, doc.md, logs/).
-        w(source_dir.join("index.md"), IDX0);
-        w(source_dir.join("doc.md"), DOC_M0);
-        w(source_dir.join("readme.md"), RDM0);
-        std::fs::create_dir_all(source_dir.join("logs"))
-            .map_err(|e| format!("cannot create logs dir: {e}"))?;
-        w(source_dir.join("logs/2026-07.md"), "# Log\n");
+        w(source_dir.join("index.md"), IDX0)?;
+        w(source_dir.join("doc.md"), DOC_M0)?;
+        w(source_dir.join("readme.md"), RDM0)?;
+        std::fs::create_dir_all(source_dir.join("logs"))?;
+        w(source_dir.join("logs/2026-07.md"), "# Log\n")?;
 
         // 3. Create temp wiki root.
-        let wiki_root = temp_dir("integration_wiki");
+        let wiki_root = temp_dir("integration_wiki")?;
 
         // 4. InitArgs — empty include triggers default ["**/*"].
         let init_args = InitArgs {
@@ -305,6 +406,37 @@ mod tests {
              {target_dir:?}",
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_manifest_error_reporting_and_toml_helpers() -> ztest::TestResult {
+        let fatal = manifest::ValidationError {
+            severity: manifest::Severity::Fatal,
+            field: "package.name".to_string(),
+            message: "empty".to_string(),
+        };
+        let warn = manifest::ValidationError {
+            severity: manifest::Severity::Warning,
+            field: "package.okf_version".to_string(),
+            message: "old".to_string(),
+        };
+        assert!(report_manifest_errors(std::slice::from_ref(&fatal), true));
+        assert!(report_manifest_errors(std::slice::from_ref(&fatal), false));
+        assert!(!report_manifest_errors(std::slice::from_ref(&warn), true));
+        assert!(!report_manifest_errors(std::slice::from_ref(&warn), false));
+        assert!(!report_manifest_errors(&[], false));
+
+        let tbl: toml::Table = toml::from_str("num = 42\narr = [\"ok\", 1]\n")?;
+        assert!(req_toml_str(&tbl, "num", "t").is_err());
+        assert!(req_toml_str(&tbl, "missing", "t").is_err());
+        assert!(opt_toml_str(&tbl, "num", "t").is_err());
+        assert_eq!(opt_toml_str(&tbl, "missing", "t")?, None);
+        assert!(req_toml_table(&tbl, "num", "t").is_err());
+        assert!(req_toml_table(&tbl, "missing", "t").is_err());
+        assert!(req_toml_str_list(&tbl, "missing", "t").is_err());
+        assert!(opt_toml_str_list(&tbl, "num", "t").is_err());
+        assert!(opt_toml_str_list(&tbl, "arr", "t").is_err());
         Ok(())
     }
 }

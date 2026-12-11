@@ -10,4 +10,34 @@ members = [
     "zweb",
     "zdebug",
 ]
-resolver = "2"
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+missing_docs = "forbid"
+unsafe_code = "forbid"
+future_incompatible = "forbid"
+nonstandard_style = "forbid"
+rust_2018_idioms = "forbid"
+rust_2024_compatibility = "forbid"
+unused = "forbid"
+warnings = "forbid"
+
+[workspace.lints.clippy]
+all = "forbid"
+cargo = "forbid"
+nursery = "forbid"
+pedantic = "forbid"
+dbg_macro = "forbid"
+expect_used = "forbid"
+panic = "forbid"
+todo = "forbid"
+unimplemented = "forbid"
+unwrap_used = "forbid"
+
+[profile.release]
+strip = true

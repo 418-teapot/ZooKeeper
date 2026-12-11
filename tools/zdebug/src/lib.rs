@@ -1,9 +1,3 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
-
 //! Shared foundation for the `zdebug` CLI.
 //!
 //! The library collects the deterministic building blocks used by the

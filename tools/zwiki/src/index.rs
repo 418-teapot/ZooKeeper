@@ -26,15 +26,15 @@ const PAGE_TYPES: &[&str] =
 // ---------------------------------------------------------------------------
 
 /// Lazily-compiled regex matching a YAML frontmatter delimiter line.
-fn delimiter_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?m)^---[ \t\r]*$").unwrap())
+fn delimiter_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?m)^---[ \t\r]*$").ok()).as_ref()
 }
 
 /// Return the byte offset just past the closing `---` delimiter line of the
 /// frontmatter block, or `None` when the content has no frontmatter.
 fn frontmatter_end(content: &str) -> Option<usize> {
-    let mut delimiters = delimiter_re().find_iter(content);
+    let mut delimiters = delimiter_re()?.find_iter(content);
     let opening = delimiters.next()?;
     if opening.start() != 0 {
         return None;
@@ -384,15 +384,8 @@ fn warn(message: &str, suppress_eprint: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bundle::testutil::temp_dir;
+    use crate::bundle::testutil::{temp_dir, w};
     use std::fs;
-
-    fn write(path: &Path, text: &str) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent dirs");
-        }
-        fs::write(path, text).expect("failed to write file");
-    }
 
     fn read(path: &Path) -> String {
         fs::read_to_string(path).unwrap_or_default()
@@ -403,56 +396,56 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_domain_index_generated_from_pages() {
-        let dir = temp_dir("domain_generated");
-        write(
-            &dir.join("concepts/beta.md"),
+    fn test_domain_index_generated_from_pages() -> ztest::TestResult {
+        let dir = temp_dir("domain_generated")?;
+        w(
+            dir.join("concepts/beta.md"),
             "---\ntitle: Beta\ntype: concept\ndescription: Beta description\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Beta\n",
-        );
-        write(
-            &dir.join("concepts/alpha.md"),
+        )?;
+        w(
+            dir.join("concepts/alpha.md"),
             "---\ntitle: Alpha\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Alpha\n",
-        );
-        write(
-            &dir.join("entities/ent.md"),
+        )?;
+        w(
+            dir.join("entities/ent.md"),
             "---\ntitle: Entity One\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# Entity One\n",
-        );
+        )?;
 
-        assert!(regenerate_domain_index(&dir).unwrap());
+        assert!(regenerate_domain_index(&dir)?);
         let content = read(&dir.join("index.md"));
 
-        // Seeded frontmatter.
         assert!(content.starts_with("---\ntitle: domain_generated\n---"));
-        // Grouped by type, alphabetical by title within a group.
-        let concepts = content.find("## concept").unwrap();
-        let entities = content.find("## entity").unwrap();
+        let concepts = content.find("## concept").ok_or("missing concept")?;
+        let entities = content.find("## entity").ok_or("missing entity")?;
         assert!(concepts < entities, "canonical type order");
-        let alpha = content.find("- [Alpha](concepts/alpha.md)").unwrap();
+        let alpha = content
+            .find("- [Alpha](concepts/alpha.md)")
+            .ok_or("missing alpha")?;
         let beta = content
             .find("- [Beta](concepts/beta.md) — Beta description")
-            .unwrap();
+            .ok_or("missing beta")?;
         assert!(alpha < beta, "alphabetical by title");
-        // Title-only entry when no description.
         assert!(content.contains("- [Entity One](entities/ent.md)"));
         assert!(!content.contains("Entity One](entities/ent.md) —"));
+        Ok(())
     }
 
     #[test]
-    fn test_domain_index_preserves_authored_frontmatter() {
-        let dir = temp_dir("domain_preserve");
+    fn test_domain_index_preserves_authored_frontmatter() -> ztest::TestResult {
+        let dir = temp_dir("domain_preserve")?;
         let frontmatter = "---\ntitle: Custom Title\ndescription: Domain description\ncustom: keep-me\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n";
-        write(
-            &dir.join("index.md"),
+        w(
+            dir.join("index.md"),
             &format!(
                 "{frontmatter}\n## concept\n\n- [Stale](concepts/gone.md)\n"
             ),
-        );
-        write(
-            &dir.join("concepts/live.md"),
+        )?;
+        w(
+            dir.join("concepts/live.md"),
             "---\ntitle: Live\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\n# Live\n",
-        );
+        )?;
 
-        assert!(regenerate_domain_index(&dir).unwrap());
+        assert!(regenerate_domain_index(&dir)?);
         let content = read(&dir.join("index.md"));
 
         assert!(
@@ -464,46 +457,51 @@ mod tests {
             !content.contains("Stale"),
             "stale body must be replaced:\n{content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_domain_index_regeneration_is_idempotent() {
-        let dir = temp_dir("domain_idempotent");
-        write(
-            &dir.join("concepts/one.md"),
+    fn test_domain_index_regeneration_is_idempotent() -> ztest::TestResult {
+        let dir = temp_dir("domain_idempotent")?;
+        w(
+            dir.join("concepts/one.md"),
             "---\ntitle: One\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\n# One\n",
-        );
-        assert!(regenerate_domain_index(&dir).unwrap());
+        )?;
+        assert!(regenerate_domain_index(&dir)?);
         assert!(
-            !regenerate_domain_index(&dir).unwrap(),
+            !regenerate_domain_index(&dir)?,
             "second run must report no change"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_domain_index_unknown_type_gets_own_group() {
-        let dir = temp_dir("domain_unknown_type");
-        write(
-            &dir.join("misc/odd.md"),
+    fn test_domain_index_unknown_type_gets_own_group() -> ztest::TestResult {
+        let dir = temp_dir("domain_unknown_type")?;
+        w(
+            dir.join("misc/odd.md"),
             "---\ntitle: Odd\ntype: custom\ntimestamp: 2026-01-01T00:00:00Z\ntags: []\n---\n\n# Odd\n",
-        );
-        regenerate_domain_index(&dir).unwrap();
+        )?;
+        regenerate_domain_index(&dir)?;
         let content = read(&dir.join("index.md"));
         assert!(content.contains("## custom"));
         assert!(content.contains("- [Odd](misc/odd.md)"));
+        Ok(())
     }
 
     #[test]
-    fn test_domain_index_invalid_page_fails() {
-        let dir = temp_dir("domain_invalid_page");
-        write(
-            &dir.join("sources/adr/adr-1.md"),
+    fn test_domain_index_invalid_page_fails() -> ztest::TestResult {
+        let dir = temp_dir("domain_invalid_page")?;
+        w(
+            dir.join("sources/adr/adr-1.md"),
             "---\ntitle: ADR One\n---\n\n# ADR One\n",
-        );
-        let error =
-            regenerate_domain_index(&dir).expect_err("invalid page must fail");
+        )?;
+        let Err(error) = regenerate_domain_index(&dir) else {
+            return Err("invalid page must fail".into());
+        };
         assert!(error.contains("sources/adr/adr-1.md"), "{error}");
         assert!(!dir.join("index.md").exists(), "no index written");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -511,23 +509,22 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_bundle_root_lists_domains_with_descriptions() {
-        let dir = temp_dir("root_domains");
-        write(
-            &dir.join("alpha/index.md"),
+    fn test_bundle_root_lists_domains_with_descriptions() -> ztest::TestResult {
+        let dir = temp_dir("root_domains")?;
+        w(
+            dir.join("alpha/index.md"),
             "---\ntitle: Alpha Domain\ndescription: First domain\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
-        write(
-            &dir.join("beta/index.md"),
+        )?;
+        w(
+            dir.join("beta/index.md"),
             "---\ntitle: Beta Domain\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
-        // Reserved, hidden, and bundle directories are not domains.
-        fs::create_dir_all(dir.join("logs")).unwrap();
-        fs::create_dir_all(dir.join(".cache")).unwrap();
-        fs::create_dir_all(dir.join("installed")).unwrap();
-        fs::write(dir.join("installed").join("bundle.toml"), ".").unwrap();
+        )?;
+        fs::create_dir_all(dir.join("logs"))?;
+        fs::create_dir_all(dir.join(".cache"))?;
+        fs::create_dir_all(dir.join("installed"))?;
+        fs::write(dir.join("installed").join("bundle.toml"), ".")?;
 
-        assert!(regenerate_bundle_root_index(&dir).unwrap());
+        assert!(regenerate_bundle_root_index(&dir)?);
         let content = read(&dir.join("index.md"));
 
         assert!(
@@ -537,70 +534,77 @@ mod tests {
         assert!(!content.contains("logs/index.md"));
         assert!(!content.contains(".cache"));
         assert!(!content.contains("installed/index.md"));
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_root_preserves_authored_frontmatter() {
-        let dir = temp_dir("root_preserve");
+    fn test_bundle_root_preserves_authored_frontmatter() -> ztest::TestResult {
+        let dir = temp_dir("root_preserve")?;
         let frontmatter = "---\ntitle: My Bundle\ndescription: Bundle description\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n";
-        write(
-            &dir.join("index.md"),
+        w(
+            dir.join("index.md"),
             &format!("{frontmatter}\n- [stale](stale/index.md)\n"),
-        );
-        write(
-            &dir.join("real/index.md"),
+        )?;
+        w(
+            dir.join("real/index.md"),
             "---\ntitle: Real\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
-        regenerate_bundle_root_index(&dir).unwrap();
+        regenerate_bundle_root_index(&dir)?;
         let content = read(&dir.join("index.md"));
         assert!(content.starts_with(frontmatter));
         assert!(content.contains("- [Real](real/index.md)"));
         assert!(!content.contains("stale"));
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_root_lists_root_level_pages() {
-        let dir = temp_dir("root_pages");
-        write(
-            &dir.join("alpha/index.md"),
+    fn test_bundle_root_lists_root_level_pages() -> ztest::TestResult {
+        let dir = temp_dir("root_pages")?;
+        w(
+            dir.join("alpha/index.md"),
             "---\ntitle: Alpha Domain\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
-        write(
-            &dir.join("overview.md"),
+        )?;
+        w(
+            dir.join("overview.md"),
             "---\ntitle: Overview\ndescription: High-level map\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.\n",
-        );
-        write(
-            &dir.join("notes.md"),
+        )?;
+        w(
+            dir.join("notes.md"),
             "---\ntitle: Notes\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\nBody.\n",
-        );
-        // Meta files must never be listed.
-        write(
-            &dir.join("SCHEMA.md"),
+        )?;
+        w(
+            dir.join("SCHEMA.md"),
             "---\ntitle: Schema\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
-        assert!(regenerate_bundle_root_index(&dir).unwrap());
+        assert!(regenerate_bundle_root_index(&dir)?);
         let content = read(&dir.join("index.md"));
 
-        // Domains come first, then root-level pages.
-        let domain = content.find("- [Alpha Domain](alpha/index.md)").unwrap();
-        let overview =
-            content.find("- [Overview](overview.md) — High-level map").unwrap();
-        let notes = content.find("- [Notes](notes.md)").unwrap();
+        let domain = content
+            .find("- [Alpha Domain](alpha/index.md)")
+            .ok_or("missing domain")?;
+        let overview = content
+            .find("- [Overview](overview.md) — High-level map")
+            .ok_or("missing overview")?;
+        let notes =
+            content.find("- [Notes](notes.md)").ok_or("missing notes")?;
         assert!(domain < notes, "pages follow the domain list");
         assert!(notes < overview, "pages sorted by file name");
         assert!(!content.contains("SCHEMA.md"));
         assert!(!content.contains("[index]"), "index.md excludes itself");
+        Ok(())
     }
 
     #[test]
-    fn test_bundle_root_domain_without_title_falls_back_to_name() {
-        let dir = temp_dir("root_no_title");
-        fs::create_dir_all(dir.join("gamma")).unwrap();
-        regenerate_bundle_root_index(&dir).unwrap();
+    fn test_bundle_root_domain_without_title_falls_back_to_name()
+    -> ztest::TestResult {
+        let dir = temp_dir("root_no_title")?;
+        fs::create_dir_all(dir.join("gamma"))?;
+        regenerate_bundle_root_index(&dir)?;
         let content = read(&dir.join("index.md"));
         assert!(content.contains("- [gamma](gamma/index.md)"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -608,32 +612,34 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_regenerate_all_indexes_writes_domain_and_root() {
-        let dir = temp_dir("all_indexes");
-        write(
-            &dir.join("alpha/concepts/one.md"),
+    fn test_regenerate_all_indexes_writes_domain_and_root() -> ztest::TestResult
+    {
+        let dir = temp_dir("all_indexes")?;
+        w(
+            dir.join("alpha/concepts/one.md"),
             "---\ntitle: One\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# One\n",
-        );
+        )?;
         regenerate_all_indexes(&dir, false);
 
         assert!(dir.join("alpha/index.md").exists());
         assert!(dir.join("index.md").exists());
         assert!(read(&dir.join("alpha/index.md")).contains("One"));
         assert!(read(&dir.join("index.md")).contains("alpha/index.md"));
+        Ok(())
     }
 
     #[test]
-    fn test_regenerate_all_indexes_skips_store_root() {
-        let dir = temp_dir("all_indexes_store");
-        write(
-            &dir.join("alpha/concepts/one.md"),
+    fn test_regenerate_all_indexes_skips_store_root() -> ztest::TestResult {
+        let dir = temp_dir("all_indexes_store")?;
+        w(
+            dir.join("alpha/concepts/one.md"),
             "---\ntitle: One\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n\n# One\n",
-        );
-        fs::write(dir.join("zwiki.lock"), "").unwrap();
+        )?;
+        fs::write(dir.join("zwiki.lock"), "")?;
         regenerate_all_indexes(&dir, false);
 
-        // Domain index regenerated, but the store root index is untouched.
         assert!(dir.join("alpha/index.md").exists());
         assert!(!dir.join("index.md").exists());
+        Ok(())
     }
 }

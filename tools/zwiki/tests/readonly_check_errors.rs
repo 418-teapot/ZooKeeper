@@ -9,7 +9,6 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use ztest::temp_dir;
 
 pub mod common;
 
@@ -19,11 +18,14 @@ pub mod common;
 
 /// Run `zwiki --root <tar> check` and assert exit != 0 and stderr or
 /// stdout contains `needle`.
-fn assert_check_fails(bin: &Path, tar: &Path, needle: &str) {
+fn assert_check_fails(
+    bin: &Path,
+    tar: &Path,
+    needle: &str,
+) -> ztest::TestResult {
     let output = Command::new(bin)
         .args(["--root", &tar.to_string_lossy(), "check"])
-        .output()
-        .expect("zwiki check should run");
+        .output()?;
     assert!(!output.status.success(), "check on bad tar.gz should fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -31,6 +33,7 @@ fn assert_check_fails(bin: &Path, tar: &Path, needle: &str) {
         stderr.contains(needle) || stdout.contains(needle),
         "expected needle {needle:?} not in stderr ({stderr}) or stdout ({stdout})"
     );
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -38,26 +41,24 @@ fn assert_check_fails(bin: &Path, tar: &Path, needle: &str) {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_check_missing_bundle_toml() {
+fn test_check_missing_bundle_toml() -> ztest::TestResult {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_zwiki"));
-    let tmp = temp_dir("check_missing_btoml");
+    let tmp = ztest::temp_dir("check_missing_btoml")?;
 
-    // Create a tar.gz that has index.md but NO bundle.toml.
     let tar = tmp.join("bundle.tar.gz");
     common::write_tar(
         &tar,
         &[("index.md", b"---\ntitle: X\n---\n# X\n"), ("doc.md", b"# Doc\n")],
-    );
+    )?;
 
-    assert_check_fails(&bin, &tar, "bundle.toml");
+    assert_check_fails(&bin, &tar, "bundle.toml")
 }
 
 #[test]
-fn test_check_invalid_manifest() {
+fn test_check_invalid_manifest() -> ztest::TestResult {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_zwiki"));
-    let tmp = temp_dir("check_invalid_manifest");
+    let tmp = ztest::temp_dir("check_invalid_manifest")?;
 
-    // Create a tar.gz with a bundle.toml that has invalid content.
     let tar = tmp.join("bundle.tar.gz");
     common::write_tar(
         &tar,
@@ -66,17 +67,16 @@ fn test_check_invalid_manifest() {
             ("index.md", b"---\ntitle: X\n---\n# X\n"),
             ("doc.md", b"# Doc\n"),
         ],
-    );
+    )?;
 
-    assert_check_fails(&bin, &tar, "bundle.toml");
+    assert_check_fails(&bin, &tar, "bundle.toml")
 }
 
 #[test]
-fn test_check_missing_index_md() {
+fn test_check_missing_index_md() -> ztest::TestResult {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_zwiki"));
-    let tmp = temp_dir("check_missing_index");
+    let tmp = ztest::temp_dir("check_missing_index")?;
 
-    // Create a tar.gz with bundle.toml but NO index.md.
     let tar = tmp.join("bundle.tar.gz");
     common::write_tar(
         &tar,
@@ -91,7 +91,7 @@ okf_version = "0.1"
 include = ["*.md"]
 "#,
         )],
-    );
+    )?;
 
-    assert_check_fails(&bin, &tar, "index.md");
+    assert_check_fails(&bin, &tar, "index.md")
 }

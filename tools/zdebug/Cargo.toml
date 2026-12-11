@@ -1,12 +1,12 @@
 [package]
 name = "zdebug"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 description = "ZooKeeper debug — autonomous debugging loop state base CLI"
 
 [dependencies]
 chrono = "0.4"
-clap = { version = "4", features = ["derive"] }
 nix = { version = "0.31", default-features = false, features = ["fs", "signal", "user"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -17,3 +17,6 @@ zutil = { path = "../zutil", features = ["file-lock"] }
 [dev-dependencies]
 tempfile = "3"
 ztest = { path = "../ztest" }
+
+[lints]
+workspace = true

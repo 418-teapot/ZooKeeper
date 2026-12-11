@@ -86,7 +86,9 @@ impl Default for OpenCodeSessionProvider {
 // ── DB helpers ───────────────────────────────────────────────────────────────
 
 /// Map one `session` row to its metadata.
-fn session_meta_from_row(row: &rusqlite::Row) -> rusqlite::Result<SessionMeta> {
+fn session_meta_from_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<SessionMeta> {
     let id: String = row.get("id")?;
     let parent_id: Option<String> = row.get("parent_id")?;
     let directory: Option<String> = row.get("directory")?;
@@ -1168,26 +1170,25 @@ mod tests {
     use super::*;
     use crate::test_db::{create_common_tables, create_part_table};
     use std::fs;
+    use ztest::TestResult;
 
     /// Create a temporary directory holding an `opencode.db` with
     /// session/message/part fixtures for `ses-001` and its child
     /// `ses-002`. Returns the dir path; the caller removes it after the
     /// test.
-    fn create_test_db() -> String {
-        use crate::test_db::{create_common_tables, create_part_table};
-        let dir = ztest::temp_dir("zutil-opencode-test");
+    fn create_test_db() -> Result<String, Box<dyn std::error::Error>> {
+        let dir = ztest::temp_dir("zutil-opencode-test")?;
 
-        let conn =
-            Connection::open(dir.join("opencode.db")).expect("open test db");
-        create_common_tables(&conn);
-        create_part_table(&conn);
-        insert_sessions(&conn);
-        insert_events(&conn);
-        conn.close().expect("close test db");
-        dir.to_string_lossy().to_string()
+        let conn = Connection::open(dir.join("opencode.db"))?;
+        create_common_tables(&conn)?;
+        create_part_table(&conn)?;
+        insert_sessions(&conn)?;
+        insert_events(&conn)?;
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(dir.to_string_lossy().to_string())
     }
 
-    fn insert_sessions(conn: &Connection) {
+    fn insert_sessions(conn: &Connection) -> rusqlite::Result<()> {
         conn.execute(
             "INSERT INTO session (id, parent_id, title, directory, \
              time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1199,8 +1200,7 @@ mod tests {
                 1_715_000_000_000_i64,
                 1_715_000_080_000_i64,
             ],
-        )
-        .expect("insert ses-001");
+        )?;
         conn.execute(
             "INSERT INTO session (id, parent_id, title, directory, \
              time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1212,8 +1212,8 @@ mod tests {
                 1_715_000_400_000_i64,
                 1_715_000_450_000_i64,
             ],
-        )
-        .expect("insert ses-002");
+        )?;
+        Ok(())
     }
 
     fn insert_message(
@@ -1222,13 +1222,13 @@ mod tests {
         sid: &str,
         time: i64,
         data: &str,
-    ) {
+    ) -> rusqlite::Result<()> {
         conn.execute(
             "INSERT INTO message (id, session_id, time_created, data) \
              VALUES (?1, ?2, ?3, ?4)",
             rusqlite::params![id, sid, time, data],
-        )
-        .expect("insert message");
+        )?;
+        Ok(())
     }
 
     fn insert_part(
@@ -1239,25 +1239,25 @@ mod tests {
         time: i64,
         updated: i64,
         data: &str,
-    ) {
+    ) -> rusqlite::Result<()> {
         conn.execute(
             "INSERT INTO part (id, message_id, session_id, time_created, \
              time_updated, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             rusqlite::params![id, msg_id, sid, time, updated, data],
-        )
-        .expect("insert part");
+        )?;
+        Ok(())
     }
 
     /// One session's message+part fixture covering every mapping:
     /// user text, tool with start/end, step-finish tokens, error tool.
-    fn insert_events(conn: &Connection) {
+    fn insert_events(conn: &Connection) -> rusqlite::Result<()> {
         insert_message(
             conn,
             "msg-001",
             "ses-001",
             1_715_000_010_000,
             r#"{"role":"user","agent":"beaver"}"#,
-        );
+        )?;
         insert_part(
             conn,
             "part-001",
@@ -1266,7 +1266,7 @@ mod tests {
             1_715_000_010_000,
             1_715_000_010_000,
             r#"{"type":"text","text":"refactor the parser module"}"#,
-        );
+        )?;
 
         insert_message(
             conn,
@@ -1274,7 +1274,7 @@ mod tests {
             "ses-001",
             1_715_000_020_000,
             r#"{"role":"assistant","agent":"beaver","modelID":"gpt-4","time":{"created":1715000020000,"completed":1715000090000}}"#,
-        );
+        )?;
         insert_part(
             conn,
             "part-002",
@@ -1283,7 +1283,7 @@ mod tests {
             1_715_000_021_000,
             1_715_000_025_000,
             r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/parser.rs"},"output":"src/parser.rs\n","time":{"start":1715000021000,"end":1715000025000},"status":"completed"}}"#,
-        );
+        )?;
         insert_part(
             conn,
             "part-003",
@@ -1292,7 +1292,7 @@ mod tests {
             1_715_000_022_000,
             1_715_000_022_000,
             r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":40},"reasoning":5},"cost":0.005,"reason":"completed"}"#,
-        );
+        )?;
         insert_part(
             conn,
             "part-005",
@@ -1301,7 +1301,7 @@ mod tests {
             1_715_000_021_500,
             1_715_000_021_500,
             r#"{"type":"reasoning","text":"let me think about the parser"}"#,
-        );
+        )?;
 
         insert_message(
             conn,
@@ -1309,7 +1309,7 @@ mod tests {
             "ses-001",
             1_715_000_050_000,
             r#"{"role":"assistant","agent":"beaver"}"#,
-        );
+        )?;
         insert_part(
             conn,
             "part-004",
@@ -1318,7 +1318,8 @@ mod tests {
             1_715_000_051_000,
             1_715_000_052_000,
             r#"{"type":"tool","tool":"bash","state":{"input":{"command":"rm -rf /"},"output":"permission denied","time":{"start":1715000051000,"end":1715000052000},"status":"error"}}"#,
-        );
+        )?;
+        Ok(())
     }
 
     /// The events `open` must produce for [`insert_events`].
@@ -1380,15 +1381,15 @@ mod tests {
     }
 
     #[test]
-    fn test_list_includes_children() {
-        let db_path = create_test_db();
+    fn test_list_includes_children() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
-        let metas = provider.list().expect("list");
+        let metas = provider.list()?;
         assert_eq!(metas.len(), 2, "root and child session");
 
         let child =
-            metas.iter().find(|m| m.id == "ses-002").expect("child present");
+            metas.iter().find(|m| m.id == "ses-002").ok_or("child present")?;
         assert_eq!(child.parent_id.as_deref(), Some("ses-001"));
         assert_eq!(child.label.as_deref(), Some("child run"));
         assert_eq!(child.cwd, "/app");
@@ -1396,20 +1397,21 @@ mod tests {
         assert_eq!(child.updated_at, Some(1_715_000_450_000));
 
         let root =
-            metas.iter().find(|m| m.id == "ses-001").expect("root present");
+            metas.iter().find(|m| m.id == "ses-001").ok_or("root present")?;
         assert_eq!(root.parent_id, None);
         assert_eq!(root.started_at, 1_715_000_000_000);
         assert_eq!(root.updated_at, Some(1_715_000_080_000));
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_open_translates_message_tool_usage() {
-        let db_path = create_test_db();
+    fn test_open_translates_message_tool_usage() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
-        let session = provider.open("ses-001").expect("open session");
+        let session = provider.open("ses-001")?;
         assert_eq!(session.meta.id, "ses-001");
         assert_eq!(session.meta.label.as_deref(), Some("refactor parser"));
         assert_eq!(session.meta.updated_at, Some(1_715_000_080_000));
@@ -1451,7 +1453,9 @@ mod tests {
                     "message data model"
                 );
             }
-            other => panic!("expected usage, got {other:?}"),
+            other => {
+                return Err(format!("expected usage, got {other:?}").into());
+            }
         }
         assert_eq!(
             session.events[3],
@@ -1464,117 +1468,118 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_open_child_session_has_empty_events() {
-        let db_path = create_test_db();
+    fn test_open_child_session_has_empty_events() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
-        let session = provider.open("ses-002").expect("open child");
+        let session = provider.open("ses-002")?;
         assert_eq!(session.meta.parent_id.as_deref(), Some("ses-001"));
         assert_eq!(session.events, [] as [SessionEvent; 0]);
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_open_prefix_resolution_and_errors() {
-        let db_path = create_test_db();
+    fn test_open_prefix_resolution_and_errors() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
         // Unique prefix resolves to the full session.
-        let session = provider.open("ses-002").expect("prefix open");
+        let session = provider.open("ses-002")?;
         assert_eq!(session.meta.id, "ses-002");
 
         // Shared prefix is ambiguous.
-        let err = provider.open("ses-00").expect_err("must be ambiguous");
+        let err = provider.open("ses-00").err().ok_or("must be ambiguous")?;
         match err {
             ResolveError::Ambiguous { prefix, matches } => {
                 assert_eq!(prefix, "ses-00");
                 assert!(matches.iter().any(|m| m == "ses-001"), "{matches:?}");
                 assert!(matches.iter().any(|m| m == "ses-002"), "{matches:?}");
             }
-            other => panic!("expected Ambiguous, got {other:?}"),
+            other => {
+                return Err(format!("expected Ambiguous, got {other:?}").into());
+            }
         }
 
         // Unknown ids and empty input are not found.
         for id in ["zzz-no-such", ""] {
-            let err = provider.open(id).expect_err("must be not found");
+            let err = provider.open(id).err().ok_or("must be not found")?;
             assert!(matches!(err, ResolveError::NotFound { .. }), "id {id:?}");
         }
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_search_title_and_content() {
-        let db_path = create_test_db();
+    fn test_search_title_and_content() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
         // Title hit and message-text hit, case-insensitive.
         for query in ["parser", "PARSER", "refactor the parser"] {
-            let hits = provider.search(query).expect("search ok");
+            let hits = provider.search(query)?;
             assert_eq!(hits.len(), 1, "query {query:?} must hit");
             assert_eq!(hits[0].id, "ses-001");
             assert_eq!(hits[0].updated_at, Some(1_715_000_080_000));
         }
         // Tool-result output hit.
-        let hits = provider.search("permission denied").expect("search ok");
+        let hits = provider.search("permission denied")?;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "ses-001");
         // Misses: no such term, and JSON keys are not searched.
         for query in ["zzz-nowhere", "filePath", "state", "tool"] {
-            let hits = provider.search(query).expect("search ok");
+            let hits = provider.search(query)?;
             assert!(hits.is_empty(), "query {query:?} must miss, got {hits:?}");
         }
         // Empty query never matches everything.
-        assert_eq!(
-            provider.search("").expect("search ok"),
-            [] as [SessionMeta; 0]
-        );
+        assert_eq!(provider.search("")?, [] as [SessionMeta; 0]);
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_list_missing_db_is_empty() {
-        let dir = ztest::temp_dir("zutil-opencode-empty");
+    fn test_list_missing_db_is_empty() -> TestResult {
+        let dir = ztest::temp_dir("zutil-opencode-empty")?;
 
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
-        assert_eq!(
-            provider.list().expect("list on empty dir"),
-            [] as [SessionMeta; 0]
-        );
-        assert_eq!(
-            provider.search("x").expect("search on empty dir"),
-            [] as [SessionMeta; 0]
-        );
+        assert_eq!(provider.list()?, [] as [SessionMeta; 0]);
+        assert_eq!(provider.search("x")?, [] as [SessionMeta; 0]);
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     /// Write a temp `log/opencode.log` fixture under `dir` with lines for
     /// two sessions.
-    fn write_log_fixture(dir: &std::path::Path) {
+    fn write_log_fixture(
+        dir: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let log_dir = dir.join("log");
-        fs::create_dir_all(&log_dir).expect("create log dir");
+        fs::create_dir_all(&log_dir)?;
         let content = r#"timestamp=2025-01-09T12:34:56Z level=info message="created" session_id=ses-001 id=ses-001 slug=my-session agent=beaver model_id=gpt-4 model_providerID=openai title="Debug auth"
 timestamp=2025-01-09T12:35:00Z level=info message="loop" session_id=ses-001 step=1
 timestamp=2025-01-09T12:35:10Z level=info message="created" session_id=ses-999 id=ses-999 slug=other
 timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001 permission=read pattern=src/main.rs action_action=allow duration=1.5"#;
-        fs::write(log_dir.join("opencode.log"), content).expect("write log");
+        fs::write(log_dir.join("opencode.log"), content)?;
+        Ok(())
     }
 
     #[test]
-    fn test_host_events_parses_and_filters_by_session() {
-        let dir = ztest::temp_dir("zutil-opencode-log");
-        write_log_fixture(&dir);
+    fn test_host_events_parses_and_filters_by_session() -> TestResult {
+        let dir = ztest::temp_dir("zutil-opencode-log")?;
+        write_log_fixture(&dir)?;
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
 
-        let events = provider.host_events("ses-001").expect("events");
+        let events = provider.host_events("ses-001").ok_or("events")?;
         assert_eq!(events.len(), 3, "created, loop, evaluated");
         assert_eq!(events[0].kind, "created");
         assert_eq!(
@@ -1594,95 +1599,95 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
 
         assert_eq!(events[2].kind, "evaluated");
         assert_eq!(events[2].data["type"], "tool_read");
-        assert!(
-            (events[2].data["detail"]["duration_sec"].as_f64().unwrap() - 1.5)
-                .abs()
-                < 0.001
-        );
+        let dur = events[2].data["detail"]["duration_sec"]
+            .as_f64()
+            .ok_or("missing duration_sec")?;
+        assert!((dur - 1.5).abs() < 0.001);
 
         // The other session's line is filtered out.
-        let other = provider.host_events("ses-999").expect("events");
+        let other = provider.host_events("ses-999").ok_or("events")?;
         assert_eq!(other.len(), 1);
         assert_eq!(other[0].kind, "created");
 
         // Log exists but no line matches this id.
         assert_eq!(
-            provider.host_events("ses-000").expect("events"),
+            provider.host_events("ses-000").ok_or("events")?,
             [] as [HostEvent; 0]
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_host_events_missing_log_is_none() {
-        let dir = ztest::temp_dir("zutil-opencode-nolog");
+    fn test_host_events_missing_log_is_none() -> TestResult {
+        let dir = ztest::temp_dir("zutil-opencode-nolog")?;
 
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
         assert!(provider.host_events("ses-001").is_none());
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_parse_opencode_line_dot_normalization() {
+    fn test_parse_opencode_line_dot_normalization() -> TestResult {
         let entry = parse_opencode_line("session.id=ses-001 message=loop")
-            .expect("parse");
+            .ok_or("parse")?;
         assert_eq!(
             entry.get("session_id").map(String::as_str),
             Some("ses-001")
         );
         assert_eq!(entry.get("message"), Some(&"loop".to_string()));
+        Ok(())
     }
 
     #[test]
-    fn test_with_db_path_binds_explicit_file_only() {
+    fn test_with_db_path_binds_explicit_file_only() -> TestResult {
         // Two databases with different session ids; an explicit-path
         // provider must see only its own file, never the sibling.
-        let dir = ztest::temp_dir("zutil-opencode-dbpath");
+        let dir = ztest::temp_dir("zutil-opencode-dbpath")?;
         let first = dir.join("first.db");
         let second = dir.join("second.db");
         for (path, id) in [(&first, "ses-first"), (&second, "ses-second")] {
-            let conn = Connection::open(path).expect("open fixture db");
-            create_common_tables(&conn);
-            create_part_table(&conn);
+            let conn = Connection::open(path)?;
+            create_common_tables(&conn)?;
+            create_part_table(&conn)?;
             conn.execute(
                 "INSERT INTO session (id) VALUES (?1)",
                 rusqlite::params![id],
-            )
-            .expect("insert session");
-            conn.close().expect("close fixture db");
+            )?;
+            conn.close().map_err(|(_, err)| err)?;
         }
 
         let provider = OpenCodeSessionProvider::with_db_path(
             first.to_string_lossy().to_string(),
         );
-        let metas =
-            provider.list().expect("list must read only the bound file");
+        let metas = provider.list()?;
         assert_eq!(metas.len(), 1, "only the explicit db contributes");
         assert_eq!(metas[0].id, "ses-first");
         assert!(provider.open("ses-second").is_err());
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_find_events_matches_message_and_tool_prefixes() {
-        let db_path = create_test_db();
+    fn test_find_events_matches_message_and_tool_prefixes() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
         // A missing DB behaves like an empty scan, not an error.
         let none =
             OpenCodeSessionProvider::with_data_dir(db_path.clone() + "-nope");
         assert_eq!(
-            none.find_events(&["msg-001".into()], 10).expect("find"),
+            none.find_events(&["msg-001".into()], 10)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
-        let hits = provider
-            .find_events(&["msg-001".into(), "part-002".into()], 10)
-            .expect("find");
+        let hits =
+            provider.find_events(&["msg-001".into(), "part-002".into()], 10)?;
         assert_eq!(hits.len(), 1, "only ses-001 matches");
         let (meta, events) = &hits[0];
         assert_eq!(meta.id, "ses-001");
@@ -1715,39 +1720,38 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
         // A step-finish part id only produces a `Usage` event, which
         // carries no id: the session contributes nothing.
         assert_eq!(
-            provider.find_events(&["part-003".into()], 10).expect("find"),
+            provider.find_events(&["part-003".into()], 10)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         // Empty ids and a zero scan both short-circuit.
         assert_eq!(
-            provider.find_events(&[], 10).expect("find"),
+            provider.find_events(&[], 10)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
         assert_eq!(
-            provider.find_events(&["msg-001".into()], 0).expect("find"),
+            provider.find_events(&["msg-001".into()], 0)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_find_events_scopes_to_recent_sessions() {
-        let db_path = create_test_db();
+    fn test_find_events_scopes_to_recent_sessions() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
         // ses-002 is the newest session (later time_updated) and has no
         // messages; a scan of 1 session must miss ses-001's match.
         assert!(
-            provider
-                .find_events(&["msg-001".into()], 1)
-                .expect("find")
-                .is_empty(),
+            provider.find_events(&["msg-001".into()], 1)?.is_empty(),
             "scan of 1 covers only the newest (empty) session"
         );
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
@@ -1785,32 +1789,34 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
     }
 
     #[test]
-    fn test_query_first_assistant_meta_picks_first_assistant() {
-        let db_path = create_test_db();
+    fn test_query_first_assistant_meta_picks_first_assistant() -> TestResult {
+        let db_path = create_test_db()?;
         let provider = OpenCodeSessionProvider::with_data_dir(db_path.clone());
 
         // ses-001's first assistant message is msg-002 (`modelID: gpt-4`,
         // `agent: beaver`); the earlier msg-001 is a user message and must
         // be skipped.
-        let session = provider.open("ses-001").expect("open session");
+        let session = provider.open("ses-001")?;
         assert_eq!(session.meta.model.as_deref(), Some("gpt-4"));
         assert_eq!(session.meta.agent.as_deref(), Some("beaver"));
 
         // ses-002 has no messages: both stay unset.
-        let session = provider.open("ses-002").expect("open empty session");
+        let session = provider.open("ses-002")?;
         assert_eq!(session.meta.model, None);
         assert_eq!(session.meta.agent, None);
 
         let _ = fs::remove_dir_all(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_host_events_default_kept_for_pi() {
+    fn test_host_events_default_kept_for_pi() -> TestResult {
         // The trait default still returns `None`; this just pins the
         // `Option<Vec<HostEvent>>` signature compiles for both hosts.
         let provider = crate::session::PiSessionProvider::with_data_dir(
-            ztest::temp_dir("zutil-pi-default-events").to_string_lossy(),
+            ztest::temp_dir("zutil-pi-default-events")?.to_string_lossy(),
         );
         assert!(provider.host_events("ses-001").is_none());
+        Ok(())
     }
 }

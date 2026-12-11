@@ -9,8 +9,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde::Serialize;
-
 use crate::wiki;
 
 // ---------------------------------------------------------------------------
@@ -18,7 +16,7 @@ use crate::wiki;
 // ---------------------------------------------------------------------------
 
 /// A single value-count pair for aggregate output.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct ValueCount {
     /// The field value (tag name, type string, or domain name).
     pub value: String,
@@ -148,7 +146,15 @@ pub fn format_aggregate_human(
 
 /// Format aggregated counts as a 2-space pretty-printed JSON array.
 pub fn format_aggregate_json(counts: &BTreeMap<String, usize>) -> String {
-    let items = sorted_counts(counts);
+    let items: Vec<serde_json::Value> = sorted_counts(counts)
+        .into_iter()
+        .map(|item| {
+            serde_json::json!({
+                "value": item.value,
+                "count": item.count,
+            })
+        })
+        .collect();
     serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".to_string())
 }
 
@@ -160,22 +166,16 @@ pub fn format_aggregate_json(counts: &BTreeMap<String, usize>) -> String {
 mod tests {
     use super::*;
     use crate::bundle::testutil::{temp_dir, write_page};
+    use ztest::TestResult;
 
     /// An empty bundle set for a plain (non-aggregated) root.
     fn no_bundles() -> wiki::BundleSet {
         wiki::BundleSet::default()
     }
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
-
-    // -------------------------------------------------------------------
-    // Tags: empty wiki
-    // -------------------------------------------------------------------
 
     #[test]
-    fn test_tags_empty_wiki() {
-        let dir = temp_dir("tags_empty");
+    fn test_tags_empty_wiki() -> TestResult {
+        let dir = temp_dir("tags_empty")?;
         let counts = aggregate_field(
             &dir,
             AggregateField::Tags,
@@ -183,33 +183,29 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert!(counts.is_empty());
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Tags: all pages
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_tags_all_pages() {
-        let dir = temp_dir("tags_all");
+    fn test_tags_all_pages() -> TestResult {
+        let dir = temp_dir("tags_all")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/concepts/b.md",
             "---\ntitle: B\ntype: concept\ntags: [auth, access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/concepts/c.md",
             "---\ntitle: C\ntype: entity\ntags: [database, access]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -218,31 +214,26 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 3);
         assert_eq!(counts.get("auth"), Some(&2_usize));
         assert_eq!(counts.get("access"), Some(&2_usize));
         assert_eq!(counts.get("database"), Some(&1_usize));
-        // Sorted by key (BTreeMap).
         let keys: Vec<&String> = counts.keys().collect();
         assert_eq!(keys, vec!["access", "auth", "database"]);
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Tags: single-string tag
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_tags_single_string_field_fails() {
-        let dir = temp_dir("tags_single_str");
+    fn test_tags_single_string_field_fails() -> TestResult {
+        let dir = temp_dir("tags_single_str")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: concept\ntags: single-tag\n\
              timestamp: 2026-01-01T00:00:00Z\n\
              ---\n",
-        );
+        )?;
         let error = aggregate_field(
             &dir,
             AggregateField::Tags,
@@ -251,19 +242,21 @@ mod tests {
             None,
             &no_bundles(),
         )
-        .expect_err("a string tags field is not a string list");
+        .err()
+        .ok_or("a string tags field is not a string list")?;
         assert!(error.contains("shared/a.md"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn test_tags_missing_field_fails() {
-        let dir = temp_dir("tags_empty_field");
+    fn test_tags_missing_field_fails() -> TestResult {
+        let dir = temp_dir("tags_empty_field")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: concept\n\
              timestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let error = aggregate_field(
             &dir,
             AggregateField::Tags,
@@ -272,23 +265,25 @@ mod tests {
             None,
             &no_bundles(),
         )
-        .expect_err("a page without tags is not a valid page");
+        .err()
+        .ok_or("a page without tags is not a valid page")?;
         assert!(error.contains("shared/a.md"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn test_tags_type_filter() {
-        let dir = temp_dir("tags_type_filter");
+    fn test_tags_type_filter() -> TestResult {
+        let dir = temp_dir("tags_type_filter")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/entities/b.md",
             "---\ntitle: B\ntype: entity\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -297,29 +292,25 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("auth"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Tags: domain filter
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_tags_domain_filter() {
-        let dir = temp_dir("tags_domain_filter");
+    fn test_tags_domain_filter() -> TestResult {
+        let dir = temp_dir("tags_domain_filter")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/concepts/b.md",
             "---\ntitle: B\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -328,36 +319,31 @@ mod tests {
             None,
             Some("shared"),
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("auth"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Tags: combined filters
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_tags_combined_filters() {
-        let dir = temp_dir("tags_combined");
+    fn test_tags_combined_filters() -> TestResult {
+        let dir = temp_dir("tags_combined")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/entities/b.md",
             "---\ntitle: B\ntype: entity\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/concepts/c.md",
             "---\ntitle: C\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
-        // concept + shared: only page a should match.
         let counts = aggregate_field(
             &dir,
             AggregateField::Tags,
@@ -365,24 +351,20 @@ mod tests {
             None,
             Some("shared"),
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("auth"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Tags: case-insensitive filters
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_tags_type_filter_case_insensitive() {
-        let dir = temp_dir("tags_type_ci");
+    fn test_tags_type_filter_case_insensitive() -> TestResult {
+        let dir = temp_dir("tags_type_ci")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: Concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let counts = aggregate_field(
             &dir,
             AggregateField::Tags,
@@ -390,19 +372,19 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_tags_tag_filter_case_insensitive() {
-        let dir = temp_dir("tags_tag_ci");
+    fn test_tags_tag_filter_case_insensitive() -> TestResult {
+        let dir = temp_dir("tags_tag_ci")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: concept\ntags: [Auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let counts = aggregate_field(
             &dir,
             AggregateField::Tags,
@@ -410,34 +392,30 @@ mod tests {
             Some("auth"),
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("Auth"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Types: all pages
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_types_all_pages() {
-        let dir = temp_dir("types_all");
+    fn test_types_all_pages() -> TestResult {
+        let dir = temp_dir("types_all")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/concepts/b.md",
             "---\ntitle: B\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/entities/c.md",
             "---\ntitle: C\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -446,26 +424,22 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 2);
         assert_eq!(counts.get("concept"), Some(&2_usize));
         assert_eq!(counts.get("entity"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Types: missing type field
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_types_no_type_field_fails() {
-        let dir = temp_dir("types_no_type");
+    fn test_types_no_type_field_fails() -> TestResult {
+        let dir = temp_dir("types_no_type")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntags: []\n\
              timestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         let error = aggregate_field(
             &dir,
             AggregateField::Types,
@@ -474,23 +448,25 @@ mod tests {
             None,
             &no_bundles(),
         )
-        .expect_err("a page without type is not a valid page");
+        .err()
+        .ok_or("a page without type is not a valid page")?;
         assert!(error.contains("shared/a.md"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn test_types_tag_filter() {
-        let dir = temp_dir("types_tag_filter");
+    fn test_types_tag_filter() -> TestResult {
+        let dir = temp_dir("types_tag_filter")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/b.md",
             "---\ntitle: B\ntype: concept\ntags: [misc]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -499,29 +475,25 @@ mod tests {
             Some("auth"),
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("concept"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Types: domain filter
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_types_domain_filter() {
-        let dir = temp_dir("types_domain_filter");
+    fn test_types_domain_filter() -> TestResult {
+        let dir = temp_dir("types_domain_filter")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/b.md",
             "---\ntitle: B\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -530,34 +502,30 @@ mod tests {
             None,
             Some("shared"),
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("concept"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Domains: all pages
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_domains_all_pages() {
-        let dir = temp_dir("domains_all");
+    fn test_domains_all_pages() -> TestResult {
+        let dir = temp_dir("domains_all")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/entities/b.md",
             "---\ntitle: B\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/concepts/c.md",
             "---\ntitle: C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -566,31 +534,26 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 2);
         assert_eq!(counts.get("shared"), Some(&2_usize));
         assert_eq!(counts.get("autoresearch"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Domains: root-level file excluded
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_domains_root_files_excluded() {
-        let dir = temp_dir("domains_root_excl");
+    fn test_domains_root_files_excluded() -> TestResult {
+        let dir = temp_dir("domains_root_excl")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
-        // Root-level file (no directory component).
+        )?;
         write_page(
             &dir,
             "overview.md",
             "---\ntitle: Overview\ntype: synthesis\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -599,35 +562,31 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("shared"), Some(&1_usize));
         assert!(!counts.contains_key("overview"));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Domains: type and tag filters
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_domains_type_filter() {
-        let dir = temp_dir("domains_type_filter");
+    fn test_domains_type_filter() -> TestResult {
+        let dir = temp_dir("domains_type_filter")?;
         write_page(
             &dir,
             "shared/concepts/a.md",
             "---\ntitle: A\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/entities/b.md",
             "---\ntitle: B\ntype: entity\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/concepts/c.md",
             "---\ntitle: C\ntype: concept\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -636,30 +595,30 @@ mod tests {
             None,
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get("shared"), Some(&1_usize));
+        Ok(())
     }
 
     #[test]
-    fn test_domains_tag_filter() {
-        let dir = temp_dir("domains_tag_filter");
+    fn test_domains_tag_filter() -> TestResult {
+        let dir = temp_dir("domains_tag_filter")?;
         write_page(
             &dir,
             "shared/a.md",
             "---\ntitle: A\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "shared/b.md",
             "---\ntitle: B\ntype: concept\ntags: [misc]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
         write_page(
             &dir,
             "autoresearch/c.md",
             "---\ntitle: C\ntype: concept\ntags: [auth]\ntimestamp: 2026-01-01T00:00:00Z\n---\n",
-        );
+        )?;
 
         let counts = aggregate_field(
             &dir,
@@ -668,11 +627,11 @@ mod tests {
             Some("auth"),
             None,
             &no_bundles(),
-        )
-        .expect("valid pages");
+        )?;
         assert_eq!(counts.len(), 2);
         assert_eq!(counts.get("shared"), Some(&1_usize));
         assert_eq!(counts.get("autoresearch"), Some(&1_usize));
+        Ok(())
     }
 
     // -------------------------------------------------------------------

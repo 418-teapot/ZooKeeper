@@ -4,16 +4,6 @@
 //! packages, so the conversion is compiled into a native addon instead of a
 //! JavaScript dependency. The addon exposes a single synchronous function,
 //! [`html_to_markdown`], and is loaded by the pi host at runtime.
-
-// `deny` rather than `forbid`: the `#[napi]` macro expansion registers its
-// own allow(unsafe_code) attribute, which is incompatible with `forbid`
-// (E0453).
-#![deny(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
-
 use html_to_markdown_rs::{
     ConversionOptions, PreprocessingOptions, PreprocessingPreset, TierStrategy,
     WarningKind, convert,

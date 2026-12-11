@@ -5,6 +5,7 @@
 //! Expected text and error values are written from `assets/SCHEMA.md`, not
 //! from the implementation.
 
+use ztest::TestResult;
 use zwiki::document::{
     Contradiction, Error, PageBody, PageDocument, Relation, Value, read_field,
 };
@@ -26,8 +27,8 @@ const MINIMAL: &str = concat!(
 );
 
 #[test]
-fn parses_required_metadata_and_author_body() {
-    let doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn parses_required_metadata_and_author_body() -> TestResult {
+    let doc = PageDocument::parse(MINIMAL)?;
 
     assert_eq!(doc.metadata.title, "权限系统");
     assert_eq!(doc.metadata.page_type, "concept");
@@ -37,73 +38,93 @@ fn parses_required_metadata_and_author_body() {
     assert_eq!(doc.metadata.sources, None);
     assert!(doc.metadata.extensions.is_empty());
     assert_eq!(doc.body.author(), "# 权限系统\n\n正文。");
+    Ok(())
 }
 
 #[test]
-fn rejects_text_without_frontmatter() {
-    let error =
-        PageDocument::parse("# 标题\n\n正文。\n").expect_err("no block");
+fn rejects_text_without_frontmatter() -> TestResult {
+    let Err(error) = PageDocument::parse("# 标题\n\n正文。\n") else {
+        return Err("expected missing frontmatter error".into());
+    };
 
     assert_eq!(error, Error::MissingFrontmatter);
+    Ok(())
 }
 
 #[test]
-fn rejects_empty_text() {
-    let error = PageDocument::parse("").expect_err("empty file");
+fn rejects_empty_text() -> TestResult {
+    let Err(error) = PageDocument::parse("") else {
+        return Err("expected missing frontmatter error".into());
+    };
 
     assert_eq!(error, Error::MissingFrontmatter);
+    Ok(())
 }
 
 #[test]
-fn rejects_indented_opening_delimiter() {
-    let error =
-        PageDocument::parse(" ---\ntitle: x\n---\n").expect_err("indented");
+fn rejects_indented_opening_delimiter() -> TestResult {
+    let Err(error) = PageDocument::parse(" ---\ntitle: x\n---\n") else {
+        return Err("expected missing frontmatter error".into());
+    };
 
     assert_eq!(error, Error::MissingFrontmatter);
+    Ok(())
 }
 
 #[test]
-fn rejects_unterminated_frontmatter() {
-    let error =
-        PageDocument::parse("---\ntitle: 未闭合\n").expect_err("no close");
+fn rejects_unterminated_frontmatter() -> TestResult {
+    let Err(error) = PageDocument::parse("---\ntitle: 未闭合\n") else {
+        return Err("expected unterminated frontmatter error".into());
+    };
 
     assert_eq!(error, Error::UnterminatedFrontmatter);
+    Ok(())
 }
 
 #[test]
-fn rejects_invalid_yaml() {
-    let error = PageDocument::parse("---\ntitle: [未闭合\n---\n")
-        .expect_err("bad yaml");
+fn rejects_invalid_yaml() -> TestResult {
+    let Err(error) = PageDocument::parse("---\ntitle: [未闭合\n---\n")
+    else {
+        return Err("expected invalid yaml error".into());
+    };
 
     assert!(matches!(error, Error::InvalidYaml { .. }), "{error:?}");
+    Ok(())
 }
 
 #[test]
-fn rejects_missing_required_field() {
+fn rejects_missing_required_field() -> TestResult {
     let text = MINIMAL.replace("title: 权限系统\n", "");
-    let error = PageDocument::parse(&text).expect_err("no title");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected missing title error".into());
+    };
 
     assert_eq!(error, Error::MissingField { field: "title".to_string() });
+    Ok(())
 }
 
 #[test]
-fn rejects_wrong_field_type() {
+fn rejects_wrong_field_type() -> TestResult {
     let text =
         MINIMAL.replace("tags: [permission, security]", "tags: permission");
-    let error = PageDocument::parse(&text).expect_err("tags is not a list");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
         matches!(&error, Error::UnexpectedType { field, .. } if field == "tags"),
         "{error:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn keeps_dashes_inside_a_value() {
+fn keeps_dashes_inside_a_value() -> TestResult {
     let text = MINIMAL.replace("title: 权限系统", "title: a---b");
-    let doc = PageDocument::parse(&text).expect("dashes inside a scalar");
+    let doc = PageDocument::parse(&text)?;
 
     assert_eq!(doc.metadata.title, "a---b");
+    Ok(())
 }
 
 /// Page that uses every field the schema declares.
@@ -135,8 +156,8 @@ const FULL: &str = concat!(
 );
 
 #[test]
-fn parses_every_schema_field() {
-    let doc = PageDocument::parse(FULL).expect("valid page");
+fn parses_every_schema_field() -> TestResult {
+    let doc = PageDocument::parse(FULL)?;
     let metadata = &doc.metadata;
 
     assert_eq!(
@@ -185,69 +206,85 @@ fn parses_every_schema_field() {
         )
     );
     assert!(metadata.extensions.is_empty());
+    Ok(())
 }
 
 #[test]
-fn treats_null_optional_field_as_absent() {
+fn treats_null_optional_field_as_absent() -> TestResult {
     let text =
         MINIMAL.replace("type: concept\n", "type: concept\ndescription:\n");
-    let doc = PageDocument::parse(&text).expect("null is absence");
+    let doc = PageDocument::parse(&text)?;
 
     assert_eq!(doc.metadata.description, None);
+    Ok(())
 }
 
 #[test]
-fn rejects_relation_without_reason() {
+fn rejects_relation_without_reason() -> TestResult {
     let text = FULL.replace("    reason: 新设计覆盖了旧的权限模型\n", "");
-    let error = PageDocument::parse(&text).expect_err("reason is required");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected missing reason error".into());
+    };
 
     assert_eq!(
         error,
         Error::MissingField { field: "supersedes[0].reason".to_string() }
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_unknown_field_inside_a_relation() {
+fn rejects_unknown_field_inside_a_relation() -> TestResult {
     let text = FULL.replace(
         "    reason: 新设计覆盖了旧的权限模型\n",
         "    reason: 新设计覆盖了旧的权限模型\n    note: 额外字段\n",
     );
-    let error = PageDocument::parse(&text).expect_err("unknown nested field");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected unexpected field error".into());
+    };
 
     assert_eq!(
         error,
         Error::UnexpectedField { field: "supersedes[0].note".to_string() }
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_relation_entry_that_is_not_an_object() {
+fn rejects_relation_entry_that_is_not_an_object() -> TestResult {
     let text = FULL.replace(
-        "  - path: security/concepts/old-permission.md\n    reason: 新设计覆盖了旧的权限模型\n",
+        "  - path: security/concepts/old-permission.md\n    \
+         reason: 新设计覆盖了旧的权限模型\n",
         "  - security/concepts/old-permission.md\n",
     );
-    let error = PageDocument::parse(&text).expect_err("relation is a scalar");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
-        matches!(&error, Error::UnexpectedType { field, .. } if field == "supersedes[0]"),
+        matches!(
+            &error,
+            Error::UnexpectedType { field, .. } if field == "supersedes[0]"
+        ),
         "{error:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn keeps_unknown_fields_flat() {
+fn keeps_unknown_fields_flat() -> TestResult {
     let text = MINIMAL.replace(
         "type: concept\n",
         "type: concept\nowner: team-a\nreview_cycle:\n  days: 30\n",
     );
-    let doc = PageDocument::parse(&text).expect("extensions");
+    let doc = PageDocument::parse(&text)?;
     let extensions = &doc.metadata.extensions;
 
     assert_eq!(extensions.len(), 2);
     assert_eq!(extensions["owner"], Value::from("team-a"));
-    let cycle = extensions["review_cycle"].as_mapping().expect("mapping");
+    let cycle = extensions["review_cycle"].as_mapping().ok_or("mapping")?;
     assert_eq!(cycle["days"], Value::from(30));
+    Ok(())
 }
 
 /// Page carrying a generated `## Backlinks` section between two prose
@@ -280,8 +317,8 @@ const WITH_BACKLINKS: &str = concat!(
 );
 
 #[test]
-fn keeps_the_declared_field_order() {
-    let doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn keeps_the_declared_field_order() -> TestResult {
+    let doc = PageDocument::parse(MINIMAL)?;
     let expected = concat!(
         "---\n",
         "title: 权限系统\n",
@@ -299,7 +336,8 @@ fn keeps_the_declared_field_order() {
         "正文。\n",
     );
 
-    assert_eq!(doc.render().expect("render"), expected);
+    assert_eq!(doc.render()?, expected);
+    Ok(())
 }
 
 /// Page whose fields sit out of schema order: `description` before `type`
@@ -316,8 +354,8 @@ const PERMUTED: &str = concat!(
 );
 
 #[test]
-fn keeps_fields_out_of_schema_order_in_place() {
-    let doc = PageDocument::parse(PERMUTED).expect("valid page");
+fn keeps_fields_out_of_schema_order_in_place() -> TestResult {
+    let doc = PageDocument::parse(PERMUTED)?;
     let expected = concat!(
         "---\n",
         "title: 权限系统\n",
@@ -330,26 +368,28 @@ fn keeps_fields_out_of_schema_order_in_place() {
         "---\n",
     );
 
-    assert_eq!(doc.render().expect("render"), expected);
+    assert_eq!(doc.render()?, expected);
+    Ok(())
 }
 
 #[test]
-fn keeps_two_pages_of_the_same_fields_in_their_own_orders() {
+fn keeps_two_pages_of_the_same_fields_in_their_own_orders() -> TestResult {
     let swapped = MINIMAL.replace(
         "title: 权限系统\ntype: concept\n",
         "type: concept\ntitle: 权限系统\n",
     );
-    let forward = PageDocument::parse(MINIMAL).expect("valid page");
-    let backward = PageDocument::parse(&swapped).expect("valid page");
+    let forward = PageDocument::parse(MINIMAL)?;
+    let backward = PageDocument::parse(&swapped)?;
 
     assert_eq!(
-        top_level_keys(&forward.render().expect("render")),
+        top_level_keys(&forward.render()?)?,
         ["title", "type", "tags", "timestamp"]
     );
     assert_eq!(
-        top_level_keys(&backward.render().expect("render")),
+        top_level_keys(&backward.render()?)?,
         ["type", "title", "tags", "timestamp"]
     );
+    Ok(())
 }
 
 /// Page whose lists sit at three levels: top, relation object and claims.
@@ -374,8 +414,8 @@ const NESTED: &str = concat!(
 );
 
 #[test]
-fn indents_each_list_level_by_two_spaces() {
-    let doc = PageDocument::parse(NESTED).expect("valid page");
+fn indents_each_list_level_by_two_spaces() -> TestResult {
+    let doc = PageDocument::parse(NESTED)?;
     let expected = concat!(
         "---\n",
         "title: 权限系统\n",
@@ -401,7 +441,8 @@ fn indents_each_list_level_by_two_spaces() {
         "---\n",
     );
 
-    assert_eq!(doc.render().expect("render"), expected);
+    assert_eq!(doc.render()?, expected);
+    Ok(())
 }
 
 /// Page whose extension fields nest a mapping, a list of mappings and a
@@ -424,8 +465,8 @@ const EXTENDED: &str = concat!(
 );
 
 #[test]
-fn indents_nested_extension_values() {
-    let doc = PageDocument::parse(EXTENDED).expect("valid page");
+fn indents_nested_extension_values() -> TestResult {
+    let doc = PageDocument::parse(EXTENDED)?;
     let expected = concat!(
         "---\n",
         "title: 权限系统\n",
@@ -448,7 +489,8 @@ fn indents_nested_extension_values() {
         "---\n",
     );
 
-    assert_eq!(doc.render().expect("render"), expected);
+    assert_eq!(doc.render()?, expected);
+    Ok(())
 }
 
 /// Page whose extension fields hold multi-line strings at three
@@ -477,68 +519,64 @@ const BLOCK_SCALARS: &str = concat!(
 );
 
 #[test]
-fn keeps_block_scalar_values_when_indenting() {
-    let doc = PageDocument::parse(BLOCK_SCALARS).expect("valid page");
-    let rendered = doc.render().expect("render");
+fn keeps_block_scalar_values_when_indenting() -> TestResult {
+    let doc = PageDocument::parse(BLOCK_SCALARS)?;
+    let rendered = doc.render()?;
 
     assert_eq!(rendered, BLOCK_SCALARS);
-    let extensions =
-        &PageDocument::parse(&rendered).expect("reparse").metadata.extensions;
+    let extensions = &PageDocument::parse(&rendered)?.metadata.extensions;
     assert_eq!(extensions["note"], Value::from("第一行\n第二行\n"));
     assert_eq!(extensions["review_cycle"]["remark"], Value::from("甲\n乙"));
     assert_eq!(extensions["steps"][0], Value::from("其一\n其二\n"));
+    Ok(())
 }
 
 #[test]
-fn keeps_values_of_nested_and_block_scalar_pages_when_rendering() {
+fn keeps_values_of_nested_and_block_scalar_pages_when_rendering() -> TestResult
+{
     for text in [NESTED, EXTENDED, BLOCK_SCALARS] {
-        let doc = PageDocument::parse(text).expect("valid page");
-        let once = doc.render().expect("render");
-        let twice = PageDocument::parse(&once)
-            .expect("reparse")
-            .render()
-            .expect("rerender");
+        let doc = PageDocument::parse(text)?;
+        let once = doc.render()?;
+        let twice = PageDocument::parse(&once)?.render()?;
 
         assert_eq!(once, twice);
-        assert_eq!(PageDocument::parse(&once).expect("reparse"), doc);
+        assert_eq!(PageDocument::parse(&once)?, doc);
     }
+    Ok(())
 }
 
 #[test]
-fn render_is_idempotent() {
+fn render_is_idempotent() -> TestResult {
     for text in [MINIMAL, FULL, WITH_BACKLINKS] {
-        let once =
-            PageDocument::parse(text).expect("parse").render().expect("render");
-        let twice = PageDocument::parse(&once)
-            .expect("reparse")
-            .render()
-            .expect("rerender");
+        let once = PageDocument::parse(text)?.render()?;
+        let twice = PageDocument::parse(&once)?.render()?;
 
         assert_eq!(once, twice);
     }
+    Ok(())
 }
 
 #[test]
-fn round_trip_keeps_metadata_and_body() {
-    let doc = PageDocument::parse(FULL).expect("valid page");
-    let reparsed =
-        PageDocument::parse(&doc.render().expect("render")).expect("reparse");
+fn round_trip_keeps_metadata_and_body() -> TestResult {
+    let doc = PageDocument::parse(FULL)?;
+    let reparsed = PageDocument::parse(&doc.render()?)?;
 
     assert_eq!(reparsed, doc);
+    Ok(())
 }
 
 #[test]
-fn keeps_extension_fields_in_place() {
+fn keeps_extension_fields_in_place() -> TestResult {
     let text = MINIMAL.replace(
         "type: concept\n",
         "type: concept\nzeta: 1\nalpha:\n  nested: true\n",
     );
-    let doc = PageDocument::parse(&text).expect("extensions");
-    let rendered = doc.render().expect("render");
-    let reparsed = PageDocument::parse(&rendered).expect("reparse");
+    let doc = PageDocument::parse(&text)?;
+    let rendered = doc.render()?;
+    let reparsed = PageDocument::parse(&rendered)?;
 
     assert_eq!(
-        top_level_keys(&rendered),
+        top_level_keys(&rendered)?,
         ["title", "type", "zeta", "alpha", "tags", "timestamp"]
     );
     assert_eq!(reparsed.metadata.extensions, doc.metadata.extensions);
@@ -546,48 +584,44 @@ fn keeps_extension_fields_in_place() {
         reparsed.metadata.extensions["alpha"]["nested"],
         Value::from(true)
     );
+    Ok(())
 }
 
 #[test]
-fn appends_a_new_known_field_at_the_end() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn appends_a_new_known_field_at_the_end() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
     doc.metadata.description = Some("一句话摘要。".to_string());
     doc.metadata.resource = Some("https://example.com/auth".to_string());
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
 
     assert_eq!(
-        top_level_keys(&rendered),
+        top_level_keys(&rendered)?,
         ["title", "type", "tags", "timestamp", "description", "resource"]
     );
-    let reparse_then_render = PageDocument::parse(&rendered)
-        .expect("reparse")
-        .render()
-        .expect("rerender");
+    let reparse_then_render = PageDocument::parse(&rendered)?.render()?;
     assert_eq!(reparse_then_render, rendered);
+    Ok(())
 }
 
 #[test]
-fn appends_a_new_extension_field_at_the_end() {
+fn appends_a_new_extension_field_at_the_end() -> TestResult {
     let text = MINIMAL.replace("type: concept\n", "type: concept\nzeta: 1\n");
-    let mut doc = PageDocument::parse(&text).expect("extensions");
-    doc.metadata.set_field("alpha", Value::from(true)).expect("set extension");
-    let rendered = doc.render().expect("render");
+    let mut doc = PageDocument::parse(&text)?;
+    doc.metadata.set_field("alpha", Value::from(true))?;
+    let rendered = doc.render()?;
 
     assert_eq!(
-        top_level_keys(&rendered),
+        top_level_keys(&rendered)?,
         ["title", "type", "zeta", "tags", "timestamp", "alpha"]
     );
+    Ok(())
 }
 
 #[test]
-fn keeps_the_field_position_when_a_value_changes() {
-    let mut doc = PageDocument::parse(PERMUTED).expect("valid page");
-    doc.metadata
-        .set_field_text("description", "新摘要。")
-        .expect("set summary");
-    doc.metadata
-        .set_field_text("resource", "https://example.com/new")
-        .expect("set link");
+fn keeps_the_field_position_when_a_value_changes() -> TestResult {
+    let mut doc = PageDocument::parse(PERMUTED)?;
+    doc.metadata.set_field_text("description", "新摘要。")?;
+    doc.metadata.set_field_text("resource", "https://example.com/new")?;
     let expected = concat!(
         "---\n",
         "title: 权限系统\n",
@@ -600,14 +634,15 @@ fn keeps_the_field_position_when_a_value_changes() {
         "---\n",
     );
 
-    assert_eq!(doc.render().expect("render"), expected);
+    assert_eq!(doc.render()?, expected);
+    Ok(())
 }
 
 #[test]
-fn removes_only_the_target_field() {
-    let mut doc = PageDocument::parse(FULL).expect("valid page");
-    doc.metadata.remove_field("description").expect("remove description");
-    let rendered = doc.render().expect("render");
+fn removes_only_the_target_field() -> TestResult {
+    let mut doc = PageDocument::parse(FULL)?;
+    doc.metadata.remove_field("description")?;
+    let rendered = doc.render()?;
 
     assert!(!rendered.contains("description:"), "{rendered}");
     assert!(
@@ -618,11 +653,12 @@ fn removes_only_the_target_field() {
         rendered.contains("resource: https://example.com/auth\nsources:\n"),
         "{rendered}"
     );
+    Ok(())
 }
 
 #[test]
-fn separates_the_generated_backlinks_section() {
-    let doc = PageDocument::parse(WITH_BACKLINKS).expect("valid page");
+fn separates_the_generated_backlinks_section() -> TestResult {
+    let doc = PageDocument::parse(WITH_BACKLINKS)?;
 
     assert_eq!(
         doc.body.author(),
@@ -646,15 +682,16 @@ fn separates_the_generated_backlinks_section() {
             "- [旧模型](security/concepts/old-permission.md)",
         ))
     );
+    Ok(())
 }
 
 #[test]
-fn places_backlinks_before_references() {
-    let mut doc = PageDocument::parse(WITH_BACKLINKS).expect("valid page");
+fn places_backlinks_before_references() -> TestResult {
+    let mut doc = PageDocument::parse(WITH_BACKLINKS)?;
     doc.body.set_backlinks(Some(
         "- [新模型](security/concepts/new.md)".to_string(),
     ));
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
 
     assert!(rendered.contains(concat!(
         "## Backlinks\n",
@@ -665,18 +702,19 @@ fn places_backlinks_before_references() {
     )));
     assert!(!rendered.contains("old-permission.md"));
     assert_eq!(
-        PageDocument::parse(&rendered).expect("reparse").body.backlinks(),
+        PageDocument::parse(&rendered)?.body.backlinks(),
         Some("- [新模型](security/concepts/new.md)")
     );
+    Ok(())
 }
 
 #[test]
-fn appends_backlinks_when_references_are_absent() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn appends_backlinks_when_references_are_absent() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
     doc.body.set_backlinks(Some(
         "- [新模型](security/concepts/new.md)".to_string(),
     ));
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
 
     assert!(rendered.ends_with(concat!(
         "正文。\n",
@@ -685,92 +723,109 @@ fn appends_backlinks_when_references_are_absent() {
         "\n",
         "- [新模型](security/concepts/new.md)\n",
     )));
+    Ok(())
 }
 
 #[test]
-fn removes_backlinks_when_content_is_empty() {
-    let mut doc = PageDocument::parse(WITH_BACKLINKS).expect("valid page");
+fn removes_backlinks_when_content_is_empty() -> TestResult {
+    let mut doc = PageDocument::parse(WITH_BACKLINKS)?;
     doc.body.set_backlinks(Some("  \n".to_string()));
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
 
     assert!(!rendered.contains("## Backlinks"));
     assert!(rendered.contains("## References"));
 
     doc.body.set_backlinks(None);
-    assert!(!doc.render().expect("render").contains("## Backlinks"));
+    assert!(!doc.render()?.contains("## Backlinks"));
+    Ok(())
 }
 
 #[test]
-fn rejects_backlinks_content_with_a_second_level_heading() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn rejects_backlinks_content_with_a_second_level_heading() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
     doc.body.set_backlinks(Some("## Details\n\n- 生成内容".to_string()));
-    let error = doc.render().expect_err("heading splits the region");
+    let Err(error) = doc.render() else {
+        return Err("expected invalid backlinks error".into());
+    };
 
     assert!(matches!(error, Error::InvalidBacklinks { .. }), "{error:?}");
+    Ok(())
 }
 
 #[test]
-fn metadata_changes_keep_author_body() {
-    let mut doc = PageDocument::parse(WITH_BACKLINKS).expect("valid page");
+fn metadata_changes_keep_author_body() -> TestResult {
+    let mut doc = PageDocument::parse(WITH_BACKLINKS)?;
     let author = doc.body.author().to_string();
     doc.metadata.title = "新标题".to_string();
     doc.metadata.tags.push("new-tag".to_string());
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
 
-    assert_eq!(
-        PageDocument::parse(&rendered).expect("reparse").body.author(),
-        author
-    );
+    assert_eq!(PageDocument::parse(&rendered)?.body.author(), author);
+    Ok(())
 }
 
 #[test]
-fn rejects_empty_frontmatter_block() {
-    let error =
-        PageDocument::parse("---\n---\n\n正文。\n").expect_err("no fields");
+fn rejects_empty_frontmatter_block() -> TestResult {
+    let Err(error) = PageDocument::parse("---\n---\n\n正文。\n") else {
+        return Err("expected missing title error".into());
+    };
 
     assert_eq!(error, Error::MissingField { field: "title".to_string() });
+    Ok(())
 }
 
 #[test]
-fn rejects_frontmatter_that_is_not_a_mapping() {
-    let error =
-        PageDocument::parse("---\n- title\n---\n").expect_err("sequence");
+fn rejects_frontmatter_that_is_not_a_mapping() -> TestResult {
+    let Err(error) = PageDocument::parse("---\n- title\n---\n") else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
-        matches!(&error, Error::UnexpectedType { field, .. } if field == "frontmatter"),
+        matches!(
+            &error,
+            Error::UnexpectedType { field, .. } if field == "frontmatter"
+        ),
         "{error:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_non_string_field_name() {
+fn rejects_non_string_field_name() -> TestResult {
     let text = MINIMAL.replace("type: concept\n", "type: concept\n1: 数值键\n");
-    let error = PageDocument::parse(&text).expect_err("numeric key");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected invalid layout error".into());
+    };
 
     assert!(
         matches!(&error, Error::InvalidLayout { message } if message.contains('1')),
         "{error:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_extension_key_shadowing_a_schema_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn rejects_extension_key_shadowing_a_schema_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
     doc.metadata
         .extensions
         .insert("title".to_string(), Value::from("影子标题").into());
-    let error = doc.render().expect_err("shadowing key");
+    let Err(error) = doc.render() else {
+        return Err("expected reserved extension key error".into());
+    };
 
     assert_eq!(error, Error::ReservedExtensionKey { key: "title".to_string() });
+    Ok(())
 }
 
 #[test]
-fn renders_metadata_only_page() {
-    let text = text_with_body(MINIMAL, "");
-    let doc = PageDocument::parse(&text).expect("page without body");
+fn renders_metadata_only_page() -> TestResult {
+    let text = text_with_body(MINIMAL, "")?;
+    let doc = PageDocument::parse(&text)?;
 
     assert_eq!(doc.body.author(), "");
-    assert!(doc.render().expect("render").ends_with("---\n"));
+    assert!(doc.render()?.ends_with("---\n"));
+    Ok(())
 }
 
 #[test]
@@ -786,132 +841,147 @@ fn builds_a_body_from_author_text() {
 }
 
 #[test]
-fn describes_errors_for_users() {
+fn describes_errors_for_users() -> TestResult {
     let no_title = MINIMAL.replace("title: 权限系统\n", "");
     let bad_tags = MINIMAL.replace("tags: [permission, security]", "tags: 1");
     let bad_notation = FULL.replace(
         "    reason: 新设计覆盖了旧的权限模型\n",
         "    reason: 新设计覆盖了旧的权限模型\n    note: 额外字段\n",
     );
-    let messages = [
-        (
-            PageDocument::parse("").expect_err("no block"),
-            "文件缺少 frontmatter".to_string(),
-        ),
-        (
-            PageDocument::parse("---\ntitle: x\n").expect_err("no close"),
-            "frontmatter 缺少闭合的 --- 行".to_string(),
-        ),
-        (
-            PageDocument::parse(&no_title).expect_err("no title"),
-            "缺少必需字段 title".to_string(),
-        ),
-        (
-            PageDocument::parse(&bad_tags).expect_err("bad tags"),
-            "字段 tags 的类型不是 sequence of strings".to_string(),
-        ),
-        (
-            PageDocument::parse(&bad_notation).expect_err("extra key"),
-            "字段 supersedes[0].note 不在 schema 中".to_string(),
-        ),
+    let cases = [
+        ("", "文件缺少 frontmatter"),
+        ("---\ntitle: x\n", "frontmatter 缺少闭合的 --- 行"),
+        (&no_title, "缺少必需字段 title"),
+        (&bad_tags, "字段 tags 的类型不是 sequence of strings"),
+        (&bad_notation, "字段 supersedes[0].note 不在 schema 中"),
     ];
 
-    for (error, expected) in messages {
+    for (input, expected) in cases {
+        let Err(error) = PageDocument::parse(input) else {
+            return Err(format!("expected error for {expected}").into());
+        };
         assert_eq!(error.to_string(), expected);
     }
 
-    let error =
-        PageDocument::parse("---\ntitle: [\n---\n").expect_err("bad yaml");
+    let Err(error) = PageDocument::parse("---\ntitle: [\n---\n") else {
+        return Err("expected invalid yaml error".into());
+    };
     assert!(
         error.to_string().starts_with("frontmatter 不是有效 YAML: "),
         "{error}"
     );
 
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
+    let mut doc = PageDocument::parse(MINIMAL)?;
     doc.metadata
         .extensions
         .insert("title".to_string(), Value::from("影子标题").into());
-    assert_eq!(
-        doc.render().expect_err("shadowing").to_string(),
-        "扩展字段 title 与 schema 字段重名"
-    );
+    let Err(shadow_err) = doc.render() else {
+        return Err("expected shadowing error".into());
+    };
+    assert_eq!(shadow_err.to_string(), "扩展字段 title 与 schema 字段重名");
 
     doc.metadata.extensions.clear();
     doc.body.set_backlinks(Some("## Details".to_string()));
+    let Err(heading_err) = doc.render() else {
+        return Err("expected heading error".into());
+    };
     assert_eq!(
-        doc.render().expect_err("heading").to_string(),
+        heading_err.to_string(),
         "Backlinks 内容不可用: 生成区不得包含二级标题"
     );
+    Ok(())
 }
 
 /// Replace the body of `page` with `body`.
-fn text_with_body(page: &str, body: &str) -> String {
-    let start = page.find("\n---\n").expect("closing delimiter") + 5;
-    format!("{}{body}", &page[..start])
+fn text_with_body(
+    page: &str,
+    body: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let start = page.find("\n---\n").ok_or("closing delimiter")? + 5;
+    Ok(format!("{}{body}", &page[..start]))
 }
 
 #[test]
-fn rejects_list_item_of_the_wrong_type() {
+fn rejects_list_item_of_the_wrong_type() -> TestResult {
     let text = MINIMAL
         .replace("tags: [permission, security]", "tags: [permission, 2]");
-    let error = PageDocument::parse(&text).expect_err("number in tags");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
-        matches!(&error, Error::UnexpectedType { field, .. } if field == "tags[1]"),
+        matches!(
+            &error,
+            Error::UnexpectedType { field, .. } if field == "tags[1]"
+        ),
         "{error:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_relation_without_path() {
+fn rejects_relation_without_path() -> TestResult {
     let text = FULL.replace(
-        "  - path: security/concepts/old-permission.md\n    reason: 新设计覆盖了旧的权限模型\n",
+        "  - path: security/concepts/old-permission.md\n    \
+         reason: 新设计覆盖了旧的权限模型\n",
         "  - reason: 覆盖旧模型\n",
     );
-    let error = PageDocument::parse(&text).expect_err("no path");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected missing path error".into());
+    };
 
     assert_eq!(
         error,
         Error::MissingField { field: "supersedes[0].path".to_string() }
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_relation_list_that_is_not_a_list() {
+fn rejects_relation_list_that_is_not_a_list() -> TestResult {
     let text = FULL.replace(
-        "supersedes:\n  - path: security/concepts/old-permission.md\n    reason: 新设计覆盖了旧的权限模型\n",
+        "supersedes:\n  - path: security/concepts/old-permission.md\n    \
+         reason: 新设计覆盖了旧的权限模型\n",
         "supersedes: security/concepts/old-permission.md\n",
     );
-    let error = PageDocument::parse(&text).expect_err("scalar list");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
-        matches!(&error, Error::UnexpectedType { field, .. } if field == "supersedes"),
+        matches!(
+            &error,
+            Error::UnexpectedType { field, .. } if field == "supersedes"
+        ),
         "{error:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn treats_null_relation_list_as_absent() {
+fn treats_null_relation_list_as_absent() -> TestResult {
     let text = FULL.replace(
-        "supersedes:\n  - path: security/concepts/old-permission.md\n    reason: 新设计覆盖了旧的权限模型\n",
+        "supersedes:\n  - path: security/concepts/old-permission.md\n    \
+         reason: 新设计覆盖了旧的权限模型\n",
         "supersedes:\n",
     );
-    let doc = PageDocument::parse(&text).expect("null is absence");
+    let doc = PageDocument::parse(&text)?;
 
     assert_eq!(doc.metadata.supersedes, None);
+    Ok(())
 }
 
 #[test]
-fn renders_backlinks_without_author_content() {
-    let mut doc =
-        PageDocument::parse(&text_with_body(MINIMAL, "")).expect("empty body");
+fn renders_backlinks_without_author_content() -> TestResult {
+    let mut doc = PageDocument::parse(&text_with_body(MINIMAL, "")?)?;
     doc.body.set_backlinks(Some("- [来源](a.md)".to_string()));
-    let rendered = doc.render().expect("render");
-    let reparsed = PageDocument::parse(&rendered).expect("reparse");
+    let rendered = doc.render()?;
+    let reparsed = PageDocument::parse(&rendered)?;
 
     assert_eq!(reparsed.body.author(), "");
     assert_eq!(reparsed.body.backlinks(), Some("- [来源](a.md)"));
     assert!(!rendered.contains("\n\n\n"));
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -919,49 +989,47 @@ fn renders_backlinks_without_author_content() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sets_a_known_scalar_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata
-        .set_field("description", Value::from("一句话摘要。"))
-        .expect("set description");
+fn sets_a_known_scalar_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field("description", Value::from("一句话摘要。"))?;
 
     assert_eq!(doc.metadata.description.as_deref(), Some("一句话摘要。"));
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     assert!(rendered.contains("description: 一句话摘要。\n"), "{rendered}");
+    Ok(())
 }
 
 #[test]
-fn sets_a_list_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata
-        .set_field(
-            "tags",
-            Value::Sequence(vec![Value::from("a"), Value::from("b")]),
-        )
-        .expect("set tags");
+fn sets_a_list_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field(
+        "tags",
+        Value::Sequence(vec![Value::from("a"), Value::from("b")]),
+    )?;
 
     assert_eq!(doc.metadata.tags, ["a", "b"]);
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     assert!(rendered.contains("tags:\n  - a\n  - b\n"), "{rendered}");
+    Ok(())
 }
 
 #[test]
-fn sets_an_integer_extension_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata.set_field("priority", Value::from(90)).expect("set priority");
+fn sets_an_integer_extension_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field("priority", Value::from(90))?;
 
     assert_eq!(doc.metadata.extensions["priority"], Value::from(90));
-    assert!(doc.render().expect("render").contains("priority: 90\n"));
+    assert!(doc.render()?.contains("priority: 90\n"));
+    Ok(())
 }
 
 #[test]
-fn sets_a_structured_field() {
+fn sets_a_structured_field() -> TestResult {
     let value: Value = serde_yaml::from_str(
         "- path: security/concepts/old.md\n  reason: 覆盖旧模型\n",
-    )
-    .expect("yaml value");
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata.set_field("supersedes", value).expect("set relations");
+    )?;
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field("supersedes", value)?;
 
     assert_eq!(
         doc.metadata.supersedes,
@@ -970,75 +1038,76 @@ fn sets_a_structured_field() {
             reason: "覆盖旧模型".to_string(),
         }])
     );
+    Ok(())
 }
 
 #[test]
-fn sets_an_extension_field_flat() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata
-        .set_field("owner", Value::from("team-a"))
-        .expect("set extension");
+fn sets_an_extension_field_flat() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field("owner", Value::from("team-a"))?;
 
     assert_eq!(
         doc.metadata.extensions.get("owner").map(|value| (**value).clone()),
         Some(Value::from("team-a"))
     );
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     assert!(rendered.contains("\nowner: team-a\n"), "{rendered}");
     assert!(
         rendered.ends_with("owner: team-a\n---\n\n# 权限系统\n\n正文。\n"),
         "{rendered}"
     );
+    Ok(())
 }
 
 #[test]
-fn keeps_text_of_a_string_field_as_written() {
+fn keeps_text_of_a_string_field_as_written() -> TestResult {
     // Every string field of the schema takes the text literally, so YAML
     // marks and colons stay part of the value.
     for name in ["title", "type", "description", "timestamp", "resource"] {
-        let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-        doc.metadata.set_field_text(name, "Coin: v2").expect("set text");
-        let rendered = doc.render().expect("render");
-        let reparsed = PageDocument::parse(&rendered).expect("reparse");
+        let mut doc = PageDocument::parse(MINIMAL)?;
+        doc.metadata.set_field_text(name, "Coin: v2")?;
+        let rendered = doc.render()?;
+        let reparsed = PageDocument::parse(&rendered)?;
         assert_eq!(
-            read_field(&rendered, name).expect("read field"),
+            read_field(&rendered, name)?,
             Some(Value::from("Coin: v2")),
             "{name} should keep the text as written:\n{rendered}",
         );
         assert_eq!(reparsed.body, doc.body, "{name} should keep the body");
     }
+    Ok(())
 }
 
 #[test]
-fn keeps_number_shaped_text_in_a_string_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata.set_field_text("title", "12345").expect("set title");
-    doc.metadata.set_field_text("description", "0.5").expect("set summary");
+fn keeps_number_shaped_text_in_a_string_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field_text("title", "12345")?;
+    doc.metadata.set_field_text("description", "0.5")?;
 
     assert_eq!(doc.metadata.title, "12345");
     assert_eq!(doc.metadata.description.as_deref(), Some("0.5"));
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     assert_eq!(
-        read_field(&rendered, "title").expect("read title"),
+        read_field(&rendered, "title")?,
         Some(Value::from("12345")),
         "{rendered}",
     );
+    Ok(())
 }
 
 #[test]
-fn decodes_text_as_yaml_for_a_non_string_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata.set_field_text("priority", "90").expect("set priority");
+fn decodes_text_as_yaml_for_a_non_string_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field_text("priority", "90")?;
 
     assert_eq!(doc.metadata.extensions["priority"], Value::from(90));
+    Ok(())
 }
 
 #[test]
-fn decodes_text_as_yaml_for_an_extension_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    doc.metadata
-        .set_field_text("owners", "[team-a, team-b]")
-        .expect("set extension");
+fn decodes_text_as_yaml_for_an_extension_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    doc.metadata.set_field_text("owners", "[team-a, team-b]")?;
 
     assert_eq!(
         doc.metadata.extensions.get("owners").map(|value| (**value).clone()),
@@ -1047,129 +1116,135 @@ fn decodes_text_as_yaml_for_an_extension_field() {
             Value::from("team-b")
         ]))
     );
+    Ok(())
 }
 
 #[test]
-fn rejects_text_of_the_wrong_type() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    let error = doc
-        .metadata
-        .set_field_text("tags", "not-a-list")
-        .expect_err("tags is not a list");
+fn rejects_text_of_the_wrong_type() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    let Err(error) = doc.metadata.set_field_text("tags", "not-a-list") else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
         matches!(&error, Error::UnexpectedType { field, .. } if field == "tags"),
         "{error:?}"
     );
     assert_eq!(doc.metadata.tags, ["permission", "security"]);
+    Ok(())
 }
 
 #[test]
-fn rejects_a_known_field_of_the_wrong_type() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    let error = doc
-        .metadata
-        .set_field("tags", Value::from("permission"))
-        .expect_err("tags is not a list");
+fn rejects_a_known_field_of_the_wrong_type() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    let Err(error) = doc.metadata.set_field("tags", Value::from("permission"))
+    else {
+        return Err("expected unexpected type error".into());
+    };
 
     assert!(
         matches!(&error, Error::UnexpectedType { field, .. } if field == "tags"),
         "{error:?}"
     );
     assert_eq!(doc.metadata.tags, ["permission", "security"]);
+    Ok(())
 }
 
 #[test]
-fn removes_an_optional_field() {
-    let mut doc = PageDocument::parse(FULL).expect("valid page");
-    doc.metadata.remove_field("description").expect("remove description");
+fn removes_an_optional_field() -> TestResult {
+    let mut doc = PageDocument::parse(FULL)?;
+    doc.metadata.remove_field("description")?;
 
     assert_eq!(doc.metadata.description, None);
-    assert!(!doc.render().expect("render").contains("description:"));
+    assert!(!doc.render()?.contains("description:"));
+    Ok(())
 }
 
 #[test]
-fn removes_a_structured_field() {
-    let mut doc = PageDocument::parse(FULL).expect("valid page");
-    doc.metadata.remove_field("supersedes").expect("remove relations");
+fn removes_a_structured_field() -> TestResult {
+    let mut doc = PageDocument::parse(FULL)?;
+    doc.metadata.remove_field("supersedes")?;
 
     assert_eq!(doc.metadata.supersedes, None);
-    assert!(!doc.render().expect("render").contains("supersedes:"));
+    assert!(!doc.render()?.contains("supersedes:"));
+    Ok(())
 }
 
 #[test]
-fn rejects_removing_a_required_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
-    let error = doc.metadata.remove_field("timestamp").expect_err("required");
+fn rejects_removing_a_required_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
+    let Err(error) = doc.metadata.remove_field("timestamp") else {
+        return Err("expected missing required field error".into());
+    };
 
     assert_eq!(error, Error::MissingField { field: "timestamp".to_string() });
     assert_eq!(doc.metadata.timestamp, "2026-06-19T00:00:00Z");
+    Ok(())
 }
 
 #[test]
-fn keeps_the_document_when_removing_an_absent_field() {
-    let mut doc = PageDocument::parse(MINIMAL).expect("valid page");
+fn keeps_the_document_when_removing_an_absent_field() -> TestResult {
+    let mut doc = PageDocument::parse(MINIMAL)?;
     let before = doc.clone();
-    doc.metadata.remove_field("resource").expect("absent field");
+    doc.metadata.remove_field("resource")?;
 
     assert_eq!(doc, before);
+    Ok(())
 }
 
 #[test]
-fn a_dotted_extension_name_does_not_edit_the_parent_field() {
-    let mut doc = PageDocument::parse(FULL).expect("valid page");
-    doc.metadata
-        .set_field("supersedes.note", Value::from("其他页.md"))
-        .expect("set extension");
+fn a_dotted_extension_name_does_not_edit_the_parent_field() -> TestResult {
+    let mut doc = PageDocument::parse(FULL)?;
+    doc.metadata.set_field("supersedes.note", Value::from("其他页.md"))?;
 
     assert_eq!(doc.metadata.supersedes.as_ref().map(Vec::len), Some(1));
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     assert!(rendered.contains("supersedes.note: 其他页.md\n"), "{rendered}");
+    Ok(())
 }
 
 #[test]
-fn removing_a_field_keeps_a_dotted_extension_with_the_same_prefix() {
-    let mut doc = PageDocument::parse(FULL).expect("valid page");
-    doc.metadata
-        .set_field("supersedes.note", Value::from("其他页.md"))
-        .expect("set extension");
-    doc.metadata.remove_field("supersedes").expect("remove relations");
+fn removing_a_field_keeps_a_dotted_extension_with_the_same_prefix() -> TestResult
+{
+    let mut doc = PageDocument::parse(FULL)?;
+    doc.metadata.set_field("supersedes.note", Value::from("其他页.md"))?;
+    doc.metadata.remove_field("supersedes")?;
 
     assert_eq!(doc.metadata.supersedes, None);
     assert!(doc.metadata.extensions.contains_key("supersedes.note"));
+    Ok(())
 }
 
 #[test]
-fn reads_a_field_without_required_fields() {
+fn reads_a_field_without_required_fields() -> TestResult {
     let text = "---\ntitle: 领域索引\nokf_version: \"0.1\"\n---\n\n正文。\n";
 
-    assert_eq!(
-        read_field(text, "title").expect("read title"),
-        Some(Value::from("领域索引"))
-    );
-    assert_eq!(
-        read_field(text, "okf_version").expect("read extension"),
-        Some(Value::from("0.1"))
-    );
+    assert_eq!(read_field(text, "title")?, Some(Value::from("领域索引")));
+    assert_eq!(read_field(text, "okf_version")?, Some(Value::from("0.1")));
+    Ok(())
 }
 
 #[test]
-fn reads_no_field_from_text_without_frontmatter() {
-    assert_eq!(read_field("# 标题\n\n正文。\n", "title").expect("read"), None);
+fn reads_no_field_from_text_without_frontmatter() -> TestResult {
+    assert_eq!(read_field("# 标题\n\n正文。\n", "title")?, None);
+    Ok(())
 }
 
 #[test]
-fn reads_absent_and_empty_fields_as_absent() {
-    assert_eq!(read_field(MINIMAL, "description").expect("read"), None);
-    assert_eq!(read_field("---\ntitle:\n---\n", "title").expect("read"), None);
+fn reads_absent_and_empty_fields_as_absent() -> TestResult {
+    assert_eq!(read_field(MINIMAL, "description")?, None);
+    assert_eq!(read_field("---\ntitle:\n---\n", "title")?, None);
+    Ok(())
 }
 
 #[test]
-fn rejects_unreadable_frontmatter_when_reading_a_field() {
-    let error =
-        read_field("---\ntitle: [\n---\n", "title").expect_err("bad yaml");
+fn rejects_unreadable_frontmatter_when_reading_a_field() -> TestResult {
+    let Err(error) = read_field("---\ntitle: [\n---\n", "title") else {
+        return Err("expected invalid yaml error".into());
+    };
 
     assert!(matches!(error, Error::InvalidYaml { .. }), "{error:?}");
+    Ok(())
 }
 
 /// Page carrying comment lines between fields, at the end of the block and
@@ -1192,16 +1267,17 @@ const COMMENTED: &str = concat!(
 );
 
 #[test]
-fn keeps_comment_lines_where_the_page_puts_them() {
-    let doc = PageDocument::parse(COMMENTED).expect("valid page");
+fn keeps_comment_lines_where_the_page_puts_them() -> TestResult {
+    let doc = PageDocument::parse(COMMENTED)?;
 
-    assert_eq!(doc.render().expect("render"), COMMENTED);
+    assert_eq!(doc.render()?, COMMENTED);
     assert_eq!(doc.metadata.supersedes, None);
     assert!(doc.metadata.extensions.is_empty());
     assert_eq!(
         doc.metadata.resource.as_deref(),
         Some("https://example.com/auth")
     );
+    Ok(())
 }
 
 /// Page whose comment block follows the last field.
@@ -1223,16 +1299,14 @@ const TRAILING_COMMENT: &str = concat!(
 );
 
 #[test]
-fn keeps_a_comment_block_after_the_last_field() {
-    let doc = PageDocument::parse(TRAILING_COMMENT).expect("valid page");
-    let once = doc.render().expect("render");
+fn keeps_a_comment_block_after_the_last_field() -> TestResult {
+    let doc = PageDocument::parse(TRAILING_COMMENT)?;
+    let once = doc.render()?;
 
     assert_eq!(once, TRAILING_COMMENT);
-    let twice = PageDocument::parse(&once)
-        .expect("reparse")
-        .render()
-        .expect("rerender");
+    let twice = PageDocument::parse(&once)?.render()?;
     assert_eq!(once, twice);
+    Ok(())
 }
 
 /// Page whose relation field holds a comment among its own lines.
@@ -1253,10 +1327,10 @@ const NESTED_COMMENT: &str = concat!(
 );
 
 #[test]
-fn keeps_a_comment_inside_a_relation_list() {
-    let doc = PageDocument::parse(NESTED_COMMENT).expect("valid page");
+fn keeps_a_comment_inside_a_relation_list() -> TestResult {
+    let doc = PageDocument::parse(NESTED_COMMENT)?;
 
-    assert_eq!(doc.render().expect("render"), NESTED_COMMENT);
+    assert_eq!(doc.render()?, NESTED_COMMENT);
     assert_eq!(
         doc.metadata.supersedes,
         Some(vec![Relation {
@@ -1264,14 +1338,13 @@ fn keeps_a_comment_inside_a_relation_list() {
             reason: "新设计覆盖了旧的权限模型".to_string(),
         }])
     );
+    Ok(())
 }
 
 #[test]
-fn changes_a_field_next_to_a_comment_block() {
-    let mut doc = PageDocument::parse(COMMENTED).expect("valid page");
-    doc.metadata
-        .set_field_text("description", "一句话摘要。")
-        .expect("set summary");
+fn changes_a_field_next_to_a_comment_block() -> TestResult {
+    let mut doc = PageDocument::parse(COMMENTED)?;
+    doc.metadata.set_field_text("description", "一句话摘要。")?;
     let expected = concat!(
         "---\n",
         "title: 权限系统\n",
@@ -1290,17 +1363,18 @@ fn changes_a_field_next_to_a_comment_block() {
         "# 权限系统\n",
     );
 
-    assert_eq!(doc.render().expect("render"), expected);
+    assert_eq!(doc.render()?, expected);
+    Ok(())
 }
 
 #[test]
-fn appends_a_real_relation_after_its_commented_example() {
-    let mut doc = PageDocument::parse(COMMENTED).expect("valid page");
+fn appends_a_real_relation_after_its_commented_example() -> TestResult {
+    let mut doc = PageDocument::parse(COMMENTED)?;
     doc.metadata.supersedes.get_or_insert_with(Vec::new).push(Relation {
         path: "security/concepts/old-permission.md".to_string(),
         reason: "新设计覆盖了旧的权限模型".to_string(),
     });
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     let expected = concat!(
         "resource: https://example.com/auth # 复查后更新\n",
         "supersedes:\n",
@@ -1311,46 +1385,55 @@ fn appends_a_real_relation_after_its_commented_example() {
 
     assert!(rendered.contains("# supersedes:\n"), "{rendered}");
     assert!(rendered.contains(expected), "{rendered}");
-    let reparsed = PageDocument::parse(&rendered).expect("reparse");
+    let reparsed = PageDocument::parse(&rendered)?;
     assert_eq!(reparsed.metadata.supersedes, doc.metadata.supersedes);
-    assert_eq!(reparsed.render().expect("rerender"), rendered);
+    assert_eq!(reparsed.render()?, rendered);
+    Ok(())
 }
 
 #[test]
-fn rejects_changing_a_field_that_carries_an_inline_comment() {
-    let mut doc = PageDocument::parse(COMMENTED).expect("valid page");
-    doc.metadata
-        .set_field_text("resource", "https://example.com/new")
-        .expect("set link");
-    let error = doc.render().expect_err("the comment blocks the change");
+fn rejects_changing_a_field_that_carries_an_inline_comment() -> TestResult {
+    let mut doc = PageDocument::parse(COMMENTED)?;
+    doc.metadata.set_field_text("resource", "https://example.com/new")?;
+    let Err(error) = doc.render() else {
+        return Err("expected commented field error".into());
+    };
 
     assert_eq!(error, Error::CommentedField { field: "resource".to_string() });
     assert!(error.to_string().contains("resource"), "{error}");
+    Ok(())
 }
 
 #[test]
-fn rejects_changing_a_field_that_carries_a_nested_comment() {
-    let mut doc = PageDocument::parse(NESTED_COMMENT).expect("valid page");
-    doc.metadata.remove_field("supersedes").expect("drop relations");
+fn rejects_changing_a_field_that_carries_a_nested_comment() -> TestResult {
+    let mut doc = PageDocument::parse(NESTED_COMMENT)?;
+    doc.metadata.remove_field("supersedes")?;
     doc.metadata.supersedes.get_or_insert_with(Vec::new).push(Relation {
         path: "security/concepts/new-permission.md".to_string(),
         reason: "被新结论取代".to_string(),
     });
-    let error = doc.render().expect_err("the comment blocks the change");
+    let Err(error) = doc.render() else {
+        return Err("expected commented field error".into());
+    };
 
     assert_eq!(
         error,
         Error::CommentedField { field: "supersedes".to_string() }
     );
+    Ok(())
 }
 
 /// Field names of the frontmatter block in `text`, in the order they appear.
-fn top_level_keys(text: &str) -> Vec<&str> {
+fn top_level_keys(text: &str) -> Result<Vec<&str>, Box<dyn std::error::Error>> {
     text.lines()
         .skip(1)
         .take_while(|line| *line != "---")
         .filter(|line| !line.starts_with([' ', '#']))
-        .map(|line| line.split_once(':').expect("field line").0)
+        .map(|line| {
+            line.split_once(':')
+                .map(|(k, _)| k)
+                .ok_or_else(|| format!("invalid field line: {line}").into())
+        })
         .collect()
 }
 
@@ -1378,26 +1461,30 @@ const BLOCK_LAYOUT: &str = concat!(
 );
 
 #[test]
-fn rejects_a_column_zero_comment_inside_a_list() {
+fn rejects_a_column_zero_comment_inside_a_list() -> TestResult {
     let text =
         BLOCK_LAYOUT.replace("  - security\n", "# 权限标签\n  - security\n");
-    let error =
-        PageDocument::parse(&text).expect_err("the comment splits the list");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected invalid layout error".into());
+    };
 
     assert!(matches!(error, Error::InvalidLayout { .. }), "{error:?}");
+    Ok(())
 }
 
 #[test]
-fn rejects_a_blank_line_inside_a_list() {
+fn rejects_a_blank_line_inside_a_list() -> TestResult {
     let text = BLOCK_LAYOUT.replace("  - security\n", "\n  - security\n");
-    let error =
-        PageDocument::parse(&text).expect_err("the blank line splits the list");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected invalid layout error".into());
+    };
 
     assert!(matches!(error, Error::InvalidLayout { .. }), "{error:?}");
+    Ok(())
 }
 
 #[test]
-fn rejects_a_column_zero_comment_inside_a_nested_mapping() {
+fn rejects_a_column_zero_comment_inside_a_nested_mapping() -> TestResult {
     let text = BLOCK_LAYOUT.replace(
         "type: concept\n",
         concat!(
@@ -1408,14 +1495,16 @@ fn rejects_a_column_zero_comment_inside_a_nested_mapping() {
             "  weeks: 4\n",
         ),
     );
-    let error =
-        PageDocument::parse(&text).expect_err("the comment splits the mapping");
+    let Err(error) = PageDocument::parse(&text) else {
+        return Err("expected invalid layout error".into());
+    };
 
     assert!(matches!(error, Error::InvalidLayout { .. }), "{error:?}");
+    Ok(())
 }
 
 #[test]
-fn keeps_comment_blocks_and_blank_lines_between_fields() {
+fn keeps_comment_blocks_and_blank_lines_between_fields() -> TestResult {
     let text = BLOCK_LAYOUT.replace(
         "timestamp: 2026-06-19T00:00:00Z\n",
         concat!(
@@ -1427,14 +1516,14 @@ fn keeps_comment_blocks_and_blank_lines_between_fields() {
             "timestamp: 2026-06-19T00:00:00Z\n",
         ),
     );
-    let doc =
-        PageDocument::parse(&text).expect("comments between fields are legal");
+    let doc = PageDocument::parse(&text)?;
 
-    assert_eq!(doc.render().expect("render"), text);
+    assert_eq!(doc.render()?, text);
+    Ok(())
 }
 
 #[test]
-fn keeps_a_quoted_field_name_in_place() {
+fn keeps_a_quoted_field_name_in_place() -> TestResult {
     let text = BLOCK_LAYOUT.replace(
         "type: concept\n",
         concat!(
@@ -1443,66 +1532,69 @@ fn keeps_a_quoted_field_name_in_place() {
             "'甲 乙': 单引号值\n",
         ),
     );
-    let doc = PageDocument::parse(&text).expect("quoted field names");
+    let doc = PageDocument::parse(&text)?;
 
     assert_eq!(doc.metadata.extensions["my: key"], Value::from("双引号值"));
     assert_eq!(doc.metadata.extensions["甲 乙"], Value::from("单引号值"));
 
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     let position = |needle: &str| {
         rendered
             .find(needle)
-            .unwrap_or_else(|| panic!("{needle} missing: {rendered}"))
+            .ok_or_else(|| format!("{needle} missing: {rendered}"))
     };
-    assert!(position("type: concept") < position("my: key"), "{rendered}");
-    assert!(position("my: key") < position("甲 乙"), "{rendered}");
-    assert!(position("甲 乙") < position("tags:"), "{rendered}");
+    assert!(position("type: concept")? < position("my: key")?, "{rendered}");
+    assert!(position("my: key")? < position("甲 乙")?, "{rendered}");
+    assert!(position("甲 乙")? < position("tags:")?, "{rendered}");
 
-    let again = PageDocument::parse(&rendered)
-        .expect("reparse")
-        .render()
-        .expect("rerender");
+    let again = PageDocument::parse(&rendered)?.render()?;
     assert_eq!(again, rendered, "the quoted field name stays stable");
+    Ok(())
 }
 
 #[test]
-fn reads_a_page_with_crlf_line_endings() {
+fn reads_a_page_with_crlf_line_endings() -> TestResult {
     let text = BLOCK_LAYOUT.replace('\n', "\r\n");
-    let doc = PageDocument::parse(&text).expect("crlf page");
+    let doc = PageDocument::parse(&text)?;
 
     assert_eq!(doc.metadata.title, "权限系统");
     assert_eq!(doc.metadata.tags, ["permission", "security"]);
     assert_eq!(doc.body.author(), "# 权限系统\n\n正文。");
 
-    let rendered = doc.render().expect("render");
+    let rendered = doc.render()?;
     assert!(
         !rendered.contains('\r'),
         "render writes one line ending: {rendered:?}"
     );
     assert_eq!(rendered, BLOCK_LAYOUT);
+    Ok(())
 }
 
 #[test]
-fn reads_delimiters_with_trailing_whitespace() {
+fn reads_delimiters_with_trailing_whitespace() -> TestResult {
     let text = BLOCK_LAYOUT.replacen("---\n", "--- \n", 1).replacen(
         "\n---\n",
         "\n---\t\n",
         1,
     );
-    let doc = PageDocument::parse(&text).expect("trailing whitespace");
+    let doc = PageDocument::parse(&text)?;
 
-    assert_eq!(doc.render().expect("render"), BLOCK_LAYOUT);
+    assert_eq!(doc.render()?, BLOCK_LAYOUT);
+    Ok(())
 }
 
 #[test]
-fn rejects_frontmatter_written_as_one_flow_mapping() {
+fn rejects_frontmatter_written_as_one_flow_mapping() -> TestResult {
     let text = concat!(
         "---\n",
         "{title: 权限系统, type: concept, tags: [permission], ",
         "timestamp: 2026-06-19T00:00:00Z}\n",
         "---\n",
     );
-    let error = PageDocument::parse(text).expect_err("no field line exists");
+    let Err(error) = PageDocument::parse(text) else {
+        return Err("expected invalid layout error".into());
+    };
 
     assert!(matches!(error, Error::InvalidLayout { .. }), "{error:?}");
+    Ok(())
 }

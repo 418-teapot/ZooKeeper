@@ -7,14 +7,22 @@ use std::time::Duration;
 pub const MAX_BUNDLE_SIZE: u64 = 256 * 1024 * 1024;
 
 /// Shared HTTP client with a 30-second timeout.
-pub fn http_client() -> &'static reqwest::blocking::Client {
-    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("failed to build reqwest blocking client")
-    })
+///
+/// # Errors
+///
+/// Returns an error if the underlying TLS/HTTP client builder fails.
+pub fn http_client() -> Result<&'static reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> =
+        OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|e| format!("failed to build HTTP client: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 /// Read the response body into a `Vec<u8>`, pre-allocating based on the

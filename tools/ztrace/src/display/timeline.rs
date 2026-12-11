@@ -325,7 +325,7 @@ struct OpsRenderConfig<'a> {
 // ── Per-event-type line format helpers ──
 
 fn format_llm_op_line(
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     event: &serde_json::Map<String, Value>,
     time_seg: &str,
     model_seg: &str,
@@ -355,7 +355,7 @@ fn format_llm_op_line(
 }
 
 fn format_zoo_op_line(
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     event: &serde_json::Map<String, Value>,
     time_seg: &str,
     model_seg: &str,
@@ -375,7 +375,7 @@ fn format_zoo_op_line(
 }
 
 fn format_user_msg_op_line(
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     event: &serde_json::Map<String, Value>,
     time_seg: &str,
     model_seg: &str,
@@ -398,7 +398,7 @@ fn format_user_msg_op_line(
 }
 
 fn format_assistant_reply_op_line(
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     event: &serde_json::Map<String, Value>,
     time_seg: &str,
     model_seg: &str,
@@ -438,7 +438,7 @@ fn format_assistant_reply_op_line(
 }
 
 fn format_tool_op_line(
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     event: &serde_json::Map<String, Value>,
     time_seg: &str,
     model_seg: &str,
@@ -489,7 +489,7 @@ fn render_op_borders(
     agent_map: &HashMap<String, String>,
     depth_color: &mut HashMap<i64, Style>,
     lines: &mut Vec<String>,
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
 ) {
     if let Some(bot_depths) = bottoms.get(&pos) {
         for dep in bot_depths {
@@ -542,7 +542,7 @@ fn build_ops_segments(
     indent: &str,
     time_padded: &str,
     model_map: &[String],
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     depth_color: &HashMap<i64, Style>,
 ) -> OpsLineSegments {
     let model_raw =
@@ -573,7 +573,7 @@ fn build_ops_segments(
 /// Push a single formatted line for an ops event into `lines`.
 fn push_op_line(
     lines: &mut Vec<String>,
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
     event: &Map<String, Value>,
     etype: &str,
     source: &str,
@@ -651,7 +651,7 @@ fn render_ops_lines(
     bottoms: &HashMap<usize, Vec<i64>>,
     agent_map: &HashMap<String, String>,
     model_map: &[String],
-    cfg: &OpsRenderConfig,
+    cfg: &OpsRenderConfig<'_>,
 ) -> (Vec<String>, HashMap<i64, Style>) {
     let mut lines: Vec<String> = Vec::new();
     let mut depth_color: HashMap<i64, Style> = HashMap::new();

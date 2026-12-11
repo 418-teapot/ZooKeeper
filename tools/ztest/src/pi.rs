@@ -6,6 +6,7 @@
 //! build the individual records.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -14,17 +15,17 @@ use serde_json::{Value, json};
 /// `<root>/sessions/<cwd-dir>/<name>.jsonl`, the layout the pi provider
 /// scans.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if the sessions directory or a session file cannot be created
-/// (test-only — indicates broken fixture setup).
-pub fn data_dir(root: &Path, sessions: &[(&str, &[String])]) {
+/// Returns an I/O error if the sessions directory or a session file cannot
+/// be created.
+pub fn data_dir(root: &Path, sessions: &[(&str, &[String])]) -> io::Result<()> {
     for (name, lines) in sessions {
         let cwd = root.join("sessions").join("--cwd--");
-        fs::create_dir_all(&cwd).expect("create pi cwd dir");
-        fs::write(cwd.join(format!("{name}.jsonl")), lines.join("\n"))
-            .expect("write pi session file");
+        fs::create_dir_all(&cwd)?;
+        fs::write(cwd.join(format!("{name}.jsonl")), lines.join("\n"))?;
     }
+    Ok(())
 }
 
 /// One session file's JSONL lines: the session header (`id`, dated

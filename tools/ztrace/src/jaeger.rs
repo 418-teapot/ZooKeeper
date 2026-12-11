@@ -1056,13 +1056,15 @@ mod tests {
     }
 
     #[test]
-    fn test_build_tags_summary_truncated() {
+    fn test_build_tags_summary_truncated() -> ztest::TestResult {
         let long = "a".repeat(300);
         let ev =
             make_event_with_depth("llm", "opencode", "", 0, &long, &[], &[]);
         let tags = build_tags(&ev);
-        let summary = tag_value(&tags, "summary").unwrap();
+        let summary =
+            tag_value(&tags, "summary").ok_or("expected summary tag")?;
         assert_eq!(summary.len(), 256);
+        Ok(())
     }
 
     #[test]
@@ -1373,7 +1375,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_chrome_trace_child_naming_no_agent() {
+    fn test_build_chrome_trace_child_naming_no_agent() -> ztest::TestResult {
         let timeline = vec![make_timeline_event(
             "llm",
             "opencode",
@@ -1384,8 +1386,12 @@ mod tests {
             &[],
         )];
         let result = build_chrome_trace(&timeline);
-        let name = result[0].get("name").and_then(|v| v.as_str()).unwrap();
+        let name = result[0]
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or("expected name string")?;
         assert!(name.starts_with("[子:?]"));
+        Ok(())
     }
 
     #[test]
@@ -1472,7 +1478,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_chrome_trace_summary_truncated() {
+    fn test_build_chrome_trace_summary_truncated() -> ztest::TestResult {
         let long_summary = "x".repeat(150);
         let timeline = vec![make_timeline_event(
             "llm",
@@ -1484,12 +1490,16 @@ mod tests {
             &[],
         )];
         let result = build_chrome_trace(&timeline);
-        let name = result[0].get("name").and_then(|v| v.as_str()).unwrap();
+        let name = result[0]
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or("expected name string")?;
         assert_eq!(name.len(), 120);
+        Ok(())
     }
 
     #[test]
-    fn test_build_chrome_trace_agent_in_args() {
+    fn test_build_chrome_trace_agent_in_args() -> ztest::TestResult {
         let timeline = vec![
             make_timeline_event(
                 "session",
@@ -1515,9 +1525,13 @@ mod tests {
         let result = build_chrome_trace(&timeline);
         // Both events should have 'agent' in args
         for ev in &result {
-            let args = ev.get("args").and_then(|v| v.as_object()).unwrap();
+            let args = ev
+                .get("args")
+                .and_then(|v| v.as_object())
+                .ok_or("expected args object")?;
             assert!(args.contains_key("agent"));
         }
+        Ok(())
     }
 
     // ── build_jaeger_doc ─────────────────────────────────────────────────
@@ -1534,7 +1548,7 @@ mod tests {
         extra_keys: &'a [(&'a str, &'a str)],
     }
 
-    fn make_detailed_event(config: &DetailedEventConfig) -> Value {
+    fn make_detailed_event(config: &DetailedEventConfig<'_>) -> Value {
         let mut detail = Map::new();
         for (k, v) in config.detail_keys {
             detail.insert(k.to_string(), Value::String(v.to_string()));
@@ -1569,15 +1583,19 @@ mod tests {
     }
 
     #[test]
-    fn test_build_jaeger_doc_empty() {
+    fn test_build_jaeger_doc_empty() -> ztest::TestResult {
         let result = build_jaeger_doc("ses-001", &[]);
-        let data = result.get("data").and_then(|v| v.as_array()).unwrap();
+        let data = result
+            .get("data")
+            .and_then(|v| v.as_array())
+            .ok_or("expected data array")?;
         assert_eq!(data.as_slice(), [] as [Value; 0]);
         assert_eq!(result.get("total"), None);
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_root_span() {
+    fn test_build_jaeger_doc_root_span() -> ztest::TestResult {
         let timeline = vec![make_detailed_event(&DetailedEventConfig {
             etype: "session",
             source: "opencode",
@@ -1589,9 +1607,15 @@ mod tests {
             extra_keys: &[],
         })];
         let result = build_jaeger_doc("ses-001", &timeline);
-        let data = result.get("data").and_then(|v| v.as_array()).unwrap();
+        let data = result
+            .get("data")
+            .and_then(|v| v.as_array())
+            .ok_or("expected data array")?;
         let trace = &data[0];
-        let spans = trace.get("spans").and_then(|v| v.as_array()).unwrap();
+        let spans = trace
+            .get("spans")
+            .and_then(|v| v.as_array())
+            .ok_or("expected spans array")?;
         assert_eq!(spans.len(), 2); // root + event
 
         // Root span
@@ -1609,14 +1633,17 @@ mod tests {
             Some(1_715_000_001_000_000)
         );
         assert!(
-            root.get("duration").and_then(serde_json::Value::as_i64).unwrap()
+            root.get("duration")
+                .and_then(serde_json::Value::as_i64)
+                .ok_or("expected duration")?
                 > 0
         );
         assert_eq!(root.get("processID").and_then(|v| v.as_str()), Some("p1"));
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_trace_id() {
+    fn test_build_jaeger_doc_trace_id() -> ztest::TestResult {
         let timeline = vec![make_detailed_event(&DetailedEventConfig {
             etype: "session",
             source: "opencode",
@@ -1634,15 +1661,16 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("traceID"))
             .and_then(|v| v.as_str())
-            .unwrap()
+            .ok_or("expected traceID")?
             .to_string();
         // SHA256 of "ses-001" hex digest, first 32 chars
         assert_eq!(trace_id.len(), 32);
         assert!(trace_id.chars().all(|c| c.is_ascii_hexdigit()));
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_child_span() {
+    fn test_build_jaeger_doc_child_span() -> ztest::TestResult {
         let timeline = vec![
             make_detailed_event(&DetailedEventConfig {
                 etype: "session",
@@ -1672,7 +1700,7 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("spans"))
             .and_then(|v| v.as_array())
-            .unwrap();
+            .ok_or("expected spans array")?;
         assert_eq!(spans.len(), 3); // root + session + llm
 
         // Child span (llm)
@@ -1687,7 +1715,10 @@ mod tests {
         );
 
         // CHILD_OF reference to root
-        let refs = child.get("references").and_then(|v| v.as_array()).unwrap();
+        let refs = child
+            .get("references")
+            .and_then(|v| v.as_array())
+            .ok_or("expected references array")?;
         assert_eq!(refs.len(), 1);
         assert_eq!(
             refs[0].get("refType").and_then(|v| v.as_str()),
@@ -1697,10 +1728,11 @@ mod tests {
             refs[0].get("spanID").and_then(|v| v.as_str()),
             Some("0000000000000001")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_process_tags() {
+    fn test_build_jaeger_doc_process_tags() -> ztest::TestResult {
         let timeline = vec![make_detailed_event(&DetailedEventConfig {
             etype: "session",
             source: "opencode",
@@ -1723,13 +1755,19 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("processes"))
             .and_then(|v| v.as_object())
-            .unwrap();
-        let p1 = processes.get("p1").and_then(|v| v.as_object()).unwrap();
+            .ok_or("expected processes object")?;
+        let p1 = processes
+            .get("p1")
+            .and_then(|v| v.as_object())
+            .ok_or("expected p1 object")?;
         assert_eq!(
             p1.get("serviceName").and_then(|v| v.as_str()),
             Some("opencode")
         );
-        let tags = p1.get("tags").and_then(|v| v.as_array()).unwrap();
+        let tags = p1
+            .get("tags")
+            .and_then(|v| v.as_array())
+            .ok_or("expected tags array")?;
         assert_eq!(tags.len(), 3);
         assert_eq!(tag_value(tags, "agent"), Some("beaver".to_string()));
         assert_eq!(tag_value(tags, "model_id"), Some("gpt-4".to_string()));
@@ -1737,10 +1775,11 @@ mod tests {
             tag_value(tags, "model_provider"),
             Some("openai".to_string())
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_empty_process_tags() {
+    fn test_build_jaeger_doc_empty_process_tags() -> ztest::TestResult {
         let timeline = vec![make_detailed_event(&DetailedEventConfig {
             etype: "session",
             source: "opencode",
@@ -1758,15 +1797,22 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("processes"))
             .and_then(|v| v.as_object())
-            .unwrap();
-        let p1 = processes.get("p1").and_then(|v| v.as_object()).unwrap();
-        let tags = p1.get("tags").and_then(|v| v.as_array()).unwrap();
+            .ok_or("expected processes object")?;
+        let p1 = processes
+            .get("p1")
+            .and_then(|v| v.as_object())
+            .ok_or("expected p1 object")?;
+        let tags = p1
+            .get("tags")
+            .and_then(|v| v.as_array())
+            .ok_or("expected tags array")?;
         // No agent/model_id/model_provider in root detail, so empty process tags
         assert_eq!(tags.as_slice(), [] as [Value; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_content_logs() {
+    fn test_build_jaeger_doc_content_logs() -> ztest::TestResult {
         let timeline = vec![
             make_detailed_event(&DetailedEventConfig {
                 etype: "session",
@@ -1817,14 +1863,20 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("spans"))
             .and_then(|v| v.as_array())
-            .unwrap();
+            .ok_or("expected spans array")?;
         assert_eq!(spans.len(), 3);
 
         // Last span (user_msg) should have logs
         let last_span = &spans[2];
-        let logs = last_span.get("logs").and_then(|v| v.as_array()).unwrap();
+        let logs = last_span
+            .get("logs")
+            .and_then(|v| v.as_array())
+            .ok_or("expected logs array")?;
         assert_eq!(logs.len(), 1);
-        let fields = logs[0].get("fields").and_then(|v| v.as_array()).unwrap();
+        let fields = logs[0]
+            .get("fields")
+            .and_then(|v| v.as_array())
+            .ok_or("expected fields array")?;
         assert_eq!(fields.len(), 1);
         assert_eq!(
             fields[0].get("key").and_then(|v| v.as_str()),
@@ -1834,10 +1886,11 @@ mod tests {
             fields[0].get("value").and_then(|v| v.as_str()),
             Some("Hello, how are you?")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_opencode_hook_logs() {
+    fn test_build_jaeger_doc_opencode_hook_logs() -> ztest::TestResult {
         let timeline = vec![
             make_detailed_event(&DetailedEventConfig {
                 etype: "session",
@@ -1892,12 +1945,18 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("spans"))
             .and_then(|v| v.as_array())
-            .unwrap();
+            .ok_or("expected spans array")?;
         // Last span (opencode hook) should have logs with JSON detail
         let last_span = &spans[2];
-        let logs = last_span.get("logs").and_then(|v| v.as_array()).unwrap();
+        let logs = last_span
+            .get("logs")
+            .and_then(|v| v.as_array())
+            .ok_or("expected logs array")?;
         assert_eq!(logs.len(), 1);
-        let fields = logs[0].get("fields").and_then(|v| v.as_array()).unwrap();
+        let fields = logs[0]
+            .get("fields")
+            .and_then(|v| v.as_array())
+            .ok_or("expected fields array")?;
         assert_eq!(
             fields[0].get("key").and_then(|v| v.as_str()),
             Some("detail")
@@ -1906,10 +1965,11 @@ mod tests {
             fields[0].get("type").and_then(|v| v.as_str()),
             Some("string")
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_jaeger_doc_duration_delta() {
+    fn test_build_jaeger_doc_duration_delta() -> ztest::TestResult {
         let timeline = vec![
             make_detailed_event(&DetailedEventConfig {
                 etype: "session",
@@ -1939,7 +1999,7 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("spans"))
             .and_then(|v| v.as_array())
-            .unwrap();
+            .ok_or("expected spans array")?;
         // Second span (session event) duration = max(1000, delta) = max(1000, 1_000_000) = 1_000_000
         assert_eq!(
             spans[1].get("duration").and_then(serde_json::Value::as_i64),
@@ -1950,6 +2010,7 @@ mod tests {
             spans[2].get("duration").and_then(serde_json::Value::as_i64),
             Some(1_000_000)
         );
+        Ok(())
     }
 
     #[test]
@@ -1972,7 +2033,8 @@ mod tests {
     }
 
     #[test]
-    fn test_build_jaeger_doc_unique_trace_id_per_session() {
+    fn test_build_jaeger_doc_unique_trace_id_per_session() -> ztest::TestResult
+    {
         let timeline = vec![make_detailed_event(&DetailedEventConfig {
             etype: "session",
             source: "opencode",
@@ -1993,7 +2055,7 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("traceID"))
             .and_then(|v| v.as_str())
-            .unwrap()
+            .ok_or("expected traceID for A")?
             .to_string();
         let trace_b = result_b
             .get("data")
@@ -2001,12 +2063,13 @@ mod tests {
             .and_then(|a| a.first())
             .and_then(|t| t.get("traceID"))
             .and_then(|v| v.as_str())
-            .unwrap()
+            .ok_or("expected traceID for B")?
             .to_string();
 
         assert_ne!(trace_a, trace_b);
         assert_eq!(trace_a.len(), 32);
         assert_eq!(trace_b.len(), 32);
+        Ok(())
     }
 
     // ── build_logs ───────────────────────────────────────────────────────
@@ -2042,7 +2105,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_logs_assistant_reply() {
+    fn test_build_logs_assistant_reply() -> ztest::TestResult {
         let mut ev = Map::new();
         ev.insert(
             "type".to_string(),
@@ -2059,12 +2122,16 @@ mod tests {
         );
         let logs = build_logs(&Value::Object(ev));
         assert_eq!(logs.len(), 1);
-        let fields = logs[0].get("fields").and_then(|v| v.as_array()).unwrap();
+        let fields = logs[0]
+            .get("fields")
+            .and_then(|v| v.as_array())
+            .ok_or("expected fields array")?;
         assert_eq!(fields.len(), 1);
         assert_eq!(
             fields[0].get("value").and_then(|v| v.as_str()),
             Some("Hello world")
         );
+        Ok(())
     }
 
     #[test]
@@ -2084,7 +2151,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_logs_opencode_hook() {
+    fn test_build_logs_opencode_hook() -> ztest::TestResult {
         let mut detail = Map::new();
         detail.insert("key".to_string(), Value::String("val".to_string()));
         let mut ev = Map::new();
@@ -2097,17 +2164,21 @@ mod tests {
         ev.insert("detail".to_string(), Value::Object(detail));
         let logs = build_logs(&Value::Object(ev));
         assert_eq!(logs.len(), 1);
-        let fields = logs[0].get("fields").and_then(|v| v.as_array()).unwrap();
+        let fields = logs[0]
+            .get("fields")
+            .and_then(|v| v.as_array())
+            .ok_or("expected fields array")?;
         assert_eq!(
             fields[0].get("key").and_then(|v| v.as_str()),
             Some("detail")
         );
+        Ok(())
     }
 
     // ── find_root_session_detail ─────────────────────────────────────────
 
     #[test]
-    fn test_find_root_session_detail_found() {
+    fn test_find_root_session_detail_found() -> ztest::TestResult {
         let timeline = vec![make_detailed_event(&DetailedEventConfig {
             etype: "session",
             source: "opencode",
@@ -2118,11 +2189,14 @@ mod tests {
             detail_keys: &[("slug", "test"), ("agent", "beaver")],
             extra_keys: &[],
         })];
-        let detail = find_root_session_detail(&timeline);
-        assert!(detail.is_some());
-        let d = detail.unwrap();
-        assert_eq!(d.get("slug").and_then(|v| v.as_str()), Some("test"));
-        assert_eq!(d.get("agent").and_then(|v| v.as_str()), Some("beaver"));
+        let detail =
+            find_root_session_detail(&timeline).ok_or("expected detail")?;
+        assert_eq!(detail.get("slug").and_then(|v| v.as_str()), Some("test"));
+        assert_eq!(
+            detail.get("agent").and_then(|v| v.as_str()),
+            Some("beaver")
+        );
+        Ok(())
     }
 
     #[test]

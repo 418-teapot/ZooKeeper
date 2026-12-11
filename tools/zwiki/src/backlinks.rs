@@ -115,24 +115,26 @@ pub fn extract_links(document: &PageDocument) -> Vec<String> {
     );
 
     let author = document.body.author();
-    let md_re =
-        Regex::new(r"\[([^\]]+)\]\(([^)]+\.md)\)").expect("valid regex");
-    for cap in md_re.captures_iter(author) {
-        let target = cap[2].trim();
-        if !target.starts_with("http://")
-            && !target.starts_with("https://")
-            && !target.starts_with("mailto:")
-        {
-            links.push(target.to_string());
+    if let Ok(md_re) = Regex::new(r"\[([^\]]+)\]\(([^)]+\.md)\)") {
+        for cap in md_re.captures_iter(author) {
+            let target = cap[2].trim();
+            if !target.starts_with("http://")
+                && !target.starts_with("https://")
+                && !target.starts_with("mailto:")
+            {
+                links.push(target.to_string());
+            }
         }
     }
 
     // Backtick-wrapped paths `path.md` in the author body
-    let bt_re = Regex::new(r"`([^\s`]+\.md)`").expect("valid regex");
-    for cap in bt_re.captures_iter(author) {
-        let target = cap[1].trim();
-        if !target.starts_with("http://") && !target.starts_with("https://") {
-            links.push(target.to_string());
+    if let Ok(bt_re) = Regex::new(r"`([^\s`]+\.md)`") {
+        for cap in bt_re.captures_iter(author) {
+            let target = cap[1].trim();
+            if !target.starts_with("http://") && !target.starts_with("https://")
+            {
+                links.push(target.to_string());
+            }
         }
     }
 
@@ -385,7 +387,7 @@ fn title_case(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bundle::testutil::temp_dir;
+    use crate::bundle::testutil::{temp_dir, w};
     use crate::catalog::{Catalog, FLAT_BUNDLE};
     use std::fs;
     use std::path::PathBuf;
@@ -395,12 +397,9 @@ mod tests {
     // Helpers
     // -------------------------------------------------------------------
 
-    fn write(path: &Path, text: &str) -> PathBuf {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent dirs");
-        }
-        fs::write(path, text).expect("failed to write file");
-        path.to_path_buf()
+    fn write_file(path: &Path, text: &str) -> std::io::Result<PathBuf> {
+        w(path.to_path_buf(), text)?;
+        Ok(path.to_path_buf())
     }
 
     /// Page text with every required field and `extra` frontmatter lines.
@@ -413,30 +412,38 @@ mod tests {
     }
 
     /// Parse `text` as a page document.
-    fn document(text: &str) -> PageDocument {
-        PageDocument::parse(text).expect("valid page document")
+    fn document(text: &str) -> Result<PageDocument, zwiki::document::Error> {
+        PageDocument::parse(text)
     }
 
     /// Write a page file and return its page record.
-    fn make_page(wiki_root: &Path, rel: &str, text: &str) -> wiki::Page {
-        let path = write(&wiki_root.join(rel), text);
-        wiki::read_page_at(&path, wiki_root).expect("page record")
+    fn make_page(
+        wiki_root: &Path,
+        rel: &str,
+        text: &str,
+    ) -> Result<wiki::Page, Box<dyn std::error::Error>> {
+        let path = write_file(&wiki_root.join(rel), text)?;
+        Ok(wiki::read_page_at(&path, wiki_root)?)
     }
 
     /// Write a page file that only serves as a link target.
-    fn write_page(wiki_root: &Path, rel: &str, title: &str) {
-        write(&wiki_root.join(rel), &page_text(title, "", "Body."));
+    fn write_page(
+        wiki_root: &Path,
+        rel: &str,
+        title: &str,
+    ) -> std::io::Result<()> {
+        w(wiki_root.join(rel), &page_text(title, "", "Body."))
     }
 
     /// Mark `dir/<name>` as the root of the bundle named `name`.
-    fn mark_bundle(dir: &Path, name: &str) {
-        write(
-            &dir.join(name).join("bundle.toml"),
+    fn mark_bundle(dir: &Path, name: &str) -> std::io::Result<()> {
+        w(
+            dir.join(name).join("bundle.toml"),
             &format!(
                 "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n\
                  [export]\ninclude = [\"**/*.md\"]\n"
             ),
-        );
+        )
     }
 
     /// The flat catalog of every page written below `dir`.
@@ -445,31 +452,35 @@ mod tests {
     }
 
     /// The catalog of `root`, as a command builds it.
-    fn catalog_of(root: &Path) -> Catalog {
-        Catalog::new(root, &wiki::PageSet::load(root)).expect("catalog")
+    fn catalog_of(root: &Path) -> Result<Catalog, String> {
+        Catalog::new(root, &wiki::PageSet::load(root))
     }
 
     /// The identity stored at `rel`.
-    fn id(catalog: &Catalog, rel: &str) -> PageId {
-        catalog.id_of(rel).unwrap_or_else(|| panic!("no page at {rel}")).clone()
+    fn id<'a>(catalog: &'a Catalog, rel: &str) -> Result<&'a PageId, String> {
+        catalog.id_of(rel).ok_or_else(|| format!("no page at {rel}"))
     }
 
     /// A referrer for a test that keeps no page record for the referrer.
-    fn referrer() -> PageId {
-        PageId::new(
+    fn referrer() -> Result<PageId, Box<dyn std::error::Error>> {
+        Ok(PageId::new(
             BundleId::new(FLAT_BUNDLE),
-            PagePath::parse("referrer.md").expect("path"),
-        )
+            PagePath::parse("referrer.md").ok_or("invalid referrer path")?,
+        ))
     }
 
     /// The resolved target rels of `text` below `root`.
-    fn links_of(root: &Path, text: &str) -> Vec<String> {
+    fn links_of(
+        root: &Path,
+        text: &str,
+    ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let catalog = Catalog::flat(wiki::PageSet::load(root).pages());
-        extract_links(&document(text))
+        let ref_id = referrer()?;
+        Ok(extract_links(&document(text)?)
             .iter()
-            .filter_map(|link| catalog.resolve_rel(&referrer(), link))
+            .filter_map(|link| catalog.resolve_rel(&ref_id, link))
             .map(ToString::to_string)
-            .collect()
+            .collect())
     }
 
     /// Titles of the pages currently on disk, keyed by rel.
@@ -519,57 +530,62 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_extract_links_from_markdown_links() {
-        let dir = temp_dir("extract_mdlinks");
-        write_page(&dir, "foo.md", "Foo");
-        write_page(&dir, "bar.md", "Bar");
+    fn test_extract_links_from_markdown_links() -> ztest::TestResult {
+        let dir = temp_dir("extract_mdlinks")?;
+        write_page(&dir, "foo.md", "Foo")?;
+        write_page(&dir, "bar.md", "Bar")?;
         let text =
             page_text("Page", "", "See [Foo](foo.md) and [Bar](bar.md).");
-        assert_eq!(links_of(&dir, &text), vec!["bar.md", "foo.md"]);
+        assert_eq!(links_of(&dir, &text)?, vec!["bar.md", "foo.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_from_backtick() {
-        let dir = temp_dir("extract_backtick");
-        write_page(&dir, "foo.md", "Foo");
-        write_page(&dir, "bar.md", "Bar");
+    fn test_extract_links_from_backtick() -> ztest::TestResult {
+        let dir = temp_dir("extract_backtick")?;
+        write_page(&dir, "foo.md", "Foo")?;
+        write_page(&dir, "bar.md", "Bar")?;
         let text = page_text("Page", "", "See: `foo.md`, `bar.md`");
-        assert_eq!(links_of(&dir, &text), vec!["bar.md", "foo.md"]);
+        assert_eq!(links_of(&dir, &text)?, vec!["bar.md", "foo.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_excludes_backlinks_region() {
-        let dir = temp_dir("extract_excludes_bl");
-        write_page(&dir, "foo.md", "Foo");
-        write_page(&dir, "bar.md", "Bar");
+    fn test_extract_links_excludes_backlinks_region() -> ztest::TestResult {
+        let dir = temp_dir("extract_excludes_bl")?;
+        write_page(&dir, "foo.md", "Foo")?;
+        write_page(&dir, "bar.md", "Bar")?;
         let text = page_text(
             "Page",
             "",
             "Intro.\n\n## Backlinks\n\n- [Foo](foo.md)\n- `bar.md`",
         );
         assert!(
-            links_of(&dir, &text).is_empty(),
+            links_of(&dir, &text)?.is_empty(),
             "generated region must not feed link extraction"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_excludes_http() {
-        let dir = temp_dir("extract_http");
+    fn test_extract_links_excludes_http() -> ztest::TestResult {
+        let dir = temp_dir("extract_http")?;
         let text = page_text("Page", "", "See [Example](https://e.com/x.md).");
-        assert_eq!(links_of(&dir, &text), [] as [String; 0]);
+        assert_eq!(links_of(&dir, &text)?, [] as [String; 0]);
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_deduplicates_and_sorts() {
-        let dir = temp_dir("extract_dedup");
-        write_page(&dir, "foo.md", "Foo");
-        write_page(&dir, "z.md", "Z");
-        write_page(&dir, "a.md", "A");
+    fn test_extract_links_deduplicates_and_sorts() -> ztest::TestResult {
+        let dir = temp_dir("extract_dedup")?;
+        write_page(&dir, "foo.md", "Foo")?;
+        write_page(&dir, "z.md", "Z")?;
+        write_page(&dir, "a.md", "A")?;
         let text = page_text("Page", "", "See [Foo](foo.md), [Foo](foo.md).");
-        assert_eq!(links_of(&dir, &text), vec!["foo.md"]);
+        assert_eq!(links_of(&dir, &text)?, vec!["foo.md"]);
         let text = page_text("Page", "", "See [Zed](z.md), [Alpha](a.md).");
-        assert_eq!(links_of(&dir, &text), vec!["a.md", "z.md"]);
+        assert_eq!(links_of(&dir, &text)?, vec!["a.md", "z.md"]);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -577,21 +593,22 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_extract_links_from_sources() {
-        let dir = temp_dir("extract_sources");
-        write_page(&dir, "alpha.md", "Alpha");
-        write_page(&dir, "beta.md", "Beta");
+    fn test_extract_links_from_sources() -> ztest::TestResult {
+        let dir = temp_dir("extract_sources")?;
+        write_page(&dir, "alpha.md", "Alpha")?;
+        write_page(&dir, "beta.md", "Beta")?;
         let extra = "sources:\n  - alpha.md\n  - \"[Beta](beta.md)\"\n";
         let text = page_text("Page", extra, "Body.");
-        assert_eq!(links_of(&dir, &text), vec!["alpha.md", "beta.md"]);
+        assert_eq!(links_of(&dir, &text)?, vec!["alpha.md", "beta.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_from_nested_relation_fields() {
-        let dir = temp_dir("extract_relations");
-        write_page(&dir, "old.md", "Old");
-        write_page(&dir, "newer.md", "Newer");
-        write_page(&dir, "other.md", "Other");
+    fn test_extract_links_from_nested_relation_fields() -> ztest::TestResult {
+        let dir = temp_dir("extract_relations")?;
+        write_page(&dir, "old.md", "Old")?;
+        write_page(&dir, "newer.md", "Newer")?;
+        write_page(&dir, "other.md", "Other")?;
         let extra = "\
 supersedes:
   - path: old.md
@@ -608,24 +625,27 @@ contradictions:
 ";
         let text = page_text("Page", extra, "Body.");
         assert_eq!(
-            links_of(&dir, &text),
+            links_of(&dir, &text)?,
             vec!["newer.md", "old.md", "other.md"]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_from_relations_skips_missing_target() {
-        let dir = temp_dir("extract_relations_missing");
-        write_page(&dir, "existing.md", "Existing");
+    fn test_extract_links_from_relations_skips_missing_target()
+    -> ztest::TestResult {
+        let dir = temp_dir("extract_relations_missing")?;
+        write_page(&dir, "existing.md", "Existing")?;
         let extra = "supersedes:\n  - path: existing.md\n    reason: r\n  - path: missing.md\n    reason: r\n";
         let text = page_text("Page", extra, "Body.");
-        assert_eq!(links_of(&dir, &text), vec!["existing.md"]);
+        assert_eq!(links_of(&dir, &text)?, vec!["existing.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_extract_links_from_empty_relations() {
-        let dir = temp_dir("extract_relations_empty");
-        write_page(&dir, "dummy.md", "Dummy");
+    fn test_extract_links_from_empty_relations() -> ztest::TestResult {
+        let dir = temp_dir("extract_relations_empty")?;
+        write_page(&dir, "dummy.md", "Dummy")?;
         let extra = "\
 sources: []
 supersedes: []
@@ -633,7 +653,8 @@ superseded_by: []
 contradictions: []
 ";
         let text = page_text("Page", extra, "Body.");
-        assert_eq!(links_of(&dir, &text), [] as [String; 0]);
+        assert_eq!(links_of(&dir, &text)?, [] as [String; 0]);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -641,15 +662,15 @@ contradictions: []
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_build_reverse_index_simple() {
-        let dir = temp_dir("rev_simple");
+    fn test_build_reverse_index_simple() -> ztest::TestResult {
+        let dir = temp_dir("rev_simple")?;
         let pages = vec![
             make_page(
                 &dir,
                 "concepts/a.md",
                 &page_text("A", "", "See [B](concepts/b.md)."),
-            ),
-            make_page(&dir, "concepts/b.md", &page_text("B", "", "No links.")),
+            )?,
+            make_page(&dir, "concepts/b.md", &page_text("B", "", "No links."))?,
         ];
         let index = build_reverse_index(&Catalog::flat(&pages), &pages);
         assert_eq!(
@@ -659,71 +680,76 @@ contradictions: []
                 vec!["concepts/a.md".to_string()]
             )])
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_no_links() {
-        let dir = temp_dir("rev_no_links");
+    fn test_build_reverse_index_no_links() -> ztest::TestResult {
+        let dir = temp_dir("rev_no_links")?;
         let pages = vec![
-            make_page(&dir, "a.md", &page_text("A", "", "No links.")),
-            make_page(&dir, "b.md", &page_text("B", "", "No links.")),
+            make_page(&dir, "a.md", &page_text("A", "", "No links."))?,
+            make_page(&dir, "b.md", &page_text("B", "", "No links."))?,
         ];
         let index = build_reverse_index(&Catalog::flat(&pages), &pages);
         assert!(index.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_keeps_self_links() {
-        let dir = temp_dir("rev_self");
+    fn test_build_reverse_index_keeps_self_links() -> ztest::TestResult {
+        let dir = temp_dir("rev_self")?;
         let pages = vec![make_page(
             &dir,
             "a.md",
             &page_text("A", "", "See [A](a.md)."),
-        )];
+        )?];
         let index = build_reverse_index(&Catalog::flat(&pages), &pages);
         assert_eq!(
             index,
             HashMap::from([("a.md".to_string(), vec!["a.md".to_string()])])
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_bidirectional() {
-        let dir = temp_dir("rev_bi");
+    fn test_build_reverse_index_bidirectional() -> ztest::TestResult {
+        let dir = temp_dir("rev_bi")?;
         let pages = vec![
-            make_page(&dir, "a.md", &page_text("A", "", "See [B](b.md).")),
-            make_page(&dir, "b.md", &page_text("B", "", "See [A](a.md).")),
+            make_page(&dir, "a.md", &page_text("A", "", "See [B](b.md)."))?,
+            make_page(&dir, "b.md", &page_text("B", "", "See [A](a.md)."))?,
         ];
         let index = build_reverse_index(&Catalog::flat(&pages), &pages);
         assert_eq!(index["a.md"], vec!["b.md"]);
         assert_eq!(index["b.md"], vec!["a.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_uses_loaded_document() {
-        let dir = temp_dir("rev_loaded_doc");
-        // The file on disk has no links; the loaded document does.  The
-        // index must follow the document instead of reading the file again.
+    fn test_build_reverse_index_uses_loaded_document() -> ztest::TestResult {
+        let dir = temp_dir("rev_loaded_doc")?;
         let mut page =
-            make_page(&dir, "a.md", &page_text("A", "", "No links."));
-        page.document = document(&page_text("A", "", "See [T](b.md)."));
-        let target = make_page(&dir, "b.md", &page_text("B", "", "Body."));
+            make_page(&dir, "a.md", &page_text("A", "", "No links."))?;
+        page.document = document(&page_text("A", "", "See [T](b.md)."))?;
+        let target = make_page(&dir, "b.md", &page_text("B", "", "Body."))?;
 
         let pages = vec![page, target];
         let index = build_reverse_index(&Catalog::flat(&pages), &pages);
         assert_eq!(index["b.md"], vec!["a.md"]);
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_skips_a_target_without_a_page() {
-        let dir = temp_dir("rev_missing_target");
+    fn test_build_reverse_index_skips_a_target_without_a_page()
+    -> ztest::TestResult {
+        let dir = temp_dir("rev_missing_target")?;
         let pages = vec![make_page(
             &dir,
             "a.md",
             &page_text("A", "", "See [Gone](gone.md)."),
-        )];
+        )?];
         let index = build_reverse_index(&Catalog::flat(&pages), &pages);
         assert!(index.is_empty(), "a target without a page has no referrer");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -731,22 +757,22 @@ contradictions: []
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_build_reverse_index_bundle_structure() {
-        let dir = temp_dir("rev_bundle");
-        mark_bundle(&dir, "core");
+    fn test_build_reverse_index_bundle_structure() -> ztest::TestResult {
+        let dir = temp_dir("rev_bundle")?;
+        mark_bundle(&dir, "core")?;
         let pages = vec![
             make_page(
                 &dir,
                 "core/shared/concepts/a.md",
                 &page_text("Page A", "", "See [B](shared/concepts/b.md)."),
-            ),
+            )?,
             make_page(
                 &dir,
                 "core/shared/concepts/b.md",
                 &page_text("Page B", "", "No links."),
-            ),
+            )?,
         ];
-        let index = build_reverse_index(&catalog_of(&dir), &pages);
+        let index = build_reverse_index(&catalog_of(&dir)?, &pages);
         assert_eq!(
             index,
             HashMap::from([(
@@ -755,24 +781,25 @@ contradictions: []
             )]),
             "keys use the full page.rel form"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_keeps_bundles_apart() {
-        let dir = temp_dir("rev_two_bundles");
-        mark_bundle(&dir, "core");
-        mark_bundle(&dir, "vendor");
+    fn test_build_reverse_index_keeps_bundles_apart() -> ztest::TestResult {
+        let dir = temp_dir("rev_two_bundles")?;
+        mark_bundle(&dir, "core")?;
+        mark_bundle(&dir, "vendor")?;
         let pages = vec![
             make_page(
                 &dir,
                 "core/shared/concepts/target.md",
                 &page_text("Target Core", "", "No links."),
-            ),
+            )?,
             make_page(
                 &dir,
                 "vendor/shared/concepts/target.md",
                 &page_text("Target Vendor", "", "No links."),
-            ),
+            )?,
             make_page(
                 &dir,
                 "core/docs/linker.md",
@@ -781,9 +808,9 @@ contradictions: []
                     "",
                     "See [target](shared/concepts/target.md).",
                 ),
-            ),
+            )?,
         ];
-        let index = build_reverse_index(&catalog_of(&dir), &pages);
+        let index = build_reverse_index(&catalog_of(&dir)?, &pages);
         assert_eq!(
             index,
             HashMap::from([(
@@ -792,24 +819,26 @@ contradictions: []
             )]),
             "a bare reference names the page of the referrer's bundle only"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_follows_an_explicit_reference() {
-        let dir = temp_dir("rev_explicit_bundle");
-        mark_bundle(&dir, "core");
-        mark_bundle(&dir, "vendor");
+    fn test_build_reverse_index_follows_an_explicit_reference()
+    -> ztest::TestResult {
+        let dir = temp_dir("rev_explicit_bundle")?;
+        mark_bundle(&dir, "core")?;
+        mark_bundle(&dir, "vendor")?;
         let pages = vec![
             make_page(
                 &dir,
                 "core/shared/concepts/target.md",
                 &page_text("Target Core", "", "No links."),
-            ),
+            )?,
             make_page(
                 &dir,
                 "vendor/shared/concepts/target.md",
                 &page_text("Target Vendor", "", "No links."),
-            ),
+            )?,
             make_page(
                 &dir,
                 "core/docs/linker.md",
@@ -818,9 +847,9 @@ contradictions: []
                     "",
                     "See [target](@vendor/shared/concepts/target.md).",
                 ),
-            ),
+            )?,
         ];
-        let index = build_reverse_index(&catalog_of(&dir), &pages);
+        let index = build_reverse_index(&catalog_of(&dir)?, &pages);
         assert_eq!(
             index,
             HashMap::from([(
@@ -829,21 +858,21 @@ contradictions: []
             )]),
             "an explicit reference names the page of that bundle only"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_reverse_index_follows_a_markdown_link_source() {
-        // A `sources` entry may carry a markdown link.  The bare link and
-        // the explicit bundle link name the same page.
-        let dir = temp_dir("rev_markdown_link_source");
-        mark_bundle(&dir, "core");
-        mark_bundle(&dir, "vendor");
+    fn test_build_reverse_index_follows_a_markdown_link_source()
+    -> ztest::TestResult {
+        let dir = temp_dir("rev_markdown_link_source")?;
+        mark_bundle(&dir, "core")?;
+        mark_bundle(&dir, "vendor")?;
         let pages = vec![
             make_page(
                 &dir,
                 "vendor/shared/concepts/target.md",
                 &page_text("Target", "", "No links."),
-            ),
+            )?,
             make_page(
                 &dir,
                 "vendor/docs/bare.md",
@@ -852,7 +881,7 @@ contradictions: []
                     "sources:\n  - \"[Target](shared/concepts/target.md)\"\n",
                     "No links.",
                 ),
-            ),
+            )?,
             make_page(
                 &dir,
                 "core/docs/explicit.md",
@@ -861,9 +890,9 @@ contradictions: []
                     "sources:\n  - \"[Target](@vendor/shared/concepts/target.md)\"\n",
                     "No links.",
                 ),
-            ),
+            )?,
         ];
-        let index = build_reverse_index(&catalog_of(&dir), &pages);
+        let index = build_reverse_index(&catalog_of(&dir)?, &pages);
         assert_eq!(
             index,
             HashMap::from([(
@@ -875,6 +904,7 @@ contradictions: []
             )]),
             "both spellings of the link name one target"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -882,18 +912,18 @@ contradictions: []
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_format_backlinks_content_lists_sources() {
-        let dir = temp_dir("fmt_basic");
+    fn test_format_backlinks_content_lists_sources() -> ztest::TestResult {
+        let dir = temp_dir("fmt_basic")?;
         let pages = vec![make_page(
             &dir,
             "src.md",
             &page_text("Source Page", "", "Body."),
-        )];
+        )?];
         let catalog = Catalog::flat(&pages);
         let sources = vec![String::from("src.md")];
         let content = format_backlinks_content(
             &sources,
-            &id(&catalog, "src.md"),
+            id(&catalog, "src.md")?,
             &catalog,
             &title_map(&pages),
         );
@@ -901,22 +931,24 @@ contradictions: []
             content,
             "> 此节由 zwiki 自动维护，请勿手动编辑。\n\n- [Source Page](src.md)"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_format_backlinks_content_uses_bundle_relative_link() {
-        let dir = temp_dir("fmt_bundle");
-        mark_bundle(&dir, "core");
+    fn test_format_backlinks_content_uses_bundle_relative_link()
+    -> ztest::TestResult {
+        let dir = temp_dir("fmt_bundle")?;
+        mark_bundle(&dir, "core")?;
         let pages = vec![make_page(
             &dir,
             "core/docs/a.md",
             &page_text("Page A", "", "Body."),
-        )];
-        let catalog = catalog_of(&dir);
+        )?];
+        let catalog = catalog_of(&dir)?;
         let sources = vec![String::from("core/docs/a.md")];
         let content = format_backlinks_content(
             &sources,
-            &id(&catalog, "core/docs/a.md"),
+            id(&catalog, "core/docs/a.md")?,
             &catalog,
             &title_map(&pages),
         );
@@ -925,24 +957,26 @@ contradictions: []
             "a page of the target's bundle keeps its bundle-relative link: \
              {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_format_backlinks_content_marks_a_foreign_bundle() {
-        let dir = temp_dir("fmt_cross_bundle");
-        mark_bundle(&dir, "core");
-        mark_bundle(&dir, "vendor");
-        write_page(&dir, "vendor/docs/b.md", "Page B");
+    fn test_format_backlinks_content_marks_a_foreign_bundle()
+    -> ztest::TestResult {
+        let dir = temp_dir("fmt_cross_bundle")?;
+        mark_bundle(&dir, "core")?;
+        mark_bundle(&dir, "vendor")?;
+        write_page(&dir, "vendor/docs/b.md", "Page B")?;
         let pages = vec![make_page(
             &dir,
             "core/docs/a.md",
             &page_text("Page A", "", "Body."),
-        )];
-        let catalog = catalog_of(&dir);
+        )?];
+        let catalog = catalog_of(&dir)?;
         let sources = vec![String::from("core/docs/a.md")];
         let content = format_backlinks_content(
             &sources,
-            &id(&catalog, "vendor/docs/b.md"),
+            id(&catalog, "vendor/docs/b.md")?,
             &catalog,
             &title_map(&pages),
         );
@@ -950,6 +984,7 @@ contradictions: []
             content.ends_with("- [Page A](@core/docs/a.md)"),
             "a page of another bundle carries its bundle name: {content}"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -964,41 +999,43 @@ contradictions: []
     }
 
     #[test]
-    fn test_update_backlinks_places_region_without_anchors() {
-        let dir = temp_dir("update_no_anchor");
-        write_page(&dir, "foo.md", "Foo");
+    fn test_update_backlinks_places_region_without_anchors() -> ztest::TestResult
+    {
+        let dir = temp_dir("update_no_anchor")?;
+        write_page(&dir, "foo.md", "Foo")?;
         let page = make_page(
             &dir,
             "target.md",
             &page_text("Target", "", "# Target\n\nBody."),
-        );
+        )?;
         let catalog = disk_catalog(&dir);
         let updated = update_backlinks(
             &index_of("target.md", &["foo.md"]),
             &titles_of(&dir),
             &[page],
             &catalog,
-        )
-        .expect("update");
+        )?;
         assert_eq!(updated, 1);
 
-        let text = fs::read_to_string(dir.join("target.md")).unwrap();
-        let stored = document(&text);
+        let text = fs::read_to_string(dir.join("target.md"))?;
+        let stored = document(&text)?;
         assert_eq!(
             stored.body.author(),
             "# Target\n\nBody.",
             "author text stays untouched"
         );
         assert_eq!(
-            stored.body.backlinks().unwrap(),
+            stored.body.backlinks().ok_or("missing backlinks")?,
             "> 此节由 zwiki 自动维护，请勿手动编辑。\n\n- [Foo](foo.md)"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_update_backlinks_places_region_before_references() {
-        let dir = temp_dir("update_before_refs");
-        write_page(&dir, "foo.md", "Foo");
+    fn test_update_backlinks_places_region_before_references()
+    -> ztest::TestResult {
+        let dir = temp_dir("update_before_refs")?;
+        write_page(&dir, "foo.md", "Foo")?;
         let page = make_page(
             &dir,
             "target.md",
@@ -1007,34 +1044,36 @@ contradictions: []
                 "",
                 "# Target\n\nIntro.\n\n## References\n\n- `bar.md`",
             ),
-        );
+        )?;
         let catalog = disk_catalog(&dir);
         let updated = update_backlinks(
             &index_of("target.md", &["foo.md"]),
             &titles_of(&dir),
             &[page],
             &catalog,
-        )
-        .expect("update");
+        )?;
         assert_eq!(updated, 1);
 
-        let text = fs::read_to_string(dir.join("target.md")).unwrap();
-        let stored = document(&text);
+        let text = fs::read_to_string(dir.join("target.md"))?;
+        let stored = document(&text)?;
         assert!(stored.body.backlinks().is_some());
         assert_eq!(
             stored.body.author(),
             "# Target\n\nIntro.\n\n## References\n\n- `bar.md`"
         );
-        let backlinks_at = text.find("## Backlinks").unwrap();
-        let references_at = text.find("## References").unwrap();
+        let backlinks_at =
+            text.find("## Backlinks").ok_or("missing Backlinks")?;
+        let references_at =
+            text.find("## References").ok_or("missing References")?;
         assert!(backlinks_at < references_at);
+        Ok(())
     }
 
     #[test]
-    fn test_update_backlinks_replaces_existing_region() {
-        let dir = temp_dir("update_existing");
-        write_page(&dir, "foo.md", "Foo");
-        write_page(&dir, "new.md", "New Source");
+    fn test_update_backlinks_replaces_existing_region() -> ztest::TestResult {
+        let dir = temp_dir("update_existing")?;
+        write_page(&dir, "foo.md", "Foo")?;
+        write_page(&dir, "new.md", "New Source")?;
         let page = make_page(
             &dir,
             "target.md",
@@ -1043,34 +1082,34 @@ contradictions: []
                 "",
                 "# Target\n\n## Backlinks\n\n- [Old](old.md)",
             ),
-        );
+        )?;
         let catalog = disk_catalog(&dir);
         let updated = update_backlinks(
             &index_of("target.md", &["foo.md", "new.md"]),
             &titles_of(&dir),
             &[page],
             &catalog,
-        )
-        .expect("update");
+        )?;
         assert_eq!(updated, 1);
 
-        let text = fs::read_to_string(dir.join("target.md")).unwrap();
-        let stored = document(&text);
+        let text = fs::read_to_string(dir.join("target.md"))?;
+        let stored = document(&text)?;
         assert_eq!(
             stored.body.author(),
             "# Target",
             "the old region belongs to the model, not the author"
         );
         assert_eq!(
-            stored.body.backlinks().unwrap(),
+            stored.body.backlinks().ok_or("missing backlinks")?,
             "> 此节由 zwiki 自动维护，请勿手动编辑。\n\n\
              - [Foo](foo.md)\n- [New Source](new.md)"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_update_backlinks_removes_stale_region() {
-        let dir = temp_dir("update_remove");
+    fn test_update_backlinks_removes_stale_region() -> ztest::TestResult {
+        let dir = temp_dir("update_remove")?;
         let page = make_page(
             &dir,
             "target.md",
@@ -1079,101 +1118,96 @@ contradictions: []
                 "",
                 "# Target\n\n## Backlinks\n\n- [Old](old.md)",
             ),
-        );
+        )?;
         let catalog = disk_catalog(&dir);
         let updated = update_backlinks(
             &HashMap::new(),
             &titles_of(&dir),
             &[page],
             &catalog,
-        )
-        .expect("update");
+        )?;
         assert_eq!(updated, 1);
 
-        let text = fs::read_to_string(dir.join("target.md")).unwrap();
+        let text = fs::read_to_string(dir.join("target.md"))?;
         assert!(!text.contains("## Backlinks"));
-        assert_eq!(document(&text).body.author(), "# Target");
+        assert_eq!(document(&text)?.body.author(), "# Target");
+        Ok(())
     }
 
     #[test]
-    fn test_update_backlinks_skips_page_without_changes() {
-        let dir = temp_dir("update_noop");
-        // A rewrite must not touch a page that needs no change.
+    fn test_update_backlinks_skips_page_without_changes() -> ztest::TestResult {
+        let dir = temp_dir("update_noop")?;
         let text = "---\ntitle: Target\n\
                     type: concept\ntags: []\n\
                     timestamp: 2026-07-01T00:00:00Z\n---\n\n\
                     # Target\n\nBody.\n";
-        let page = make_page(&dir, "target.md", text);
+        let page = make_page(&dir, "target.md", text)?;
         let catalog = disk_catalog(&dir);
         let updated = update_backlinks(
             &HashMap::new(),
             &titles_of(&dir),
             &[page],
             &catalog,
-        )
-        .expect("update");
+        )?;
         assert_eq!(updated, 0);
         assert_eq!(
-            fs::read_to_string(dir.join("target.md")).unwrap(),
+            fs::read_to_string(dir.join("target.md"))?,
             text,
             "a page without changes must not be written"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_update_backlinks_is_idempotent() {
-        let dir = temp_dir("update_idempotent");
-        write_page(&dir, "foo.md", "Foo");
+    fn test_update_backlinks_is_idempotent() -> ztest::TestResult {
+        let dir = temp_dir("update_idempotent")?;
+        write_page(&dir, "foo.md", "Foo")?;
         let text = page_text("Target", "", "# Target\n\nBody.");
-        make_page(&dir, "target.md", &text);
+        make_page(&dir, "target.md", &text)?;
         let index = index_of("target.md", &["foo.md"]);
 
         let first = {
-            let pages = vec![make_page(&dir, "target.md", &text)];
+            let pages = vec![make_page(&dir, "target.md", &text)?];
             let catalog = disk_catalog(&dir);
-            update_backlinks(&index, &titles_of(&dir), &pages, &catalog)
-                .expect("first update")
+            update_backlinks(&index, &titles_of(&dir), &pages, &catalog)?
         };
         assert_eq!(first, 1);
-        let after_first = fs::read_to_string(dir.join("target.md")).unwrap();
+        let after_first = fs::read_to_string(dir.join("target.md"))?;
 
-        let pages = vec![make_page(&dir, "target.md", &after_first)];
+        let pages = vec![make_page(&dir, "target.md", &after_first)?];
         let catalog = disk_catalog(&dir);
         let second =
-            update_backlinks(&index, &titles_of(&dir), &pages, &catalog)
-                .expect("second update");
+            update_backlinks(&index, &titles_of(&dir), &pages, &catalog)?;
         assert_eq!(second, 0);
-        assert_eq!(
-            fs::read_to_string(dir.join("target.md")).unwrap(),
-            after_first
-        );
+        assert_eq!(fs::read_to_string(dir.join("target.md"))?, after_first);
+        Ok(())
     }
 
     #[test]
-    fn test_update_backlinks_reports_write_error() {
-        let dir = temp_dir("update_write_error");
-        write_page(&dir, "foo.md", "Foo");
+    fn test_update_backlinks_reports_write_error() -> ztest::TestResult {
+        let dir = temp_dir("update_write_error")?;
+        write_page(&dir, "foo.md", "Foo")?;
         let page = make_page(
             &dir,
             "target.md",
             &page_text("Target", "", "# Target\n\nBody."),
-        );
+        )?;
         let catalog = disk_catalog(&dir);
-        // The atomic writer stores through a `target.md.tmp` sibling; a
-        // directory at that path rejects the write.
-        fs::create_dir(dir.join("target.md.tmp")).unwrap();
+        fs::create_dir(dir.join("target.md.tmp"))?;
 
-        let error = update_backlinks(
+        let Err(error) = update_backlinks(
             &index_of("target.md", &["foo.md"]),
             &titles_of(&dir),
             &[page],
             &catalog,
-        )
-        .expect_err("a rejected write must fail the update");
+        ) else {
+            return Err("a rejected write must fail the update".into());
+        };
         assert!(
             error.contains("target.md"),
             "error must name the page: {error}"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1205,29 +1239,29 @@ contradictions: []
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_page_title_from_rel_reads_frontmatter_title() {
-        let dir = temp_dir("title_frontmatter");
-        write_page(&dir, "page.md", "Frontmatter Title");
-        assert_eq!(
-            page_title_from_rel("page.md", &dir).expect("title"),
-            "Frontmatter Title"
-        );
+    fn test_page_title_from_rel_reads_frontmatter_title() -> ztest::TestResult {
+        let dir = temp_dir("title_frontmatter")?;
+        write_page(&dir, "page.md", "Frontmatter Title")?;
+        assert_eq!(page_title_from_rel("page.md", &dir)?, "Frontmatter Title");
+        Ok(())
     }
 
     #[test]
-    fn test_page_title_from_rel_falls_back_to_stem() {
-        let dir = temp_dir("title_stem");
-        write(&dir.join("no-title.md"), "---\ntype: concept\n---\n\nBody.\n");
-        assert_eq!(
-            page_title_from_rel("no-title.md", &dir).expect("title"),
-            "No Title"
-        );
+    fn test_page_title_from_rel_falls_back_to_stem() -> ztest::TestResult {
+        let dir = temp_dir("title_stem")?;
+        write_file(
+            &dir.join("no-title.md"),
+            "---\ntype: concept\n---\n\nBody.\n",
+        )?;
+        assert_eq!(page_title_from_rel("no-title.md", &dir)?, "No Title");
+        Ok(())
     }
 
     #[test]
-    fn test_page_title_from_rel_reports_missing_file() {
-        let dir = temp_dir("title_missing");
+    fn test_page_title_from_rel_reports_missing_file() -> ztest::TestResult {
+        let dir = temp_dir("title_missing")?;
         assert!(page_title_from_rel("missing.md", &dir).is_err());
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1235,10 +1269,10 @@ contradictions: []
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_build_backlinks_for_matches_full_index() {
-        let dir = temp_dir("backlinks_for");
-        write_page(&dir, "target.md", "Target");
-        write_page(&dir, "other.md", "Other");
+    fn test_build_backlinks_for_matches_full_index() -> ztest::TestResult {
+        let dir = temp_dir("backlinks_for")?;
+        write_page(&dir, "target.md", "Target")?;
+        write_page(&dir, "other.md", "Other")?;
         let pages = vec![
             make_page(
                 &dir,
@@ -1248,7 +1282,7 @@ contradictions: []
                     "",
                     "See also [Target](target.md) for details.",
                 ),
-            ),
+            )?,
             make_page(
                 &dir,
                 "page_b.md",
@@ -1257,62 +1291,65 @@ contradictions: []
                     "",
                     "Refer to `target.md` for the definition.",
                 ),
-            ),
+            )?,
             make_page(
                 &dir,
                 "page_c.md",
                 &page_text("Page C", "", "See [Other](other.md)."),
-            ),
-            make_page(&dir, "target.md", &page_text("Target", "", "Body.")),
+            )?,
+            make_page(&dir, "target.md", &page_text("Target", "", "Body."))?,
         ];
         let catalog = Catalog::flat(&pages);
 
         let full = build_reverse_index(&catalog, &pages);
         let single =
-            build_backlinks_for(&id(&catalog, "target.md"), &catalog, &pages);
+            build_backlinks_for(id(&catalog, "target.md")?, &catalog, &pages);
 
         assert_eq!(single, full["target.md"]);
         assert_eq!(
             single,
             vec!["page_a.md".to_string(), "page_b.md".to_string()]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_backlinks_for_nonexistent_target() {
-        let dir = temp_dir("backlinks_for_nonexist");
-        write_page(&dir, "target.md", "Target");
+    fn test_build_backlinks_for_nonexistent_target() -> ztest::TestResult {
+        let dir = temp_dir("backlinks_for_nonexist")?;
+        write_page(&dir, "target.md", "Target")?;
         let pages = vec![make_page(
             &dir,
             "page_a.md",
             &page_text("Page A", "", "See [Target](target.md)."),
-        )];
+        )?];
         let catalog = Catalog::flat(&pages);
         let absent = PageId::new(
             BundleId::new(FLAT_BUNDLE),
-            PagePath::parse("absent.md").expect("path"),
+            PagePath::parse("absent.md").ok_or("invalid absent path")?,
         );
         assert_eq!(
             build_backlinks_for(&absent, &catalog, &pages),
             [] as [String; 0]
         );
+        Ok(())
     }
 
     #[test]
-    fn test_build_backlinks_for_no_references() {
-        let dir = temp_dir("backlinks_for_noref");
+    fn test_build_backlinks_for_no_references() -> ztest::TestResult {
+        let dir = temp_dir("backlinks_for_noref")?;
         let pages = vec![
             make_page(
                 &dir,
                 "page_a.md",
                 &page_text("Page A", "", "No references."),
-            ),
-            make_page(&dir, "target.md", &page_text("Target", "", "Body.")),
+            )?,
+            make_page(&dir, "target.md", &page_text("Target", "", "Body."))?,
         ];
         let catalog = Catalog::flat(&pages);
         assert_eq!(
-            build_backlinks_for(&id(&catalog, "target.md"), &catalog, &pages),
+            build_backlinks_for(id(&catalog, "target.md")?, &catalog, &pages),
             [] as [String; 0]
         );
+        Ok(())
     }
 }

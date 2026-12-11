@@ -165,19 +165,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ztest::TestResult;
 
     #[test]
-    fn test_write_atomic_roundtrip() {
-        let dir = ztest::temp_dir("zutil-write-atomic");
+    fn test_write_atomic_roundtrip() -> TestResult {
+        let dir = ztest::temp_dir("zutil-write-atomic")?;
 
         let path = dir.join("test.txt");
         let content = "hello atomic world";
 
-        write_atomic(&path, content).unwrap();
+        write_atomic(&path, content)?;
 
         // File exists with correct content.
         assert!(path.exists(), "target file should exist");
-        let read_back = std::fs::read_to_string(&path).unwrap();
+        let read_back = std::fs::read_to_string(&path)?;
         assert_eq!(read_back, content);
 
         // No .tmp file lingers.
@@ -186,17 +187,18 @@ mod tests {
 
         // Cleanup.
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_write_atomic_no_extension() {
-        let dir = ztest::temp_dir("zutil-write-atomic-noext");
+    fn test_write_atomic_no_extension() -> TestResult {
+        let dir = ztest::temp_dir("zutil-write-atomic-noext")?;
 
         let path = dir.join("noextfile");
-        write_atomic(&path, "content").unwrap();
+        write_atomic(&path, "content")?;
 
         assert!(path.exists());
-        let read_back = std::fs::read_to_string(&path).unwrap();
+        let read_back = std::fs::read_to_string(&path)?;
         assert_eq!(read_back, "content");
 
         // No .tmp file lingers regardless of extension.
@@ -204,75 +206,81 @@ mod tests {
         assert!(!tmp_path.exists(), "tmp file should not linger");
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_write_atomic_bytes_roundtrip() {
-        let dir = ztest::temp_dir("zutil-write-atomic-bytes");
+    fn test_write_atomic_bytes_roundtrip() -> TestResult {
+        let dir = ztest::temp_dir("zutil-write-atomic-bytes")?;
 
         let path = dir.join("data.bin");
         let content = b"\x00\x01\x02\xff\xfe";
 
-        write_atomic_bytes(&path, content).unwrap();
+        write_atomic_bytes(&path, content)?;
 
         assert!(path.exists());
-        let read_back = std::fs::read(&path).unwrap();
+        let read_back = std::fs::read(&path)?;
         assert_eq!(read_back, content);
 
         let tmp_path = dir.join("data.bin.tmp");
         assert!(!tmp_path.exists(), "tmp file should not linger");
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[cfg(feature = "file-lock")]
     #[test]
-    fn test_acquire_file_lock_creates_file() {
-        let dir = ztest::temp_dir("zutil-file-lock");
+    fn test_acquire_file_lock_creates_file() -> TestResult {
+        let dir = ztest::temp_dir("zutil-file-lock")?;
 
         let lock_path = dir.join(".test.flock");
 
         // Acquire the lock — the file should be created.
-        let file = acquire_file_lock(&lock_path).unwrap();
+        let file = acquire_file_lock(&lock_path)?;
         assert!(lock_path.exists(), "lock file should exist on disk");
 
         // Drop releases the lock.
         drop(file);
 
         // Re-acquire after drop should succeed.
-        let file2 = acquire_file_lock(&lock_path).unwrap();
+        let file2 = acquire_file_lock(&lock_path)?;
         drop(file2);
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[cfg(feature = "file-lock")]
     #[test]
-    fn test_try_acquire_file_lock_conflict() {
-        let dir = ztest::temp_dir("zutil-try-lock");
+    fn test_try_acquire_file_lock_conflict() -> TestResult {
+        let dir = ztest::temp_dir("zutil-try-lock")?;
 
         let lock_path = dir.join(".test-try.flock");
 
         // A non-blocking acquisition succeeds while nobody holds the lock.
-        let held = try_acquire_file_lock(&lock_path).unwrap();
+        let held = try_acquire_file_lock(&lock_path)?;
 
         // A second attempt must not block: it fails immediately with a
         // would-block error because the lock is still held.
-        let err = try_acquire_file_lock(&lock_path).unwrap_err();
+        let err = try_acquire_file_lock(&lock_path)
+            .err()
+            .ok_or("expected lock conflict")?;
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
 
         // Releasing the holder lets a later attempt succeed again.
         drop(held);
-        let again = try_acquire_file_lock(&lock_path).unwrap();
+        let again = try_acquire_file_lock(&lock_path)?;
         drop(again);
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[cfg(feature = "file-lock")]
     #[test]
-    fn test_with_file_lock_runs_closure() {
-        let dir = ztest::temp_dir("zutil-with-file-lock");
+    fn test_with_file_lock_runs_closure() -> TestResult {
+        let dir = ztest::temp_dir("zutil-with-file-lock")?;
 
         let lock_path = dir.join(".test2.flock");
         let mut flag = false;
@@ -290,6 +298,7 @@ mod tests {
         assert!(flag, "closure should have been executed");
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

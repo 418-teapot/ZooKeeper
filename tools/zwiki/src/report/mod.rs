@@ -5,8 +5,6 @@
 //! that remain, and the failure that stopped the run.  Rule detection lives
 //! in [`rules`], the text layout in [`text`].
 
-use serde::Serialize;
-
 pub mod rules;
 pub mod text;
 
@@ -61,17 +59,8 @@ impl ChangeKind {
     }
 }
 
-impl Serialize for ChangeKind {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
 /// One automatic update of one page.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
     /// Path relative to the checked root.
     pub path: String,
@@ -80,7 +69,7 @@ pub struct Change {
 }
 
 /// One problem that remains after the writes.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct ReportIssue {
     /// Stable rule identifier.
     pub rule: Rule,
@@ -164,6 +153,28 @@ impl Report {
     /// The JSON document of this report.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
+        let changes: Vec<serde_json::Value> = self
+            .changes
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "path": c.path,
+                    "kind": c.kind.as_str(),
+                })
+            })
+            .collect();
+        let issues: Vec<serde_json::Value> = self
+            .issues
+            .iter()
+            .map(|i| {
+                serde_json::json!({
+                    "rule": i.rule.as_str(),
+                    "path": i.path,
+                    "message": i.message,
+                    "details": i.details,
+                })
+            })
+            .collect();
         serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "status": self.status().as_str(),
@@ -173,8 +184,8 @@ impl Report {
                 "changes": self.changes.len(),
                 "issues": self.issues.len(),
             },
-            "changes": &self.changes,
-            "issues": &self.issues,
+            "changes": changes,
+            "issues": issues,
             "error": &self.error,
         })
     }

@@ -365,21 +365,15 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_add_entry_creates_file() {
-        let wiki = temp_dir("creates_file");
+    fn test_add_entry_creates_file() -> ztest::TestResult {
+        let wiki = temp_dir("creates_file")?;
 
-        let result = add_entry_at(
-            &wiki,
-            "concepts/test.md",
-            "create",
-            Some("test note"),
-        );
-        assert!(result.is_ok());
+        add_entry_at(&wiki, "concepts/test.md", "create", Some("test note"))?;
 
         let log_path = monthly_log_path(&wiki);
         assert!(log_path.exists(), "monthly log should exist");
 
-        let content = fs::read_to_string(&log_path).unwrap();
+        let content = fs::read_to_string(&log_path)?;
         assert!(
             content.contains("# 目录更新日志"),
             "should contain title: {content}"
@@ -388,48 +382,45 @@ mod tests {
             content.contains("* **创建**: concepts/test.md — test note"),
             "log entry not found in: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_entry_format_correct() {
-        let wiki = temp_dir("format_correct");
+    fn test_add_entry_format_correct() -> ztest::TestResult {
+        let wiki = temp_dir("format_correct")?;
 
         add_entry_at(
             &wiki,
             "entities/foo.md",
             "edit",
             Some("updated description"),
-        )
-        .unwrap();
+        )?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
-        // Should have the title
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         assert!(
             content.starts_with("# 目录更新日志"),
             "should start with title: {content}"
         );
-        // Should have a date group
         assert!(
             content.contains("## "),
             "should contain date group: {content}"
         );
-        // Should have the entry with Chinese verb
         assert!(
             content
                 .contains("* **编辑**: entities/foo.md — updated description"),
             "entry content mismatch: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_entry_keeps_long_note_intact() {
-        let wiki = temp_dir("note_intact");
+    fn test_add_entry_keeps_long_note_intact() -> ztest::TestResult {
+        let wiki = temp_dir("note_intact")?;
 
         let long_note = "x".repeat(100);
-        add_entry_at(&wiki, "concepts/test.md", "edit", Some(&long_note))
-            .unwrap();
+        add_entry_at(&wiki, "concepts/test.md", "edit", Some(&long_note))?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         assert!(
             content.contains(&long_note),
             "should contain full note: {content}"
@@ -438,21 +429,21 @@ mod tests {
             !content.contains('…'),
             "note should not be truncated: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_entry_path_normalized() {
-        let wiki = temp_dir("path_normalized");
+    fn test_add_entry_path_normalized() -> ztest::TestResult {
+        let wiki = temp_dir("path_normalized")?;
 
         add_entry_at(
             &wiki,
             "wiki/concepts/test.md",
             "create",
             Some("via prefix"),
-        )
-        .unwrap();
+        )?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         assert!(
             content.contains("concepts/test.md"),
             "path should be normalized: {content}"
@@ -461,25 +452,22 @@ mod tests {
             !content.contains("wiki/concepts/test.md"),
             "path should NOT have wiki/ prefix"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_entry_flattens_multiline_note() {
-        let wiki = temp_dir("flatten_multiline_note");
+    fn test_add_entry_flattens_multiline_note() -> ztest::TestResult {
+        let wiki = temp_dir("flatten_multiline_note")?;
 
-        // The embedded heading uses a past date so it can never
-        // collide with the real section heading, which is today.
         add_entry_at(
             &wiki,
             "concepts/test.md",
             "edit",
             Some("first line\n## 1999-01-01\nsecond line"),
-        )
-        .unwrap();
+        )?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
 
-        // The entry occupies exactly one line.
         let entry_lines: Vec<&str> = content
             .lines()
             .filter(|l| l.contains("concepts/test.md"))
@@ -494,93 +482,93 @@ mod tests {
             "* **编辑**: concepts/test.md — first line ## 1999-01-01 second line"
         );
 
-        // A heading embedded in the note must not become a section boundary.
         assert!(
             !content.contains("\n## 1999-01-01"),
             "note heading must not leak into the log: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_multiline_note_does_not_break_followup_entries() {
-        let wiki = temp_dir("flatten_followup");
+    fn test_multiline_note_does_not_break_followup_entries() -> ztest::TestResult
+    {
+        let wiki = temp_dir("flatten_followup")?;
 
-        add_entry_at(&wiki, "first.md", "create", Some("line one\nline two"))
-            .unwrap();
-        add_entry_at(&wiki, "second.md", "create", Some("plain")).unwrap();
+        add_entry_at(&wiki, "first.md", "create", Some("line one\nline two"))?;
+        add_entry_at(&wiki, "second.md", "create", Some("plain"))?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         let lines: Vec<&str> = content.lines().collect();
 
-        // Only the real date section exists.
         let sections = lines.iter().filter(|l| l.starts_with("## ")).count();
         assert_eq!(sections, 1, "only one date section expected: {content}");
 
-        // The follow-up entry is appended directly after the first.
-        let first_idx =
-            lines.iter().position(|l| l.contains("first.md")).unwrap();
-        let second_idx =
-            lines.iter().position(|l| l.contains("second.md")).unwrap();
+        let first_idx = lines
+            .iter()
+            .position(|l| l.contains("first.md"))
+            .ok_or("missing first entry")?;
+        let second_idx = lines
+            .iter()
+            .position(|l| l.contains("second.md"))
+            .ok_or("missing second entry")?;
         assert_eq!(
             second_idx,
             first_idx + 1,
             "second entry should directly follow the first: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_move_entry_at_structured() {
-        let wiki = temp_dir("move_entry");
+    fn test_add_move_entry_at_structured() -> ztest::TestResult {
+        let wiki = temp_dir("move_entry")?;
 
         add_move_entry_at(
             &wiki,
             "concepts/foo.md",
             "shared/concepts/bar.md",
             None,
-        )
-        .unwrap();
+        )?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         assert!(
             content.contains(
                 "* **移动**: concepts/foo.md → shared/concepts/bar.md"
             ),
             "move entry should record old → new: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_move_entry_at_with_note() {
-        let wiki = temp_dir("move_entry_note");
+    fn test_add_move_entry_at_with_note() -> ztest::TestResult {
+        let wiki = temp_dir("move_entry_note")?;
 
         add_move_entry_at(
             &wiki,
             "concepts/foo.md",
             "concepts/bar.md",
             Some("领域拆分"),
-        )
-        .unwrap();
+        )?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         assert!(
             content.contains(
                 "* **移动**: concepts/foo.md → concepts/bar.md — 领域拆分"
             ),
             "move entry should keep the note: {content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_add_entry_same_day_grouping() {
-        let wiki = temp_dir("same_day_grouping");
+    fn test_add_entry_same_day_grouping() -> ztest::TestResult {
+        let wiki = temp_dir("same_day_grouping")?;
 
-        // First entry
-        add_entry_at(&wiki, "first.md", "create", Some("first")).unwrap();
-        // Second entry — same day, should be in the same group
-        add_entry_at(&wiki, "second.md", "create", Some("second")).unwrap();
+        add_entry_at(&wiki, "first.md", "create", Some("first"))?;
+        add_entry_at(&wiki, "second.md", "create", Some("second"))?;
 
-        let content = fs::read_to_string(monthly_log_path(&wiki)).unwrap();
-        // Both entries should be present
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
         assert!(
             content.contains("* **创建**: first.md — first"),
             "first entry missing"
@@ -589,9 +577,11 @@ mod tests {
             content.contains("* **创建**: second.md — second"),
             "second entry missing"
         );
-        // Both should be under the same date section, second after first
         let lines: Vec<&str> = content.lines().collect();
-        let date_idx = lines.iter().position(|l| l.starts_with("## ")).unwrap();
+        let date_idx = lines
+            .iter()
+            .position(|l| l.starts_with("## "))
+            .ok_or("missing date heading")?;
         assert!(
             lines[date_idx + 2].contains("first.md"),
             "first entry should be first in group: {lines:?}"
@@ -600,5 +590,6 @@ mod tests {
             lines[date_idx + 3].contains("second.md"),
             "second entry should be second in group: {lines:?}"
         );
+        Ok(())
     }
 }

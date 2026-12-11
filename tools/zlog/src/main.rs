@@ -1,8 +1,4 @@
-#![forbid(unsafe_code)]
-#![deny(clippy::all)]
-#![deny(dead_code)]
-#![warn(clippy::pedantic)]
-#![warn(clippy::nursery)]
+//! `ZooKeeper` log filter — real-time JSON log viewer.
 
 use std::fs;
 use std::path::Path;
@@ -10,7 +6,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use clap::{CommandFactory, Parser, Subcommand};
+use zutil::cli::{
+    ArgSpec, CommandSpec, Matches, OptSpec, ParseAction, opt_json, opt_no_color,
+};
 use zutil::color::COLOR;
 use zutil::{get_zoo_log_dir, jq_path, resolve_session_path};
 
@@ -40,7 +38,7 @@ fn build_jq_filter(
     if parts.is_empty() { None } else { Some(parts.join(" and ")) }
 }
 
-/// Build the full jq argument list (including the program path as first element).
+/// Build the full jq argument list (program path as first element).
 fn run_jq_pipeline(filter_str: Option<&str>, unbuffered: bool) -> Vec<String> {
     let mut args = vec![jq_path(), "-c".to_string()];
     if unbuffered {
@@ -73,7 +71,6 @@ fn cmd_show(
     let raw = raw && !json;
 
     if raw {
-        // Cat the file — output raw content to stdout
         match fs::read_to_string(&path) {
             Ok(content) => print!("{content}"),
             Err(e) => {
@@ -85,8 +82,10 @@ fn cmd_show(
     }
 
     let filter_str = build_jq_filter(hook, level, event);
-    let jq_args =
-        run_jq_pipeline(filter_str.as_deref(), false /* unbuffered */);
+    let jq_args = run_jq_pipeline(filter_str.as_deref(), false);
+    let Some((jq_bin, jq_rest)) = jq_args.split_first() else {
+        return;
+    };
 
     let file = match fs::File::open(&path) {
         Ok(f) => f,
@@ -96,8 +95,8 @@ fn cmd_show(
         }
     };
 
-    let mut child = match Command::new(&jq_args[0])
-        .args(&jq_args[1..])
+    let mut child = match Command::new(jq_bin)
+        .args(jq_rest)
         .stdin(Stdio::from(file))
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -112,6 +111,13 @@ fn cmd_show(
 
     // Exit code is deliberately not checked.
     let _ = child.wait();
+}
+
+fn kill_children(children: &mut Vec<Child>) {
+    for mut c in std::mem::take(children) {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 }
 
 fn cmd_tail(
@@ -132,7 +138,6 @@ fn cmd_tail(
     let raw = raw && !json;
 
     if raw {
-        // Bypass jq entirely — tail -f directly
         let mut child = match Command::new("tail")
             .args(["-n", "0", "-f", &path])
             .stdout(Stdio::inherit())
@@ -150,8 +155,10 @@ fn cmd_tail(
     }
 
     let filter_str = build_jq_filter(hook, level, event);
-    let jq_args =
-        run_jq_pipeline(filter_str.as_deref(), true /* unbuffered */);
+    let jq_args = run_jq_pipeline(filter_str.as_deref(), true);
+    let Some((jq_bin, jq_rest)) = jq_args.split_first() else {
+        return;
+    };
 
     // Build grep pre-filter patterns (order: event, hook, level)
     let mut grep_patterns: Vec<String> = Vec::new();
@@ -167,13 +174,10 @@ fn cmd_tail(
 
     let mut children: Vec<Child> = Vec::new();
 
-    // ── Pipeline: tail -n 0 -f | grep -F pattern(s) | /usr/bin/jq -c ──────
-
-    // Take stdout before pushing to vec to avoid borrow conflicts.
     let mut tail_proc = match Command::new("tail")
         .args(["-n", "0", "-f", &path])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null()) // devnull
+        .stderr(Stdio::null())
         .spawn()
     {
         Ok(c) => c,
@@ -185,22 +189,18 @@ fn cmd_tail(
     let mut prev_pipe = tail_proc.stdout.take();
     children.push(tail_proc);
 
-    // Chain grep pre-filters (AND semantics — each pipe narrows further)
     for pattern in &grep_patterns {
         let mut cmd = Command::new("grep");
         cmd.args(["-F", pattern]);
         cmd.stdin(prev_pipe.take().map_or_else(Stdio::null, Stdio::from));
         cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::null()); // devnull
+        cmd.stderr(Stdio::null());
 
         let mut grep_proc = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("Error: failed to spawn grep: {e}");
-                for mut c in std::mem::take(&mut children) {
-                    let _ = c.kill();
-                    let _ = c.wait();
-                }
+                kill_children(&mut children);
                 std::process::exit(1);
             }
         };
@@ -208,111 +208,82 @@ fn cmd_tail(
         children.push(grep_proc);
     }
 
-    // Final jq process
-    let mut cmd = Command::new(&jq_args[0]);
-    cmd.args(&jq_args[1..]);
+    let mut cmd = Command::new(jq_bin);
+    cmd.args(jq_rest);
     cmd.stdin(prev_pipe.take().map_or_else(Stdio::null, Stdio::from));
     cmd.stdout(Stdio::inherit());
-    cmd.stderr(Stdio::inherit()); // inherit parent stderr so jq errors are visible
+    cmd.stderr(Stdio::inherit());
 
     let jq_proc = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Error: failed to spawn jq: {e}");
-            for mut c in std::mem::take(&mut children) {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
+            kill_children(&mut children);
             std::process::exit(1);
         }
     };
     children.push(jq_proc);
 
-    // Wait for jq (last in pipeline); if the user presses Ctrl-C, both the
-    // parent and all children receive SIGINT.  Children with default
-    // disposition die; the parent's ctrlc handler sets a flag but does not
-    // exit, allowing wait() to return normally and cleanup to run.
-    let last_idx = children.len() - 1;
-    let _ = children[last_idx].wait();
-
-    // Finally: terminate all processes (unconditionally — reachable both
-    // on normal exit and after Ctrl-C).
-    for c in &mut children {
-        let _ = c.kill();
-        let _ = c.wait();
+    if let Some(last) = children.last_mut() {
+        let _ = last.wait();
     }
+
+    kill_children(&mut children);
 }
 
 // ── CLI ────────────────────────────────────────────────────────────────────
 
-#[derive(Parser)]
-#[command(
-    name = "zlog",
-    about = "ZooKeeper log filter — real-time JSON log viewer",
-    disable_help_subcommand = true
-)]
-struct Cli {
-    /// Output results in JSON format
-    #[arg(short = 'j', long, global = true)]
-    json: bool,
-
-    /// Disable colored output
-    #[arg(long, global = true)]
-    no_color: bool,
-
-    #[command(subcommand)]
-    command: Option<Commands>,
+fn log_subcommand(name: &'static str, about: &'static str) -> CommandSpec {
+    CommandSpec::new(name)
+        .about(about)
+        .arg(ArgSpec::required("session_id", "Session ID (full or prefix)"))
+        .options([
+            OptSpec::opt("hook", None, "Filter by hook name"),
+            OptSpec::opt(
+                "level",
+                None,
+                "Filter by level (e.g. info, warn, error)",
+            ),
+            OptSpec::opt("event", None, "Filter by event name"),
+            OptSpec::flag("raw", None, "Skip jq filtering, output raw lines"),
+        ])
 }
 
-#[derive(Subcommand)]
-enum Commands {
-    /// Tail -f a log file in real-time
-    Tail {
-        /// Session ID (full or prefix)
-        session_id: String,
+fn build_cli() -> CommandSpec {
+    CommandSpec::new("zlog")
+        .about("ZooKeeper log filter — real-time JSON log viewer")
+        .options([opt_json(), opt_no_color()])
+        .subcommands([
+            log_subcommand("tail", "Tail -f a log file in real-time"),
+            log_subcommand("show", "Read and filter an entire log file"),
+        ])
+}
 
-        /// Filter by hook name
-        #[arg(long)]
-        hook: Option<String>,
-
-        /// Filter by level (e.g. info, warn, error)
-        #[arg(long)]
-        level: Option<String>,
-
-        /// Filter by event name
-        #[arg(long)]
-        event: Option<String>,
-
-        /// Skip jq filtering, output raw lines
-        #[arg(long)]
-        raw: bool,
-    },
-    /// Read and filter an entire log file
-    Show {
-        /// Session ID (full or prefix)
-        session_id: String,
-
-        /// Filter by hook name
-        #[arg(long)]
-        hook: Option<String>,
-
-        /// Filter by level (e.g. info, warn, error)
-        #[arg(long)]
-        level: Option<String>,
-
-        /// Filter by event name
-        #[arg(long)]
-        event: Option<String>,
-
-        /// Skip jq filtering, output raw lines
-        #[arg(long)]
-        raw: bool,
-    },
+fn run_subcommand(sub: &Matches, is_tail: bool, json: bool, log_dir: &str) {
+    let session_id = match sub.req("session_id") {
+        Ok(id) => id,
+        Err(err) => {
+            eprintln!("Error: {err}");
+            std::process::exit(2);
+        }
+    };
+    if !Path::new(log_dir).is_dir() {
+        eprintln!("Error: log directory {log_dir} does not exist");
+        std::process::exit(2);
+    }
+    let raw = sub.flag("raw");
+    let hook = sub.opt("hook");
+    let level = sub.opt("level");
+    let event = sub.opt("event");
+    if is_tail {
+        cmd_tail(session_id, raw, json, hook, level, event, log_dir);
+    } else {
+        cmd_show(session_id, raw, json, hook, level, event, log_dir);
+    }
 }
 
 fn main() {
-    // Set up Ctrl-C handler: the flag is set but the process keeps running so
-    // we can clean up child processes (SIGINT is caught, cleanup runs).
+    // Keep the process running on SIGINT so child cleanup executes.
     let interrupted = Arc::new(AtomicBool::new(false));
     let r = Arc::clone(&interrupted);
     if ctrlc::set_handler(move || {
@@ -323,49 +294,33 @@ fn main() {
         eprintln!("Warning: could not set Ctrl-C handler");
     }
 
-    let cli = Cli::parse();
+    let cli = build_cli();
+    let matches = match cli.parse_env() {
+        Ok(ParseAction::Parsed(m)) => m,
+        Ok(ParseAction::Help(text) | ParseAction::Version(text)) => {
+            print!("{text}");
+            return;
+        }
+        Err(err) => {
+            eprintln!("Error: {err}");
+            std::process::exit(2);
+        }
+    };
 
     let log_dir = get_zoo_log_dir();
-
-    let colors_enabled = !cli.no_color;
+    let json = matches.flag("json");
+    let colors_enabled = !matches.flag("no-color");
     COLOR.store(colors_enabled, Ordering::SeqCst);
 
-    match &cli.command {
-        Some(Commands::Tail { session_id, hook, level, event, raw }) => {
-            if !Path::new(&log_dir).is_dir() {
-                eprintln!("Error: log directory {log_dir} does not exist");
-                std::process::exit(2);
-            }
-            cmd_tail(
-                session_id,
-                *raw,
-                cli.json,
-                hook.as_deref(),
-                level.as_deref(),
-                event.as_deref(),
-                &log_dir,
-            );
-        }
-        Some(Commands::Show { session_id, hook, level, event, raw }) => {
-            if !Path::new(&log_dir).is_dir() {
-                eprintln!("Error: log directory {log_dir} does not exist");
-                std::process::exit(2);
-            }
-            cmd_show(
-                session_id,
-                *raw,
-                cli.json,
-                hook.as_deref(),
-                level.as_deref(),
-                event.as_deref(),
-                &log_dir,
-            );
+    match matches.subcommand() {
+        Some(("tail", sub)) => run_subcommand(sub, true, json, &log_dir),
+        Some(("show", sub)) => run_subcommand(sub, false, json, &log_dir),
+        Some((other, _)) => {
+            eprintln!("Error: unknown subcommand '{other}'");
+            std::process::exit(2);
         }
         None => {
-            // No subcommand given — print help and exit 1
-            let mut cmd = Cli::command();
-            let _ = cmd.print_help();
-            println!();
+            print!("{}", cli.render_help());
             std::process::exit(1);
         }
     }
@@ -375,6 +330,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::process::{Command, Stdio};
+
+    use ztest::TestResult;
+
     use super::*;
 
     // ── build_jq_filter ──────────────────────────────────────────────
@@ -385,36 +345,46 @@ mod tests {
     }
 
     #[test]
-    fn test_jq_filter_hook_only() {
-        let f = build_jq_filter(Some("zoo"), None, None);
-        assert_eq!(f.unwrap(), ".hook == \"zoo\"");
+    fn test_jq_filter_hook_only() -> TestResult {
+        let f = build_jq_filter(Some("zoo"), None, None)
+            .ok_or("expected filter")?;
+        assert_eq!(f, ".hook == \"zoo\"");
+        Ok(())
     }
 
     #[test]
-    fn test_jq_filter_level_only() {
-        let f = build_jq_filter(None, Some("error"), None);
-        assert_eq!(f.unwrap(), ".level == \"error\"");
+    fn test_jq_filter_level_only() -> TestResult {
+        let f = build_jq_filter(None, Some("error"), None)
+            .ok_or("expected filter")?;
+        assert_eq!(f, ".level == \"error\"");
+        Ok(())
     }
 
     #[test]
-    fn test_jq_filter_event_only() {
-        let f = build_jq_filter(None, None, Some("trigger"));
-        assert_eq!(f.unwrap(), ".event == \"trigger\"");
+    fn test_jq_filter_event_only() -> TestResult {
+        let f = build_jq_filter(None, None, Some("trigger"))
+            .ok_or("expected filter")?;
+        assert_eq!(f, ".event == \"trigger\"");
+        Ok(())
     }
 
     #[test]
-    fn test_jq_filter_hook_and_level() {
-        let f = build_jq_filter(Some("zoo"), Some("info"), None);
-        assert_eq!(f.unwrap(), ".hook == \"zoo\" and .level == \"info\"");
+    fn test_jq_filter_hook_and_level() -> TestResult {
+        let f = build_jq_filter(Some("zoo"), Some("info"), None)
+            .ok_or("expected filter")?;
+        assert_eq!(f, ".hook == \"zoo\" and .level == \"info\"");
+        Ok(())
     }
 
     #[test]
-    fn test_jq_filter_all_three() {
-        let f = build_jq_filter(Some("zoo"), Some("warn"), Some("trigger"));
+    fn test_jq_filter_all_three() -> TestResult {
+        let f = build_jq_filter(Some("zoo"), Some("warn"), Some("trigger"))
+            .ok_or("expected filter")?;
         assert_eq!(
-            f.unwrap(),
+            f,
             ".hook == \"zoo\" and .level == \"warn\" and .event == \"trigger\""
         );
+        Ok(())
     }
 
     // ── run_jq_pipeline ──────────────────────────────────────────────
@@ -478,34 +448,36 @@ mod tests {
     // ── build_jq_filter with special characters ─────────────────────
 
     #[test]
-    fn test_jq_filter_with_quotes_in_value() {
-        let f = build_jq_filter(Some("say \"hello\""), None, None);
-        assert_eq!(f.unwrap(), ".hook == \"say \\\"hello\\\"\"");
+    fn test_jq_filter_with_quotes_in_value() -> TestResult {
+        let f = build_jq_filter(Some("say \"hello\""), None, None)
+            .ok_or("expected filter")?;
+        assert_eq!(f, ".hook == \"say \\\"hello\\\"\"");
+        Ok(())
     }
 
     #[test]
-    fn test_jq_filter_with_backslash_in_value() {
-        let f = build_jq_filter(Some("path\\to"), None, None);
-        assert_eq!(f.unwrap(), ".hook == \"path\\\\to\"");
+    fn test_jq_filter_with_backslash_in_value() -> TestResult {
+        let f = build_jq_filter(Some("path\\to"), None, None)
+            .ok_or("expected filter")?;
+        assert_eq!(f, ".hook == \"path\\\\to\"");
+        Ok(())
     }
 
     // ── Integration tests with mock log files ────────────────────────
 
-    use std::fs;
-    use std::process::{Command, Stdio};
-
-    /// Create a temporary JSONL log file with sample `ZooKeeper` log
-    /// entries. Returns the file path.
-    fn create_mock_log() -> String {
-        let path = ztest::temp_dir("zlog-mock-log").join("log.jsonl");
+    /// Create a temporary JSONL log file with sample `ZooKeeper` log entries.
+    fn create_mock_log() -> Result<String, Box<dyn std::error::Error>> {
+        let path = ztest::temp_dir("zlog-mock-log")?.join("log.jsonl");
         let content = r#"
 {"hook":"subagent-prompt","level":"info","event":"trigger","timestamp":"2025-01-09T12:00:00Z"}
 {"hook":"json-error-nudge","level":"warn","event":"trigger","timestamp":"2025-01-09T12:01:00Z"}
 {"hook":"direct-work-nudge","level":"info","event":"trigger","timestamp":"2025-01-09T12:02:00Z"}
 {"hook":"post-subagent-nudge","level":"info","event":"trigger","timestamp":"2025-01-09T12:03:00Z"}
-"#.trim();
-        fs::write(&path, content).expect("write mock log");
-        path.to_str().unwrap().to_string()
+"#
+        .trim();
+        fs::write(&path, content)?;
+        let path_str = path.to_str().ok_or("non-UTF-8 temp path")?;
+        Ok(path_str.to_string())
     }
 
     /// Thin wrapper over [`zutil::jq_installed`].
@@ -514,34 +486,34 @@ mod tests {
     }
 
     #[test]
-    fn test_integration_raw_log_read() {
-        let log_path = create_mock_log();
-        let content = fs::read_to_string(&log_path).unwrap();
+    fn test_integration_raw_log_read() -> TestResult {
+        let log_path = create_mock_log()?;
+        let content = fs::read_to_string(&log_path)?;
         assert!(content.contains("subagent-prompt"));
         assert!(content.contains("json-error-nudge"));
         assert_eq!(content.lines().count(), 4);
         let _ = fs::remove_file(&log_path);
+        Ok(())
     }
 
     #[test]
-    fn test_integration_jq_filter_by_hook() {
+    fn test_integration_jq_filter_by_hook() -> TestResult {
         if !jq_installed() {
             eprintln!("[SKIP] jq not installed");
-            return;
+            return Ok(());
         }
-        let log_path = create_mock_log();
-        let filter =
-            build_jq_filter(Some("json-error-nudge"), None, None).unwrap();
+        let log_path = create_mock_log()?;
+        let filter = build_jq_filter(Some("json-error-nudge"), None, None)
+            .ok_or("expected filter")?;
         let jq_args = run_jq_pipeline(Some(&filter), false);
 
-        let file = fs::File::open(&log_path).unwrap();
+        let file = fs::File::open(&log_path)?;
         let output = Command::new(&jq_args[0])
             .args(&jq_args[1..])
             .stdin(Stdio::from(file))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
-            .expect("spawn jq");
+            .output()?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -559,28 +531,28 @@ mod tests {
         );
 
         let _ = fs::remove_file(&log_path);
+        Ok(())
     }
 
     #[test]
-    fn test_integration_jq_filter_by_hook_and_level() {
+    fn test_integration_jq_filter_by_hook_and_level() -> TestResult {
         if !jq_installed() {
             eprintln!("[SKIP] jq not installed");
-            return;
+            return Ok(());
         }
-        let log_path = create_mock_log();
+        let log_path = create_mock_log()?;
         let filter =
             build_jq_filter(Some("direct-work-nudge"), Some("info"), None)
-                .unwrap();
+                .ok_or("expected filter")?;
         let jq_args = run_jq_pipeline(Some(&filter), false);
 
-        let file = fs::File::open(&log_path).unwrap();
+        let file = fs::File::open(&log_path)?;
         let output = Command::new(&jq_args[0])
             .args(&jq_args[1..])
             .stdin(Stdio::from(file))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
-            .expect("spawn jq");
+            .output()?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("direct-work-nudge"), "got: {stdout}");
@@ -588,79 +560,141 @@ mod tests {
         assert_eq!(stdout.lines().count(), 1);
 
         let _ = fs::remove_file(&log_path);
+        Ok(())
     }
 
     #[test]
-    fn test_integration_jq_filter_by_event() {
+    fn test_integration_jq_filter_by_event() -> TestResult {
         if !jq_installed() {
             eprintln!("[SKIP] jq not installed");
-            return;
+            return Ok(());
         }
-        let log_path = create_mock_log();
-        let filter = build_jq_filter(None, None, Some("trigger")).unwrap();
+        let log_path = create_mock_log()?;
+        let filter = build_jq_filter(None, None, Some("trigger"))
+            .ok_or("expected filter")?;
         let jq_args = run_jq_pipeline(Some(&filter), false);
 
-        let file = fs::File::open(&log_path).unwrap();
+        let file = fs::File::open(&log_path)?;
         let output = Command::new(&jq_args[0])
             .args(&jq_args[1..])
             .stdin(Stdio::from(file))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
-            .expect("spawn jq");
+            .output()?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        // All 4 entries have event==trigger
         assert_eq!(stdout.lines().count(), 4);
 
         let _ = fs::remove_file(&log_path);
+        Ok(())
     }
 
     #[test]
-    fn test_integration_jq_no_filter() {
+    fn test_integration_jq_no_filter() -> TestResult {
         if !jq_installed() {
             eprintln!("[SKIP] jq not installed");
-            return;
+            return Ok(());
         }
-        let log_path = create_mock_log();
+        let log_path = create_mock_log()?;
         let jq_args = run_jq_pipeline(None, false);
 
-        let file = fs::File::open(&log_path).unwrap();
+        let file = fs::File::open(&log_path)?;
         let output = Command::new(&jq_args[0])
             .args(&jq_args[1..])
             .stdin(Stdio::from(file))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
-            .expect("spawn jq");
+            .output()?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(stdout.lines().count(), 4);
 
         let _ = fs::remove_file(&log_path);
+        Ok(())
     }
 
-    // ── Global flags ─────────────────────────────────────────────────
+    // ── Global flags & CLI parsing ──────────────────────────────────
 
     #[test]
-    fn test_args_global_json() {
-        let args = Cli::try_parse_from(["zlog", "--json", "show", "ses-001"])
-            .expect("--json should parse");
-        assert!(args.json);
-    }
-
-    #[test]
-    fn test_args_global_no_color() {
-        let args =
-            Cli::try_parse_from(["zlog", "--no-color", "show", "ses-001"])
-                .expect("--no-color should parse");
-        assert!(args.no_color);
+    fn test_args_global_json() -> TestResult {
+        let ParseAction::Parsed(m) =
+            build_cli().parse(["--json", "show", "ses-001"])?
+        else {
+            return Err("expected Parsed".into());
+        };
+        assert!(m.flag("json"));
+        Ok(())
     }
 
     #[test]
-    fn test_args_global_json_tail() {
-        let args = Cli::try_parse_from(["zlog", "--json", "tail", "ses-001"])
-            .expect("--json with tail should parse");
-        assert!(args.json);
+    fn test_args_global_no_color() -> TestResult {
+        let ParseAction::Parsed(m) =
+            build_cli().parse(["--no-color", "show", "ses-001"])?
+        else {
+            return Err("expected Parsed".into());
+        };
+        assert!(m.flag("no-color"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_args_global_json_tail() -> TestResult {
+        let ParseAction::Parsed(m) =
+            build_cli().parse(["--json", "tail", "ses-001"])?
+        else {
+            return Err("expected Parsed".into());
+        };
+        assert!(m.flag("json"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_cli_spec_parses_subcommands_filters_help_and_errors() -> TestResult
+    {
+        let cmd = build_cli();
+
+        let ParseAction::Parsed(m_tail) = cmd.parse([
+            "-j",
+            "--no-color",
+            "tail",
+            "ses-001",
+            "--hook",
+            "h1",
+            "--level",
+            "warn",
+            "--event",
+            "ev1",
+            "--raw",
+        ])?
+        else {
+            return Err("expected Parsed for tail".into());
+        };
+        assert!(m_tail.flag("json"));
+        assert!(m_tail.flag("no-color"));
+        let (sub_name, sub_m) =
+            m_tail.subcommand().ok_or("expected tail subcommand")?;
+        assert_eq!(sub_name, "tail");
+        assert_eq!(sub_m.req("session_id")?, "ses-001");
+        assert_eq!(sub_m.opt("hook"), Some("h1"));
+        assert_eq!(sub_m.opt("level"), Some("warn"));
+        assert_eq!(sub_m.opt("event"), Some("ev1"));
+        assert!(sub_m.flag("raw"));
+
+        let ParseAction::Help(help_text) = cmd.parse(["-h"])? else {
+            return Err("expected Help for -h".into());
+        };
+        assert!(help_text.contains("ZooKeeper"));
+
+        let ParseAction::Parsed(m_empty) = cmd.parse(["--json"])? else {
+            return Err("expected Parsed when subcommand omitted".into());
+        };
+        assert!(m_empty.subcommand().is_none());
+
+        let missing_id = cmd
+            .parse(["show"])
+            .err()
+            .ok_or("expected error when SESSION_ID missing")?;
+        assert!(missing_id.to_string().contains("SESSION_ID"));
+        Ok(())
     }
 }

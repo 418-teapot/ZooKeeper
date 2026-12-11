@@ -25,7 +25,6 @@ for main in */src/main.rs; do
     path="target/release/$bin"
     if [ -f "$path" ]; then
         cp "$path" "$BIN_DIR/$bin"
-        strip "$BIN_DIR/$bin"
         size=$(du -h "$BIN_DIR/$bin" | cut -f1)
         ok "$bin ($size) → $BIN_DIR/$bin"
     else

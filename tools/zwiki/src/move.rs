@@ -419,6 +419,7 @@ fn regenerate_root_index_and_record(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bundle::testutil::{temp_dir, w};
     use std::fs;
     use std::path::PathBuf;
 
@@ -427,27 +428,25 @@ mod tests {
     // -------------------------------------------------------------------
 
     /// A temp root holding the bundle named `wiki`.
-    fn wiki_root(name: &str) -> PathBuf {
-        let dir = crate::bundle::testutil::temp_dir(name);
-        write(
-            &dir.join("bundle.toml"),
+    fn wiki_root(name: &str) -> std::io::Result<PathBuf> {
+        let dir = temp_dir(name)?;
+        w(
+            dir.join("bundle.toml"),
             "[package]\nname = \"wiki\"\nversion = \"0.1.0\"\n\n\
              [export]\ninclude = [\"**/*.md\"]\n",
-        );
-        dir
-    }
-
-    fn write(path: &Path, text: &str) -> PathBuf {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent dirs");
-        }
-        fs::write(path, text).expect("failed to write file");
-        path.to_path_buf()
+        )?;
+        Ok(dir)
     }
 
     /// Create a wiki page file with frontmatter.
-    fn make_page(wiki_root: &Path, rel: &str, content: &str) -> PathBuf {
-        write(&wiki_root.join(rel), content)
+    fn make_page(
+        wiki_root: &Path,
+        rel: &str,
+        content: &str,
+    ) -> std::io::Result<PathBuf> {
+        let path = wiki_root.join(rel);
+        w(path.clone(), content)?;
+        Ok(path)
     }
 
     /// Simple frontmatter builder.
@@ -462,14 +461,14 @@ mod tests {
         )
     }
 
-    /// Read the content of a file, panicking on error.
-    fn read_file(path: &Path) -> String {
-        fs::read_to_string(path).unwrap_or_default()
+    /// Read the content of a file.
+    fn read_file(path: &Path) -> std::io::Result<String> {
+        fs::read_to_string(path)
     }
 
     /// The bare reference form of one move, without a catalog.
-    fn bare_form(from: &str, to: &str) -> Vec<PathForm> {
-        vec![PathForm::new(from, to).expect("valid form")]
+    fn bare_form(from: &str, to: &str) -> Result<Vec<PathForm>, String> {
+        Ok(vec![PathForm::new(from, to)?])
     }
 
     // -------------------------------------------------------------------
@@ -500,50 +499,55 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_move_old_not_found() {
-        let wiki_root = wiki_root("old_not_found");
-        // Create a minimal wiki with a page but not the source.
-        make_page(&wiki_root, "concepts/existing.md", "# Existing");
-        let result = execute_move(
+    fn test_move_old_not_found() -> ztest::TestResult {
+        let wiki_root = wiki_root("old_not_found")?;
+        make_page(&wiki_root, "concepts/existing.md", "# Existing")?;
+        let Err(err) = execute_move(
             &wiki_root,
             "concepts/nonexistent.md",
             "concepts/new.md",
-        );
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("源页面不存在"));
+        ) else {
+            return Err("expected source-not-found error".into());
+        };
+        assert!(err.contains("源页面不存在"), "{err}");
+        Ok(())
     }
 
     #[test]
-    fn test_move_new_already_exists() {
-        let wiki_root = wiki_root("new_exists");
-        make_page(&wiki_root, "concepts/old.md", "# Old");
-        make_page(&wiki_root, "concepts/new.md", "# New");
-        let result =
-            execute_move(&wiki_root, "concepts/old.md", "concepts/new.md");
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("目标路径已存在"));
+    fn test_move_new_already_exists() -> ztest::TestResult {
+        let wiki_root = wiki_root("new_exists")?;
+        make_page(&wiki_root, "concepts/old.md", "# Old")?;
+        make_page(&wiki_root, "concepts/new.md", "# New")?;
+        let Err(err) =
+            execute_move(&wiki_root, "concepts/old.md", "concepts/new.md")
+        else {
+            return Err("expected target-exists error".into());
+        };
+        assert!(err.contains("目标路径已存在"), "{err}");
+        Ok(())
     }
 
     #[test]
-    fn test_move_rejects_dotdot() {
-        let wiki_root = wiki_root("dotdot");
+    fn test_move_rejects_dotdot() -> ztest::TestResult {
+        let wiki_root = wiki_root("dotdot")?;
         let result = execute_move(&wiki_root, "concepts/foo.md", "../bar.md");
         assert!(result.is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_move_rejects_absolute() {
-        let wiki_root = wiki_root("absolute");
+    fn test_move_rejects_absolute() -> ztest::TestResult {
+        let wiki_root = wiki_root("absolute")?;
         let result = execute_move(&wiki_root, "concepts/foo.md", "/tmp/bar.md");
         assert!(result.is_err());
+        Ok(())
     }
 
     #[test]
-    fn test_old_not_found_no_side_effects() {
-        // Verify no file was created/moved when validation fails.
-        let wiki_root = wiki_root("no_side_effect");
-        make_page(&wiki_root, "concepts/foo.md", "# Foo");
-        make_page(&wiki_root, "concepts/bar.md", "# Bar");
+    fn test_old_not_found_no_side_effects() -> ztest::TestResult {
+        let wiki_root = wiki_root("no_side_effect")?;
+        make_page(&wiki_root, "concepts/foo.md", "# Foo")?;
+        make_page(&wiki_root, "concepts/bar.md", "# Bar")?;
 
         let result = execute_move(
             &wiki_root,
@@ -552,11 +556,10 @@ mod tests {
         );
         assert!(result.is_err());
 
-        // Original files should still exist.
         assert!(wiki_root.join("concepts/foo.md").exists());
         assert!(wiki_root.join("concepts/bar.md").exists());
-        // New file should NOT exist.
         assert!(!wiki_root.join("concepts/new.md").exists());
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -564,25 +567,22 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_same_domain_basic_rename() {
-        let wiki_root = wiki_root("same_domain_basic");
+    fn test_same_domain_basic_rename() -> ztest::TestResult {
+        let wiki_root = wiki_root("same_domain_basic")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        // Create the page to move.
         make_page(
             &wiki_root,
             old_rel,
             &fm_page("Foo", "concept", "", "# Foo\n\nContent."),
-        );
-        // Create domain index.md with an entry for the page.
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n\n## Entities（实体）\n\n* [Other](other.md)\n",
-        );
+        )?;
 
-        // Create a referencer page.
         make_page(
             &wiki_root,
             "concepts/referencer.md",
@@ -592,16 +592,14 @@ mod tests {
                 "supersedes:\n  - path: concepts/foo.md\n    reason: outdated\n",
                 "See [Foo](concepts/foo.md) and check `concepts/foo.md`.\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
 
-        // Check file was moved.
         assert!(!wiki_root.join(old_rel).exists());
         assert!(wiki_root.join(new_rel).exists());
 
-        // Check referencer was updated.
-        let ref_content = read_file(&wiki_root.join("concepts/referencer.md"));
+        let ref_content = read_file(&wiki_root.join("concepts/referencer.md"))?;
         assert!(
             ref_content.contains("](concepts/bar.md)"),
             "markdown link should be updated"
@@ -619,8 +617,7 @@ mod tests {
             "old path should not remain"
         );
 
-        // The domain index is regenerated from pages, listing the new path.
-        let index_content = read_file(&wiki_root.join("concepts/index.md"));
+        let index_content = read_file(&wiki_root.join("concepts/index.md"))?;
         assert!(
             index_content.contains("- [Foo](bar.md)"),
             "index should be regenerated with the new path:\n{index_content}"
@@ -630,7 +627,6 @@ mod tests {
             "index should not reference old path"
         );
 
-        // Check result metadata.
         assert!(
             result.updated_refs.contains(&"concepts/referencer.md".to_string())
         );
@@ -638,6 +634,7 @@ mod tests {
             result.updated_indexes.contains(&"concepts/index.md".to_string())
         );
         assert_eq!(result.moved, "concepts/foo.md → concepts/bar.md");
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -645,14 +642,17 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_same_domain_body_only_references() {
-        let wiki_root = wiki_root("body_only");
+    fn test_same_domain_body_only_references() -> ztest::TestResult {
+        let wiki_root = wiki_root("body_only")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // Referencer with only body links (no frontmatter path fields).
         make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -662,15 +662,16 @@ mod tests {
                 "",
                 "Read [Foo](concepts/foo.md) and see `concepts/foo.md`.\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
         assert!(result.updated_refs.contains(&"concepts/ref.md".to_string()));
 
-        let ref_content = read_file(&wiki_root.join("concepts/ref.md"));
+        let ref_content = read_file(&wiki_root.join("concepts/ref.md"))?;
         assert!(ref_content.contains("](concepts/bar.md)"));
         assert!(ref_content.contains("`concepts/bar.md`"));
         assert!(!ref_content.contains("concepts/foo.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -678,15 +679,17 @@ mod tests {
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_same_domain_all_frontmatter_types() {
-        let wiki_root = wiki_root("all_fm_types");
+    fn test_same_domain_all_frontmatter_types() -> ztest::TestResult {
+        let wiki_root = wiki_root("all_fm_types")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // A page that references foo in all three path-carrying
-        // frontmatter fields.
         let ref_fm = "\
 supersedes:
   - path: concepts/foo.md
@@ -706,12 +709,11 @@ contradictions:
             &wiki_root,
             "concepts/ref.md",
             &fm_page("Ref", "concept", ref_fm, "# Ref\n\nBody.\n"),
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
-        let ref_content = read_file(&wiki_root.join("concepts/ref.md"));
+        execute_move(&wiki_root, old_rel, new_rel)?;
+        let ref_content = read_file(&wiki_root.join("concepts/ref.md"))?;
 
-        // Count occurrences of the new path to verify all three were updated.
         let count_new = ref_content.matches("concepts/bar.md").count();
         assert_eq!(
             count_new, 3,
@@ -719,6 +721,7 @@ contradictions:
         );
 
         assert!(!ref_content.contains("concepts/foo.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -726,31 +729,27 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_move() {
-        let wiki_root = wiki_root("cross_domain");
+    fn test_cross_domain_move() -> ztest::TestResult {
+        let wiki_root = wiki_root("cross_domain")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "autoresearch/concepts/foo.md";
 
-        // Create the page to move.
         make_page(
             &wiki_root,
             old_rel,
             &fm_page("Foo Concept", "concept", "", "# Foo\n\nContent.\n"),
-        );
-        // Create old domain index.md.
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n* [Other](other.md)\n\n## Entities（实体）\n\n* [E](e.md)\n",
-        );
-        // Create new domain index.md.
+        )?;
         make_page(
             &wiki_root,
             "autoresearch/index.md",
             "# AutoResearch\n\n## Concepts（概念）\n\n* [Bar](bar.md)\n\n## Syntheses（综合）\n\n* [Synth](synth.md)\n",
-        );
+        )?;
 
-        // Create a referencer in the old domain.
         make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -760,20 +759,16 @@ contradictions:
                 "",
                 "See [Foo](concepts/foo.md).\nRefer to `concepts/foo.md`.\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
 
-        // File moved.
         assert!(!wiki_root.join(old_rel).exists());
         assert!(wiki_root.join(new_rel).exists());
 
-        // Referencer updated.
-        let ref_content = read_file(&wiki_root.join("concepts/ref.md"));
+        let ref_content = read_file(&wiki_root.join("concepts/ref.md"))?;
         assert!(ref_content.contains("](autoresearch/concepts/foo.md)"));
         assert!(ref_content.contains("`autoresearch/concepts/foo.md`"));
-        // The old path is a substring of the new path, so check link patterns
-        // instead of raw substring.
         assert!(
             !ref_content.contains("](concepts/foo.md)"),
             "markdown link to old path should not remain"
@@ -783,8 +778,7 @@ contradictions:
             "backtick reference to old path should not remain"
         );
 
-        // Old index: regenerated from the remaining page (ref.md).
-        let old_index = read_file(&wiki_root.join("concepts/index.md"));
+        let old_index = read_file(&wiki_root.join("concepts/index.md"))?;
         assert!(
             !old_index.contains("concepts/foo.md"),
             "old index should not list the moved page:\n{old_index}"
@@ -794,15 +788,13 @@ contradictions:
             "old index should list the remaining page:\n{old_index}"
         );
 
-        // New index: regenerated from the moved page.
-        let new_index = read_file(&wiki_root.join("autoresearch/index.md"));
+        let new_index = read_file(&wiki_root.join("autoresearch/index.md"))?;
         assert!(
             new_index.contains("- [Foo Concept](concepts/foo.md)"),
             "new index should have entry for the moved page:\n{new_index}"
         );
         assert!(new_index.contains("## concept"), "type heading should exist");
 
-        // Result metadata.
         assert!(
             result
                 .updated_indexes
@@ -811,6 +803,7 @@ contradictions:
         assert!(
             result.updated_indexes.contains(&"concepts/index.md".to_string())
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -818,26 +811,23 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_move_registers_root_index() {
-        let wiki_root = wiki_root("cross_domain_root_index");
+    fn test_cross_domain_move_registers_root_index() -> ztest::TestResult {
+        let wiki_root = wiki_root("cross_domain_root_index")?;
         make_page(
             &wiki_root,
             "concepts/foo.md",
             &fm_page("Foo", "concept", "", "# Foo"),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
+        )?;
 
         let result =
-            execute_move(&wiki_root, "concepts/foo.md", "newdomain/foo.md")
-                .unwrap();
+            execute_move(&wiki_root, "concepts/foo.md", "newdomain/foo.md")?;
 
-        // The new domain must appear in the bundle root index immediately,
-        // not only on the next check.
-        let root_index = read_file(&wiki_root.join("index.md"));
+        let root_index = read_file(&wiki_root.join("index.md"))?;
         assert!(
             root_index.contains("- [newdomain](newdomain/index.md)"),
             "root index should list the new domain:\n{root_index}"
@@ -851,33 +841,37 @@ contradictions:
             "updated_indexes should record the root index: {:?}",
             result.updated_indexes
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cross_domain_new_domain_no_index() {
-        let wiki_root = wiki_root("new_domain_no_index");
+    fn test_cross_domain_new_domain_no_index() -> ztest::TestResult {
+        let wiki_root = wiki_root("new_domain_no_index")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "newdomain/concepts/foo.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        // New index should be created.
         let new_index_path = wiki_root.join("newdomain/index.md");
         assert!(new_index_path.exists());
-        let new_index = read_file(&new_index_path);
+        let new_index = read_file(&new_index_path)?;
         assert!(new_index.contains("- [Foo](concepts/foo.md)"));
         assert!(new_index.contains("## concept"));
 
-        // Old index should have entry removed.
-        let old_index = read_file(&wiki_root.join("concepts/index.md"));
+        let old_index = read_file(&wiki_root.join("concepts/index.md"))?;
         assert!(!old_index.contains("concepts/foo.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -885,26 +879,29 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_new_index_is_generated() {
-        let wiki_root = wiki_root("generated_new_index");
+    fn test_cross_domain_new_index_is_generated() -> ztest::TestResult {
+        let wiki_root = wiki_root("generated_new_index")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "brandnew/concepts/foo.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let new_index = read_file(&wiki_root.join("brandnew/index.md"));
-        // A brand-new domain index gets seeded frontmatter and a generated
-        // body listing the moved page.
+        let new_index = read_file(&wiki_root.join("brandnew/index.md"))?;
         assert!(new_index.starts_with("---\ntitle: brandnew\n---"));
         assert!(new_index.contains("## concept"));
         assert!(new_index.contains("- [Foo](concepts/foo.md)"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -912,64 +909,64 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_source_lists_under_source_heading() {
-        let wiki_root = wiki_root("cross_domain_source");
+    fn test_cross_domain_source_lists_under_source_heading() -> ztest::TestResult
+    {
+        let wiki_root = wiki_root("cross_domain_source")?;
 
         make_page(
             &wiki_root,
             "concepts/foo.md",
             &fm_page("Foo Source", "source", "", "# Foo"),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
+        )?;
 
         execute_move(
             &wiki_root,
             "concepts/foo.md",
             "brandnew/sources/notes/foo.md",
-        )
-        .unwrap();
+        )?;
 
-        let new_index = read_file(&wiki_root.join("brandnew/index.md"));
+        let new_index = read_file(&wiki_root.join("brandnew/index.md"))?;
         assert!(new_index.contains("## source"));
         assert!(
             new_index.contains("- [Foo Source](sources/notes/foo.md)"),
             "source page should be listed under the source heading:\n{new_index}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cross_domain_lists_multiple_source_pages() {
-        let wiki_root = wiki_root("cross_domain_two_sources");
+    fn test_cross_domain_lists_multiple_source_pages() -> ztest::TestResult {
+        let wiki_root = wiki_root("cross_domain_two_sources")?;
 
         make_page(
             &wiki_root,
             "concepts/a.md",
             &fm_page("First ADR", "source", "", "# First"),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/b.md",
             &fm_page("Second ADR", "source", "", "# Second"),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [A](a.md)\n* [B](b.md)\n",
-        );
+        )?;
 
-        execute_move(&wiki_root, "concepts/a.md", "brandnew/sources/adr/a.md")
-            .unwrap();
-        execute_move(&wiki_root, "concepts/b.md", "brandnew/sources/adr/b.md")
-            .unwrap();
+        execute_move(&wiki_root, "concepts/a.md", "brandnew/sources/adr/a.md")?;
+        execute_move(&wiki_root, "concepts/b.md", "brandnew/sources/adr/b.md")?;
 
-        let index = read_file(&wiki_root.join("brandnew/index.md"));
+        let index = read_file(&wiki_root.join("brandnew/index.md"))?;
         assert!(index.contains("- [First ADR](sources/adr/a.md)"));
         assert!(index.contains("- [Second ADR](sources/adr/b.md)"));
         assert_eq!(index.matches("## source").count(), 1);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -977,33 +974,36 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_subdir() {
-        let wiki_root = wiki_root("cross_domain_subdir");
+    fn test_cross_domain_subdir() -> ztest::TestResult {
+        let wiki_root = wiki_root("cross_domain_subdir")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "autoresearch/concepts/foo.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
-        // Old domain index with foo entry.
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
-        // New domain index with existing concept section.
+        )?;
         make_page(
             &wiki_root,
             "autoresearch/index.md",
             "# AutoResearch\n\n## Concepts（概念）\n\n* [Bar](bar.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
         assert!(wiki_root.join(new_rel).exists());
 
-        let new_index = read_file(&wiki_root.join("autoresearch/index.md"));
+        let new_index = read_file(&wiki_root.join("autoresearch/index.md"))?;
         assert!(
             new_index.contains("[Foo](concepts/foo.md)"),
             "new index entry should reference the subdirectory relative path"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1011,8 +1011,8 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_correct_type_section() {
-        let wiki_root = wiki_root("correct_type");
+    fn test_cross_domain_correct_type_section() -> ztest::TestResult {
+        let wiki_root = wiki_root("correct_type")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "autoresearch/concepts/foo.md";
 
@@ -1020,28 +1020,31 @@ contradictions:
             &wiki_root,
             old_rel,
             &fm_page("Foo", "analysis", "", "# Foo\n\nAnalysis content."),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
+        )?;
         make_page(
             &wiki_root,
             "autoresearch/index.md",
             "# AutoResearch\n\n## Concepts（概念）\n\n* [Bar](bar.md)\n\n## Analysis（分析）\n\n* [Existing](existing.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let new_index = read_file(&wiki_root.join("autoresearch/index.md"));
-        // The entry should be listed under ## analysis, not ## concept.
-        let analysis_section_start = new_index.find("## analysis").unwrap();
-        let foo_pos = new_index.find("- [Foo](concepts/foo.md)").unwrap();
+        let new_index = read_file(&wiki_root.join("autoresearch/index.md"))?;
+        let analysis_section_start =
+            new_index.find("## analysis").ok_or("missing analysis section")?;
+        let foo_pos = new_index
+            .find("- [Foo](concepts/foo.md)")
+            .ok_or("missing Foo entry")?;
         assert!(
             foo_pos > analysis_section_start,
             "entry should be under the analysis section"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1049,8 +1052,8 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_new_type_section() {
-        let wiki_root = wiki_root("new_type_section");
+    fn test_cross_domain_new_type_section() -> ztest::TestResult {
+        let wiki_root = wiki_root("new_type_section")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "autoresearch/concepts/foo.md";
 
@@ -1058,22 +1061,21 @@ contradictions:
             &wiki_root,
             old_rel,
             &fm_page("Foo", "synthesis", "", "# Foo"),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
-        // New domain index does not have a ## Syntheses（综合） section.
+        )?;
         make_page(
             &wiki_root,
             "autoresearch/index.md",
             "# AutoResearch\n\n## Concepts（概念）\n\n* [Bar](bar.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let new_index = read_file(&wiki_root.join("autoresearch/index.md"));
+        let new_index = read_file(&wiki_root.join("autoresearch/index.md"))?;
         assert!(
             new_index.contains("## synthesis"),
             "type heading should be created"
@@ -1082,6 +1084,7 @@ contradictions:
             new_index.contains("- [Foo](concepts/foo.md)"),
             "entry should be present"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1089,38 +1092,42 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_multiple_referencers() {
-        let wiki_root = wiki_root("multiple_refs");
+    fn test_multiple_referencers() -> ztest::TestResult {
+        let wiki_root = wiki_root("multiple_refs")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // Two referencers.
         make_page(
             &wiki_root,
             "concepts/ref1.md",
             &fm_page("Ref1", "concept", "", "See [Foo](concepts/foo.md).\n"),
-        );
+        )?;
         make_page(
             &wiki_root,
             "concepts/ref2.md",
             &fm_page("Ref2", "concept", "", "Check `concepts/foo.md`.\n"),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
 
         assert_eq!(result.updated_refs.len(), 2);
         assert!(result.updated_refs.contains(&"concepts/ref1.md".to_string()));
         assert!(result.updated_refs.contains(&"concepts/ref2.md".to_string()));
 
-        let r1 = read_file(&wiki_root.join("concepts/ref1.md"));
+        let r1 = read_file(&wiki_root.join("concepts/ref1.md"))?;
         assert!(r1.contains("](concepts/bar.md)"));
         assert!(!r1.contains("concepts/foo.md"));
 
-        let r2 = read_file(&wiki_root.join("concepts/ref2.md"));
+        let r2 = read_file(&wiki_root.join("concepts/ref2.md"))?;
         assert!(r2.contains("`concepts/bar.md`"));
         assert!(!r2.contains("concepts/foo.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1128,12 +1135,11 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_self_reference_does_not_crash() {
-        let wiki_root = wiki_root("self_ref");
+    fn test_self_reference_does_not_crash() -> ztest::TestResult {
+        let wiki_root = wiki_root("self_ref")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        // Page that links to itself in its body.
         make_page(
             &wiki_root,
             old_rel,
@@ -1143,15 +1149,14 @@ contradictions:
                 "",
                 "See [Foo](concepts/foo.md) and check `concepts/foo.md`.\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
 
         assert!(wiki_root.join(new_rel).exists());
         assert!(!wiki_root.join(old_rel).exists());
 
-        // The moved page should have its self-references updated.
-        let moved = read_file(&wiki_root.join(new_rel));
+        let moved = read_file(&wiki_root.join(new_rel))?;
         assert!(
             moved.contains("](concepts/bar.md)"),
             "markdown self-link should be updated"
@@ -1165,11 +1170,11 @@ contradictions:
             "old path should not remain in moved page"
         );
 
-        // Self-reference should be recorded in updated_refs.
         assert!(
             result.updated_refs.contains(&old_rel.to_string()),
             "self-reference page should be in updated_refs"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1177,20 +1182,22 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_unknown_page_type_lists_under_custom_heading() {
-        let wiki_root = wiki_root("unknown_type");
+    fn test_unknown_page_type_lists_under_custom_heading() -> ztest::TestResult
+    {
+        let wiki_root = wiki_root("unknown_type")?;
         make_page(
             &wiki_root,
             "concepts/foo.md",
             &fm_page("Foo", "custom", "", "# Foo"),
-        );
+        )?;
 
-        execute_move(&wiki_root, "concepts/foo.md", "other/foo.md").unwrap();
+        execute_move(&wiki_root, "concepts/foo.md", "other/foo.md")?;
 
         assert!(wiki_root.join("other/foo.md").exists());
-        let new_index = read_file(&wiki_root.join("other/index.md"));
+        let new_index = read_file(&wiki_root.join("other/index.md"))?;
         assert!(new_index.contains("## custom"));
         assert!(new_index.contains("- [Foo](foo.md)"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1198,14 +1205,17 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_no_substring_matching() {
-        let wiki_root = wiki_root("no_substring");
+    fn test_no_substring_matching() -> ztest::TestResult {
+        let wiki_root = wiki_root("no_substring")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // Referencer that also links to foo-old.md (should not be affected).
         make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -1215,16 +1225,14 @@ contradictions:
                 "",
                 "See [Foo](concepts/foo.md) and [Foo Old](concepts/foo-old.md).\nAlso `concepts/foo.md` and `concepts/foo-old.md`.\n",
             ),
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let ref_content = read_file(&wiki_root.join("concepts/ref.md"));
-        // New references should be updated.
+        let ref_content = read_file(&wiki_root.join("concepts/ref.md"))?;
         assert!(ref_content.contains("](concepts/bar.md)"));
         assert!(ref_content.contains("`concepts/bar.md`"));
 
-        // Old-like references should NOT be affected.
         assert!(
             ref_content.contains("foo-old.md"),
             "foo-old should remain unchanged"
@@ -1233,9 +1241,9 @@ contradictions:
             ref_content.contains("concepts/foo-old.md"),
             "concepts/foo-old.md should remain unchanged"
         );
-        // But the foo.md reference should be gone (replaced to bar.md).
         assert!(!ref_content.contains("](concepts/foo.md)"));
         assert!(!ref_content.contains("`concepts/foo.md`"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1243,18 +1251,23 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_no_referencers() {
-        let wiki_root = wiki_root("no_referencers");
+    fn test_no_referencers() -> ztest::TestResult {
+        let wiki_root = wiki_root("no_referencers")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
 
         assert_eq!(result.updated_refs, [] as [String; 0]);
         assert!(wiki_root.join(new_rel).exists());
         assert!(!wiki_root.join(old_rel).exists());
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1262,35 +1275,36 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_cross_domain_not_in_old_index() {
-        let wiki_root = wiki_root("not_in_old_index");
+    fn test_cross_domain_not_in_old_index() -> ztest::TestResult {
+        let wiki_root = wiki_root("not_in_old_index")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "autoresearch/concepts/foo.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
-        // Old domain index does NOT list foo.
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "concepts/index.md",
             "# Concepts\n\n## Concepts（概念）\n\n* [Other](other.md)\n",
-        );
-        // New domain index exists.
+        )?;
         make_page(
             &wiki_root,
             "autoresearch/index.md",
             "# AutoResearch\n\n## Concepts（概念）\n\n* [Bar](bar.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        // Old index is regenerated from its (now empty) page set.
-        let old_index = read_file(&wiki_root.join("concepts/index.md"));
+        let old_index = read_file(&wiki_root.join("concepts/index.md"))?;
         assert!(!old_index.contains("concepts/foo.md"));
         assert!(!old_index.contains("other.md"));
 
-        // New index is regenerated with the moved page.
-        let new_index = read_file(&wiki_root.join("autoresearch/index.md"));
+        let new_index = read_file(&wiki_root.join("autoresearch/index.md"))?;
         assert!(new_index.contains("- [Foo](concepts/foo.md)"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1298,35 +1312,37 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_regeneration_has_no_duplicate_entries() {
-        let wiki_root = wiki_root("no_dup");
+    fn test_regeneration_has_no_duplicate_entries() -> ztest::TestResult {
+        let wiki_root = wiki_root("no_dup")?;
         let old_rel = "other/foo.md";
         let new_rel = "shared/concepts/foo.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "other/index.md",
             "# Other\n\n## Concepts（概念）\n\n* [Foo](foo.md)\n",
-        );
+        )?;
 
-        // New index already has a foo entry.
         make_page(
             &wiki_root,
             "shared/index.md",
             "# Shared\n\n## Concepts（概念）\n\n* [Foo](concepts/foo.md)\n",
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        // Regeneration produces exactly one entry for the page.
-        let new_index = read_file(&wiki_root.join("shared/index.md"));
+        let new_index = read_file(&wiki_root.join("shared/index.md"))?;
         let count = new_index.matches("- [Foo](concepts/foo.md)").count();
         assert_eq!(count, 1, "should not create duplicate entries");
 
-        // Old index no longer references the moved page.
-        let old_index = read_file(&wiki_root.join("other/index.md"));
+        let old_index = read_file(&wiki_root.join("other/index.md"))?;
         assert!(!old_index.contains("foo.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1334,29 +1350,32 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_atomic_write_preserves_content() {
-        let wiki_root = wiki_root("atomic_write");
+    fn test_atomic_write_preserves_content() -> ztest::TestResult {
+        let wiki_root = wiki_root("atomic_write")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "concepts/ref.md",
             &fm_page("Ref", "concept", "", "See [Foo](concepts/foo.md).\n"),
-        );
+        )?;
 
-        execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        // Referencer should still be valid markdown with frontmatter.
-        let ref_content = read_file(&wiki_root.join("concepts/ref.md"));
+        let ref_content = read_file(&wiki_root.join("concepts/ref.md"))?;
         assert!(ref_content.starts_with("---"));
         assert!(ref_content.contains("title: Ref"));
 
-        // Check the moved page is valid.
-        let moved = read_file(&wiki_root.join(new_rel));
+        let moved = read_file(&wiki_root.join(new_rel))?;
         assert!(moved.starts_with("---"));
         assert!(moved.contains("title: Foo"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1364,12 +1383,16 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_move_rebuilds_backlinks_through_documents() {
-        let wiki_root = wiki_root("move_backlinks");
+    fn test_move_rebuilds_backlinks_through_documents() -> ztest::TestResult {
+        let wiki_root = wiki_root("move_backlinks")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -1379,23 +1402,24 @@ contradictions:
                 "",
                 "See [Foo](concepts/foo.md) for details.\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
 
         assert_eq!(
             result.backlinks_synced, 1,
             "the moved page gains its referrer: {:?}",
             result.updated_refs
         );
-        let moved = read_file(&wiki_root.join(new_rel));
+        let moved = read_file(&wiki_root.join(new_rel))?;
         assert!(moved.contains("## Backlinks"), "{moved}");
         assert!(moved.contains("- [Ref](concepts/ref.md)"), "{moved}");
         assert!(
-            !read_file(&wiki_root.join("concepts/ref.md"))
+            !read_file(&wiki_root.join("concepts/ref.md"))?
                 .contains("## Backlinks"),
             "a page without inbound links keeps no region"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1403,14 +1427,17 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_move_rewrites_bare_path_fields() {
-        let wiki_root = wiki_root("bare_path_fields");
+    fn test_move_rewrites_bare_path_fields() -> ztest::TestResult {
+        let wiki_root = wiki_root("bare_path_fields")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // Inline arrays (bare paths, no markdown-link syntax).
         make_page(
             &wiki_root,
             "concepts/ref_inline.md",
@@ -1420,9 +1447,8 @@ contradictions:
                 "sources: [concepts/foo.md]\n",
                 "# Ref\n",
             ),
-        );
+        )?;
 
-        // Block lists (unindented form).
         make_page(
             &wiki_root,
             "concepts/ref_block.md",
@@ -1432,9 +1458,8 @@ contradictions:
                 "sources:\n- concepts/foo.md\n",
                 "# Ref\n",
             ),
-        );
+        )?;
 
-        // Block lists (indented form, as used by real pages).
         make_page(
             &wiki_root,
             "concepts/ref_block_indent.md",
@@ -1444,9 +1469,9 @@ contradictions:
                 "sources:\n  - concepts/foo.md\n",
                 "# Ref\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
         for rel in [
             "concepts/ref_inline.md",
             "concepts/ref_block.md",
@@ -1464,7 +1489,7 @@ contradictions:
             "concepts/ref_block.md",
             "concepts/ref_block_indent.md",
         ] {
-            let content = read_file(&wiki_root.join(rel));
+            let content = read_file(&wiki_root.join(rel))?;
             assert!(
                 content.contains("concepts/bar.md"),
                 "{rel} should reference the new path:\n{content}"
@@ -1474,15 +1499,20 @@ contradictions:
                 "{rel} should not reference the old path:\n{content}"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn test_move_rewrites_explicit_bundle_references() {
-        let wiki_root = wiki_root("explicit_bundle_refs");
+    fn test_move_rewrites_explicit_bundle_references() -> ztest::TestResult {
+        let wiki_root = wiki_root("explicit_bundle_refs")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
         let ref_fm = "\
 sources: ['@wiki/concepts/foo.md']
@@ -1509,17 +1539,17 @@ contradictions:
                 "# Ref\n\nSee [Foo](@wiki/concepts/foo.md), \
                  [Same](concepts/foo.md), and `@wiki/concepts/foo.md`.\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
         assert!(
             result.updated_refs.contains(&"concepts/ref.md".to_string()),
             "referencer should be updated: {:?}",
             result.updated_refs
         );
 
-        let text = read_file(&ref_path);
-        let document = PageDocument::parse(&text).expect("valid document");
+        let text = read_file(&ref_path)?;
+        let document = PageDocument::parse(&text)?;
         assert_eq!(
             document.metadata.sources,
             Some(vec!["@wiki/concepts/bar.md".to_string()])
@@ -1558,31 +1588,37 @@ contradictions:
         );
         assert!(!text.contains("concepts/foo.md"), "{text}");
 
-        let moved = read_file(&wiki_root.join(new_rel));
+        let moved = read_file(&wiki_root.join(new_rel))?;
         assert!(
             moved.contains("- [Ref](concepts/ref.md)"),
             "the rewritten reference still feeds the backlinks rebuild:\n{moved}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_move_keeps_explicit_reference_of_another_bundle() {
-        let wiki_root = wiki_root("explicit_other_bundle");
+    fn test_move_keeps_explicit_reference_of_another_bundle()
+    -> ztest::TestResult {
+        let wiki_root = wiki_root("explicit_other_bundle")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        write(
-            &wiki_root.join("vendor/bundle.toml"),
+        w(
+            wiki_root.join("vendor/bundle.toml"),
             "[package]\nname = \"vendor\"\nversion = \"0.1.0\"\n\n\
              [export]\ninclude = [\"**/*.md\"]\n",
-        );
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        )?;
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
         let vendor_page = make_page(
             &wiki_root,
             "vendor/concepts/foo.md",
             &fm_page("Vendor Foo", "concept", "", "# Vendor Foo"),
-        );
-        let vendor_before = read_file(&vendor_page);
+        )?;
+        let vendor_before = read_file(&vendor_page)?;
 
         let ref_path = make_page(
             &wiki_root,
@@ -1594,11 +1630,11 @@ contradictions:
                 "# Ref\n\nSee [Mine](@wiki/concepts/foo.md) and \
                  [Vendor](@vendor/concepts/foo.md).\n",
             ),
-        );
+        )?;
 
-        execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let text = read_file(&ref_path);
+        let text = read_file(&ref_path)?;
         assert!(
             text.contains("](@wiki/concepts/bar.md)"),
             "own bundle reference should be updated:\n{text}"
@@ -1609,22 +1645,26 @@ contradictions:
         );
         assert!(!text.contains("](@wiki/concepts/foo.md)"), "{text}");
         assert_eq!(
-            read_file(&vendor_page),
+            read_file(&vendor_page)?,
             vendor_before,
             "an installed bundle page stays read-only"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_move_rewrites_adjacent_same_token_on_one_line() {
-        let wiki_root = wiki_root("adjacent_tokens");
+    fn test_move_rewrites_adjacent_same_token_on_one_line() -> ztest::TestResult
+    {
+        let wiki_root = wiki_root("adjacent_tokens")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // Two identical tokens separated by a single comma within one
-        // line — the second must be rewritten too.
         make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -1634,16 +1674,16 @@ contradictions:
                 "sources: [concepts/foo.md,concepts/foo.md]\n",
                 "# Ref\n",
             ),
-        );
+        )?;
 
-        let result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        let result = execute_move(&wiki_root, old_rel, new_rel)?;
         assert!(
             result.updated_refs.contains(&"concepts/ref.md".to_string()),
             "referencer should be updated: {:?}",
             result.updated_refs
         );
 
-        let content = read_file(&wiki_root.join("concepts/ref.md"));
+        let content = read_file(&wiki_root.join("concepts/ref.md"))?;
         assert_eq!(
             content.matches("concepts/bar.md").count(),
             2,
@@ -1653,25 +1693,23 @@ contradictions:
             !content.contains("concepts/foo.md"),
             "no old token should remain:\n{content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_move_across_bundles_keeps_the_page_and_its_references() {
-        // The page belongs to the nested bundle `core`.  A target outside
-        // that bundle has no reference form, so the move fails before the
-        // rename: the page stays, the target never appears and every
-        // reference keeps its text.
-        let wiki_root = wiki_root("move_across_bundles");
-        write(
-            &wiki_root.join("core/bundle.toml"),
+    fn test_move_across_bundles_keeps_the_page_and_its_references()
+    -> ztest::TestResult {
+        let wiki_root = wiki_root("move_across_bundles")?;
+        w(
+            wiki_root.join("core/bundle.toml"),
             "[package]\nname = \"core\"\nversion = \"0.1.0\"\n\n\
              [export]\ninclude = [\"**/*.md\"]\n",
-        );
+        )?;
         make_page(
             &wiki_root,
             "core/concepts/foo.md",
             &fm_page("Foo", "concept", "", "# Foo"),
-        );
+        )?;
         let ref_path = make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -1681,12 +1719,14 @@ contradictions:
                 "",
                 "# Ref\n\nSee [Foo](@core/concepts/foo.md).\n",
             ),
-        );
-        let ref_before = read_file(&ref_path);
+        )?;
+        let ref_before = read_file(&ref_path)?;
 
-        let error =
+        let Err(error) =
             execute_move(&wiki_root, "core/concepts/foo.md", "concepts/bar.md")
-                .expect_err("a cross-bundle target must fail");
+        else {
+            return Err("a cross-bundle target must fail".into());
+        };
         assert!(error.contains("@core"), "{error}");
         assert!(
             wiki_root.join("core/concepts/foo.md").exists(),
@@ -1697,22 +1737,25 @@ contradictions:
             "the rejected target never appears"
         );
         assert_eq!(
-            read_file(&ref_path),
+            read_file(&ref_path)?,
             ref_before,
             "the reference keeps its text"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_move_leaves_body_path_string_untouched() {
-        let wiki_root = wiki_root("body_path_string");
+    fn test_move_leaves_body_path_string_untouched() -> ztest::TestResult {
+        let wiki_root = wiki_root("body_path_string")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
-        // The body contains a `path: <old>` string shaped like a frontmatter
-        // path field, plus a real inline link so the page is discovered.
         make_page(
             &wiki_root,
             "concepts/ref.md",
@@ -1722,11 +1765,11 @@ contradictions:
                 "",
                 "See [Foo](concepts/foo.md).\n\npath: concepts/foo.md\n",
             ),
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let content = read_file(&wiki_root.join("concepts/ref.md"));
+        let content = read_file(&wiki_root.join("concepts/ref.md"))?;
         assert!(
             content.contains("](concepts/bar.md)"),
             "inline link should be rewritten:\n{content}"
@@ -1739,6 +1782,7 @@ contradictions:
             !content.contains("path: concepts/bar.md"),
             "body path string must not become the new path:\n{content}"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1746,12 +1790,11 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_move_rebuilds_backlinks_immediately() {
-        let wiki_root = wiki_root("backlinks_rebuild");
+    fn test_move_rebuilds_backlinks_immediately() -> ztest::TestResult {
+        let wiki_root = wiki_root("backlinks_rebuild")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        // foo links to target, so target's Backlinks section lists foo.
         make_page(
             &wiki_root,
             old_rel,
@@ -1761,9 +1804,8 @@ contradictions:
                 "",
                 "# Foo\n\nSee [Target](concepts/target.md).\n",
             ),
-        );
+        )?;
 
-        // target already carries a (now stale) Backlinks section.
         make_page(
             &wiki_root,
             "concepts/target.md",
@@ -1773,11 +1815,11 @@ contradictions:
                 "",
                 "# Target\n\n## Backlinks\n\n> 此节由 zwiki 自动维护，请勿手动编辑。\n\n- [Foo](concepts/foo.md)\n",
             ),
-        );
+        )?;
 
-        let _result = execute_move(&wiki_root, old_rel, new_rel).unwrap();
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let content = read_file(&wiki_root.join("concepts/target.md"));
+        let content = read_file(&wiki_root.join("concepts/target.md"))?;
         assert!(
             content.contains("- [Foo](concepts/bar.md)"),
             "Backlinks should be rebuilt to the new path:\n{content}"
@@ -1786,6 +1828,7 @@ contradictions:
             !content.contains("concepts/foo.md"),
             "stale Backlinks reference must be gone:\n{content}"
         );
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1793,22 +1836,25 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_rewrite_rejects_invalid_document() {
-        let wiki_root = wiki_root("invalid_document");
-        let path = write(
-            &wiki_root.join("concepts/ref.md"),
+    fn test_rewrite_rejects_invalid_document() -> ztest::TestResult {
+        let wiki_root = wiki_root("invalid_document")?;
+        let path = make_page(
+            &wiki_root,
+            "concepts/ref.md",
             "---\ntitle: Ref\n---\n\nSee [Foo](concepts/foo.md).\n",
-        );
-        let before = read_file(&path);
+        )?;
+        let before = read_file(&path)?;
 
-        let error = rewrite_page_references(
+        let Err(error) = rewrite_page_references(
             &path,
-            &bare_form("concepts/foo.md", "concepts/bar.md"),
-        )
-        .expect_err("page without required fields");
+            &bare_form("concepts/foo.md", "concepts/bar.md")?,
+        ) else {
+            return Err("page without required fields must fail".into());
+        };
 
         assert!(error.contains("缺少必需字段"), "unexpected error: {error}");
-        assert_eq!(read_file(&path), before);
+        assert_eq!(read_file(&path)?, before);
+        Ok(())
     }
 
     // -------------------------------------------------------------------
@@ -1816,12 +1862,16 @@ contradictions:
     // -------------------------------------------------------------------
 
     #[test]
-    fn test_move_updates_all_typed_path_fields() {
-        let wiki_root = wiki_root("typed_path_fields");
+    fn test_move_updates_all_typed_path_fields() -> ztest::TestResult {
+        let wiki_root = wiki_root("typed_path_fields")?;
         let old_rel = "concepts/foo.md";
         let new_rel = "concepts/bar.md";
 
-        make_page(&wiki_root, old_rel, &fm_page("Foo", "concept", "", "# Foo"));
+        make_page(
+            &wiki_root,
+            old_rel,
+            &fm_page("Foo", "concept", "", "# Foo"),
+        )?;
 
         let ref_fm = "\
 sources: [concepts/foo.md]
@@ -1848,12 +1898,12 @@ owner: team-a
                 ref_fm,
                 "# Ref\n\nSee [Foo](concepts/foo.md).\n",
             ),
-        );
+        )?;
 
-        execute_move(&wiki_root, old_rel, new_rel).expect("move");
+        execute_move(&wiki_root, old_rel, new_rel)?;
 
-        let text = read_file(&ref_path);
-        let document = PageDocument::parse(&text).expect("valid document");
+        let text = read_file(&ref_path)?;
+        let document = PageDocument::parse(&text)?;
         assert_eq!(
             document.metadata.sources,
             Some(vec!["concepts/bar.md".to_string()])
@@ -1891,10 +1941,12 @@ owner: team-a
             "# Ref\n\nSee [Foo](concepts/bar.md)."
         );
         assert!(!text.contains("concepts/foo.md"), "{text}");
+        Ok(())
     }
 
     #[test]
-    fn test_rewrite_document_leaves_backlinks_for_rebuild() {
+    fn test_rewrite_document_leaves_backlinks_for_rebuild() -> ztest::TestResult
+    {
         let text = concat!(
             "---\n",
             "title: Ref\n",
@@ -1913,15 +1965,16 @@ owner: team-a
             "\n",
             "- [Foo](concepts/foo.md)\n",
         );
-        let mut document = PageDocument::parse(text).expect("valid document");
+        let mut document = PageDocument::parse(text)?;
 
         let changed = rewrite_document_references(
             &mut document,
-            &bare_form("concepts/foo.md", "concepts/bar.md"),
+            &bare_form("concepts/foo.md", "concepts/bar.md")?,
         );
 
         assert!(!changed, "backlinks must not count as author content");
         assert_eq!(document.body.author(), "# Ref\n\nAuthor text.");
         assert_eq!(document.body.backlinks(), Some("- [Foo](concepts/foo.md)"));
+        Ok(())
     }
 }

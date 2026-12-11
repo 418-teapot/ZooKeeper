@@ -283,6 +283,7 @@ fn collect_metas_with(
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+    use ztest::TestResult;
 
     #[cfg(feature = "db-helpers")]
     use rusqlite::Connection;
@@ -298,20 +299,29 @@ mod tests {
     // ── fixtures ──────────────────────────────────────────────────────
 
     /// Assert an open miss reports the expected id and tried hosts.
-    fn assert_not_found(err: ResolveError, id: &str, tried: &[&str]) {
+    fn assert_not_found(
+        err: ResolveError,
+        id: &str,
+        tried: &[&str],
+    ) -> TestResult {
         match err {
             ResolveError::NotFound { id: err_id, tried_hosts } => {
                 assert_eq!(err_id, id);
                 let expected: Vec<String> =
                     tried.iter().map(|h| (*h).to_string()).collect();
                 assert_eq!(tried_hosts, expected);
+                Ok(())
             }
-            other => panic!("expected NotFound, got {other:?}"),
+            other => Err(format!("expected NotFound, got {other:?}").into()),
         }
     }
 
     /// Assert an ambiguous prefix error carries every expected match id.
-    fn assert_ambiguous(err: ResolveError, prefix: &str, wants: &[&str]) {
+    fn assert_ambiguous(
+        err: ResolveError,
+        prefix: &str,
+        wants: &[&str],
+    ) -> TestResult {
         match err {
             ResolveError::Ambiguous { prefix: p, matches } => {
                 assert_eq!(p, prefix);
@@ -321,8 +331,9 @@ mod tests {
                         "missing {want:?} in {matches:?}"
                     );
                 }
+                Ok(())
             }
-            other => panic!("expected Ambiguous, got {other:?}"),
+            other => Err(format!("expected Ambiguous, got {other:?}").into()),
         }
     }
 
@@ -332,13 +343,13 @@ mod tests {
     fn pi_fixture(
         tag: &str,
         sessions: &[(&str, i64, Option<&str>)],
-    ) -> PathBuf {
-        let dir = ztest::temp_dir(&format!("zutil-resolve-pi-{tag}"));
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let dir = ztest::temp_dir(&format!("zutil-resolve-pi-{tag}"))?;
         let root = dir.join("sessions");
-        std::fs::create_dir_all(&root).expect("create pi sessions dir");
+        std::fs::create_dir_all(&root)?;
         for (i, (id, started_at, text)) in sessions.iter().enumerate() {
             let cwd = root.join(format!("dir-{i}"));
-            std::fs::create_dir_all(&cwd).expect("create pi cwd dir");
+            std::fs::create_dir_all(&cwd)?;
             let mut lines = vec![format!(
                 r#"{{"type":"session","version":3,"id":"{id}","timestamp":"{}","cwd":"/w"}}"#,
                 crate::epoch_ms_to_iso(*started_at)
@@ -349,10 +360,9 @@ mod tests {
                     crate::epoch_ms_to_iso(*started_at + 1)
                 ));
             }
-            std::fs::write(cwd.join(format!("{i}.jsonl")), lines.join("\n"))
-                .expect("write pi session file");
+            std::fs::write(cwd.join(format!("{i}.jsonl")), lines.join("\n"))?;
         }
-        dir
+        Ok(dir)
     }
 
     /// Build a temp dir holding `opencode.db` with one `session` row per
@@ -362,22 +372,20 @@ mod tests {
     fn oc_fixture(
         tag: &str,
         sessions: &[(&str, i64, Option<&str>)],
-    ) -> PathBuf {
-        let dir = ztest::temp_dir(&format!("zutil-resolve-oc-{tag}"));
-        let conn =
-            Connection::open(dir.join("opencode.db")).expect("open oc db");
-        create_common_tables(&conn);
-        create_part_table(&conn);
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let dir = ztest::temp_dir(&format!("zutil-resolve-oc-{tag}"))?;
+        let conn = Connection::open(dir.join("opencode.db"))?;
+        create_common_tables(&conn)?;
+        create_part_table(&conn)?;
         for (id, started_at, title) in sessions {
             conn.execute(
                 "INSERT INTO session (id, title, directory, time_created) \
                  VALUES (?1, ?2, ?3, ?4)",
                 rusqlite::params![id, title, "/w", started_at],
-            )
-            .expect("insert oc session");
+            )?;
         }
-        conn.close().expect("close oc db");
-        dir
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(dir)
     }
 
     /// Provider list shaped like the production one — `OpenCode` first,
@@ -464,177 +472,188 @@ mod tests {
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_ses_id_only_tries_opencode() {
+    fn open_ses_id_only_tries_opencode() -> TestResult {
         let oc = oc_fixture(
             "fast-oc-hit",
             &[("ses_resolve_001", 1_000, Some("oc"))],
-        );
+        )?;
         let pi = pi_fixture(
             "fast-oc-hit",
             &[("ses_resolve_001", 2_000, Some("pi"))],
-        );
+        )?;
         let list = fixture_providers(&oc, &pi);
 
         let (host, session) =
-            open_with(&list, HostFilter::Auto, "ses_resolve_001")
-                .expect("ses_ id must open");
+            open_with(&list, HostFilter::Auto, "ses_resolve_001")?;
         assert_eq!(host, Host::OpenCode);
         assert_eq!(session.meta.id, "ses_resolve_001");
         assert_eq!(session.meta.started_at, 1_000);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_ses_id_missing_in_opencode_does_not_fall_back_to_pi() {
+    fn open_ses_id_missing_in_opencode_does_not_fall_back_to_pi() -> TestResult
+    {
         let oc = oc_fixture(
             "fast-oc-miss",
             &[("ses_resolve_001", 1_000, Some("oc"))],
-        );
+        )?;
         // The id is shaped like opencode but lives only in pi: the shape
         // fast path must not double-probe.
         let pi = pi_fixture(
             "fast-oc-miss",
             &[("ses_only_in_pi", 2_000, Some("pi"))],
-        );
+        )?;
         let list = fixture_providers(&oc, &pi);
 
         let err = open_with(&list, HostFilter::Auto, "ses_only_in_pi")
-            .expect_err("shape fast path must not double-probe");
-        assert_not_found(err, "ses_only_in_pi", &["opencode"]);
+            .err()
+            .ok_or("shape fast path must not double-probe")?;
+        assert_not_found(err, "ses_only_in_pi", &["opencode"])?;
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_uuid_id_only_tries_pi() {
+    fn open_uuid_id_only_tries_pi() -> TestResult {
         let uuid = "01a04bc0-fa14-76d5-95ec-a8d5ee80f706";
         // The same UUID exists in the opencode store too — pi must still
         // win because the shape fast path never consults opencode.
-        let oc = oc_fixture("fast-uuid-hit", &[(uuid, 1_000, Some("oc"))]);
-        let pi = pi_fixture("fast-uuid-hit", &[(uuid, 2_000, Some("pi"))]);
+        let oc = oc_fixture("fast-uuid-hit", &[(uuid, 1_000, Some("oc"))])?;
+        let pi = pi_fixture("fast-uuid-hit", &[(uuid, 2_000, Some("pi"))])?;
         let list = fixture_providers(&oc, &pi);
 
-        let (host, session) =
-            open_with(&list, HostFilter::Auto, uuid).expect("uuid must open");
+        let (host, session) = open_with(&list, HostFilter::Auto, uuid)?;
         assert_eq!(host, Host::Pi);
         assert_eq!(session.meta.started_at, 2_000);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_uuid_id_missing_in_pi_does_not_fall_back_to_opencode() {
+    fn open_uuid_id_missing_in_pi_does_not_fall_back_to_opencode() -> TestResult
+    {
         let uuid = "01a04bc0-fa14-76d5-95ec-a8d5ee80f706";
         // The UUID lives only in the opencode store; the shape fast path
         // still reports NotFound because pi alone is consulted.
-        let oc = oc_fixture("fast-uuid-miss", &[(uuid, 1_000, Some("oc"))]);
-        let pi = pi_fixture("fast-uuid-miss", &[]);
+        let oc = oc_fixture("fast-uuid-miss", &[(uuid, 1_000, Some("oc"))])?;
+        let pi = pi_fixture("fast-uuid-miss", &[])?;
         let list = fixture_providers(&oc, &pi);
 
         let err = open_with(&list, HostFilter::Auto, uuid)
-            .expect_err("uuid fast path must not double-probe");
-        assert_not_found(err, uuid, &["pi"]);
+            .err()
+            .ok_or("uuid fast path must not double-probe")?;
+        assert_not_found(err, uuid, &["pi"])?;
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     // ── open double-probe (Unknown shape) ────────────────────────────
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_unknown_id_probes_both_and_pi_hits() {
-        let oc = oc_fixture("probe", &[("ses_resolve_001", 1_000, None)]);
-        let pi = pi_fixture("probe", &[("shared-probe-9", 2_000, Some("hi"))]);
+    fn open_unknown_id_probes_both_and_pi_hits() -> TestResult {
+        let oc = oc_fixture("probe", &[("ses_resolve_001", 1_000, None)])?;
+        let pi = pi_fixture("probe", &[("shared-probe-9", 2_000, Some("hi"))])?;
         let list = fixture_providers(&oc, &pi);
 
         let (host, session) =
-            open_with(&list, HostFilter::Auto, "shared-probe-9")
-                .expect("unknown shape must probe pi after opencode misses");
+            open_with(&list, HostFilter::Auto, "shared-probe-9")?;
         assert_eq!(host, Host::Pi);
         assert_eq!(session.meta.id, "shared-probe-9");
         assert_eq!(session.meta.started_at, 2_000);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_unknown_id_probes_both_and_opencode_wins_first() {
-        let oc = oc_fixture("order", &[("shared-winner", 1_000, Some("oc"))]);
-        let pi = pi_fixture("order", &[("shared-winner", 2_000, Some("pi"))]);
+    fn open_unknown_id_probes_both_and_opencode_wins_first() -> TestResult {
+        let oc = oc_fixture("order", &[("shared-winner", 1_000, Some("oc"))])?;
+        let pi = pi_fixture("order", &[("shared-winner", 2_000, Some("pi"))])?;
         let list = fixture_providers(&oc, &pi);
 
         let (host, session) =
-            open_with(&list, HostFilter::Auto, "shared-winner")
-                .expect("both hosts match; opencode must win");
+            open_with(&list, HostFilter::Auto, "shared-winner")?;
         assert_eq!(host, Host::OpenCode);
         assert_eq!(session.meta.started_at, 1_000);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_unknown_id_both_miss_reports_tried_hosts() {
-        let oc = oc_fixture("miss", &[("ses_resolve_001", 1_000, None)]);
+    fn open_unknown_id_both_miss_reports_tried_hosts() -> TestResult {
+        let oc = oc_fixture("miss", &[("ses_resolve_001", 1_000, None)])?;
         let pi = pi_fixture(
             "miss",
             &[("01a04bc0-fa14-76d5-95ec-a8d5ee80f706", 2_000, None)],
-        );
+        )?;
         let list = fixture_providers(&oc, &pi);
 
         let err = open_with(&list, HostFilter::Auto, "zzz-nope")
-            .expect_err("no host can match");
-        assert_not_found(err, "zzz-nope", &["opencode", "pi"]);
+            .err()
+            .ok_or("no host can match")?;
+        assert_not_found(err, "zzz-nope", &["opencode", "pi"])?;
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(not(feature = "db-helpers"))]
     #[test]
-    fn open_unknown_id_miss_reports_pi_only() {
+    fn open_unknown_id_miss_reports_pi_only() -> TestResult {
         let pi = pi_fixture(
             "miss",
             &[("01a04bc0-fa14-76d5-95ec-a8d5ee80f706", 2_000, None)],
-        );
+        )?;
         let list = fixture_providers(&pi);
 
         let err = open_with(&list, HostFilter::Auto, "zzz-nope")
-            .expect_err("no host can match");
-        assert_not_found(err, "zzz-nope", &["pi"]);
+            .err()
+            .ok_or("no host can match")?;
+        assert_not_found(err, "zzz-nope", &["pi"])?;
 
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     // ── Only filter ─────────────────────────────────────────────────
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_only_pi_ignores_opencode_shaped_ids() {
-        let oc = oc_fixture("only", &[("ses_resolve_001", 1_000, None)]);
+    fn open_only_pi_ignores_opencode_shaped_ids() -> TestResult {
+        let oc = oc_fixture("only", &[("ses_resolve_001", 1_000, None)])?;
         let pi = pi_fixture(
             "only",
             &[("01a04bc0-fa14-76d5-95ec-a8d5ee80f706", 2_000, None)],
-        );
+        )?;
         let list = fixture_providers(&oc, &pi);
 
         // ses_ id exists only in opencode; Only(Pi) must still miss and
         // report just pi as tried.
         let err =
             open_with(&list, HostFilter::Only(Host::Pi), "ses_resolve_001")
-                .expect_err("Only(Pi) must not consult opencode");
-        assert_not_found(err, "ses_resolve_001", &["pi"]);
+                .err()
+                .ok_or("Only(Pi) must not consult opencode")?;
+        assert_not_found(err, "ses_resolve_001", &["pi"])?;
 
         // The UUID id exists only in pi; Only(OpenCode) must miss it.
         let err = open_with(
@@ -642,25 +661,27 @@ mod tests {
             HostFilter::Only(Host::OpenCode),
             "01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
         )
-        .expect_err("Only(OpenCode) must not consult pi");
+        .err()
+        .ok_or("Only(OpenCode) must not consult pi")?;
         assert_not_found(
             err,
             "01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
             &["opencode"],
-        );
+        )?;
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[test]
-    fn open_only_pi_opens_pi_sessions() {
+    fn open_only_pi_opens_pi_sessions() -> TestResult {
         let pi = pi_fixture(
             "onlypi",
             &[("01a04bc0-fa14-76d5-95ec-a8d5ee80f706", 2_000, Some("hi"))],
-        );
+        )?;
         #[cfg(feature = "db-helpers")]
-        let oc = oc_fixture("onlypi", &[]);
+        let oc = oc_fixture("onlypi", &[])?;
         #[cfg(feature = "db-helpers")]
         let list = fixture_providers(&oc, &pi);
         #[cfg(not(feature = "db-helpers"))]
@@ -670,51 +691,53 @@ mod tests {
             &list,
             HostFilter::Only(Host::Pi),
             "01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
-        )
-        .expect("Only(Pi) must open a pi session");
+        )?;
         assert_eq!(host, Host::Pi);
         assert_eq!(session.meta.id, "01a04bc0-fa14-76d5-95ec-a8d5ee80f706");
 
         #[cfg(feature = "db-helpers")]
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     // ── ambiguous prefix passthrough ────────────────────────────────
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_opencode_ambiguous_prefix_passthrough() {
+    fn open_opencode_ambiguous_prefix_passthrough() -> TestResult {
         let oc = oc_fixture(
             "amb-oc",
             &[("ses_resolve_a", 1_000, None), ("ses_resolve_b", 2_000, None)],
-        );
-        let pi = pi_fixture("amb-oc", &[]);
+        )?;
+        let pi = pi_fixture("amb-oc", &[])?;
         let list = fixture_providers(&oc, &pi);
 
         let err = open_with(&list, HostFilter::Auto, "ses_resolve")
-            .expect_err("ambiguous opencode prefix must surface");
+            .err()
+            .ok_or("ambiguous opencode prefix must surface")?;
         assert_ambiguous(
             err,
             "ses_resolve",
             &["ses_resolve_a", "ses_resolve_b"],
-        );
+        )?;
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[test]
-    fn open_pi_ambiguous_prefix_passthrough() {
+    fn open_pi_ambiguous_prefix_passthrough() -> TestResult {
         let pi = pi_fixture(
             "amb-pi",
             &[
                 ("01a04bc0-fa14-76d5-95ec-a8d5ee80f706", 1_000, None),
                 ("01a04bc0-fa14-76d5-95ec-b9e6f11a2233", 2_000, None),
             ],
-        );
+        )?;
         #[cfg(feature = "db-helpers")]
-        let oc = oc_fixture("amb-pi", &[]);
+        let oc = oc_fixture("amb-pi", &[])?;
         #[cfg(feature = "db-helpers")]
         let list = fixture_providers(&oc, &pi);
         #[cfg(not(feature = "db-helpers"))]
@@ -724,7 +747,8 @@ mod tests {
         // straight through to the caller rather than become a miss.
         let err =
             open_with(&list, HostFilter::Auto, "01a04bc0-fa14-76d5-95ec-")
-                .expect_err("ambiguous pi prefix must surface");
+                .err()
+                .ok_or("ambiguous pi prefix must surface")?;
         assert_ambiguous(
             err,
             "01a04bc0-fa14-76d5-95ec-",
@@ -732,23 +756,25 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
                 "01a04bc0-fa14-76d5-95ec-b9e6f11a2233",
             ],
-        );
+        )?;
 
         #[cfg(feature = "db-helpers")]
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     /// Build a temp dir holding `opencode.db` with one session that carries
     /// a message id `msg-oc-1`. Returns the dir; the caller removes it
     /// after the test.
     #[cfg(feature = "db-helpers")]
-    fn oc_message_fixture(tag: &str) -> PathBuf {
-        let dir = ztest::temp_dir(&format!("zutil-resolve-find-{tag}"));
-        let conn =
-            Connection::open(dir.join("opencode.db")).expect("open oc db");
-        create_common_tables(&conn);
-        create_part_table(&conn);
+    fn oc_message_fixture(
+        tag: &str,
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let dir = ztest::temp_dir(&format!("zutil-resolve-find-{tag}"))?;
+        let conn = Connection::open(dir.join("opencode.db"))?;
+        create_common_tables(&conn)?;
+        create_part_table(&conn)?;
         conn.execute(
             "INSERT INTO session (id, parent_id, directory, title, \
              time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -760,8 +786,7 @@ mod tests {
                 100_i64,
                 200_i64,
             ],
-        )
-        .expect("insert session");
+        )?;
         conn.execute(
             "INSERT INTO message (id, session_id, time_created, data) \
              VALUES (?1, ?2, ?3, ?4)",
@@ -771,8 +796,7 @@ mod tests {
                 101_i64,
                 r#"{"role":"user","agent":"beaver"}"#
             ],
-        )
-        .expect("insert message");
+        )?;
         conn.execute(
             "INSERT INTO part (id, message_id, session_id, time_created, \
              time_updated, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -784,35 +808,33 @@ mod tests {
                 102_i64,
                 r#"{"type":"text","text":"find me too"}"#
             ],
-        )
-        .expect("insert part");
-        conn.close().expect("close oc db");
-        dir
+        )?;
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(dir)
     }
 
     // ── search / list merge ─────────────────────────────────────────
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn search_merges_and_sorts_across_hosts() {
+    fn search_merges_and_sorts_across_hosts() -> TestResult {
         let oc = oc_fixture(
             "search",
             &[
                 ("oc-10", 100, Some("aardvark alpha")),
                 ("oc-30", 300, Some("aardvark gamma")),
             ],
-        );
+        )?;
         let pi = pi_fixture(
             "search",
             &[
                 ("pi-10", 100, Some("aardvark beta")),
                 ("pi-20", 200, Some("aardvark delta")),
             ],
-        );
+        )?;
         let list = fixture_providers(&oc, &pi);
 
-        let hits = collect_metas_with(&list, |p| p.search("aardvark"))
-            .expect("search ok");
+        let hits = collect_metas_with(&list, |p| p.search("aardvark"))?;
         let ids: Vec<(&str, &str)> =
             hits.iter().map(|(h, m)| (h.name(), m.id.as_str())).collect();
         assert_eq!(
@@ -827,24 +849,24 @@ mod tests {
         );
 
         // A query hitting neither host contributes nothing.
-        let hits = collect_metas_with(&list, |p| p.search("zzz-nowhere"))
-            .expect("search ok");
+        let hits = collect_metas_with(&list, |p| p.search("zzz-nowhere"))?;
         assert_eq!(hits, [] as [(Host, SessionMeta); 0]);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn list_merges_and_sorts_across_hosts() {
+    fn list_merges_and_sorts_across_hosts() -> TestResult {
         let oc =
-            oc_fixture("list", &[("oc-10", 100, None), ("oc-30", 300, None)]);
+            oc_fixture("list", &[("oc-10", 100, None), ("oc-30", 300, None)])?;
         let pi =
-            pi_fixture("list", &[("pi-10", 100, None), ("pi-20", 200, None)]);
+            pi_fixture("list", &[("pi-10", 100, None), ("pi-20", 200, None)])?;
         let list = fixture_providers(&oc, &pi);
 
-        let metas = collect_metas_with(&list, |p| p.list()).expect("list ok");
+        let metas = collect_metas_with(&list, |p| p.list())?;
         let ids: Vec<(&str, &str)> =
             metas.iter().map(|(h, m)| (h.name(), m.id.as_str())).collect();
         assert_eq!(
@@ -860,45 +882,45 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     #[test]
-    fn search_empty_query_returns_empty() {
-        let pi = pi_fixture("emptyq", &[("pi-one", 100, Some("text here"))]);
+    fn search_empty_query_returns_empty() -> TestResult {
+        let pi = pi_fixture("emptyq", &[("pi-one", 100, Some("text here"))])?;
         #[cfg(feature = "db-helpers")]
-        let oc = oc_fixture("emptyq", &[]);
+        let oc = oc_fixture("emptyq", &[])?;
         #[cfg(feature = "db-helpers")]
         let list = fixture_providers(&oc, &pi);
         #[cfg(not(feature = "db-helpers"))]
         let list = fixture_providers(&pi);
 
-        let hits =
-            collect_metas_with(&list, |p| p.search("")).expect("search ok");
+        let hits = collect_metas_with(&list, |p| p.search(""))?;
         assert_eq!(hits, [] as [(Host, SessionMeta); 0]);
 
         #[cfg(feature = "db-helpers")]
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 
     // ── find-events merge ────────────────────────────────────────────
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn find_events_merges_and_tags_across_hosts() {
-        let oc = oc_message_fixture("merged");
+    fn find_events_merges_and_tags_across_hosts() -> TestResult {
+        let oc = oc_message_fixture("merged")?;
         let pi = pi_fixture(
             "merged",
             &[("01a04bc0-fa14-76d5-95ec-a8d5ee80f706", 100, Some("pi hello"))],
-        );
+        )?;
         let list = fixture_providers(&oc, &pi);
 
         let hits = find_events_with(
             &list,
             &["msg-oc".to_string(), "m0".to_string()],
             10,
-        )
-        .expect("find events ok");
+        )?;
         assert_eq!(hits.len(), 2, "both hosts contribute a hit");
 
         let (host0, meta0, ev0) = &hits[0];
@@ -922,11 +944,11 @@ mod tests {
         ));
 
         // A prefix matching neither host contributes nothing.
-        let hits = find_events_with(&list, &["zzz-nope".to_string()], 10)
-            .expect("find events ok");
+        let hits = find_events_with(&list, &["zzz-nope".to_string()], 10)?;
         assert_eq!(hits, [] as [(Host, SessionMeta, Vec<SessionEvent>); 0]);
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        Ok(())
     }
 }

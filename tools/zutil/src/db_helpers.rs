@@ -264,10 +264,6 @@ pub struct AmbiguousPrefix {
 /// # Errors
 ///
 /// Returns [`AmbiguousPrefix`] when the prefix matches multiple sessions.
-///
-/// # Panics
-///
-/// Panics if SQL preparation fails (indicates schema drift — developer error).
 pub fn resolve_session_id(
     prefix: &str,
     target: &DbTarget,
@@ -283,13 +279,16 @@ pub fn resolve_session_id(
 
     // 1. Try exact match. `DISTINCT` dedups rows when the same session
     // ID exists in several databases' merged view.
-    let mut stmt = conn
-        .prepare("SELECT DISTINCT id FROM session WHERE id = ?")
-        .expect("SQL prepare failed");
-    let exact: Option<String> = stmt
-        .query_map(params![prefix], |row| row.get("id"))
-        .expect("SQL query failed")
-        .find_map(std::result::Result::ok);
+    let Ok(mut stmt) =
+        conn.prepare("SELECT DISTINCT id FROM session WHERE id = ?")
+    else {
+        return Ok(None);
+    };
+    let Ok(mut rows) = stmt.query_map(params![prefix], |row| row.get("id"))
+    else {
+        return Ok(None);
+    };
+    let exact: Option<String> = rows.find_map(std::result::Result::ok);
 
     if let Some(id) = exact {
         return Ok(Some(id));
@@ -297,14 +296,18 @@ pub fn resolve_session_id(
 
     // 2. Fall back to LIKE prefix match
     let pattern = format!("{prefix}%");
-    let mut like_stmt = conn
-        .prepare("SELECT id FROM session WHERE id LIKE ?")
-        .expect("SQL prepare failed");
-    let matches: Vec<String> = like_stmt
-        .query_map(params![pattern], |row| row.get("id"))
-        .expect("SQL query failed")
-        .filter_map(std::result::Result::ok)
-        .collect();
+    let Ok(mut like_stmt) =
+        conn.prepare("SELECT id FROM session WHERE id LIKE ?")
+    else {
+        return Ok(None);
+    };
+    let Ok(like_rows) =
+        like_stmt.query_map(params![pattern], |row| row.get("id"))
+    else {
+        return Ok(None);
+    };
+    let matches: Vec<String> =
+        like_rows.filter_map(std::result::Result::ok).collect();
 
     match matches.len() {
         0 => Ok(None),
@@ -317,11 +320,8 @@ pub fn resolve_session_id(
 ///
 /// Handles string columns, JSON model parsing, epoch-ms-to-ISO timestamps,
 /// and numeric columns.
-///
-/// # Errors
-///
-/// Returns `rusqlite::Error` if any column cannot be retrieved from the row.
-pub fn row_to_session_value(row: &rusqlite::Row) -> Value {
+#[must_use]
+pub fn row_to_session_value(row: &rusqlite::Row<'_>) -> Value {
     let mut m = Map::new();
 
     // Simple string columns — gracefully return Null if column missing
@@ -411,14 +411,15 @@ mod tests {
     use super::*;
     use crate::test_db;
     use std::fs;
+    use ztest::TestResult;
 
     /// Helper: create a `SQLite` database with session fixtures inside a
     /// fresh temp directory. Returns the file path. Caller should delete
     /// it after the test.
-    fn create_test_db() -> String {
-        let path = ztest::temp_dir("zutil-resolve-session").join("session.db");
+    fn create_test_db() -> Result<String, Box<dyn std::error::Error>> {
+        let path = ztest::temp_dir("zutil-resolve-session")?.join("session.db");
 
-        let conn = Connection::open(&path).expect("open test db");
+        let conn = Connection::open(&path)?;
         conn.execute_batch(
             "CREATE TABLE session (
                 id TEXT PRIMARY KEY,
@@ -437,65 +438,67 @@ mod tests {
                 tokens_cache_read REAL,
                 tokens_cache_write REAL
             );",
-        )
-        .expect("create session table");
+        )?;
 
         conn.execute(
             "INSERT INTO session (id) VALUES (?1)",
             rusqlite::params!["ses-abc123"],
-        )
-        .expect("insert ses-abc123");
+        )?;
 
         conn.execute(
             "INSERT INTO session (id) VALUES (?1)",
             rusqlite::params!["ses-def456"],
-        )
-        .expect("insert ses-def456");
+        )?;
 
         conn.execute(
             "INSERT INTO session (id) VALUES (?1)",
             rusqlite::params!["ses-abc789"],
-        )
-        .expect("insert ses-abc789");
+        )?;
 
-        conn.close().expect("close test db");
-        path.to_str().unwrap().to_string()
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(path.to_str().ok_or("non-utf8 db path")?.to_string())
     }
 
     /// Create a temp dir holding two `opencode*.db` fixtures. Returns the
     /// dir path; the caller removes it after the test.
-    fn create_two_db_dir_tmp(db1_ids: &[&str], db2_ids: &[&str]) -> String {
-        let dir = ztest::temp_dir("zutil-two-db");
-        test_db::create_two_db_dir(&dir, db1_ids, db2_ids);
-        dir.to_string_lossy().to_string()
+    fn create_two_db_dir_tmp(
+        db1_ids: &[&str],
+        db2_ids: &[&str],
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let dir = ztest::temp_dir("zutil-two-db")?;
+        test_db::create_two_db_dir(&dir, db1_ids, db2_ids)?;
+        Ok(dir.to_string_lossy().to_string())
     }
 
     #[test]
-    fn test_resolve_session_id_exact_match() {
-        let db_path = create_test_db();
+    fn test_resolve_session_id_exact_match() -> TestResult {
+        let db_path = create_test_db()?;
         let target = DbTarget::Path(db_path.clone());
         let result = resolve_session_id("ses-abc123", &target);
         assert_eq!(result, Ok(Some("ses-abc123".to_string())));
         let _ = fs::remove_file(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_id_prefix_unique() {
-        let db_path = create_test_db();
+    fn test_resolve_session_id_prefix_unique() -> TestResult {
+        let db_path = create_test_db()?;
         let target = DbTarget::Path(db_path.clone());
         // "ses-def" only matches ses-def456
         let result = resolve_session_id("ses-def", &target);
         assert_eq!(result, Ok(Some("ses-def456".to_string())));
         let _ = fs::remove_file(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_id_no_match() {
-        let db_path = create_test_db();
+    fn test_resolve_session_id_no_match() -> TestResult {
+        let db_path = create_test_db()?;
         let target = DbTarget::Path(db_path.clone());
         let result = resolve_session_id("nonexistent", &target);
         assert_eq!(result, Ok(None));
         let _ = fs::remove_file(&db_path);
+        Ok(())
     }
 
     #[test]
@@ -506,8 +509,8 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_session_id_prefix_case_sensitive() {
-        let db_path = create_test_db();
+    fn test_resolve_session_id_prefix_case_sensitive() -> TestResult {
+        let db_path = create_test_db()?;
         let target = DbTarget::Path(db_path.clone());
         // SQLite LIKE is case-insensitive by default for ASCII,
         // but exact match IS case-sensitive. This test verifies
@@ -520,27 +523,29 @@ mod tests {
         // "ses-abc123" since LIKE is case-insensitive for ASCII
         assert_eq!(result, Ok(Some("ses-abc123".to_string())));
         let _ = fs::remove_file(&db_path);
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_session_id_empty_string_returns_none() {
-        let db_path = create_test_db();
+    fn test_resolve_session_id_empty_string_returns_none() -> TestResult {
+        let db_path = create_test_db()?;
         let target = DbTarget::Path(db_path.clone());
         // Empty string would match ALL sessions with LIKE '%';
         // the guard at the top of resolve_session_id should return None.
         let result = resolve_session_id("", &target);
         assert_eq!(result, Ok(None));
         let _ = fs::remove_file(&db_path);
+        Ok(())
     }
 
     // ── Default aggregation across multiple databases ────────────────────
 
     #[test]
-    fn test_aggregate_resolve_finds_sessions_in_both_dbs() {
+    fn test_aggregate_resolve_finds_sessions_in_both_dbs() -> TestResult {
         let dir = create_two_db_dir_tmp(
             &["ses-abc123", "ses-def456", "ses-abc789"],
             &["ses-xyz001", "ses-xyz002"],
-        );
+        )?;
         let target = DbTarget::Aggregate(dir.clone());
 
         // A session living only in the second DB resolves through the
@@ -560,19 +565,21 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_cross_db_prefix_ambiguous() {
+    fn test_aggregate_cross_db_prefix_ambiguous() -> TestResult {
         // "ses-abc" appears in both DBs: abc123/abc789 (first), abc999 (second).
         let dir = create_two_db_dir_tmp(
             &["ses-abc123", "ses-def456", "ses-abc789"],
             &["ses-abc999", "ses-xyz001"],
-        );
+        )?;
         let target = DbTarget::Aggregate(dir.clone());
 
         let result = resolve_session_id("ses-abc", &target)
-            .expect_err("cross-DB prefix collision must surface as ambiguous");
+            .err()
+            .ok_or("cross-DB prefix collision must surface as ambiguous")?;
         let mut matches = result.matches;
         matches.sort();
         assert_eq!(result.prefix, "ses-abc");
@@ -586,14 +593,15 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_exact_match_same_id_in_both_dbs() {
+    fn test_aggregate_exact_match_same_id_in_both_dbs() -> TestResult {
         // The same session ID exists in both databases: the merged view
         // carries both DBs' rows, but the exact match must still resolve
         // to the single shared ID.
-        let dir = create_two_db_dir_tmp(&["ses-shared"], &["ses-shared"]);
+        let dir = create_two_db_dir_tmp(&["ses-shared"], &["ses-shared"])?;
         let target = DbTarget::Aggregate(dir.clone());
 
         assert_eq!(
@@ -602,29 +610,28 @@ mod tests {
         );
 
         // Both DBs' rows remain visible through the merged view.
-        let conn = open_aggregate_in(&dir).expect("aggregate open should work");
-        let count: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM session WHERE id = 'ses-shared'",
-                [],
-                |r| r.get(0),
-            )
-            .expect("query merged view");
+        let conn =
+            open_aggregate_in(&dir).ok_or("aggregate open should work")?;
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM session WHERE id = 'ses-shared'",
+            [],
+            |r| r.get(0),
+        )?;
         assert_eq!(count, 2, "both databases contribute the shared row");
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_query_sessions_where_merged() {
+    fn test_aggregate_query_sessions_where_merged() -> TestResult {
         let dir = create_two_db_dir_tmp(
             &["ses-abc123", "ses-def456", "ses-abc789"],
             &["ses-xyz001", "ses-xyz002"],
-        );
+        )?;
         let target = DbTarget::Aggregate(dir.clone());
 
-        let rows = query_sessions_where(&target, "ORDER BY id", &[])
-            .expect("merged query should succeed");
+        let rows = query_sessions_where(&target, "ORDER BY id", &[])?;
         let ids: Vec<&str> = rows
             .iter()
             .filter_map(|r| r.get("id").and_then(Value::as_str))
@@ -634,6 +641,7 @@ mod tests {
         assert!(ids.contains(&"ses-xyz001"), "second DB row present");
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     /// Create a DB file whose `session` table declares its columns in
@@ -647,9 +655,9 @@ mod tests {
         title: &str,
         agent: &str,
         directory: &str,
-    ) {
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let path = dir.join(file);
-        let conn = Connection::open(&path).expect("open reordered test db");
+        let conn = Connection::open(&path)?;
         conn.execute_batch(&format!(
             "CREATE TABLE session ({})",
             col_order
@@ -657,8 +665,7 @@ mod tests {
                 .map(|c| format!("{c} TEXT"))
                 .collect::<Vec<_>>()
                 .join(", ")
-        ))
-        .expect("create reordered session table");
+        ))?;
         // message/part must exist too so the merge views build.
         conn.execute_batch(
             "CREATE TABLE message (
@@ -675,8 +682,7 @@ mod tests {
                 time_updated INTEGER,
                 data TEXT
             );",
-        )
-        .expect("create message/part tables");
+        )?;
 
         let mut cols = String::new();
         let mut vals: Vec<String> = Vec::new();
@@ -703,14 +709,14 @@ mod tests {
                 vals.join(", ")
             ),
             [],
-        )
-        .expect("insert reordered session");
-        conn.close().expect("close reordered test db");
+        )?;
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_merges_by_column_name_across_orders() {
-        let dir = ztest::temp_dir("zutil-order");
+    fn test_aggregate_merges_by_column_name_across_orders() -> TestResult {
+        let dir = ztest::temp_dir("zutil-order")?;
 
         // Main DB: modern order (title early, agent/directory near front).
         create_reordered_session_db(
@@ -730,7 +736,7 @@ mod tests {
             "main title",
             "beaver",
             "/main",
-        );
+        )?;
         // Stable DB: a different physical column order (the real-world
         // drift). title, agent, and time_updated all sit at DIFFERENT
         // indices than in main, so a position-based merge would scramble
@@ -752,11 +758,10 @@ mod tests {
             "stable title",
             "kiwi",
             "/stable",
-        );
+        )?;
 
         let target = DbTarget::Aggregate(dir.to_string_lossy().to_string());
-        let rows = query_sessions_where(&target, "ORDER BY id", &[])
-            .expect("aggregate query should succeed");
+        let rows = query_sessions_where(&target, "ORDER BY id", &[])?;
         assert_eq!(rows.len(), 2, "both databases contribute a row");
 
         let matching = rows
@@ -786,11 +791,12 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_merge_view_nulls_missing_aux_column() {
-        let dir = ztest::temp_dir("zutil-nullfill");
+    fn test_aggregate_merge_view_nulls_missing_aux_column() -> TestResult {
+        let dir = ztest::temp_dir("zutil-nullfill")?;
 
         // Main DB has the full session column set.
         create_reordered_session_db(
@@ -800,7 +806,7 @@ mod tests {
             "main title",
             "beaver",
             "/main",
-        );
+        )?;
         // Aux DB is missing the `directory` column (future schema drift):
         // the merged view must still expose it, NULL for the aux row.
         create_reordered_session_db(
@@ -810,11 +816,10 @@ mod tests {
             "stable title",
             "kiwi",
             "/stable",
-        );
+        )?;
 
         let target = DbTarget::Aggregate(dir.to_string_lossy().to_string());
-        let rows = query_sessions_where(&target, "ORDER BY id", &[])
-            .expect("aggregate query should succeed");
+        let rows = query_sessions_where(&target, "ORDER BY id", &[])?;
         assert_eq!(rows.len(), 2, "both databases contribute a row");
 
         for row in &rows {
@@ -836,51 +841,52 @@ mod tests {
                     "aux lacks `directory`, must be NULL-filled"
                 );
             } else {
-                panic!("unexpected row: {row:?}");
+                return Err(format!("unexpected row: {row:?}").into());
             }
         }
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_merge_views_cover_message_and_part() {
+    fn test_aggregate_merge_views_cover_message_and_part() -> TestResult {
         let dir = create_two_db_dir_tmp(
             &["ses-abc123", "ses-def456"],
             &["ses-xyz001", "ses-xyz002"],
-        );
-        let conn = open_aggregate_in(&dir).expect("aggregate open should work");
+        )?;
+        let conn =
+            open_aggregate_in(&dir).ok_or("aggregate open should work")?;
 
-        let msg_count: i64 = conn
-            .query_row("SELECT count(*) FROM message", [], |r| r.get(0))
-            .expect("message view should exist");
+        let msg_count: i64 =
+            conn.query_row("SELECT count(*) FROM message", [], |r| r.get(0))?;
         assert_eq!(msg_count, 2, "one message row per DB, merged");
 
-        let part_count: i64 = conn
-            .query_row("SELECT count(*) FROM part", [], |r| r.get(0))
-            .expect("part view should exist");
+        let part_count: i64 =
+            conn.query_row("SELECT count(*) FROM part", [], |r| r.get(0))?;
         assert_eq!(part_count, 2, "one part row per DB, merged");
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_empty_dir_like_missing_db() {
-        let dir = ztest::temp_dir("zutil-empty-dir");
+    fn test_aggregate_empty_dir_like_missing_db() -> TestResult {
+        let dir = ztest::temp_dir("zutil-empty-dir")?;
         let target = DbTarget::Aggregate(dir.to_string_lossy().to_string());
 
         // Zero DBs found behaves like a missing database.
         assert_eq!(resolve_session_id("ses-abc", &target), Ok(None));
-        let rows = query_sessions_where(&target, "ORDER BY id", &[])
-            .expect("query on empty aggregate should not error");
+        let rows = query_sessions_where(&target, "ORDER BY id", &[])?;
         assert_eq!(rows, [] as [Value; 0]);
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_aggregate_single_db_dir_works() {
-        let dir = create_two_db_dir_tmp(&["ses-abc123", "ses-def456"], &[]);
+    fn test_aggregate_single_db_dir_works() -> TestResult {
+        let dir = create_two_db_dir_tmp(&["ses-abc123", "ses-def456"], &[])?;
         let target = DbTarget::Aggregate(dir.clone());
 
         assert_eq!(
@@ -889,11 +895,12 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_discover_databases_sorted_and_filtered() {
-        let dir = ztest::temp_dir("zutil-discover");
+    fn test_discover_databases_sorted_and_filtered() -> TestResult {
+        let dir = ztest::temp_dir("zutil-discover")?;
         for name in [
             "opencode.db",
             "opencode-stable.db",
@@ -901,7 +908,7 @@ mod tests {
             "other.db",
             "opencode.db-wal",
         ] {
-            fs::write(dir.join(name), b"x").expect("write fixture file");
+            fs::write(dir.join(name), b"x")?;
         }
 
         let found = discover_databases(&dir.to_string_lossy());
@@ -926,20 +933,20 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn test_discover_databases_follows_symlinks() {
-        let dir = ztest::temp_dir("zutil-discover-symlink");
-        fs::write(dir.join("opencode.db"), b"x").expect("write fixture file");
+    fn test_discover_databases_follows_symlinks() -> TestResult {
+        let dir = ztest::temp_dir("zutil-discover-symlink")?;
+        fs::write(dir.join("opencode.db"), b"x")?;
         // A symlinked opencode*.db must be discovered too (DirEntry
         // file_type does not follow symlinks; path-based is_file does).
         std::os::unix::fs::symlink(
             dir.join("opencode.db"),
             dir.join("opencode-link.db"),
-        )
-        .expect("create symlink");
+        )?;
 
         let found = discover_databases(&dir.to_string_lossy());
         let names: Vec<String> = found
@@ -958,5 +965,6 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

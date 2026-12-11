@@ -7,7 +7,6 @@
 
 use std::path::Path;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::catalog::Catalog;
@@ -88,15 +87,6 @@ impl Rule {
             Self::RootIndex => "root_index",
             Self::BundleMissing => "bundle_missing",
         }
-    }
-}
-
-impl Serialize for Rule {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -334,4 +324,46 @@ fn byte_counts(details: &str) -> (u64, u64) {
 fn json_details(issue: &Issue) -> Value {
     serde_json::from_str(&issue.details)
         .unwrap_or_else(|_| json!({"detail": issue.details}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk(page: &str, cat: &str, details: &str) -> Issue {
+        Issue {
+            page: page.to_string(),
+            category: cat.to_string(),
+            details: details.to_string(),
+        }
+    }
+
+    #[test]
+    fn test_from_health_lint_maps_all_health_and_lint_rules() {
+        let mut health = CheckResults::default();
+        health.empty_files.push(mk("empty.md", "empty", "10:0"));
+        health.frontmatter.push(mk("t.md", "invalid_type:bogus", "bad"));
+        health.frontmatter.push(mk("f.md", "other_fm", "detail"));
+        health.missing_inline_links.push(mk(
+            "m.md",
+            "missing_inline",
+            r#"{"term":"Foo"}"#,
+        ));
+        health.duplicate_inline_links.push(mk(
+            "d.md",
+            "dup_inline",
+            r#"{"target":"a.md"}"#,
+        ));
+        let mut lint = LintResults::default();
+        lint.cascade_stale.push(mk("c.md", "cascade_stale", "old.md"));
+
+        let mapped = from_health_lint(&health, &lint);
+        let rules: Vec<&str> = mapped.iter().map(|i| i.rule.as_str()).collect();
+        assert!(rules.contains(&"empty_page"));
+        assert!(rules.contains(&"invalid_type"));
+        assert!(rules.contains(&"invalid_frontmatter"));
+        assert!(rules.contains(&"missing_inline_link"));
+        assert!(rules.contains(&"duplicate_inline_link"));
+        assert!(rules.contains(&"cascade_stale"));
+    }
 }

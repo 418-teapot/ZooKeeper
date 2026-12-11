@@ -865,12 +865,13 @@ pub fn mark_block_boundaries(ops: &[Value]) -> BlockBoundaryMap {
             if d == *top_depth && s == *top_sid {
                 break; // same block continuing
             }
-            let closed_depth = stack.pop().unwrap().0;
-            bottoms.entry(i).or_default().push(closed_depth);
+            if let Some((closed_depth, _)) = stack.pop() {
+                bottoms.entry(i).or_default().push(closed_depth);
+            }
         }
 
         // Open new block if depth > 0 and deeper than current deepest
-        if d > 0 && (stack.is_empty() || d > stack.last().unwrap().0) {
+        if d > 0 && stack.last().is_none_or(|(top_depth, _)| d > *top_depth) {
             stack.push((d, s.clone()));
             tops.entry(i).or_default().push((d, s));
         }
@@ -1224,21 +1225,28 @@ mod tests {
     // ── event → timeline ──────────────────────────────────────────────────
 
     #[test]
-    fn test_event_to_timeline_message_user_and_assistant() {
+    fn test_event_to_timeline_message_user_and_assistant() -> ztest::TestResult
+    {
         let user = msg_event("user", "hello", 1_000);
-        let ev = event_to_timeline(Host::OpenCode, &user).expect("user msg");
-        assert_eq!(ev["type"].as_str().unwrap(), "user_msg");
-        assert_eq!(ev["source"].as_str().unwrap(), "db");
-        assert_eq!(ev["content"].as_str().unwrap(), "hello");
+        let ev = event_to_timeline(Host::OpenCode, &user)
+            .ok_or("expected user msg")?;
+        assert_eq!(ev["type"].as_str().ok_or("expected type")?, "user_msg");
+        assert_eq!(ev["source"].as_str().ok_or("expected source")?, "db");
+        assert_eq!(ev["content"].as_str().ok_or("expected content")?, "hello");
         assert_eq!(
-            ev["timestamp"].as_str().unwrap(),
+            ev["timestamp"].as_str().ok_or("expected timestamp")?,
             "1970-01-01T00:00:01.000000Z"
         );
 
         let asst = msg_event("assistant", "hi", 2_000);
-        let ev = event_to_timeline(Host::Pi, &asst).expect("asst msg");
-        assert_eq!(ev["type"].as_str().unwrap(), "assistant_reply");
-        assert_eq!(ev["source"].as_str().unwrap(), "pi");
+        let ev =
+            event_to_timeline(Host::Pi, &asst).ok_or("expected asst msg")?;
+        assert_eq!(
+            ev["type"].as_str().ok_or("expected type")?,
+            "assistant_reply"
+        );
+        assert_eq!(ev["source"].as_str().ok_or("expected source")?, "pi");
+        Ok(())
     }
 
     #[test]
@@ -1250,22 +1258,27 @@ mod tests {
     }
 
     #[test]
-    fn test_event_to_timeline_tool_and_usage() {
+    fn test_event_to_timeline_tool_and_usage() -> ztest::TestResult {
         let tool = tool_use_event("read", 1_000);
-        let ev = event_to_timeline(Host::OpenCode, &tool).expect("tool");
-        assert_eq!(ev["type"].as_str().unwrap(), "tool_read");
-        assert_eq!(ev["summary"].as_str().unwrap(), "read");
-        assert_eq!(ev["detail"]["tool_name"].as_str().unwrap(), "read");
+        let ev =
+            event_to_timeline(Host::OpenCode, &tool).ok_or("expected tool")?;
+        assert_eq!(ev["type"].as_str().ok_or("expected type")?, "tool_read");
+        assert_eq!(ev["summary"].as_str().ok_or("expected summary")?, "read");
+        assert_eq!(
+            ev["detail"]["tool_name"].as_str().ok_or("expected tool_name")?,
+            "read"
+        );
 
         let usage = usage_event(2_000);
-        let ev = event_to_timeline(Host::Pi, &usage).expect("usage");
-        assert_eq!(ev["type"].as_str().unwrap(), "usage");
-        assert_eq!(ev["source"].as_str().unwrap(), "pi");
-        assert_eq!(ev["detail"]["input"].as_i64().unwrap(), 10);
+        let ev = event_to_timeline(Host::Pi, &usage).ok_or("expected usage")?;
+        assert_eq!(ev["type"].as_str().ok_or("expected type")?, "usage");
+        assert_eq!(ev["source"].as_str().ok_or("expected source")?, "pi");
+        assert_eq!(ev["detail"]["input"].as_i64().ok_or("expected input")?, 10);
+        Ok(())
     }
 
     #[test]
-    fn test_event_to_timeline_reasoning() {
+    fn test_event_to_timeline_reasoning() -> ztest::TestResult {
         // OpenCode `reasoning` parts become an assistant-reasoning row with
         // icon `🧠` and a `Reasoning:`-prefixed summary.
         let reasoning = SessionEvent::Reasoning {
@@ -1273,17 +1286,20 @@ mod tests {
             timestamp: 2_500,
             id: Some("part-r1".to_string()),
         };
-        let ev =
-            event_to_timeline(Host::OpenCode, &reasoning).expect("reasoning");
-        assert_eq!(ev["type"].as_str().unwrap(), "assistant_reasoning");
-        assert_eq!(ev["icon"].as_str().unwrap(), "🧠");
-        assert_eq!(ev["source"].as_str().unwrap(), "db");
+        let ev = event_to_timeline(Host::OpenCode, &reasoning)
+            .ok_or("expected reasoning")?;
         assert_eq!(
-            ev["summary"].as_str().unwrap(),
+            ev["type"].as_str().ok_or("expected type")?,
+            "assistant_reasoning"
+        );
+        assert_eq!(ev["icon"].as_str().ok_or("expected icon")?, "🧠");
+        assert_eq!(ev["source"].as_str().ok_or("expected source")?, "db");
+        assert_eq!(
+            ev["summary"].as_str().ok_or("expected summary")?,
             "Reasoning: let me think about the parser"
         );
         assert_eq!(
-            ev["content"].as_str().unwrap(),
+            ev["content"].as_str().ok_or("expected content")?,
             "let me think about the parser"
         );
 
@@ -1293,10 +1309,15 @@ mod tests {
             timestamp: 2_600,
             id: None,
         };
-        let ev = event_to_timeline(Host::Pi, &thinking).expect("thinking");
-        assert_eq!(ev["type"].as_str().unwrap(), "assistant_reasoning");
-        assert_eq!(ev["icon"].as_str().unwrap(), "🧠");
-        assert_eq!(ev["source"].as_str().unwrap(), "pi");
+        let ev = event_to_timeline(Host::Pi, &thinking)
+            .ok_or("expected thinking")?;
+        assert_eq!(
+            ev["type"].as_str().ok_or("expected type")?,
+            "assistant_reasoning"
+        );
+        assert_eq!(ev["icon"].as_str().ok_or("expected icon")?, "🧠");
+        assert_eq!(ev["source"].as_str().ok_or("expected source")?, "pi");
+        Ok(())
     }
 
     #[test]
@@ -1312,7 +1333,8 @@ mod tests {
     }
 
     #[test]
-    fn test_attach_tool_results_sets_duration_and_status() {
+    fn test_attach_tool_results_sets_duration_and_status() -> ztest::TestResult
+    {
         let events = vec![
             tool_use_event("read", 1_000),
             tool_result_event("read", 1_500, false),
@@ -1323,13 +1345,23 @@ mod tests {
             convert_session_events(Host::OpenCode, &events, sid, 0, &agents);
         assert_eq!(out.len(), 1);
         attach_tool_results(&events, &tools, &mut out);
-        let detail = out[0]["detail"].as_object().unwrap();
-        assert_eq!(detail["status"].as_str().unwrap(), "completed");
-        assert!((detail["duration_sec"].as_f64().unwrap() - 0.5).abs() < 0.001);
+        let detail =
+            out[0]["detail"].as_object().ok_or("expected detail object")?;
+        assert_eq!(
+            detail["status"].as_str().ok_or("expected status")?,
+            "completed"
+        );
+        assert!(
+            (detail["duration_sec"].as_f64().ok_or("expected duration_sec")?
+                - 0.5)
+                .abs()
+                < 0.001
+        );
+        Ok(())
     }
 
     #[test]
-    fn test_attach_tool_results_error_status() {
+    fn test_attach_tool_results_error_status() -> ztest::TestResult {
         let events = vec![
             tool_use_event("bash", 1_000),
             tool_result_event("bash", 1_000, true),
@@ -1343,10 +1375,15 @@ mod tests {
             &agents,
         );
         attach_tool_results(&events, &tools, &mut out);
-        let detail = out[0]["detail"].as_object().unwrap();
-        assert_eq!(detail["status"].as_str().unwrap(), "error");
+        let detail =
+            out[0]["detail"].as_object().ok_or("expected detail object")?;
+        assert_eq!(
+            detail["status"].as_str().ok_or("expected status")?,
+            "error"
+        );
         // zero duration → no duration_sec key
         assert!(detail.get("duration_sec").is_none());
+        Ok(())
     }
 
     fn tool_use_event_id(name: &str, id: &str, ts: i64) -> SessionEvent {
@@ -1374,7 +1411,7 @@ mod tests {
     }
 
     #[test]
-    fn test_attach_tool_results_matches_by_call_id() {
+    fn test_attach_tool_results_matches_by_call_id() -> ztest::TestResult {
         // Two interleaved same-name calls whose results arrive out of
         // order. FIFO-by-name would pair result call-2 with the first
         // read; id matching must keep each result with its own call.
@@ -1395,17 +1432,32 @@ mod tests {
         assert_eq!(out.len(), 2);
         attach_tool_results(&events, &tools, &mut out);
         // call-1 → error, duration 1.5s (2500 - 1000).
-        let d0 = out[0]["detail"].as_object().unwrap();
-        assert_eq!(d0["status"].as_str().unwrap(), "error");
-        assert!((d0["duration_sec"].as_f64().unwrap() - 1.5).abs() < 0.001);
+        let d0 =
+            out[0]["detail"].as_object().ok_or("expected d0 detail object")?;
+        assert_eq!(d0["status"].as_str().ok_or("expected status")?, "error");
+        assert!(
+            (d0["duration_sec"].as_f64().ok_or("expected duration_sec")? - 1.5)
+                .abs()
+                < 0.001
+        );
         // call-2 → completed, duration 0.5s (1500 - 1000).
-        let d1 = out[1]["detail"].as_object().unwrap();
-        assert_eq!(d1["status"].as_str().unwrap(), "completed");
-        assert!((d1["duration_sec"].as_f64().unwrap() - 0.5).abs() < 0.001);
+        let d1 =
+            out[1]["detail"].as_object().ok_or("expected d1 detail object")?;
+        assert_eq!(
+            d1["status"].as_str().ok_or("expected status")?,
+            "completed"
+        );
+        assert!(
+            (d1["duration_sec"].as_f64().ok_or("expected duration_sec")? - 0.5)
+                .abs()
+                < 0.001
+        );
+        Ok(())
     }
 
     #[test]
-    fn test_attach_tool_results_falls_back_to_name_fifo_without_ids() {
+    fn test_attach_tool_results_falls_back_to_name_fifo_without_ids()
+    -> ztest::TestResult {
         // Results without a call id fall back to name-FIFO pairing, which
         // hosts that record no call ids rely on.
         let events = vec![
@@ -1423,14 +1475,20 @@ mod tests {
             &agents,
         );
         attach_tool_results(&events, &tools, &mut out);
-        let d0 = out[0]["detail"].as_object().unwrap();
-        assert_eq!(d0["status"].as_str().unwrap(), "completed");
-        let d1 = out[1]["detail"].as_object().unwrap();
-        assert_eq!(d1["status"].as_str().unwrap(), "error");
+        let d0 =
+            out[0]["detail"].as_object().ok_or("expected d0 detail object")?;
+        assert_eq!(
+            d0["status"].as_str().ok_or("expected status")?,
+            "completed"
+        );
+        let d1 =
+            out[1]["detail"].as_object().ok_or("expected d1 detail object")?;
+        assert_eq!(d1["status"].as_str().ok_or("expected status")?, "error");
+        Ok(())
     }
 
     #[test]
-    fn test_build_timeline_merges_stream_zoo_and_host() {
+    fn test_build_timeline_merges_stream_zoo_and_host() -> ztest::TestResult {
         // No zoo log and no host events in this hermetic test: only the
         // provider-derived events must appear, tagged and sorted.
         let events = vec![
@@ -1454,19 +1512,32 @@ mod tests {
         assert!(!built.host_events_provided);
         assert_eq!(built.events.len(), 3);
         // Sorted ascending by timestamp: user (1s), tool (2s), usage (3s).
-        assert_eq!(built.events[0]["type"].as_str().unwrap(), "user_msg");
-        assert_eq!(built.events[1]["type"].as_str().unwrap(), "tool_read");
-        assert_eq!(built.events[2]["type"].as_str().unwrap(), "usage");
+        assert_eq!(
+            built.events[0]["type"].as_str().ok_or("expected type")?,
+            "user_msg"
+        );
+        assert_eq!(
+            built.events[1]["type"].as_str().ok_or("expected type")?,
+            "tool_read"
+        );
+        assert_eq!(
+            built.events[2]["type"].as_str().ok_or("expected type")?,
+            "usage"
+        );
         for ev in &built.events {
-            assert_eq!(ev["session_id"].as_str().unwrap(), "ses-001");
-            assert_eq!(ev["depth"].as_i64().unwrap(), 0);
+            assert_eq!(
+                ev["session_id"].as_str().ok_or("expected session_id")?,
+                "ses-001"
+            );
+            assert_eq!(ev["depth"].as_i64().ok_or("expected depth")?, 0);
         }
+        Ok(())
     }
 
     // ── classify_zoo tests ─────────────────────────────────────────────────
 
     #[test]
-    fn test_classify_zoo_basic() {
+    fn test_classify_zoo_basic() -> ztest::TestResult {
         let mut entry = Map::new();
         entry.insert("hook".to_string(), Value::String("tool".to_string()));
         entry.insert(
@@ -1481,15 +1552,19 @@ mod tests {
         let entry = Value::Object(entry);
 
         let ev = classify_zoo(&entry);
-        assert_eq!(ev["source"].as_str().unwrap(), "zoo");
-        assert_eq!(ev["type"].as_str().unwrap(), "hook");
-        assert_eq!(ev["icon"].as_str().unwrap(), "◈");
-        assert_eq!(ev["level"].as_str().unwrap(), "info");
-        assert_eq!(ev["summary"].as_str().unwrap(), "tool/bash_exec");
+        assert_eq!(ev["source"].as_str().ok_or("expected source")?, "zoo");
+        assert_eq!(ev["type"].as_str().ok_or("expected type")?, "hook");
+        assert_eq!(ev["icon"].as_str().ok_or("expected icon")?, "◈");
+        assert_eq!(ev["level"].as_str().ok_or("expected level")?, "info");
+        assert_eq!(
+            ev["summary"].as_str().ok_or("expected summary")?,
+            "tool/bash_exec"
+        );
+        Ok(())
     }
 
     #[test]
-    fn test_classify_zoo_context_metrics() {
+    fn test_classify_zoo_context_metrics() -> ztest::TestResult {
         let mut entry = Map::new();
         entry.insert(
             "hook".to_string(),
@@ -1516,13 +1591,14 @@ mod tests {
 
         let ev = classify_zoo(&entry);
         assert_eq!(
-            ev["summary"].as_str().unwrap(),
+            ev["summary"].as_str().ok_or("expected summary")?,
             "context: 1,500 tokens (5 msgs)"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_classify_zoo_context_metrics_with_agent() {
+    fn test_classify_zoo_context_metrics_with_agent() -> ztest::TestResult {
         let mut entry = Map::new();
         entry.insert(
             "hook".to_string(),
@@ -1550,15 +1626,16 @@ mod tests {
 
         let ev = classify_zoo(&entry);
         assert_eq!(
-            ev["summary"].as_str().unwrap(),
+            ev["summary"].as_str().ok_or("expected summary")?,
             "context [beaver]: 2,500 tokens (10 msgs)"
         );
+        Ok(())
     }
 
     // ── sort_ops_by_session tests ─────────────────────────────────────────
 
     #[test]
-    fn test_sort_ops_by_session_root_only() {
+    fn test_sort_ops_by_session_root_only() -> ztest::TestResult {
         let mut ev1 = Map::new();
         ev1.insert("depth".to_string(), Value::Number(Number::from(0)));
         ev1.insert(
@@ -1599,9 +1676,12 @@ mod tests {
         assert_eq!(sorted.len(), 2);
         // Should be sorted by timestamp
         assert_eq!(
-            sorted[0]["event"]["timestamp"].as_str().unwrap(),
+            sorted[0]["event"]["timestamp"]
+                .as_str()
+                .ok_or("expected timestamp")?,
             "2025-01-09T12:34:56Z"
         );
+        Ok(())
     }
 
     // ── mark_block_boundaries tests ────────────────────────────────────────
@@ -1630,15 +1710,19 @@ mod tests {
     // ── build_stats tests ─────────────────────────────────────────────────
 
     #[test]
-    fn test_build_stats_empty() {
+    fn test_build_stats_empty() -> ztest::TestResult {
         let timeline = vec![];
         let stats = build_stats(&timeline, None);
-        assert_eq!(stats["total_events"].as_u64().unwrap(), 0);
+        assert_eq!(
+            stats["total_events"].as_u64().ok_or("expected total_events")?,
+            0
+        );
         assert!(stats["time_span"].is_null());
+        Ok(())
     }
 
     #[test]
-    fn test_build_stats_basic() {
+    fn test_build_stats_basic() -> ztest::TestResult {
         let mut ev1 = Map::new();
         ev1.insert(
             "timestamp".to_string(),
@@ -1658,17 +1742,31 @@ mod tests {
         let timeline = vec![Value::Object(ev1), Value::Object(ev2)];
         let stats = build_stats(&timeline, None);
 
-        assert_eq!(stats["total_events"].as_u64().unwrap(), 2);
-        assert_eq!(stats["total_turns"].as_u64().unwrap(), 1);
-        assert_eq!(stats["tool_calls"].as_u64().unwrap(), 1);
-        assert_eq!(stats["tools"]["read"].as_u64().unwrap(), 1);
+        assert_eq!(
+            stats["total_events"].as_u64().ok_or("expected total_events")?,
+            2
+        );
+        assert_eq!(
+            stats["total_turns"].as_u64().ok_or("expected total_turns")?,
+            1
+        );
+        assert_eq!(
+            stats["tool_calls"].as_u64().ok_or("expected tool_calls")?,
+            1
+        );
+        assert_eq!(
+            stats["tools"]["read"].as_u64().ok_or("expected read count")?,
+            1
+        );
 
-        let time_span = stats["time_span"].as_object().unwrap();
-        assert_eq!(time_span["seconds"].as_i64().unwrap(), 4);
+        let time_span =
+            stats["time_span"].as_object().ok_or("expected time_span")?;
+        assert_eq!(time_span["seconds"].as_i64().ok_or("expected seconds")?, 4);
+        Ok(())
     }
 
     #[test]
-    fn test_build_stats_with_child_sessions() {
+    fn test_build_stats_with_child_sessions() -> ztest::TestResult {
         let timeline = vec![];
         let child = Value::Object({
             let mut m = Map::new();
@@ -1682,7 +1780,18 @@ mod tests {
         let children = vec![child];
 
         let stats = build_stats(&timeline, Some(&children));
-        assert_eq!(stats["total_child_sessions"].as_u64().unwrap(), 1);
-        assert_eq!(stats["total_child_events"].as_u64().unwrap(), 5);
+        assert_eq!(
+            stats["total_child_sessions"]
+                .as_u64()
+                .ok_or("expected total_child_sessions")?,
+            1
+        );
+        assert_eq!(
+            stats["total_child_events"]
+                .as_u64()
+                .ok_or("expected total_child_events")?,
+            5
+        );
+        Ok(())
     }
 }

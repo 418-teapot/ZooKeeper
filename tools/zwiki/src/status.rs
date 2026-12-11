@@ -9,8 +9,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-use serde::Serialize;
-
 use crate::catalog::Catalog;
 use crate::wiki;
 use zwiki::identity::PageId;
@@ -20,7 +18,7 @@ use zwiki::identity::PageId;
 // ---------------------------------------------------------------------------
 
 /// Health status report for the wiki.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct StatusReport {
     /// Total page count (after slice filter, if any).
     pub total: usize,
@@ -144,7 +142,12 @@ pub fn format_status(
 
 /// Format a status report as a 2-space pretty-printed JSON object.
 pub fn format_status_json(report: &StatusReport) -> String {
-    serde_json::to_string_pretty(report).unwrap_or_else(|_| "{}".to_string())
+    let payload = serde_json::json!({
+        "total": report.total,
+        "by_type": report.by_type,
+        "by_domain": report.by_domain,
+    });
+    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string())
 }
 
 // ===========================================================================
@@ -156,6 +159,7 @@ mod tests {
     use super::*;
     use crate::bundle::testutil::{temp_dir, w, write_page};
     use std::path::PathBuf;
+    use ztest::TestResult;
 
     /// An empty bundle set for a plain (non-aggregated) root.
     fn no_bundles() -> wiki::BundleSet {
@@ -163,21 +167,23 @@ mod tests {
     }
 
     /// A temp root holding the bundle named `wiki`.
-    fn wiki_root(name: &str) -> PathBuf {
-        let dir = temp_dir(name);
+    fn wiki_root(name: &str) -> std::io::Result<PathBuf> {
+        let dir = temp_dir(name)?;
         w(
             dir.join("bundle.toml"),
             "[package]\nname = \"wiki\"\nversion = \"0.1.0\"\n\n\
              [export]\ninclude = [\"**/*.md\"]\n",
-        );
-        dir
+        )?;
+        Ok(dir)
     }
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
 
     /// Create a page with the given properties for status testing.
-    fn make_page(wiki_root: &Path, rel: &str, page_type: &str, tags: &[&str]) {
+    fn make_page(
+        wiki_root: &Path,
+        rel: &str,
+        page_type: &str,
+        tags: &[&str],
+    ) -> std::io::Result<()> {
         let tags_str = if tags.is_empty() {
             "[]".to_string()
         } else {
@@ -190,151 +196,128 @@ mod tests {
             "---\ntitle: {title}\ntype: {page_type}\n\
              timestamp: 2026-01-01T00:00:00Z\ntags: {tags_str}\n---\n# {title}\n",
         );
-        write_page(wiki_root, rel, &content);
+        write_page(wiki_root, rel, &content)?;
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Empty wiki
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_empty_wiki() {
-        let dir = wiki_root("empty");
-        let report = compute_status(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+    fn test_empty_wiki() -> TestResult {
+        let dir = wiki_root("empty")?;
+        let report = compute_status(&dir, None, None, None, &no_bundles())?;
         assert_eq!(report.total, 0);
         assert!(report.by_type.is_empty());
         assert!(report.by_domain.is_empty());
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Full status (all pages)
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_status_all_pages() {
-        let dir = wiki_root("all_pages");
-        make_page(&dir, "shared/concepts/foo.md", "concept", &["access"]);
-        make_page(&dir, "shared/entities/bar.md", "entity", &["item"]);
+    fn test_status_all_pages() -> TestResult {
+        let dir = wiki_root("all_pages")?;
+        make_page(&dir, "shared/concepts/foo.md", "concept", &["access"])?;
+        make_page(&dir, "shared/entities/bar.md", "entity", &["item"])?;
         make_page(
             &dir,
             "autoresearch/concepts/baz.md",
             "concept",
             &["research"],
-        );
+        )?;
 
-        let report = compute_status(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+        let report = compute_status(&dir, None, None, None, &no_bundles())?;
         assert_eq!(report.total, 3);
-
-        // Type distribution: concept: 2, entity: 1
         assert_eq!(report.by_type.get("concept"), Some(&2_usize));
         assert_eq!(report.by_type.get("entity"), Some(&1_usize));
-
-        // Domain distribution.
         assert_eq!(report.by_domain.get("shared"), Some(&2_usize));
         assert_eq!(report.by_domain.get("autoresearch"), Some(&1_usize));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Pages the model rejects
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_status_invalid_page_fails() {
-        let dir = wiki_root("missing_fields");
-        // A page without a timestamp cannot be loaded as a page.
+    fn test_status_invalid_page_fails() -> TestResult {
+        let dir = wiki_root("missing_fields")?;
         write_page(
             &dir,
             "shared/concepts/nofields.md",
             "---\ntitle: No Fields\ntype: concept\ntimestamp: 2026-01-01T00:00:00Z\n---\n# No Fields\n",
-        );
+        )?;
 
         let error = compute_status(&dir, None, None, None, &no_bundles())
-            .expect_err("a page without required fields is invalid");
+            .err()
+            .ok_or("a page without required fields is invalid")?;
         assert!(error.contains("shared/concepts/nofields.md"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn test_status_missing_type_fails() {
-        let dir = wiki_root("missing_type");
-        // A page without a type field cannot be loaded as a page.
+    fn test_status_missing_type_fails() -> TestResult {
+        let dir = wiki_root("missing_type")?;
         write_page(
             &dir,
             "shared/concepts/notype.md",
             "---\ntitle: No Type\n---\n# No Type\n",
-        );
+        )?;
 
         let error = compute_status(&dir, None, None, None, &no_bundles())
-            .expect_err("a page without type is invalid");
+            .err()
+            .ok_or("a page without type is invalid")?;
         assert!(error.contains("shared/concepts/notype.md"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn test_status_type_slice() {
-        let dir = wiki_root("type_slice");
-        make_page(&dir, "shared/concepts/a.md", "concept", &[]);
-        make_page(&dir, "shared/entities/b.md", "entity", &[]);
+    fn test_status_type_slice() -> TestResult {
+        let dir = wiki_root("type_slice")?;
+        make_page(&dir, "shared/concepts/a.md", "concept", &[])?;
+        make_page(&dir, "shared/entities/b.md", "entity", &[])?;
 
         let report =
-            compute_status(&dir, Some("concept"), None, None, &no_bundles())
-                .expect("valid pages");
+            compute_status(&dir, Some("concept"), None, None, &no_bundles())?;
         assert_eq!(report.total, 1);
         assert_eq!(report.by_type.get("concept"), Some(&1_usize));
         assert!(!report.by_type.contains_key("entity"));
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Slice: by tag
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_status_tag_slice() {
-        let dir = wiki_root("tag_slice");
-        make_page(&dir, "shared/concepts/a.md", "concept", &["access"]);
-        make_page(&dir, "shared/concepts/b.md", "concept", &["misc"]);
+    fn test_status_tag_slice() -> TestResult {
+        let dir = wiki_root("tag_slice")?;
+        make_page(&dir, "shared/concepts/a.md", "concept", &["access"])?;
+        make_page(&dir, "shared/concepts/b.md", "concept", &["misc"])?;
 
         let report =
-            compute_status(&dir, None, Some("access"), None, &no_bundles())
-                .expect("valid pages");
+            compute_status(&dir, None, Some("access"), None, &no_bundles())?;
         assert_eq!(report.total, 1);
+        Ok(())
     }
 
-    // -------------------------------------------------------------------
-    // Slice: by domain
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_status_domain_slice() {
-        let dir = wiki_root("domain_slice");
-        make_page(&dir, "shared/concepts/a.md", "concept", &[]);
-        make_page(&dir, "autoresearch/concepts/b.md", "concept", &[]);
+    fn test_status_domain_slice() -> TestResult {
+        let dir = wiki_root("domain_slice")?;
+        make_page(&dir, "shared/concepts/a.md", "concept", &[])?;
+        make_page(&dir, "autoresearch/concepts/b.md", "concept", &[])?;
 
         let report =
-            compute_status(&dir, None, None, Some("shared"), &no_bundles())
-                .expect("valid pages");
+            compute_status(&dir, None, None, Some("shared"), &no_bundles())?;
         assert_eq!(report.total, 1);
         assert!(report.by_domain.contains_key("shared"));
         assert!(!report.by_domain.contains_key("autoresearch"));
+        Ok(())
     }
 
     #[test]
-    fn test_status_by_domain_excludes_root_files() {
-        let dir = wiki_root("root_file_domain");
-        make_page(&dir, "shared/concepts/a.md", "concept", &[]);
-        // Root-level file (no directory component).
+    fn test_status_by_domain_excludes_root_files() -> TestResult {
+        let dir = wiki_root("root_file_domain")?;
+        make_page(&dir, "shared/concepts/a.md", "concept", &[])?;
         write_page(
             &dir,
             "overview.md",
             "---\ntitle: Overview\ntype: synthesis\ntags: []\ntimestamp: 2026-01-01T00:00:00Z\n---\n# Overview\n",
-        );
+        )?;
 
-        let report = compute_status(&dir, None, None, None, &no_bundles())
-            .expect("valid pages");
+        let report = compute_status(&dir, None, None, None, &no_bundles())?;
         assert_eq!(report.total, 2);
         assert!(report.by_domain.contains_key("shared"));
-        // Root-level files must not appear as domains.
         assert!(!report.by_domain.contains_key("overview.md"));
+        Ok(())
     }
 
     // -------------------------------------------------------------------

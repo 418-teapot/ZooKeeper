@@ -25,8 +25,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use clap::builder::PossibleValuesParser;
-use clap::{ArgGroup, Args, Parser, Subcommand};
 use serde_json::{Map, Value, json};
 
 use zdebug::artifacts::{
@@ -40,6 +38,9 @@ use zdebug::runner::{PlanSpec, plan_experiment, run_experiment};
 use zdebug::util::{
     ZdebugError, canonical_json, expand_user, next_id, read_json, validate_id,
     which_executable,
+};
+use zutil::cli::{
+    ArgSpec, CommandSpec, ErrorKind, Matches, OptSpec, ParseAction, ParseError,
 };
 
 /// CLI version, sourced from the crate manifest.
@@ -91,7 +92,27 @@ fn positive_seconds(value: &str) -> Result<u64, String> {
 
 /// Parse the process arguments, run the command, and return its exit code.
 pub fn run() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match build_cli().parse_env() {
+        Ok(ParseAction::Help(text)) => {
+            print!("{text}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(ParseAction::Version(text)) => {
+            println!("{text}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(ParseAction::Parsed(matches)) => match extract_cli(&matches) {
+            Ok(cli) => cli,
+            Err(err) => {
+                eprintln!("error: {err}");
+                return ExitCode::from(2);
+            }
+        },
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    };
     let context = match Context::new() {
         Ok(context) => context,
         Err(err) => return output_error(&err, cli.json),
@@ -140,465 +161,995 @@ impl Report {
 
 // ── Argument tree ────────────────────────────────────────────────────────────
 
-#[derive(Parser)]
-#[command(
-    name = "zdebug",
-    version = VERSION,
-    about = "ZooKeeper 自主调试循环状态基底工具",
-    disable_help_subcommand = true
-)]
+/// Parsed top-level CLI invocation.
 struct Cli {
     /// Emit stable JSON output.
-    #[arg(long, global = true)]
     json: bool,
-    #[command(subcommand)]
     command: Command,
 }
 
-#[derive(Subcommand)]
+/// Outcome of parsing an explicit CLI argument sequence.
+#[cfg(test)]
+enum CliOutcome {
+    Run(Box<Cli>),
+    Help(String),
+    Version(String),
+}
+
 enum Command {
-    /// 打印环境诊断信息
     Doctor,
-    /// 创建、查询与收敛 Case
-    #[command(subcommand)]
     Case(CaseCommand),
-    /// 维护交付物契约
-    #[command(subcommand)]
     Deliverable(DeliverableCommand),
-    /// 记录调查假设
-    #[command(subcommand)]
     Claim(ClaimCommand),
-    /// 规划与执行实验
-    #[command(subcommand)]
     Experiment(ExperimentCommand),
-    /// 记录观察证据
-    #[command(subcommand)]
     Evidence(EvidenceCommand),
-    /// 登记与作废工件
-    #[command(subcommand)]
     Artifact(ArtifactCommand),
 }
 
 /// Selects the Case a command operates on.
-#[derive(Args)]
 struct CaseLocator {
     /// Case id resolved under `<cwd>/.zoo/debug`.
-    #[arg(long = "case-id", id = "case_id")]
     id: Option<String>,
     /// Explicit Case directory.
-    #[arg(long = "case-dir", id = "case_dir")]
     dir: Option<PathBuf>,
 }
 
-#[derive(Subcommand)]
 enum CaseCommand {
-    /// 创建新 Case
     Init(CaseInitArgs),
-    /// 打印 Case 状态
     Status(CaseLocator),
-    /// 结清并关闭 Case
     Close(CaseCloseArgs),
-    /// 重新打开已关闭的 Case
     Reopen(CaseReopenArgs),
-    /// 记录工作区终态快照
     Finalize(CaseLocator),
-    /// 校验全部工件
     Verify(CaseLocator),
-    /// 修复损坏事件尾部
     Recover(CaseLocator),
-    /// 重建 summary.md
     RepairView(CaseLocator),
-    /// 替换验证判据
     UpdateVerify(CaseUpdateVerifyArgs),
 }
 
-#[derive(Args)]
 struct CaseInitArgs {
-    /// Case identifier.
     case_id: String,
-    /// Explicit Case directory; defaults to `<cwd>/.zoo/debug/<case_id>`.
-    #[arg(long)]
     case_dir: Option<PathBuf>,
-    /// Human-readable Case title.
-    #[arg(long)]
     title: String,
-    /// The debugging objective.
-    #[arg(long)]
     objective: String,
-    /// Workspace path to snapshot; repeatable, defaults to the cwd.
-    #[arg(long = "workspace")]
     workspaces: Vec<String>,
-    /// Interpreter used when an Experiment declares none.
-    #[arg(long)]
     default_interpreter: Option<String>,
-    /// Initial verification command declared by the user.
-    #[arg(long, requires = "verify_timeout_ms")]
     verify: Option<String>,
-    /// Wall-clock limit for the initial verification, in seconds.
-    #[arg(
-        long = "verify-timeout",
-        value_name = "SECONDS",
-        value_parser = positive_seconds
-    )]
     verify_timeout_ms: Option<u64>,
 }
 
-#[derive(Args)]
 struct CaseCloseArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Why the Case is being closed.
-    #[arg(long, value_parser = PossibleValuesParser::new(CLOSE_REASON_VALUES))]
     reason: String,
 }
 
-#[derive(Args)]
 struct CaseReopenArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Why the Case is being reopened.
-    #[arg(long)]
     reason: String,
 }
 
-#[derive(Args)]
 struct CaseUpdateVerifyArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// The replacement verification command.
-    #[arg(long)]
     command: String,
-    /// Who declared the replacement criterion.
-    #[arg(
-        long,
-        default_value = "agent",
-        value_parser = PossibleValuesParser::new(VERIFY_SOURCE_VALUES)
-    )]
     source: String,
-    /// Wall-clock limit for the verification Experiment, in seconds.
-    #[arg(
-        long = "timeout",
-        value_name = "SECONDS",
-        value_parser = positive_seconds
-    )]
     timeout_ms: u64,
 }
 
-#[derive(Subcommand)]
 enum DeliverableCommand {
-    /// 登记交付物
     Add(DeliverableAddArgs),
-    /// 处置交付判据
     Dispose(DeliverableDisposeArgs),
-    /// 挂接交付内容
     Content(DeliverableContentArgs),
 }
 
-#[derive(Args)]
 struct DeliverableAddArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Deliverable identifier; auto-assigned when omitted.
-    #[arg(long)]
     id: Option<String>,
-    /// Human-readable title.
-    #[arg(long)]
     title: String,
-    /// The delivery contract.
-    #[arg(long)]
     contract: String,
-    /// A criterion description; repeatable.
-    #[arg(long = "criterion", required = true)]
     criteria: Vec<String>,
-    /// Mark the deliverables non-required.
-    #[arg(long)]
     optional: bool,
 }
 
-#[derive(Args)]
 struct DeliverableDisposeArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Target Deliverable identifier.
-    #[arg(long)]
     deliverable: String,
-    /// Target criterion identifier.
-    #[arg(long)]
     criterion: String,
-    /// Disposition to record.
-    #[arg(
-        long = "as",
-        value_parser = PossibleValuesParser::new(DISPOSITION_VALUES)
-    )]
     disposition: String,
-    /// Claim or Evidence reference; repeatable.
-    #[arg(long = "reference")]
     references: Vec<String>,
-    /// Why the criterion was disposed this way.
-    #[arg(long)]
     reason: Option<String>,
 }
 
-#[derive(Args)]
 struct DeliverableContentArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Target Deliverable identifier.
-    #[arg(long)]
     deliverable: String,
-    /// File copied into the Case as the delivery content.
-    #[arg(long)]
     file: PathBuf,
-    /// Claim or Evidence reference; repeatable.
-    #[arg(long = "reference", required = true)]
     references: Vec<String>,
 }
 
-#[derive(Subcommand)]
 enum ClaimCommand {
-    /// 记录假设
     Add(ClaimAddArgs),
-    /// 评估假设
     Assess(ClaimAssessArgs),
-    /// 关联假设
     Relate(ClaimRelateArgs),
 }
 
-#[derive(Args)]
 struct ClaimAddArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Claim identifier; auto-assigned when omitted.
-    #[arg(long)]
     id: Option<String>,
-    /// The falsifiable statement.
-    #[arg(long)]
     statement: String,
-    /// JSON scope object, given inline or as a file path.
-    #[arg(long)]
     scope: Option<String>,
 }
 
-#[derive(Args)]
 struct ClaimAssessArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Target Claim identifier.
-    #[arg(long)]
     claim: String,
-    /// Assessment to record.
-    #[arg(
-        long = "as",
-        value_parser = PossibleValuesParser::new(ASSESSMENT_VALUES)
-    )]
     assessment: String,
-    /// Why the assessment was reached.
-    #[arg(long)]
     reason: String,
-    /// Supporting Evidence reference; repeatable.
-    #[arg(long)]
     evidence: Vec<String>,
-    /// Challenge addressed by the assessment; repeatable.
-    #[arg(long = "address-challenge")]
     addressed_challenges: Vec<String>,
 }
 
-#[derive(Args)]
 struct ClaimRelateArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Source Claim identifier.
-    #[arg(long)]
     source: String,
-    /// Relation kind.
-    #[arg(long, value_parser = PossibleValuesParser::new(CLAIM_RELATION_VALUES))]
     relation: String,
-    /// Target Claim identifier.
-    #[arg(long)]
     target: String,
-    /// Why the relation holds.
-    #[arg(long)]
     reason: String,
 }
 
-#[derive(Subcommand)]
 enum ExperimentCommand {
-    /// 规划实验
     Plan(ExperimentPlanArgs),
-    /// 执行实验
     Run(ExperimentRunArgs),
 }
 
-#[derive(Args)]
 struct ExperimentPlanArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Experiment identifier; auto-assigned when omitted.
-    #[arg(long)]
     id: Option<String>,
-    /// The question the experiment answers.
-    #[arg(long)]
     question: String,
-    /// Related Claim identifiers; repeatable.
-    #[arg(long = "claim")]
     claims: Vec<String>,
-    /// Controlled variables; repeatable.
-    #[arg(long)]
     controlled: Vec<String>,
-    /// The independent variable.
-    #[arg(long)]
     variable: Option<String>,
-    /// JSON interpretation list, given inline or as a file path.
-    #[arg(long)]
     interpretations: String,
-    /// Procedure script copied into the Case.
-    #[arg(long)]
     script: PathBuf,
-    /// Explicit interpreter command line.
-    #[arg(long)]
     interpreter: Option<String>,
-    /// Wall-clock limit for the Experiment, in seconds.
-    #[arg(
-        long = "timeout",
-        value_name = "SECONDS",
-        value_parser = positive_seconds
-    )]
     timeout_ms: Option<u64>,
-    /// Working directory the procedure runs from.
-    #[arg(long)]
     cwd: Option<PathBuf>,
 }
 
-#[derive(Args)]
 struct ExperimentRunArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Experiment identifier to run.
     experiment: String,
-    /// Working directory override.
-    #[arg(long)]
     cwd: Option<PathBuf>,
-    /// `KEY=VALUE` environment override; repeatable.
-    #[arg(long)]
     env: Vec<String>,
 }
 
-#[derive(Subcommand)]
 enum EvidenceCommand {
-    /// 记录证据
     Add(EvidenceAddArgs),
-    /// 关联证据与假设
     Relate(EvidenceRelateArgs),
-    /// 作废证据
     Invalidate(EvidenceInvalidateArgs),
 }
 
-#[derive(Args)]
-#[command(group(
-    ArgGroup::new("provenance")
-        .required(true)
-        .multiple(false)
-        .args(["from_experiment", "source"])
-))]
 struct EvidenceAddArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Evidence identifier; auto-assigned when omitted.
-    #[arg(long)]
     id: Option<String>,
-    /// The observed statement.
-    #[arg(long)]
     statement: String,
-    /// Experiment the evidence comes from.
-    #[arg(long)]
     from_experiment: Option<String>,
-    /// External source of the evidence.
-    #[arg(long)]
     source: Option<String>,
-    /// Attempt identifier within the source Experiment.
-    #[arg(long)]
     attempt: Option<String>,
-    /// JSON context object, given inline or as a file path.
-    #[arg(long)]
     context: Option<String>,
-    /// Attached Artifact identifier; repeatable.
-    #[arg(long = "attach")]
     attachments: Vec<String>,
 }
 
-#[derive(Args)]
 struct EvidenceRelateArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Evidence identifier.
-    #[arg(long)]
     evidence: String,
-    /// Relation kind.
-    #[arg(
-        long,
-        value_parser = PossibleValuesParser::new(EVIDENCE_RELATION_VALUES)
-    )]
     relation: String,
-    /// Target Claim identifier.
-    #[arg(long)]
     claim: String,
-    /// Why the relation holds.
-    #[arg(long)]
     reason: String,
 }
 
-#[derive(Args)]
 struct EvidenceInvalidateArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Evidence identifier.
     evidence: String,
-    /// Why the evidence is invalidated.
-    #[arg(long)]
     reason: String,
 }
 
-#[derive(Subcommand)]
 enum ArtifactCommand {
-    /// 登记工件
     Add(ArtifactAddArgs),
-    /// 作废工件
     Invalidate(ArtifactInvalidateArgs),
 }
 
-#[derive(Args)]
 struct ArtifactAddArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Source path to capture.
     path: PathBuf,
-    /// Artifact identifier; auto-assigned when omitted.
-    #[arg(long)]
     id: Option<String>,
-    /// How the bytes are retained.
-    #[arg(long, value_parser = PossibleValuesParser::new(STORAGE_VALUES))]
     storage: String,
-    /// Destination file name for `copy` storage.
-    #[arg(long)]
     name: Option<String>,
-    /// Availability recorded for the Artifact.
-    #[arg(
-        long,
-        default_value = "durable",
-        value_parser = PossibleValuesParser::new(AVAILABILITY_VALUES)
-    )]
     availability: String,
 }
 
-#[derive(Args)]
 struct ArtifactInvalidateArgs {
-    #[command(flatten)]
     locator: CaseLocator,
-    /// Artifact identifier.
     artifact: String,
-    /// Why the artifact is invalidated.
-    #[arg(long)]
     reason: String,
+}
+
+// ── CLI spec builders ────────────────────────────────────────────────────────
+
+/// Attach the shared `--case-id` and `--case-dir` locator options.
+fn with_case_locator(cmd: CommandSpec) -> CommandSpec {
+    cmd.options([
+        OptSpec::opt(
+            "case-id",
+            None,
+            "Case id resolved under `<cwd>/.zoo/debug`",
+        ),
+        OptSpec::opt("case-dir", None, "Explicit Case directory"),
+    ])
+}
+
+/// Build the full `zdebug` CLI specification.
+fn build_cli() -> CommandSpec {
+    CommandSpec::new("zdebug")
+        .about("ZooKeeper 自主调试循环状态基底工具")
+        .version(VERSION)
+        .require_subcommand(true)
+        .option(OptSpec::flag("json", None, "Emit stable JSON output").global())
+        .subcommands([
+            CommandSpec::new("doctor").about("打印环境诊断信息"),
+            build_case_command(),
+            build_deliverable_command(),
+            build_claim_command(),
+            build_experiment_command(),
+            build_evidence_command(),
+            build_artifact_command(),
+        ])
+}
+
+/// Build the `case` subcommand group.
+fn build_case_command() -> CommandSpec {
+    CommandSpec::new("case")
+        .about("创建、查询与收敛 Case")
+        .require_subcommand(true)
+        .subcommands([
+            build_case_init_command(),
+            with_case_locator(
+                CommandSpec::new("status").about("打印 Case 状态"),
+            ),
+            with_case_locator(
+                CommandSpec::new("close").about("结清并关闭 Case"),
+            )
+            .option(
+                OptSpec::opt("reason", None, "Why the Case is being closed")
+                    .required()
+                    .possible_values(&CLOSE_REASON_VALUES),
+            ),
+            with_case_locator(
+                CommandSpec::new("reopen").about("重新打开已关闭的 Case"),
+            )
+            .option(
+                OptSpec::opt("reason", None, "Why the Case is being reopened")
+                    .required(),
+            ),
+            with_case_locator(
+                CommandSpec::new("finalize").about("记录工作区终态快照"),
+            ),
+            with_case_locator(CommandSpec::new("verify").about("校验全部工件")),
+            with_case_locator(
+                CommandSpec::new("recover").about("修复损坏事件尾部"),
+            ),
+            with_case_locator(
+                CommandSpec::new("repair-view").about("重建 summary.md"),
+            ),
+            with_case_locator(
+                CommandSpec::new("update-verify").about("替换验证判据"),
+            )
+            .options([
+                OptSpec::opt(
+                    "command",
+                    None,
+                    "The replacement verification command",
+                )
+                .required(),
+                OptSpec::opt(
+                    "source",
+                    None,
+                    "Who declared the replacement criterion",
+                )
+                .default_value("agent")
+                .possible_values(&VERIFY_SOURCE_VALUES),
+                OptSpec::opt(
+                    "timeout",
+                    None,
+                    "Wall-clock limit for the verification Experiment, in \
+                     seconds",
+                )
+                .value_name("SECONDS")
+                .required(),
+            ]),
+        ])
+}
+
+/// Build the `case init` leaf command.
+fn build_case_init_command() -> CommandSpec {
+    CommandSpec::new("init")
+        .about("创建新 Case")
+        .arg(ArgSpec::required("case_id", "Case identifier"))
+        .options([
+            OptSpec::opt(
+                "case-dir",
+                None,
+                "Explicit Case directory; defaults to `<cwd>/.zoo/debug/\
+                 <case_id>`",
+            ),
+            OptSpec::opt("title", None, "Human-readable Case title").required(),
+            OptSpec::opt("objective", None, "The debugging objective")
+                .required(),
+            OptSpec::multi_opt(
+                "workspace",
+                None,
+                "Workspace path to snapshot; repeatable, defaults to the cwd",
+            ),
+            OptSpec::opt(
+                "default-interpreter",
+                None,
+                "Interpreter used when an Experiment declares none",
+            ),
+            OptSpec::opt(
+                "verify",
+                None,
+                "Initial verification command declared by the user",
+            ),
+            OptSpec::opt(
+                "verify-timeout",
+                None,
+                "Wall-clock limit for the initial verification, in seconds",
+            )
+            .value_name("SECONDS"),
+        ])
+}
+
+/// Build the `deliverable` subcommand group.
+fn build_deliverable_command() -> CommandSpec {
+    CommandSpec::new("deliverable")
+        .about("维护交付物契约")
+        .require_subcommand(true)
+        .subcommands([
+            with_case_locator(CommandSpec::new("add").about("登记交付物"))
+                .options([
+                    OptSpec::opt(
+                        "id",
+                        None,
+                        "Deliverable identifier; auto-assigned when omitted",
+                    ),
+                    OptSpec::opt("title", None, "Human-readable title")
+                        .required(),
+                    OptSpec::opt("contract", None, "The delivery contract")
+                        .required(),
+                    OptSpec::multi_opt(
+                        "criterion",
+                        None,
+                        "A criterion description; repeatable",
+                    )
+                    .required(),
+                    OptSpec::flag(
+                        "optional",
+                        None,
+                        "Mark the deliverables non-required",
+                    ),
+                ]),
+            with_case_locator(
+                CommandSpec::new("dispose").about("处置交付判据"),
+            )
+            .options([
+                OptSpec::opt(
+                    "deliverable",
+                    None,
+                    "Target Deliverable identifier",
+                )
+                .required(),
+                OptSpec::opt("criterion", None, "Target criterion identifier")
+                    .required(),
+                OptSpec::opt("as", None, "Disposition to record")
+                    .required()
+                    .possible_values(&DISPOSITION_VALUES),
+                OptSpec::multi_opt(
+                    "reference",
+                    None,
+                    "Claim or Evidence reference; repeatable",
+                ),
+                OptSpec::opt(
+                    "reason",
+                    None,
+                    "Why the criterion was disposed this way",
+                ),
+            ]),
+            with_case_locator(
+                CommandSpec::new("content").about("挂接交付内容"),
+            )
+            .options([
+                OptSpec::opt(
+                    "deliverable",
+                    None,
+                    "Target Deliverable identifier",
+                )
+                .required(),
+                OptSpec::opt(
+                    "file",
+                    None,
+                    "File copied into the Case as the delivery content",
+                )
+                .required(),
+                OptSpec::multi_opt(
+                    "reference",
+                    None,
+                    "Claim or Evidence reference; repeatable",
+                )
+                .required(),
+            ]),
+        ])
+}
+
+/// Build the `claim` subcommand group.
+fn build_claim_command() -> CommandSpec {
+    CommandSpec::new("claim")
+        .about("记录调查假设")
+        .require_subcommand(true)
+        .subcommands([
+            with_case_locator(CommandSpec::new("add").about("记录假设"))
+                .options([
+                    OptSpec::opt(
+                        "id",
+                        None,
+                        "Claim identifier; auto-assigned when omitted",
+                    ),
+                    OptSpec::opt(
+                        "statement",
+                        None,
+                        "The falsifiable statement",
+                    )
+                    .required(),
+                    OptSpec::opt(
+                        "scope",
+                        None,
+                        "JSON scope object, given inline or as a file path",
+                    ),
+                ]),
+            with_case_locator(CommandSpec::new("assess").about("评估假设"))
+                .options([
+                    OptSpec::opt("claim", None, "Target Claim identifier")
+                        .required(),
+                    OptSpec::opt("as", None, "Assessment to record")
+                        .required()
+                        .possible_values(&ASSESSMENT_VALUES),
+                    OptSpec::opt(
+                        "reason",
+                        None,
+                        "Why the assessment was reached",
+                    )
+                    .required(),
+                    OptSpec::multi_opt(
+                        "evidence",
+                        None,
+                        "Supporting Evidence reference; repeatable",
+                    ),
+                    OptSpec::multi_opt(
+                        "address-challenge",
+                        None,
+                        "Challenge addressed by the assessment; repeatable",
+                    ),
+                ]),
+            with_case_locator(CommandSpec::new("relate").about("关联假设"))
+                .options([
+                    OptSpec::opt("source", None, "Source Claim identifier")
+                        .required(),
+                    OptSpec::opt("relation", None, "Relation kind")
+                        .required()
+                        .possible_values(&CLAIM_RELATION_VALUES),
+                    OptSpec::opt("target", None, "Target Claim identifier")
+                        .required(),
+                    OptSpec::opt("reason", None, "Why the relation holds")
+                        .required(),
+                ]),
+        ])
+}
+
+/// Build the `experiment` subcommand group.
+fn build_experiment_command() -> CommandSpec {
+    CommandSpec::new("experiment")
+        .about("规划与执行实验")
+        .require_subcommand(true)
+        .subcommands([
+            with_case_locator(CommandSpec::new("plan").about("规划实验"))
+                .options([
+                    OptSpec::opt(
+                        "id",
+                        None,
+                        "Experiment identifier; auto-assigned when omitted",
+                    ),
+                    OptSpec::opt(
+                        "question",
+                        None,
+                        "The question the experiment answers",
+                    )
+                    .required(),
+                    OptSpec::multi_opt(
+                        "claim",
+                        None,
+                        "Related Claim identifiers; repeatable",
+                    ),
+                    OptSpec::multi_opt(
+                        "controlled",
+                        None,
+                        "Controlled variables; repeatable",
+                    ),
+                    OptSpec::opt("variable", None, "The independent variable"),
+                    OptSpec::opt(
+                        "interpretations",
+                        None,
+                        "JSON interpretation list, given inline or as a file \
+                         path",
+                    )
+                    .required(),
+                    OptSpec::opt(
+                        "script",
+                        None,
+                        "Procedure script copied into the Case",
+                    )
+                    .required(),
+                    OptSpec::opt(
+                        "interpreter",
+                        None,
+                        "Explicit interpreter command line",
+                    ),
+                    OptSpec::opt(
+                        "timeout",
+                        None,
+                        "Wall-clock limit for the Experiment, in seconds",
+                    )
+                    .value_name("SECONDS"),
+                    OptSpec::opt(
+                        "cwd",
+                        None,
+                        "Working directory the procedure runs from",
+                    ),
+                ]),
+            with_case_locator(CommandSpec::new("run").about("执行实验"))
+                .arg(ArgSpec::required(
+                    "experiment",
+                    "Experiment identifier to run",
+                ))
+                .options([
+                    OptSpec::opt("cwd", None, "Working directory override"),
+                    OptSpec::multi_opt(
+                        "env",
+                        None,
+                        "`KEY=VALUE` environment override; repeatable",
+                    ),
+                ]),
+        ])
+}
+
+/// Build the `evidence` subcommand group.
+fn build_evidence_command() -> CommandSpec {
+    CommandSpec::new("evidence")
+        .about("记录观察证据")
+        .require_subcommand(true)
+        .subcommands([
+            with_case_locator(CommandSpec::new("add").about("记录证据"))
+                .options([
+                    OptSpec::opt(
+                        "id",
+                        None,
+                        "Evidence identifier; auto-assigned when omitted",
+                    ),
+                    OptSpec::opt("statement", None, "The observed statement")
+                        .required(),
+                    OptSpec::opt(
+                        "from-experiment",
+                        None,
+                        "Experiment the evidence comes from",
+                    ),
+                    OptSpec::opt(
+                        "source",
+                        None,
+                        "External source of the evidence",
+                    ),
+                    OptSpec::opt(
+                        "attempt",
+                        None,
+                        "Attempt identifier within the source Experiment",
+                    ),
+                    OptSpec::opt(
+                        "context",
+                        None,
+                        "JSON context object, given inline or as a file path",
+                    ),
+                    OptSpec::multi_opt(
+                        "attach",
+                        None,
+                        "Attached Artifact identifier; repeatable",
+                    ),
+                ]),
+            with_case_locator(
+                CommandSpec::new("relate").about("关联证据与假设"),
+            )
+            .options([
+                OptSpec::opt("evidence", None, "Evidence identifier")
+                    .required(),
+                OptSpec::opt("relation", None, "Relation kind")
+                    .required()
+                    .possible_values(&EVIDENCE_RELATION_VALUES),
+                OptSpec::opt("claim", None, "Target Claim identifier")
+                    .required(),
+                OptSpec::opt("reason", None, "Why the relation holds")
+                    .required(),
+            ]),
+            with_case_locator(CommandSpec::new("invalidate").about("作废证据"))
+                .arg(ArgSpec::required("evidence", "Evidence identifier"))
+                .option(
+                    OptSpec::opt(
+                        "reason",
+                        None,
+                        "Why the evidence is invalidated",
+                    )
+                    .required(),
+                ),
+        ])
+}
+
+/// Build the `artifact` subcommand group.
+fn build_artifact_command() -> CommandSpec {
+    CommandSpec::new("artifact")
+        .about("登记与作废工件")
+        .require_subcommand(true)
+        .subcommands([
+            with_case_locator(CommandSpec::new("add").about("登记工件"))
+                .arg(ArgSpec::required("path", "Source path to capture"))
+                .options([
+                    OptSpec::opt(
+                        "id",
+                        None,
+                        "Artifact identifier; auto-assigned when omitted",
+                    ),
+                    OptSpec::opt("storage", None, "How the bytes are retained")
+                        .required()
+                        .possible_values(&STORAGE_VALUES),
+                    OptSpec::opt(
+                        "name",
+                        None,
+                        "Destination file name for `copy` storage",
+                    ),
+                    OptSpec::opt(
+                        "availability",
+                        None,
+                        "Availability recorded for the Artifact",
+                    )
+                    .default_value("durable")
+                    .possible_values(&AVAILABILITY_VALUES),
+                ]),
+            with_case_locator(CommandSpec::new("invalidate").about("作废工件"))
+                .arg(ArgSpec::required("artifact", "Artifact identifier"))
+                .option(
+                    OptSpec::opt(
+                        "reason",
+                        None,
+                        "Why the artifact is invalidated",
+                    )
+                    .required(),
+                ),
+        ])
+}
+
+// ── CLI match extraction ─────────────────────────────────────────────────────
+
+#[cfg(test)]
+fn parse_cli<I, S>(args: I) -> Result<CliOutcome, ParseError>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    match build_cli().parse(args)? {
+        ParseAction::Help(text) => Ok(CliOutcome::Help(text)),
+        ParseAction::Version(text) => Ok(CliOutcome::Version(text)),
+        ParseAction::Parsed(matches) => {
+            Ok(CliOutcome::Run(Box::new(extract_cli(&matches)?)))
+        }
+    }
+}
+
+/// Extract a typed [`Cli`] from parsed [`Matches`], enforcing cross-option
+/// invariants and seconds-to-milliseconds conversion.
+fn extract_cli(matches: &Matches) -> Result<Cli, ParseError> {
+    let json = matches.flag("json");
+    let (name, sub) = subcommand_or_error(matches, "zdebug")?;
+    let command = match name {
+        "doctor" => Command::Doctor,
+        "case" => Command::Case(extract_case_command(sub)?),
+        "deliverable" => {
+            Command::Deliverable(extract_deliverable_command(sub)?)
+        }
+        "claim" => Command::Claim(extract_claim_command(sub)?),
+        "experiment" => Command::Experiment(extract_experiment_command(sub)?),
+        "evidence" => Command::Evidence(extract_evidence_command(sub)?),
+        "artifact" => Command::Artifact(extract_artifact_command(sub)?),
+        other => return Err(unknown_subcommand(other)),
+    };
+    Ok(Cli { json, command })
+}
+
+fn subcommand_or_error<'a>(
+    matches: &'a Matches,
+    parent: &str,
+) -> Result<(&'a str, &'a Matches), ParseError> {
+    matches.subcommand().ok_or_else(|| {
+        ParseError::new(
+            ErrorKind::MissingSubcommand,
+            format!("missing required subcommand for '{parent}'"),
+        )
+    })
+}
+
+fn unknown_subcommand(name: &str) -> ParseError {
+    ParseError::new(
+        ErrorKind::UnknownSubcommand,
+        format!("unknown subcommand '{name}'"),
+    )
+}
+
+fn extract_case_locator(matches: &Matches) -> CaseLocator {
+    CaseLocator {
+        id: opt_owned(matches, "case-id"),
+        dir: opt_path(matches, "case-dir"),
+    }
+}
+
+fn opt_owned(matches: &Matches, name: &str) -> Option<String> {
+    matches.opt(name).map(str::to_owned)
+}
+
+fn opt_path(matches: &Matches, name: &str) -> Option<PathBuf> {
+    matches.opt(name).map(PathBuf::from)
+}
+
+fn parse_positive_seconds(
+    opt_name: &str,
+    raw: &str,
+) -> Result<u64, ParseError> {
+    positive_seconds(raw).map_err(|msg| {
+        ParseError::new(
+            ErrorKind::InvalidValue,
+            format!("invalid value '{raw}' for '--{opt_name}': {msg}"),
+        )
+    })
+}
+
+fn opt_positive_seconds(
+    matches: &Matches,
+    opt_name: &str,
+) -> Result<Option<u64>, ParseError> {
+    matches
+        .opt(opt_name)
+        .map(|raw| parse_positive_seconds(opt_name, raw))
+        .transpose()
+}
+
+fn extract_case_command(matches: &Matches) -> Result<CaseCommand, ParseError> {
+    let (name, sub) = subcommand_or_error(matches, "case")?;
+    match name {
+        "init" => extract_case_init(sub),
+        "status" => Ok(CaseCommand::Status(extract_case_locator(sub))),
+        "close" => Ok(CaseCommand::Close(CaseCloseArgs {
+            locator: extract_case_locator(sub),
+            reason: sub.req("reason")?.to_owned(),
+        })),
+        "reopen" => Ok(CaseCommand::Reopen(CaseReopenArgs {
+            locator: extract_case_locator(sub),
+            reason: sub.req("reason")?.to_owned(),
+        })),
+        "finalize" => Ok(CaseCommand::Finalize(extract_case_locator(sub))),
+        "verify" => Ok(CaseCommand::Verify(extract_case_locator(sub))),
+        "recover" => Ok(CaseCommand::Recover(extract_case_locator(sub))),
+        "repair-view" => Ok(CaseCommand::RepairView(extract_case_locator(sub))),
+        "update-verify" => {
+            Ok(CaseCommand::UpdateVerify(CaseUpdateVerifyArgs {
+                locator: extract_case_locator(sub),
+                command: sub.req("command")?.to_owned(),
+                source: sub.req("source")?.to_owned(),
+                timeout_ms: parse_positive_seconds(
+                    "timeout",
+                    sub.req("timeout")?,
+                )?,
+            }))
+        }
+        other => Err(unknown_subcommand(other)),
+    }
+}
+
+fn extract_case_init(sub: &Matches) -> Result<CaseCommand, ParseError> {
+    let verify = opt_owned(sub, "verify");
+    let verify_timeout_ms = opt_positive_seconds(sub, "verify-timeout")?;
+    if verify.is_some() && verify_timeout_ms.is_none() {
+        return Err(ParseError::new(
+            ErrorKind::MissingRequired,
+            "--verify requires --verify-timeout",
+        ));
+    }
+    Ok(CaseCommand::Init(CaseInitArgs {
+        case_id: sub.req("case_id")?.to_owned(),
+        case_dir: opt_path(sub, "case-dir"),
+        title: sub.req("title")?.to_owned(),
+        objective: sub.req("objective")?.to_owned(),
+        workspaces: sub.many("workspace").to_vec(),
+        default_interpreter: opt_owned(sub, "default-interpreter"),
+        verify,
+        verify_timeout_ms,
+    }))
+}
+
+fn extract_deliverable_command(
+    matches: &Matches,
+) -> Result<DeliverableCommand, ParseError> {
+    let (name, sub) = subcommand_or_error(matches, "deliverable")?;
+    match name {
+        "add" => Ok(DeliverableCommand::Add(DeliverableAddArgs {
+            locator: extract_case_locator(sub),
+            id: opt_owned(sub, "id"),
+            title: sub.req("title")?.to_owned(),
+            contract: sub.req("contract")?.to_owned(),
+            criteria: sub.many("criterion").to_vec(),
+            optional: sub.flag("optional"),
+        })),
+        "dispose" => Ok(DeliverableCommand::Dispose(DeliverableDisposeArgs {
+            locator: extract_case_locator(sub),
+            deliverable: sub.req("deliverable")?.to_owned(),
+            criterion: sub.req("criterion")?.to_owned(),
+            disposition: sub.req("as")?.to_owned(),
+            references: sub.many("reference").to_vec(),
+            reason: opt_owned(sub, "reason"),
+        })),
+        "content" => Ok(DeliverableCommand::Content(DeliverableContentArgs {
+            locator: extract_case_locator(sub),
+            deliverable: sub.req("deliverable")?.to_owned(),
+            file: PathBuf::from(sub.req("file")?),
+            references: sub.many("reference").to_vec(),
+        })),
+        other => Err(unknown_subcommand(other)),
+    }
+}
+
+fn extract_claim_command(
+    matches: &Matches,
+) -> Result<ClaimCommand, ParseError> {
+    let (name, sub) = subcommand_or_error(matches, "claim")?;
+    match name {
+        "add" => Ok(ClaimCommand::Add(ClaimAddArgs {
+            locator: extract_case_locator(sub),
+            id: opt_owned(sub, "id"),
+            statement: sub.req("statement")?.to_owned(),
+            scope: opt_owned(sub, "scope"),
+        })),
+        "assess" => Ok(ClaimCommand::Assess(ClaimAssessArgs {
+            locator: extract_case_locator(sub),
+            claim: sub.req("claim")?.to_owned(),
+            assessment: sub.req("as")?.to_owned(),
+            reason: sub.req("reason")?.to_owned(),
+            evidence: sub.many("evidence").to_vec(),
+            addressed_challenges: sub.many("address-challenge").to_vec(),
+        })),
+        "relate" => Ok(ClaimCommand::Relate(ClaimRelateArgs {
+            locator: extract_case_locator(sub),
+            source: sub.req("source")?.to_owned(),
+            relation: sub.req("relation")?.to_owned(),
+            target: sub.req("target")?.to_owned(),
+            reason: sub.req("reason")?.to_owned(),
+        })),
+        other => Err(unknown_subcommand(other)),
+    }
+}
+
+fn extract_experiment_command(
+    matches: &Matches,
+) -> Result<ExperimentCommand, ParseError> {
+    let (name, sub) = subcommand_or_error(matches, "experiment")?;
+    match name {
+        "plan" => Ok(ExperimentCommand::Plan(ExperimentPlanArgs {
+            locator: extract_case_locator(sub),
+            id: opt_owned(sub, "id"),
+            question: sub.req("question")?.to_owned(),
+            claims: sub.many("claim").to_vec(),
+            controlled: sub.many("controlled").to_vec(),
+            variable: opt_owned(sub, "variable"),
+            interpretations: sub.req("interpretations")?.to_owned(),
+            script: PathBuf::from(sub.req("script")?),
+            interpreter: opt_owned(sub, "interpreter"),
+            timeout_ms: opt_positive_seconds(sub, "timeout")?,
+            cwd: opt_path(sub, "cwd"),
+        })),
+        "run" => Ok(ExperimentCommand::Run(ExperimentRunArgs {
+            locator: extract_case_locator(sub),
+            experiment: sub.req("experiment")?.to_owned(),
+            cwd: opt_path(sub, "cwd"),
+            env: sub.many("env").to_vec(),
+        })),
+        other => Err(unknown_subcommand(other)),
+    }
+}
+
+fn extract_evidence_command(
+    matches: &Matches,
+) -> Result<EvidenceCommand, ParseError> {
+    let (name, sub) = subcommand_or_error(matches, "evidence")?;
+    match name {
+        "add" => extract_evidence_add(sub),
+        "relate" => Ok(EvidenceCommand::Relate(EvidenceRelateArgs {
+            locator: extract_case_locator(sub),
+            evidence: sub.req("evidence")?.to_owned(),
+            relation: sub.req("relation")?.to_owned(),
+            claim: sub.req("claim")?.to_owned(),
+            reason: sub.req("reason")?.to_owned(),
+        })),
+        "invalidate" => {
+            Ok(EvidenceCommand::Invalidate(EvidenceInvalidateArgs {
+                locator: extract_case_locator(sub),
+                evidence: sub.req("evidence")?.to_owned(),
+                reason: sub.req("reason")?.to_owned(),
+            }))
+        }
+        other => Err(unknown_subcommand(other)),
+    }
+}
+
+fn extract_evidence_add(sub: &Matches) -> Result<EvidenceCommand, ParseError> {
+    let from_experiment = opt_owned(sub, "from-experiment");
+    let source = opt_owned(sub, "source");
+    match (&from_experiment, &source) {
+        (Some(_), Some(_)) => {
+            return Err(ParseError::new(
+                ErrorKind::UnexpectedArgument,
+                "'--from-experiment' cannot be used with '--source'",
+            ));
+        }
+        (None, None) => {
+            return Err(ParseError::new(
+                ErrorKind::MissingRequired,
+                "one of '--from-experiment' or '--source' is required",
+            ));
+        }
+        _ => {}
+    }
+    Ok(EvidenceCommand::Add(EvidenceAddArgs {
+        locator: extract_case_locator(sub),
+        id: opt_owned(sub, "id"),
+        statement: sub.req("statement")?.to_owned(),
+        from_experiment,
+        source,
+        attempt: opt_owned(sub, "attempt"),
+        context: opt_owned(sub, "context"),
+        attachments: sub.many("attach").to_vec(),
+    }))
+}
+
+fn extract_artifact_command(
+    matches: &Matches,
+) -> Result<ArtifactCommand, ParseError> {
+    let (name, sub) = subcommand_or_error(matches, "artifact")?;
+    match name {
+        "add" => Ok(ArtifactCommand::Add(ArtifactAddArgs {
+            locator: extract_case_locator(sub),
+            path: PathBuf::from(sub.req("path")?),
+            id: opt_owned(sub, "id"),
+            storage: sub.req("storage")?.to_owned(),
+            name: opt_owned(sub, "name"),
+            availability: sub.req("availability")?.to_owned(),
+        })),
+        "invalidate" => {
+            Ok(ArtifactCommand::Invalidate(ArtifactInvalidateArgs {
+                locator: extract_case_locator(sub),
+                artifact: sub.req("artifact")?.to_owned(),
+                reason: sub.req("reason")?.to_owned(),
+            }))
+        }
+        other => Err(unknown_subcommand(other)),
+    }
 }
 
 // ── Dispatch ─────────────────────────────────────────────────────────────────
@@ -1662,44 +2213,64 @@ fn sort_keys(value: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ztest::TestResult;
 
-    /// Parse `args` as a `zdebug` invocation and return its command.
-    fn parse(args: &[&str]) -> Command {
-        let mut line = vec!["zdebug"];
-        line.extend_from_slice(args);
-        Cli::try_parse_from(line).unwrap().command
+    /// Parse `args` as a `zdebug` invocation and return its [`Cli`].
+    fn parse_run(args: &[&str]) -> Result<Cli, Box<dyn std::error::Error>> {
+        let CliOutcome::Run(cli) = parse_cli(args)? else {
+            return Err("expected CliOutcome::Run".into());
+        };
+        Ok(*cli)
+    }
+
+    /// Parse `args` as a `zdebug` invocation and return its [`Command`].
+    fn parse(args: &[&str]) -> Result<Command, Box<dyn std::error::Error>> {
+        Ok(parse_run(args)?.command)
     }
 
     #[test]
-    fn test_json_flag_is_position_independent() {
-        let leading =
-            Cli::try_parse_from(["zdebug", "--json", "case", "status"])
-                .unwrap();
-        let trailing =
-            Cli::try_parse_from(["zdebug", "case", "status", "--json"])
-                .unwrap();
-        let nested = Cli::try_parse_from([
-            "zdebug",
-            "experiment",
-            "run",
-            "EX-001",
-            "--json",
-        ])
-        .unwrap();
+    fn test_json_flag_is_position_independent() -> TestResult {
+        let leading = parse_run(&["--json", "case", "status"])?;
+        let trailing = parse_run(&["case", "status", "--json"])?;
+        let nested = parse_run(&["experiment", "run", "EX-001", "--json"])?;
         assert!(leading.json);
         assert!(trailing.json);
         assert!(nested.json);
+        Ok(())
     }
 
     #[test]
-    fn test_json_flag_defaults_to_false() {
-        let cli = Cli::try_parse_from(["zdebug", "case", "status"]).unwrap();
+    fn test_json_flag_defaults_to_false() -> TestResult {
+        let cli = parse_run(&["case", "status"])?;
         assert!(!cli.json);
+        Ok(())
     }
 
     #[test]
-    fn test_case_subcommands_parse() {
-        assert!(matches!(parse(&["doctor"]), Command::Doctor));
+    fn test_help_and_version_actions() -> TestResult {
+        let CliOutcome::Help(help) = parse_cli(["--help"])? else {
+            return Err("expected Help".into());
+        };
+        assert!(help.contains("zdebug"));
+        let CliOutcome::Help(short_help) = parse_cli(["-h"])? else {
+            return Err("expected Help for -h".into());
+        };
+        assert_eq!(help, short_help);
+
+        let CliOutcome::Version(ver) = parse_cli(["--version"])? else {
+            return Err("expected Version".into());
+        };
+        assert_eq!(ver, format!("zdebug {VERSION}"));
+        let CliOutcome::Version(short_ver) = parse_cli(["-V"])? else {
+            return Err("expected Version for -V".into());
+        };
+        assert_eq!(ver, short_ver);
+        Ok(())
+    }
+
+    #[test]
+    fn test_case_subcommands_parse() -> TestResult {
+        assert!(matches!(parse(&["doctor"])?, Command::Doctor));
         let init = parse(&[
             "case",
             "init",
@@ -1708,34 +2279,34 @@ mod tests {
             "t",
             "--objective",
             "o",
-        ]);
+        ])?;
         assert!(matches!(init, Command::Case(CaseCommand::Init(_))));
         assert!(matches!(
-            parse(&["case", "status"]),
+            parse(&["case", "status"])?,
             Command::Case(CaseCommand::Status(_))
         ));
         assert!(matches!(
-            parse(&["case", "close", "--reason", "completed"]),
+            parse(&["case", "close", "--reason", "completed"])?,
             Command::Case(CaseCommand::Close(_))
         ));
         assert!(matches!(
-            parse(&["case", "reopen", "--reason", "again"]),
+            parse(&["case", "reopen", "--reason", "again"])?,
             Command::Case(CaseCommand::Reopen(_))
         ));
         assert!(matches!(
-            parse(&["case", "finalize"]),
+            parse(&["case", "finalize"])?,
             Command::Case(CaseCommand::Finalize(_))
         ));
         assert!(matches!(
-            parse(&["case", "verify"]),
+            parse(&["case", "verify"])?,
             Command::Case(CaseCommand::Verify(_))
         ));
         assert!(matches!(
-            parse(&["case", "recover"]),
+            parse(&["case", "recover"])?,
             Command::Case(CaseCommand::Recover(_))
         ));
         assert!(matches!(
-            parse(&["case", "repair-view"]),
+            parse(&["case", "repair-view"])?,
             Command::Case(CaseCommand::RepairView(_))
         ));
         let update = parse(&[
@@ -1747,12 +2318,26 @@ mod tests {
             "user",
             "--timeout",
             "1",
-        ]);
+        ])?;
         assert!(matches!(update, Command::Case(CaseCommand::UpdateVerify(_))));
+        let update_default = parse(&[
+            "case",
+            "update-verify",
+            "--command",
+            "cmd",
+            "--timeout",
+            "1",
+        ])?;
+        let Command::Case(CaseCommand::UpdateVerify(uv_args)) = update_default
+        else {
+            return Err("expected case update-verify".into());
+        };
+        assert_eq!(uv_args.source, "agent");
+        Ok(())
     }
 
     #[test]
-    fn test_case_init_workspace_flag_is_repeatable() {
+    fn test_case_init_workspace_flag_is_repeatable() -> TestResult {
         let init = parse(&[
             "case",
             "init",
@@ -1765,31 +2350,31 @@ mod tests {
             "a",
             "--workspace",
             "b",
-        ]);
+        ])?;
         let Command::Case(CaseCommand::Init(args)) = init else {
-            panic!("expected case init");
+            return Err("expected case init".into());
         };
         assert_eq!(args.workspaces, vec!["a", "b"]);
         // The pre-fix plural spelling is no longer accepted.
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "case",
-                "init",
-                "CASE-1",
-                "--title",
-                "t",
-                "--objective",
-                "o",
-                "--workspaces",
-                "a",
-            ])
-            .is_err()
-        );
+        let err = parse_cli([
+            "case",
+            "init",
+            "CASE-1",
+            "--title",
+            "t",
+            "--objective",
+            "o",
+            "--workspaces",
+            "a",
+        ])
+        .err()
+        .ok_or("expected --workspaces to fail")?;
+        assert!(err.to_string().contains("--workspaces"));
+        Ok(())
     }
 
     #[test]
-    fn test_ledger_subcommands_parse() {
+    fn test_ledger_subcommands_parse() -> TestResult {
         let add = parse(&[
             "deliverable",
             "add",
@@ -1799,7 +2384,7 @@ mod tests {
             "c",
             "--criterion",
             "d",
-        ]);
+        ])?;
         assert!(matches!(
             add,
             Command::Deliverable(DeliverableCommand::Add(_))
@@ -1815,7 +2400,7 @@ mod tests {
             "satisfied",
             "--reference",
             "CL-001",
-        ]);
+        ])?;
         assert!(matches!(
             dispose,
             Command::Deliverable(DeliverableCommand::Dispose(_))
@@ -1829,20 +2414,20 @@ mod tests {
             "f.md",
             "--reference",
             "CL-001",
-        ]);
+        ])?;
         assert!(matches!(
             content,
             Command::Deliverable(DeliverableCommand::Content(_))
         ));
 
         assert!(matches!(
-            parse(&["claim", "add", "--statement", "s"]),
+            parse(&["claim", "add", "--statement", "s"])?,
             Command::Claim(ClaimCommand::Add(_))
         ));
         let assess = parse(&[
             "claim", "assess", "--claim", "CL-001", "--as", "open", "--reason",
             "r",
-        ]);
+        ])?;
         assert!(matches!(assess, Command::Claim(ClaimCommand::Assess(_))));
         let relate = parse(&[
             "claim",
@@ -1855,12 +2440,13 @@ mod tests {
             "CL-002",
             "--reason",
             "r",
-        ]);
+        ])?;
         assert!(matches!(relate, Command::Claim(ClaimCommand::Relate(_))));
+        Ok(())
     }
 
     #[test]
-    fn test_experiment_evidence_artifact_subcommands_parse() {
+    fn test_experiment_evidence_artifact_subcommands_parse() -> TestResult {
         let plan = parse(&[
             "experiment",
             "plan",
@@ -1870,18 +2456,18 @@ mod tests {
             "i.json",
             "--script",
             "s.sh",
-        ]);
+        ])?;
         assert!(matches!(
             plan,
             Command::Experiment(ExperimentCommand::Plan(_))
         ));
         assert!(matches!(
-            parse(&["experiment", "run", "EX-001"]),
+            parse(&["experiment", "run", "EX-001"])?,
             Command::Experiment(ExperimentCommand::Run(_))
         ));
 
         let evidence =
-            parse(&["evidence", "add", "--statement", "s", "--source", "x"]);
+            parse(&["evidence", "add", "--statement", "s", "--source", "x"])?;
         assert!(matches!(evidence, Command::Evidence(EvidenceCommand::Add(_))));
         let relate = parse(&[
             "evidence",
@@ -1894,39 +2480,38 @@ mod tests {
             "CL-001",
             "--reason",
             "r",
-        ]);
+        ])?;
         assert!(matches!(
             relate,
             Command::Evidence(EvidenceCommand::Relate(_))
         ));
         let invalidate =
-            parse(&["evidence", "invalidate", "EV-001", "--reason", "r"]);
+            parse(&["evidence", "invalidate", "EV-001", "--reason", "r"])?;
         assert!(matches!(
             invalidate,
             Command::Evidence(EvidenceCommand::Invalidate(_))
         ));
 
-        let artifact = parse(&["artifact", "add", "path", "--storage", "copy"]);
-        assert!(matches!(artifact, Command::Artifact(ArtifactCommand::Add(_))));
+        let artifact =
+            parse(&["artifact", "add", "path", "--storage", "copy"])?;
+        let Command::Artifact(ArtifactCommand::Add(art_args)) = artifact else {
+            return Err("expected artifact add".into());
+        };
+        assert_eq!(art_args.availability, "durable");
         let invalidate =
-            parse(&["artifact", "invalidate", "AR-001", "--reason", "r"]);
+            parse(&["artifact", "invalidate", "AR-001", "--reason", "r"])?;
         assert!(matches!(
             invalidate,
             Command::Artifact(ArtifactCommand::Invalidate(_))
         ));
+        Ok(())
     }
 
     #[test]
     fn test_missing_required_arguments_error() {
+        assert!(parse_cli(["case", "init", "CASE-1", "--title", "t"]).is_err());
         assert!(
-            Cli::try_parse_from([
-                "zdebug", "case", "init", "CASE-1", "--title", "t"
-            ])
-            .is_err()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
+            parse_cli([
                 "deliverable",
                 "add",
                 "--contract",
@@ -1937,28 +2522,33 @@ mod tests {
             .is_err()
         );
         assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "case",
-                "update-verify",
-                "--source",
-                "user"
-            ])
-            .is_err()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "evidence",
+            parse_cli([
+                "deliverable",
                 "add",
-                "--statement",
-                "s"
+                "--title",
+                "t",
+                "--contract",
+                "c",
             ])
             .is_err()
         );
         assert!(
-            Cli::try_parse_from([
-                "zdebug",
+            parse_cli([
+                "deliverable",
+                "content",
+                "--deliverable",
+                "DL-001",
+                "--file",
+                "f.md",
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_cli(["case", "update-verify", "--source", "user"]).is_err()
+        );
+        assert!(parse_cli(["evidence", "add", "--statement", "s"]).is_err());
+        assert!(
+            parse_cli([
                 "experiment",
                 "plan",
                 "--question",
@@ -1971,20 +2561,21 @@ mod tests {
     }
 
     #[test]
-    fn test_positive_seconds_converts_and_validates() {
-        assert_eq!(positive_seconds("120").unwrap(), 120_000);
-        assert_eq!(positive_seconds("0.5").unwrap(), 500);
-        assert_eq!(positive_seconds("0.001").unwrap(), 1);
+    fn test_positive_seconds_converts_and_validates() -> TestResult {
+        assert_eq!(positive_seconds("120")?, 120_000);
+        assert_eq!(positive_seconds("0.5")?, 500);
+        assert_eq!(positive_seconds("0.001")?, 1);
         for bad in ["0", "-1", "0.0001", "abc", "nan", "inf"] {
             assert!(
                 positive_seconds(bad).is_err(),
                 "expected `{bad}` to be rejected"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn test_timeout_arguments_parse_seconds_into_milliseconds() {
+    fn test_timeout_arguments_parse_seconds_into_milliseconds() -> TestResult {
         // `--timeout` accepts fractional seconds and stores whole ms.
         let Command::Case(CaseCommand::UpdateVerify(args)) = parse(&[
             "case",
@@ -1995,8 +2586,9 @@ mod tests {
             "user",
             "--timeout",
             "2.5",
-        ]) else {
-            panic!("expected case update-verify");
+        ])?
+        else {
+            return Err("expected case update-verify".into());
         };
         assert_eq!(args.timeout_ms, 2500);
 
@@ -2011,8 +2603,9 @@ mod tests {
             "s.sh",
             "--timeout",
             "120",
-        ]) else {
-            panic!("expected experiment plan");
+        ])?
+        else {
+            return Err("expected experiment plan".into());
         };
         assert_eq!(args.timeout_ms, Some(120_000));
 
@@ -2028,136 +2621,148 @@ mod tests {
             "true",
             "--verify-timeout",
             "0.5",
-        ]) else {
-            panic!("expected case init");
+        ])?
+        else {
+            return Err("expected case init".into());
         };
         assert_eq!(args.verify_timeout_ms, Some(500));
+        Ok(())
     }
 
     #[test]
-    fn test_timeout_arguments_reject_invalid_and_are_required() {
+    fn test_timeout_arguments_reject_invalid_and_are_required() -> TestResult {
         for bad in ["0", "-1", "abc", "0.0001"] {
-            assert!(
-                Cli::try_parse_from([
-                    "zdebug",
-                    "case",
-                    "update-verify",
-                    "--command",
-                    "c",
-                    "--source",
-                    "user",
-                    "--timeout",
-                    bad,
-                ])
-                .is_err(),
-                "expected `{bad}` to be rejected"
-            );
-            assert!(
-                Cli::try_parse_from([
-                    "zdebug",
-                    "experiment",
-                    "plan",
-                    "--question",
-                    "q",
-                    "--interpretations",
-                    "i.json",
-                    "--script",
-                    "s.sh",
-                    "--timeout",
-                    bad,
-                ])
-                .is_err(),
-                "expected `{bad}` to be rejected"
-            );
-        }
-        // `case update-verify` requires `--timeout`.
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
+            let uv_err = parse_cli([
                 "case",
                 "update-verify",
                 "--command",
                 "c",
                 "--source",
-                "user"
+                "user",
+                "--timeout",
+                bad,
             ])
-            .is_err()
-        );
+            .err()
+            .ok_or_else(|| format!("expected `{bad}` to be rejected"))?;
+            assert!(uv_err.to_string().contains("--timeout"));
+            let plan_err = parse_cli([
+                "experiment",
+                "plan",
+                "--question",
+                "q",
+                "--interpretations",
+                "i.json",
+                "--script",
+                "s.sh",
+                "--timeout",
+                bad,
+            ])
+            .err()
+            .ok_or_else(|| format!("expected `{bad}` to be rejected"))?;
+            assert!(plan_err.to_string().contains("--timeout"));
+        }
+        // `case update-verify` requires `--timeout`.
+        let missing_timeout = parse_cli([
+            "case",
+            "update-verify",
+            "--command",
+            "c",
+            "--source",
+            "user",
+        ])
+        .err()
+        .ok_or("expected missing --timeout")?;
+        assert!(missing_timeout.to_string().contains("--timeout"));
         // `case init --verify` requires `--verify-timeout`.
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "case",
-                "init",
-                "CASE-1",
-                "--title",
-                "t",
-                "--objective",
-                "o",
-                "--verify",
-                "true"
-            ])
-            .is_err()
-        );
+        let missing_vt = parse_cli([
+            "case",
+            "init",
+            "CASE-1",
+            "--title",
+            "t",
+            "--objective",
+            "o",
+            "--verify",
+            "true",
+        ])
+        .err()
+        .ok_or("expected missing --verify-timeout")?;
+        assert!(missing_vt.to_string().contains("--verify-timeout"));
+        Ok(())
     }
 
     #[test]
     fn test_rejects_invalid_enum_value() {
         assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "artifact",
-                "add",
-                "p",
-                "--storage",
-                "zip"
-            ])
-            .is_err()
+            parse_cli(["artifact", "add", "p", "--storage", "zip"]).is_err()
         );
-        assert!(
-            Cli::try_parse_from([
-                "zdebug", "case", "close", "--reason", "nope"
-            ])
-            .is_err()
-        );
+        assert!(parse_cli(["case", "close", "--reason", "nope"]).is_err());
     }
 
     #[test]
     fn test_group_requires_subcommand() {
-        assert!(Cli::try_parse_from(["zdebug"]).is_err());
-        assert!(Cli::try_parse_from(["zdebug", "case"]).is_err());
+        assert!(parse_cli::<[&str; 0], &str>([]).is_err());
+        assert!(parse_cli(["case"]).is_err());
+        assert!(parse_cli(["deliverable"]).is_err());
+        assert!(parse_cli(["claim"]).is_err());
+        assert!(parse_cli(["experiment"]).is_err());
+        assert!(parse_cli(["evidence"]).is_err());
+        assert!(parse_cli(["artifact"]).is_err());
     }
 
     #[test]
-    fn test_evidence_add_requires_provenance() {
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "evidence",
-                "add",
-                "--statement",
-                "s"
-            ])
-            .is_err()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "zdebug",
-                "evidence",
-                "add",
-                "--statement",
-                "s",
-                "--source",
-                "a",
-                "--from-experiment",
-                "EX-001",
-            ])
-            .is_err()
-        );
+    fn test_evidence_add_requires_provenance() -> TestResult {
+        let missing = parse_cli(["evidence", "add", "--statement", "s"])
+            .err()
+            .ok_or("expected missing provenance")?;
+        assert!(missing.to_string().contains("--from-experiment"));
+        assert!(missing.to_string().contains("--source"));
+        let both = parse_cli([
+            "evidence",
+            "add",
+            "--statement",
+            "s",
+            "--source",
+            "a",
+            "--from-experiment",
+            "EX-001",
+        ])
+        .err()
+        .ok_or("expected conflicting provenance")?;
+        assert!(both.to_string().contains("--from-experiment"));
+        assert!(both.to_string().contains("--source"));
+        Ok(())
     }
 
     #[test]
-    fn test_script_dash_selects_stdin() {
+    fn test_case_locator_extraction() -> TestResult {
+        let Command::Case(CaseCommand::Status(loc_id)) =
+            parse(&["case", "status", "--case-id", "CASE-7"])?
+        else {
+            return Err("expected case status".into());
+        };
+        assert_eq!(loc_id.id.as_deref(), Some("CASE-7"));
+        assert_eq!(loc_id.dir, None);
+
+        let Command::Artifact(ArtifactCommand::Invalidate(inv)) = parse(&[
+            "artifact",
+            "invalidate",
+            "AR-001",
+            "--reason",
+            "r",
+            "--case-dir",
+            "/tmp/case",
+        ])?
+        else {
+            return Err("expected artifact invalidate".into());
+        };
+        assert_eq!(inv.locator.id, None);
+        assert_eq!(inv.locator.dir, Some(PathBuf::from("/tmp/case")));
+        Ok(())
+    }
+
+    #[test]
+    fn test_script_dash_selects_stdin() -> TestResult {
         let command = parse(&[
             "experiment",
             "plan",
@@ -2167,11 +2772,12 @@ mod tests {
             "i.json",
             "--script",
             "-",
-        ]);
+        ])?;
         let Command::Experiment(ExperimentCommand::Plan(args)) = command else {
-            panic!("expected experiment plan");
+            return Err("expected experiment plan".into());
         };
         assert_eq!(args.script, PathBuf::from("-"));
+        Ok(())
     }
 
     #[test]
@@ -2186,77 +2792,87 @@ mod tests {
     }
 
     #[test]
-    fn test_locate_case_prefers_explicit_dir() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_locate_case_prefers_explicit_dir() -> TestResult {
+        let dir = tempfile::tempdir()?;
         let explicit = dir.path().join("explicit");
-        let found = locate_case(None, Some(&explicit), dir.path()).unwrap();
+        let found = locate_case(None, Some(&explicit), dir.path())?;
         assert_eq!(found, explicit);
+        Ok(())
     }
 
     #[test]
-    fn test_locate_case_maps_case_id_under_root() {
-        let dir = tempfile::tempdir().unwrap();
-        let found = locate_case(Some("CASE-9"), None, dir.path()).unwrap();
+    fn test_locate_case_maps_case_id_under_root() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let found = locate_case(Some("CASE-9"), None, dir.path())?;
         assert_eq!(found, dir.path().join(".zoo/debug/CASE-9"));
+        Ok(())
     }
 
     #[test]
-    fn test_locate_case_searches_ancestors() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_locate_case_searches_ancestors() -> TestResult {
+        let dir = tempfile::tempdir()?;
         let case = dir.path().join(".zoo/debug/CASE-1");
-        fs::create_dir_all(&case).unwrap();
-        fs::write(case.join("case.jsonl"), "").unwrap();
+        fs::create_dir_all(&case)?;
+        fs::write(case.join("case.jsonl"), "")?;
         let nested = dir.path().join("a/b");
-        fs::create_dir_all(&nested).unwrap();
-        assert_eq!(locate_case(None, None, &nested).unwrap(), case);
+        fs::create_dir_all(&nested)?;
+        assert_eq!(locate_case(None, None, &nested)?, case);
+        Ok(())
     }
 
     #[test]
-    fn test_locate_case_ambiguous() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_locate_case_ambiguous() -> TestResult {
+        let dir = tempfile::tempdir()?;
         let root = dir.path().join(".zoo/debug");
         for id in ["CASE-1", "CASE-2"] {
             let case = root.join(id);
-            fs::create_dir_all(&case).unwrap();
-            fs::write(case.join("case.jsonl"), "").unwrap();
+            fs::create_dir_all(&case)?;
+            fs::write(case.join("case.jsonl"), "")?;
         }
-        let err = locate_case(None, None, dir.path()).unwrap_err();
+        let err = locate_case(None, None, dir.path())
+            .err()
+            .ok_or("expected CASE_AMBIGUOUS")?;
         assert_eq!(err.code(), "CASE_AMBIGUOUS");
+        Ok(())
     }
 
     #[test]
-    fn test_locate_case_required() {
-        let dir = tempfile::tempdir().unwrap();
-        let err = locate_case(None, None, dir.path()).unwrap_err();
+    fn test_locate_case_required() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let err = locate_case(None, None, dir.path())
+            .err()
+            .ok_or("expected CASE_REQUIRED")?;
         assert_eq!(err.code(), "CASE_REQUIRED");
+        Ok(())
     }
 
     #[test]
-    fn test_parse_key_values() {
-        let parsed =
-            parse_key_values(&["A=1".to_owned(), "B=x=y".to_owned()]).unwrap();
+    fn test_parse_key_values() -> TestResult {
+        let parsed = parse_key_values(&["A=1".to_owned(), "B=x=y".to_owned()])?;
         assert_eq!(parsed["A"], "1");
         assert_eq!(parsed["B"], "x=y");
-        assert_eq!(
-            parse_key_values(&["NOEQUALS".to_owned()]).unwrap_err().code(),
-            "INVALID_KEY_VALUE"
-        );
-        assert_eq!(
-            parse_key_values(&["=v".to_owned()]).unwrap_err().code(),
-            "INVALID_KEY_VALUE"
-        );
+        let err1 = parse_key_values(&["NOEQUALS".to_owned()])
+            .err()
+            .ok_or("expected error")?;
+        assert_eq!(err1.code(), "INVALID_KEY_VALUE");
+        let err2 = parse_key_values(&["=v".to_owned()])
+            .err()
+            .ok_or("expected error")?;
+        assert_eq!(err2.code(), "INVALID_KEY_VALUE");
+        Ok(())
     }
 
     #[test]
-    fn test_load_json_arg_accepts_inline_and_file() {
-        let inline = load_json_arg(Some("{\"a\": 1}"), Value::Null).unwrap();
+    fn test_load_json_arg_accepts_inline_and_file() -> TestResult {
+        let inline = load_json_arg(Some("{\"a\": 1}"), Value::Null)?;
         assert_eq!(inline["a"], 1);
-        let default = load_json_arg(None, json!({"d": true})).unwrap();
+        let default = load_json_arg(None, json!({"d": true}))?;
         assert_eq!(default["d"], true);
-        assert_eq!(
-            load_json_arg(Some("{bad"), Value::Null).unwrap_err().code(),
-            "INVALID_JSON"
-        );
+        let err = load_json_arg(Some("{bad"), Value::Null)
+            .err()
+            .ok_or("expected INVALID_JSON")?;
+        assert_eq!(err.code(), "INVALID_JSON");
+        Ok(())
     }
 
     /// Build an `artifact add` argument set targeting `case_dir`.
@@ -2280,30 +2896,28 @@ mod tests {
     }
 
     #[test]
-    fn test_artifact_add_rejected_on_closed_case_leaves_no_file() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_artifact_add_rejected_on_closed_case_leaves_no_file() -> TestResult
+    {
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
         let repository = CaseRepository::new(&case_dir);
-        repository.initialize("CASE-1", "t", "o", &[], None).unwrap();
-        repository
-            .append("workspace-finalized", &json!({"snapshots": []}))
-            .unwrap();
-        repository
-            .append("case-closed", &json!({"reason": "completed"}))
-            .unwrap();
-        assert_eq!(repository.status().unwrap().lifecycle, "CLOSED");
+        repository.initialize("CASE-1", "t", "o", &[], None)?;
+        repository.append("workspace-finalized", &json!({"snapshots": []}))?;
+        repository.append("case-closed", &json!({"reason": "completed"}))?;
+        assert_eq!(repository.status()?.lifecycle, "CLOSED");
 
         let source = dir.path().join("payload.txt");
-        fs::write(&source, "bytes").unwrap();
+        fs::write(&source, "bytes")?;
         let context = Context { cwd: dir.path().to_path_buf() };
         let Err(err) = artifact_add(
             &context,
             &artifact_args(&case_dir, &source, None, None),
         ) else {
-            panic!("expected the closed-Case write to be rejected");
+            return Err("expected the closed-Case write to be rejected".into());
         };
         assert_eq!(err.code(), "CASE_CLOSED");
         assert!(!case_dir.join("artifacts").exists());
+        Ok(())
     }
 
     /// Build a `deliverable content` argument set targeting `case_dir`.
@@ -2324,40 +2938,42 @@ mod tests {
     }
 
     #[test]
-    fn test_deliverable_content_missing_deliverable_leaves_no_trace() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_deliverable_content_missing_deliverable_leaves_no_trace()
+    -> TestResult {
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
         let repository = CaseRepository::new(&case_dir);
-        repository.initialize("CASE-1", "t", "o", &[], None).unwrap();
+        repository.initialize("CASE-1", "t", "o", &[], None)?;
         let log = case_dir.join(CASE_FILE);
-        let before = fs::read_to_string(&log).unwrap().lines().count();
+        let before = fs::read_to_string(&log)?.lines().count();
 
         let source = dir.path().join("payload.md");
-        fs::write(&source, "bytes").unwrap();
+        fs::write(&source, "bytes")?;
         let context = Context { cwd: dir.path().to_path_buf() };
         let Err(err) = deliverable_content(
             &context,
             &content_args(&case_dir, "DL-404", &source),
         ) else {
-            panic!("expected the missing Deliverable to be rejected");
+            return Err("expected missing Deliverable to be rejected".into());
         };
         assert_eq!(err.code(), "DELIVERABLE_NOT_FOUND");
         assert_eq!(err.to_string(), "Deliverable not found: DL-404");
         assert!(!case_dir.join("artifacts").exists());
-        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), before);
+        assert_eq!(fs::read_to_string(&log)?.lines().count(), before);
+        Ok(())
     }
 
     #[test]
-    fn test_artifact_add_duplicate_id_keeps_existing_bytes() {
+    fn test_artifact_add_duplicate_id_keeps_existing_bytes() -> TestResult {
         use zdebug::util::sha256_file;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
         let repository = CaseRepository::new(&case_dir);
-        repository.initialize("CASE-1", "t", "o", &[], None).unwrap();
+        repository.initialize("CASE-1", "t", "o", &[], None)?;
 
         let original = dir.path().join("first.txt");
-        fs::write(&original, "original").unwrap();
+        fs::write(&original, "original")?;
         let context = Context { cwd: dir.path().to_path_buf() };
         artifact_add(
             &context,
@@ -2367,14 +2983,13 @@ mod tests {
                 Some("AR-001"),
                 Some("kept.txt"),
             ),
-        )
-        .unwrap();
+        )?;
         let stored = case_dir.join("artifacts/imported/AR-001/kept.txt");
-        let before = fs::read(&stored).unwrap();
-        let digest = sha256_file(&stored).unwrap();
+        let before = fs::read(&stored)?;
+        let digest = sha256_file(&stored)?;
 
         let replacement = dir.path().join("second.txt");
-        fs::write(&replacement, "different bytes").unwrap();
+        fs::write(&replacement, "different bytes")?;
         let Err(err) = artifact_add(
             &context,
             &artifact_args(
@@ -2384,27 +2999,106 @@ mod tests {
                 Some("kept.txt"),
             ),
         ) else {
-            panic!("expected the duplicate Artifact write to be rejected");
+            return Err("expected duplicate Artifact to be rejected".into());
         };
         assert_eq!(err.code(), "DUPLICATE_ARTIFACT");
-        assert_eq!(fs::read(&stored).unwrap(), before);
-        assert_eq!(sha256_file(&stored).unwrap(), digest);
+        assert_eq!(fs::read(&stored)?, before);
+        assert_eq!(sha256_file(&stored)?, digest);
         assert_eq!(
-            repository.status().unwrap().artifacts["AR-001"]["sha256"].as_str(),
+            repository.status()?.artifacts["AR-001"]["sha256"].as_str(),
             Some(digest.as_str())
         );
+        Ok(())
     }
 
     #[cfg(unix)]
     #[test]
-    fn test_stage_verify_script_is_owner_only() {
+    fn test_stage_verify_script_is_owner_only() -> TestResult {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let path = stage_verify_script("echo secret").unwrap();
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        let path = stage_verify_script("echo secret")?;
+        let mode = fs::metadata(&path)?.permissions().mode();
         // Owner read/write only, regardless of the process umask.
         assert_eq!(mode & 0o777, 0o600);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "echo secret\n");
-        fs::remove_file(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path)?, "echo secret\n");
+        fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_describe_git_and_output_helpers() {
+        assert_eq!(describe_git(None), "未找到");
+        assert_eq!(
+            describe_git(Some(Path::new("/usr/bin/git"))),
+            "/usr/bin/git（可用）"
+        );
+        output(&Report::value(Value::String("ok".to_owned())), false);
+        let err = ZdebugError::with_details(
+            "TEST_ERR",
+            "failed",
+            BTreeMap::from([("k".to_owned(), json!("v"))]),
+        );
+        assert_eq!(output_error(&err, false), ExitCode::from(2));
+        assert_eq!(output_error(&err, true), ExitCode::from(2));
+    }
+
+    #[test]
+    fn test_extract_helpers_handle_missing_or_unknown_subcommands() -> TestResult
+    {
+        let empty = Matches::default();
+        assert_eq!(
+            extract_cli(&empty)
+                .err()
+                .ok_or("expected missing subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            extract_case_command(&empty)
+                .err()
+                .ok_or("expected missing case subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            extract_deliverable_command(&empty)
+                .err()
+                .ok_or("expected missing deliverable subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            extract_claim_command(&empty)
+                .err()
+                .ok_or("expected missing claim subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            extract_experiment_command(&empty)
+                .err()
+                .ok_or("expected missing experiment subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            extract_evidence_command(&empty)
+                .err()
+                .ok_or("expected missing evidence subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            extract_artifact_command(&empty)
+                .err()
+                .ok_or("expected missing artifact subcommand")?
+                .kind(),
+            ErrorKind::MissingSubcommand
+        );
+        assert_eq!(
+            unknown_subcommand("bogus").kind(),
+            ErrorKind::UnknownSubcommand
+        );
+        Ok(())
     }
 }

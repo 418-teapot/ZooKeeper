@@ -483,6 +483,7 @@ mod tests {
     use std::io::Write as _;
 
     use super::*;
+    use ztest::TestResult;
 
     /// Serialize tests that take the Case lock or spawn Git.
     fn guard() -> std::sync::MutexGuard<'static, ()> {
@@ -490,113 +491,115 @@ mod tests {
     }
 
     /// Open a repository over `<temp>/case`.
-    fn repo() -> (tempfile::TempDir, CaseRepository) {
-        let dir = tempfile::tempdir().unwrap();
+    fn repo() -> std::io::Result<(tempfile::TempDir, CaseRepository)> {
+        let dir = tempfile::tempdir()?;
         let repository = CaseRepository::new(&dir.path().join("case"));
-        (dir, repository)
+        Ok((dir, repository))
     }
 
     /// Create an empty open Case with no workspaces or baseline.
-    fn init(repository: &CaseRepository) {
-        repository
-            .initialize("CASE-1", "title", "objective", &[], None)
-            .unwrap();
+    fn init(repository: &CaseRepository) -> Result<(), ZdebugError> {
+        repository.initialize("CASE-1", "title", "objective", &[], None)?;
+        Ok(())
     }
 
     /// Read the raw bytes of the Case log.
-    fn log_bytes(repository: &CaseRepository) -> Vec<u8> {
-        fs::read(repository.case_dir().join("case.jsonl")).unwrap()
+    fn log_bytes(repository: &CaseRepository) -> std::io::Result<Vec<u8>> {
+        fs::read(repository.case_dir().join("case.jsonl"))
     }
 
     #[test]
-    fn test_initialize_is_exclusive() {
+    fn test_initialize_is_exclusive() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        let state = repository
-            .initialize("CASE-1", "title", "objective", &[], None)
-            .unwrap();
+        let (_dir, repository) = repo()?;
+        let state =
+            repository.initialize("CASE-1", "title", "objective", &[], None)?;
         assert_eq!(state.case_id, "CASE-1");
         assert_eq!(state.lifecycle, "OPEN");
         assert!(repository.case_dir().join("summary.md").is_file());
 
         let err = repository
             .initialize("CASE-1", "again", "again", &[], None)
-            .unwrap_err();
+            .err()
+            .ok_or("expected CASE_EXISTS")?;
         assert_eq!(err.code(), "CASE_EXISTS");
         // The rejected second init did not append a second event.
-        assert_eq!(repository.status().unwrap().last_seq, 1);
+        assert_eq!(repository.status()?.last_seq, 1);
+        Ok(())
     }
 
     #[test]
-    fn test_initialize_records_default_interpreter() {
+    fn test_initialize_records_default_interpreter() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        let state = repository
-            .initialize("CASE-1", "title", "objective", &[], Some("bash"))
-            .unwrap();
+        let (_dir, repository) = repo()?;
+        let state = repository.initialize(
+            "CASE-1",
+            "title",
+            "objective",
+            &[],
+            Some("bash"),
+        )?;
         assert_eq!(state.default_interpreter.as_deref(), Some("bash"));
         assert!(state.verify.is_none());
+        Ok(())
     }
 
     #[test]
-    fn test_rejected_append_leaves_no_residue() {
+    fn test_rejected_append_leaves_no_residue() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        repository
-            .append(
-                "claim-created",
-                &json!({"id": "CL-001", "statement": "s", "scope": {}}),
-            )
-            .unwrap();
-        let before = log_bytes(&repository);
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        repository.append(
+            "claim-created",
+            &json!({"id": "CL-001", "statement": "s", "scope": {}}),
+        )?;
+        let before = log_bytes(&repository)?;
 
         let err = repository
             .append(
                 "claim-created",
                 &json!({"id": "CL-001", "statement": "s", "scope": {}}),
             )
-            .unwrap_err();
+            .err()
+            .ok_or("expected DUPLICATE_CLAIM")?;
         assert_eq!(err.code(), "DUPLICATE_CLAIM");
-        assert_eq!(log_bytes(&repository), before);
-        assert_eq!(repository.status().unwrap().last_seq, 2);
+        assert_eq!(log_bytes(&repository)?, before);
+        assert_eq!(repository.status()?.last_seq, 2);
+        Ok(())
     }
 
     #[test]
-    fn test_append_with_allocates_ids_under_the_lock() {
+    fn test_append_with_allocates_ids_under_the_lock() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        repository
-            .append(
-                "claim-created",
-                &json!({"id": "CL-004", "statement": "s", "scope": {}}),
-            )
-            .unwrap();
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        repository.append(
+            "claim-created",
+            &json!({"id": "CL-004", "statement": "s", "scope": {}}),
+        )?;
 
-        let state = repository
-            .append_with(|state| {
-                let id = crate::util::next_id("CL", &state.claims);
-                Ok((
-                    "claim-created".to_owned(),
-                    json!({"id": id, "statement": "t", "scope": {}}),
-                ))
-            })
-            .unwrap();
+        let state = repository.append_with(|state| {
+            let id = crate::util::next_id("CL", &state.claims);
+            Ok((
+                "claim-created".to_owned(),
+                json!({"id": id, "statement": "t", "scope": {}}),
+            ))
+        })?;
         assert!(state.claims.contains_key("CL-005"));
+        Ok(())
     }
 
     #[test]
-    fn test_append_with_serializes_concurrent_allocation() {
+    fn test_append_with_serializes_concurrent_allocation() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
         let repository = std::sync::Arc::new(repository);
 
         let handles: Vec<_> = (0..2)
             .map(|index| {
                 let repository = std::sync::Arc::clone(&repository);
-                std::thread::spawn(move || {
+                std::thread::spawn(move || -> Result<(), String> {
                     loop {
                         let appended = repository.append_with(|state| {
                             let id = crate::util::next_id("CL", &state.claims);
@@ -610,181 +613,178 @@ mod tests {
                             ))
                         });
                         match appended {
-                            Ok(_) => return,
+                            Ok(_) => return Ok(()),
                             Err(err) if err.code() == "CASE_BUSY" => {
                                 std::thread::sleep(
                                     std::time::Duration::from_millis(1),
                                 );
                             }
-                            Err(err) => panic!("unexpected error: {err}"),
+                            Err(err) => {
+                                return Err(format!("unexpected error: {err}"));
+                            }
                         }
                     }
                 })
             })
             .collect();
         for handle in handles {
-            handle.join().unwrap();
+            handle.join().map_err(|_| "worker thread panicked")??;
         }
 
-        let state = repository.status().unwrap();
+        let state = repository.status()?;
         assert_eq!(state.claims.len(), 2);
         assert!(state.claims.contains_key("CL-001"));
         assert!(state.claims.contains_key("CL-002"));
+        Ok(())
     }
 
     #[test]
-    fn test_append_with_reports_case_busy() {
+    fn test_append_with_reports_case_busy() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        let _held = repository.lock().unwrap();
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        let _held = repository.lock()?;
         let err = repository
             .append_with(|_| {
                 Ok(("claim-created".to_owned(), json!({"id": "CL-001"})))
             })
-            .unwrap_err();
+            .err()
+            .ok_or("expected CASE_BUSY")?;
         assert_eq!(err.code(), "CASE_BUSY");
+        Ok(())
     }
 
     #[test]
-    fn test_append_with_propagates_builder_error() {
+    fn test_append_with_propagates_builder_error() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        let before = log_bytes(&repository);
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        let before = log_bytes(&repository)?;
         let err = repository
             .append_with(|_| Err(ZdebugError::new("INVALID_ID", "nope")))
-            .unwrap_err();
+            .err()
+            .ok_or("expected INVALID_ID")?;
         assert_eq!(err.code(), "INVALID_ID");
-        assert_eq!(log_bytes(&repository), before);
+        assert_eq!(log_bytes(&repository)?, before);
+        Ok(())
     }
 
     #[test]
-    fn test_close_rejects_incomplete_deliverable() {
+    fn test_close_rejects_incomplete_deliverable() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        repository
-            .append(
-                "deliverable-created",
-                &json!({
-                    "id": "DL-001",
-                    "title": "fix",
-                    "contract": "c",
-                    "required": true,
-                    "criteria": [{"id": "CR-001", "description": "tests pass"}],
-                }),
-            )
-            .unwrap();
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        repository.append(
+            "deliverable-created",
+            &json!({
+                "id": "DL-001",
+                "title": "fix",
+                "contract": "c",
+                "required": true,
+                "criteria": [{"id": "CR-001", "description": "tests pass"}],
+            }),
+        )?;
 
-        let err = repository.close("completed").unwrap_err();
+        let err = repository
+            .close("completed")
+            .err()
+            .ok_or("expected INCOMPLETE_DELIVERABLE")?;
         assert_eq!(err.code(), "INCOMPLETE_DELIVERABLE");
-        assert_eq!(repository.status().unwrap().lifecycle, "OPEN");
+        assert_eq!(repository.status()?.lifecycle, "OPEN");
+        Ok(())
     }
 
     #[test]
-    fn test_close_succeeds_once_deliverables_are_settled() {
+    fn test_close_succeeds_once_deliverables_are_settled() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        repository
-            .append(
-                "claim-created",
-                &json!({"id": "CL-001", "statement": "s", "scope": {}}),
-            )
-            .unwrap();
-        repository
-            .append(
-                "artifact-created",
-                &json!({
-                    "id": "AR-001",
-                    "storage": "reference",
-                    "path": "/tmp/external.bin",
-                    "sha256": "deadbeef",
-                }),
-            )
-            .unwrap();
-        repository
-            .append(
-                "deliverable-created",
-                &json!({
-                    "id": "DL-001",
-                    "title": "fix",
-                    "contract": "c",
-                    "required": true,
-                    "criteria": [{"id": "CR-001", "description": "d"}],
-                }),
-            )
-            .unwrap();
-        repository
-            .append(
-                "deliverable-criterion-disposed",
-                &json!({
-                    "deliverable_id": "DL-001",
-                    "criterion_id": "CR-001",
-                    "disposition": "satisfied",
-                    "references": ["CL-001"],
-                }),
-            )
-            .unwrap();
-        repository
-            .append(
-                "deliverable-content-attached",
-                &json!({
-                    "deliverable_id": "DL-001",
-                    "artifact_id": "AR-001",
-                    "references": ["CL-001"],
-                }),
-            )
-            .unwrap();
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        repository.append(
+            "claim-created",
+            &json!({"id": "CL-001", "statement": "s", "scope": {}}),
+        )?;
+        repository.append(
+            "artifact-created",
+            &json!({
+                "id": "AR-001",
+                "storage": "reference",
+                "path": "/tmp/external.bin",
+                "sha256": "deadbeef",
+            }),
+        )?;
+        repository.append(
+            "deliverable-created",
+            &json!({
+                "id": "DL-001",
+                "title": "fix",
+                "contract": "c",
+                "required": true,
+                "criteria": [{"id": "CR-001", "description": "d"}],
+            }),
+        )?;
+        repository.append(
+            "deliverable-criterion-disposed",
+            &json!({
+                "deliverable_id": "DL-001",
+                "criterion_id": "CR-001",
+                "disposition": "satisfied",
+                "references": ["CL-001"],
+            }),
+        )?;
+        repository.append(
+            "deliverable-content-attached",
+            &json!({
+                "deliverable_id": "DL-001",
+                "artifact_id": "AR-001",
+                "references": ["CL-001"],
+            }),
+        )?;
 
         // The missing final snapshot still refuses the close.
-        let err = repository.close("completed").unwrap_err();
+        let err = repository
+            .close("completed")
+            .err()
+            .ok_or("expected MISSING_FINAL_SNAPSHOT")?;
         assert_eq!(err.code(), "MISSING_FINAL_SNAPSHOT");
 
-        repository.finalize().unwrap();
-        let state = repository.close("completed").unwrap();
+        repository.finalize()?;
+        let state = repository.close("completed")?;
         assert_eq!(state.lifecycle, "CLOSED");
         assert_eq!(state.close_reason.as_deref(), Some("completed"));
+        Ok(())
     }
 
     #[test]
-    fn test_recover_repairs_tail_and_marks_interrupted() {
+    fn test_recover_repairs_tail_and_marks_interrupted() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        repository
-            .append(
-                "experiment-planned",
-                &json!({
-                    "id": "EX-001",
-                    "question": "q",
-                    "procedure_artifact": "p",
-                }),
-            )
-            .unwrap();
-        repository
-            .append(
-                "experiment-attempt-started",
-                &json!({
-                    "experiment_id": "EX-001",
-                    "attempt_id": "EX-001-A001",
-                }),
-            )
-            .unwrap();
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        repository.append(
+            "experiment-planned",
+            &json!({
+                "id": "EX-001",
+                "question": "q",
+                "procedure_artifact": "p",
+            }),
+        )?;
+        repository.append(
+            "experiment-attempt-started",
+            &json!({
+                "experiment_id": "EX-001",
+                "attempt_id": "EX-001-A001",
+            }),
+        )?;
 
         // Simulate a crash mid-append: a half-written JSON line.
         let mut file = fs::OpenOptions::new()
             .append(true)
-            .open(repository.case_dir().join("case.jsonl"))
-            .unwrap();
+            .open(repository.case_dir().join("case.jsonl"))?;
         file.write_all(
             b"{\"format_version\":1,\"case_id\":\"CASE-1\",\"seq\":4",
-        )
-        .unwrap();
+        )?;
         drop(file);
 
-        let state = repository.recover().unwrap();
+        let state = repository.recover()?;
         let attempt = &state.experiments["EX-001"]["attempts"][0];
         assert_eq!(attempt["status"], "interrupted");
         assert_eq!(attempt["recovery_reason"], "runner process did not finish");
@@ -794,87 +794,89 @@ mod tests {
 
         // The log is complete again and the tail was quarantined.
         let (events, tail) =
-            EventStore::new(repository.case_dir()).read_events(false).unwrap();
+            EventStore::new(repository.case_dir()).read_events(false)?;
         assert_eq!(tail, [] as [u8; 0]);
-        assert_eq!(
-            events.last().unwrap()["type"],
-            "experiment-attempt-recovered"
-        );
+        let last = events.last().ok_or("expected recovered event")?;
+        assert_eq!(last["type"], "experiment-attempt-recovered");
         let recovery_dir = repository.case_dir().join("artifacts/recovery");
-        assert!(fs::read_dir(&recovery_dir).unwrap().next().is_some());
+        assert!(fs::read_dir(&recovery_dir)?.next().is_some());
+        Ok(())
     }
 
     #[test]
-    fn test_repair_view_rebuilds_summary() {
+    fn test_repair_view_rebuilds_summary() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
         let summary = repository.case_dir().join("summary.md");
-        fs::remove_file(&summary).unwrap();
+        fs::remove_file(&summary)?;
 
-        let path = repository.repair_view().unwrap();
+        let path = repository.repair_view()?;
         assert_eq!(path, summary);
-        let rendered = fs::read_to_string(&summary).unwrap();
+        let rendered = fs::read_to_string(&summary)?;
         assert!(rendered.contains("# Auto Debug Case: CASE-1"));
+        Ok(())
     }
 
     #[test]
-    fn test_update_verify_points_at_experiment() {
+    fn test_update_verify_points_at_experiment() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        repository
-            .append(
-                "experiment-planned",
-                &json!({"id": "EX-001", "question": "q"}),
-            )
-            .unwrap();
-        let state = repository.update_verify("EX-001", "agent").unwrap();
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        repository.append(
+            "experiment-planned",
+            &json!({"id": "EX-001", "question": "q"}),
+        )?;
+        let state = repository.update_verify("EX-001", "agent")?;
         assert_eq!(state.verify.as_deref(), Some("EX-001"));
 
         let (events, _) =
-            EventStore::new(repository.case_dir()).read_events(false).unwrap();
-        let last = events.last().unwrap();
+            EventStore::new(repository.case_dir()).read_events(false)?;
+        let last = events.last().ok_or("expected last event")?;
         assert_eq!(last["type"], "case-verify-updated");
         assert_eq!(last["payload"]["experiment"], "EX-001");
         assert_eq!(last["payload"]["source"], "agent");
+        Ok(())
     }
 
     #[test]
-    fn test_update_verify_rejects_unknown_experiment() {
+    fn test_update_verify_rejects_unknown_experiment() -> TestResult {
         let _guard = guard();
-        let (_dir, repository) = repo();
-        init(&repository);
-        let before = log_bytes(&repository);
+        let (_dir, repository) = repo()?;
+        init(&repository)?;
+        let before = log_bytes(&repository)?;
 
-        let err = repository.update_verify("EX-404", "agent").unwrap_err();
+        let err = repository
+            .update_verify("EX-404", "agent")
+            .err()
+            .ok_or("expected EXPERIMENT_NOT_FOUND")?;
         assert_eq!(err.code(), "EXPERIMENT_NOT_FOUND");
-        assert_eq!(log_bytes(&repository), before);
+        assert_eq!(log_bytes(&repository)?, before);
+        Ok(())
     }
 
     #[test]
-    fn test_verify_reports_artifact_drift() {
+    fn test_verify_reports_artifact_drift() -> TestResult {
         let _guard = guard();
-        let (dir, repository) = repo();
-        init(&repository);
+        let (dir, repository) = repo()?;
+        init(&repository)?;
         let source = dir.path().join("external.bin");
-        fs::write(&source, b"payload").unwrap();
+        fs::write(&source, b"payload")?;
         let payload = create_artifact_payload(
             repository.case_dir(),
             "AR-001",
             &source,
             Storage::Reference,
             &ArtifactOptions::default(),
-        )
-        .unwrap();
-        repository.append("artifact-created", &payload).unwrap();
+        )?;
+        repository.append("artifact-created", &payload)?;
 
-        let report = repository.verify().unwrap();
+        let report = repository.verify()?;
         assert!(report.ok);
         assert!(report.problems.is_empty());
 
-        fs::remove_file(&source).unwrap();
-        let report = repository.verify().unwrap();
+        fs::remove_file(&source)?;
+        let report = repository.verify()?;
         assert!(!report.ok);
         assert_eq!(report.problems.len(), 1);
         assert_eq!(report.problems[0].artifact, "AR-001");
@@ -883,5 +885,6 @@ mod tests {
         assert_eq!(dict["ok"], false);
         assert_eq!(dict["problems"][0]["artifact"], "AR-001");
         assert_eq!(dict["state"]["case_id"], "CASE-1");
+        Ok(())
     }
 }

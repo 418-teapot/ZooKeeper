@@ -1,14 +1,17 @@
 [package]
 name = "zlog"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 description = "ZooKeeper log filter — real-time JSON log viewer"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
 ctrlc = "3"
 zutil = { path = "../zutil" }
 
 [dev-dependencies]
 serde_json = "1"
 ztest = { path = "../ztest" }
+
+[lints]
+workspace = true

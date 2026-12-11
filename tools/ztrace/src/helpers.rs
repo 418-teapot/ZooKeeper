@@ -590,19 +590,19 @@ mod tests {
     }
 
     #[test]
-    fn test_match_hooks_before_first_step() {
+    fn test_match_hooks_before_first_step() -> ztest::TestResult {
         let steps = vec![make_step(1, "2025-01-09T12:34:56Z")];
         let events = vec![make_hook_event("pre-hook", "2025-01-09T12:34:55Z")];
 
         let result = match_hooks_to_steps(&steps, &events);
-        let hooks = result.get(&1);
-        assert!(hooks.is_some());
-        assert_eq!(hooks.unwrap().len(), 1);
-        assert_eq!(hooks.unwrap()[0], "pre-hook");
+        let hooks = result.get(&1).ok_or("expected hooks for step 1")?;
+        assert_eq!(hooks.len(), 1);
+        assert_eq!(hooks[0], "pre-hook");
+        Ok(())
     }
 
     #[test]
-    fn test_match_hooks_between_steps() {
+    fn test_match_hooks_between_steps() -> ztest::TestResult {
         let steps = vec![
             make_step(1, "2025-01-09T12:34:56Z"),
             make_step(2, "2025-01-09T12:35:00Z"),
@@ -610,20 +610,20 @@ mod tests {
         let events = vec![make_hook_event("mid-hook", "2025-01-09T12:34:58Z")];
 
         let result = match_hooks_to_steps(&steps, &events);
-        let hooks = result.get(&2);
-        assert!(hooks.is_some());
-        assert_eq!(hooks.unwrap()[0], "mid-hook");
+        let hooks = result.get(&2).ok_or("expected hooks for step 2")?;
+        assert_eq!(hooks[0], "mid-hook");
+        Ok(())
     }
 
     #[test]
-    fn test_match_hooks_after_last_step() {
+    fn test_match_hooks_after_last_step() -> ztest::TestResult {
         let steps = vec![make_step(1, "2025-01-09T12:34:56Z")];
         let events = vec![make_hook_event("post-hook", "2025-01-09T12:35:00Z")];
 
         let result = match_hooks_to_steps(&steps, &events);
-        let hooks = result.get(&1);
-        assert!(hooks.is_some());
-        assert_eq!(hooks.unwrap()[0], "post-hook");
+        let hooks = result.get(&1).ok_or("expected hooks for step 1")?;
+        assert_eq!(hooks[0], "post-hook");
+        Ok(())
     }
 
     #[test]
@@ -643,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn test_match_hooks_multiple() {
+    fn test_match_hooks_multiple() -> ztest::TestResult {
         let steps = vec![make_step(1, "2025-01-09T12:34:56Z")];
         let events = vec![
             make_hook_event("hook-a", "2025-01-09T12:34:55Z"),
@@ -651,13 +651,13 @@ mod tests {
         ];
 
         let result = match_hooks_to_steps(&steps, &events);
-        let hooks = result.get(&1);
-        assert!(hooks.is_some());
-        assert_eq!(hooks.unwrap().len(), 2);
+        let hooks = result.get(&1).ok_or("expected hooks for step 1")?;
+        assert_eq!(hooks.len(), 2);
+        Ok(())
     }
 
     #[test]
-    fn test_match_hooks_fence_post_same_second() {
+    fn test_match_hooks_fence_post_same_second() -> ztest::TestResult {
         // Hook timestamp is "2024-05-06T12:53:30Z" (no sub-second precision).
         // Step 1 timestamp is "2024-05-06T12:53:30.000000Z" (6-digit microsecond).
         // These represent the same moment, but string comparison would fail:
@@ -671,15 +671,15 @@ mod tests {
 
         let result = match_hooks_to_steps(&steps, &events);
         // Should match to step 1 (ts == step_start at same second)
-        let hooks = result.get(&1);
-        assert!(hooks.is_some(), "hook should match step 1");
-        assert_eq!(hooks.unwrap()[0], "same-sec-hook");
+        let hooks = result.get(&1).ok_or("hook should match step 1")?;
+        assert_eq!(hooks[0], "same-sec-hook");
         // Should NOT be in step 2
         assert!(!result.contains_key(&2), "hook should NOT match step 2");
+        Ok(())
     }
 
     #[test]
-    fn test_match_hooks_fence_post_mixed_formats() {
+    fn test_match_hooks_fence_post_mixed_formats() -> ztest::TestResult {
         // Hook ts = "2024-05-06T12:53:30Z" (second-only)
         // Step 1: "2024-05-06T12:53:29.123456Z"
         // Step 2: "2024-05-06T12:53:30.000000Z"
@@ -693,22 +693,22 @@ mod tests {
             vec![make_hook_event("fence-hook", "2024-05-06T12:53:30Z")];
 
         let result = match_hooks_to_steps(&steps, &events);
-        let hooks = result.get(&2);
-        assert!(hooks.is_some(), "hook should match step 2");
-        assert_eq!(hooks.unwrap()[0], "fence-hook");
+        let hooks = result.get(&2).ok_or("hook should match step 2")?;
+        assert_eq!(hooks[0], "fence-hook");
         assert!(!result.contains_key(&1), "hook should NOT match step 1");
+        Ok(())
     }
 
     #[test]
-    fn test_match_hooks_fence_post_after_last() {
+    fn test_match_hooks_fence_post_after_last() -> ztest::TestResult {
         // Hook after last step with mixed formats
         let steps = vec![make_step(1, "2024-05-06T12:53:30.000000Z")];
         let events = vec![make_hook_event("post-hook", "2024-05-06T12:53:31Z")];
 
         let result = match_hooks_to_steps(&steps, &events);
-        let hooks = result.get(&1);
-        assert!(hooks.is_some(), "post-hook should match step 1");
-        assert_eq!(hooks.unwrap()[0], "post-hook");
+        let hooks = result.get(&1).ok_or("post-hook should match step 1")?;
+        assert_eq!(hooks[0], "post-hook");
+        Ok(())
     }
 
     // ── build_model_map ─────────────────────────────────────────────────
@@ -889,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn test_find_session_info_found() {
+    fn test_find_session_info_found() -> ztest::TestResult {
         let timeline = vec![make_session_event_with_slug(
             "auth-debug",
             "beaver",
@@ -899,9 +899,8 @@ mod tests {
             "Auth Debug Session",
         )];
 
-        let info = find_session_info(&timeline);
-        assert!(info.is_some());
-        let info = info.unwrap();
+        let info =
+            find_session_info(&timeline).ok_or("expected session info")?;
         assert_eq!(
             info.get("slug").and_then(|v| v.as_str()),
             Some("auth-debug")
@@ -920,6 +919,7 @@ mod tests {
             info.get("title").and_then(|v| v.as_str()),
             Some("Auth Debug Session")
         );
+        Ok(())
     }
 
     #[test]
@@ -962,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn test_find_session_info_model_fallback() {
+    fn test_find_session_info_model_fallback() -> ztest::TestResult {
         let timeline = vec![make_session_event_with_slug(
             "test",
             "beaver",
@@ -972,12 +972,13 @@ mod tests {
             "Test",
         )];
 
-        let info = find_session_info(&timeline);
-        assert!(info.is_some());
+        let info =
+            find_session_info(&timeline).ok_or("expected session info")?;
         assert_eq!(
-            info.unwrap().get("model").and_then(|v| v.as_str()),
+            info.get("model").and_then(|v| v.as_str()),
             Some("claude-3")
         );
+        Ok(())
     }
 
     // ── collect_child_sessions_info ─────────────────────────────────────
@@ -1086,7 +1087,7 @@ mod tests {
                 let mut d = Map::new();
                 d.insert(
                     "duration_sec".to_string(),
-                    Value::Number(Number::from_f64(2.0).unwrap()),
+                    Value::Number(Number::from(2)),
                 );
                 d
             }),
@@ -1189,9 +1190,13 @@ mod tests {
     // ── discover_child_sessions ─────────────────────────────────────────
 
     /// Write a pi session file with the given header fields under `dir`.
-    fn write_pi_session(dir: &std::path::Path, id: &str, parent: Option<&str>) {
+    fn write_pi_session(
+        dir: &std::path::Path,
+        id: &str,
+        parent: Option<&str>,
+    ) -> std::io::Result<()> {
         let sessions = dir.join("sessions").join("--dir--");
-        std::fs::create_dir_all(&sessions).expect("create pi sessions dir");
+        std::fs::create_dir_all(&sessions)?;
         let parent_field = parent
             .map(|p| format!(",\"parentSession\":\"{p}\""))
             .unwrap_or_default();
@@ -1199,23 +1204,21 @@ mod tests {
             r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-08-29T04:22:13.268Z","cwd":"/w"{parent_field}}}"#
         );
         std::fs::write(sessions.join(format!("{id}.jsonl")), content)
-            .expect("write pi session file");
     }
 
     #[test]
-    fn test_discover_child_sessions_transitive() {
-        let dir = ztest::temp_dir("ztrace-child-sessions");
-        std::fs::create_dir_all(dir.join("sessions")).expect("create root");
-        write_pi_session(&dir, "a-root-id", None);
-        write_pi_session(&dir, "b-child-id", Some("a-root-id"));
-        write_pi_session(&dir, "c-grand-id", Some("b-child-id"));
-        write_pi_session(&dir, "d-other-id", None);
+    fn test_discover_child_sessions_transitive() -> ztest::TestResult {
+        let dir = ztest::temp_dir("ztrace-child-sessions")?;
+        std::fs::create_dir_all(dir.join("sessions"))?;
+        write_pi_session(&dir, "a-root-id", None)?;
+        write_pi_session(&dir, "b-child-id", Some("a-root-id"))?;
+        write_pi_session(&dir, "c-grand-id", Some("b-child-id"))?;
+        write_pi_session(&dir, "d-other-id", None)?;
 
         let provider = zutil::session::PiSessionProvider::with_data_dir(
             dir.to_string_lossy(),
         );
-        let result =
-            discover_child_sessions(&provider, "a-root-id").expect("discover");
+        let result = discover_child_sessions(&provider, "a-root-id")?;
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].0, "b-child-id");
         assert_eq!(result[0].1, 1);
@@ -1223,21 +1226,22 @@ mod tests {
         assert_eq!(result[1].1, 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_discover_child_sessions_no_children() {
-        let dir = ztest::temp_dir("ztrace-child-sessions-none");
-        std::fs::create_dir_all(dir.join("sessions")).expect("create root");
-        write_pi_session(&dir, "only-session", None);
+    fn test_discover_child_sessions_no_children() -> ztest::TestResult {
+        let dir = ztest::temp_dir("ztrace-child-sessions-none")?;
+        std::fs::create_dir_all(dir.join("sessions"))?;
+        write_pi_session(&dir, "only-session", None)?;
 
         let provider = zutil::session::PiSessionProvider::with_data_dir(
             dir.to_string_lossy(),
         );
-        let result = discover_child_sessions(&provider, "only-session")
-            .expect("discover");
+        let result = discover_child_sessions(&provider, "only-session")?;
         assert_eq!(result, [] as [(String, i64); 0]);
 
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

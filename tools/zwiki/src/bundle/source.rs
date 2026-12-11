@@ -67,7 +67,8 @@ fn download_single_file(
     use_json: bool,
 ) -> Result<(), String> {
     let file_url = format!("{}/{}", url.trim_end_matches('/'), pattern);
-    let file_resp = http::http_client().get(&file_url).send();
+    let client = http::http_client()?;
+    let file_resp = client.get(&file_url).send();
     let resp = match file_resp {
         Ok(r) if r.status().is_success() => r,
         Ok(r) => {
@@ -213,7 +214,8 @@ fn download_dir_from_url(
     use_json: bool,
 ) -> Result<(), String> {
     let bundle_url = format!("{}/bundle.toml", url.trim_end_matches('/'));
-    let bundle_resp = match http::http_client().get(&bundle_url).send() {
+    let client = http::http_client()?;
+    let bundle_resp = match client.get(&bundle_url).send() {
         Ok(resp) => resp,
         Err(e) => {
             return Err(if use_json {
@@ -269,9 +271,8 @@ fn download_dir_from_url(
         }
     })?;
 
-    if let Ok(manifest) = toml::from_str::<
-        crate::bundle::manifest::BundleManifest,
-    >(&bundle_content)
+    if let Ok(manifest) =
+        crate::bundle::manifest::BundleManifest::from_toml_str(&bundle_content)
     {
         download_manifest_files(
             url,
@@ -311,7 +312,8 @@ fn resolve_url_source(url: &str, use_json: bool) -> Result<TempDir, String> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("tgz"));
 
     if is_tar {
-        let response = match http::http_client().get(url).send() {
+        let client = http::http_client()?;
+        let response = match client.get(url).send() {
             Ok(resp) => resp,
             Err(e) => {
                 return Err(if use_json {
@@ -492,12 +494,13 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_url_source_rejects_oversized_response() {
+    fn test_resolve_url_source_rejects_oversized_response() -> ztest::TestResult
+    {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
 
         let server = std::thread::spawn(move || {
             for stream in listener.incoming().take(1) {
@@ -526,7 +529,8 @@ mod tests {
             "resolve_url_source should reject oversized response"
         );
 
-        server.join().unwrap();
+        server.join().map_err(|_| "server thread panicked".to_string())?;
+        Ok(())
     }
 
     #[test]
@@ -554,19 +558,20 @@ mod tests {
     }
 
     #[test]
-    fn test_temp_dir_creates_and_cleans() {
+    fn test_temp_dir_creates_and_cleans() -> ztest::TestResult {
         let path = {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = tempfile::tempdir()?;
             let p = tmp.path().to_path_buf();
             assert!(p.exists(), "temp dir should exist");
             p
         };
         assert!(!path.exists(), "temp dir should be cleaned up");
+        Ok(())
     }
 
     #[test]
-    fn test_install_from_tar_gz() {
-        let src_dir = temp_dir("install_tar_src");
+    fn test_install_from_tar_gz() -> ztest::TestResult {
+        let src_dir = temp_dir("install_tar_src")?;
         let bundle_toml = r#"
 [package]
 name = "test-install-bundle"
@@ -575,31 +580,164 @@ version = "2.0.0"
 [export]
 include = ["*.md"]
 "#;
-        std::fs::write(src_dir.join("bundle.toml"), bundle_toml).unwrap();
-        std::fs::write(src_dir.join("doc.md"), "# Doc").unwrap();
+        std::fs::write(src_dir.join("bundle.toml"), bundle_toml)?;
+        std::fs::write(src_dir.join("doc.md"), "# Doc")?;
 
         let tar_path = src_dir.join("bundle.tar.gz");
         let manifest_content =
-            std::fs::read_to_string(src_dir.join("bundle.toml")).unwrap();
+            std::fs::read_to_string(src_dir.join("bundle.toml"))?;
         let files = crate::bundle::tar::collect_export_files(
             &src_dir,
             &["*.md".to_string()],
             &[],
             false,
-        )
-        .unwrap();
+        )?;
         crate::bundle::tar::write_tar_gz(
             &tar_path.to_string_lossy(),
             &src_dir,
             &manifest_content,
             &files,
             false,
-        )
-        .unwrap();
+        )?;
 
-        let tmp = resolve_tar_source(&tar_path, false).unwrap();
+        let tmp = resolve_tar_source(&tar_path, false)?;
         assert!(tmp.path().join("bundle.toml").exists());
         assert!(tmp.path().join("doc.md").exists());
         assert!(!tmp.path().join("pages").exists());
+        Ok(())
+    }
+
+    fn serve_once(
+        routes: Vec<(String, u16, Vec<u8>)>,
+    ) -> std::io::Result<(String, std::thread::JoinHandle<()>)> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let base = format!("http://{addr}");
+        let handle = std::thread::spawn(move || {
+            for _ in 0..routes.len() {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0_u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let (status, body) = routes
+                    .iter()
+                    .find(|(p, _, _)| p == path)
+                    .map_or((404, b"not found".as_slice()), |(_, s, b)| {
+                        (*s, b.as_slice())
+                    });
+                let head = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        Ok((base, handle))
+    }
+
+    #[test]
+    fn test_resolve_source_invalid_and_http_directory() -> ztest::TestResult {
+        assert!(resolve_source("/definitely/nonexistent/path", false).is_err());
+        assert!(resolve_source("/definitely/nonexistent/path", true).is_err());
+
+        let manifest = concat!(
+            "[package]\n",
+            "name = \"http-bundle\"\n",
+            "version = \"0.1.0\"\n",
+            "[export]\n",
+            "include = [\"doc.md\", \"skip.md\", \"*.md\", \"../bad.md\"]\n",
+            "exclude = [\"skip.md\", \"*.tmp\"]\n",
+        );
+        let (base, handle) = serve_once(vec![
+            ("/bundle.toml".to_string(), 200, manifest.as_bytes().to_vec()),
+            ("/doc.md".to_string(), 200, b"# HTTP Doc\n".to_vec()),
+        ])?;
+
+        let tmp = resolve_source(&base, false)?;
+        assert!(tmp.path().join("bundle.toml").exists());
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("doc.md"))?,
+            "# HTTP Doc\n"
+        );
+        assert!(!tmp.path().join("skip.md").exists());
+        let _ = handle.join();
+
+        let (err_base, err_handle) =
+            serve_once(vec![("/missing".to_string(), 404, Vec::new())])?;
+        assert!(resolve_source(&err_base, true).is_err());
+        let _ = err_handle.join();
+        Ok(())
+    }
+
+    #[test]
+    fn test_resolve_source_http_tar_gz() -> ztest::TestResult {
+        let src_dir = temp_dir("http_tar_src")?;
+        let bundle_toml = concat!(
+            "[package]\nname = \"http-tar\"\nversion = \"1.0.0\"\n\n",
+            "[export]\ninclude = [\"*.md\"]\n"
+        );
+        std::fs::write(src_dir.join("bundle.toml"), bundle_toml)?;
+        std::fs::write(src_dir.join("doc.md"), "# Tar Doc\n")?;
+        let tar_path = src_dir.join("bundle.tar.gz");
+        let files = crate::bundle::tar::collect_export_files(
+            &src_dir,
+            &["*.md".to_string()],
+            &[],
+            false,
+        )?;
+        crate::bundle::tar::write_tar_gz(
+            &tar_path.to_string_lossy(),
+            &src_dir,
+            bundle_toml,
+            &files,
+            false,
+        )?;
+        let tar_bytes = std::fs::read(&tar_path)?;
+
+        let (base, handle) =
+            serve_once(vec![("/bundle.tar.gz".to_string(), 200, tar_bytes)])?;
+        let tmp = resolve_source(&format!("{base}/bundle.tar.gz"), true)?;
+        assert!(tmp.path().join("doc.md").exists());
+        let _ = handle.join();
+
+        let (bad_base, bad_handle) =
+            serve_once(vec![("/bundle.tar.gz".to_string(), 404, Vec::new())])?;
+        assert!(
+            resolve_source(&format!("{bad_base}/bundle.tar.gz"), false)
+                .is_err()
+        );
+        let _ = bad_handle.join();
+
+        // JSON mode directory download with missing included file & non-manifest TOML.
+        let manifest_miss = concat!(
+            "[package]\nname = \"http-miss\"\nversion = \"0.1.0\"\n",
+            "[export]\ninclude = [\"*.md\", \"../bad.md\", \"missing.md\"]\n",
+        );
+        let (m_base, m_handle) = serve_once(vec![(
+            "/bundle.toml".to_string(),
+            200,
+            manifest_miss.as_bytes().to_vec(),
+        )])?;
+        assert!(resolve_source(&m_base, true).is_err());
+        let _ = m_handle.join();
+
+        let (nm_base, nm_handle) = serve_once(vec![(
+            "/bundle.toml".to_string(),
+            200,
+            b"plain = 1\n".to_vec(),
+        )])?;
+        assert!(resolve_source(&nm_base, true).is_ok());
+        let _ = nm_handle.join();
+        Ok(())
     }
 }

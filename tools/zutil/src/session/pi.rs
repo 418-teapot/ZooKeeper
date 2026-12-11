@@ -729,21 +729,27 @@ impl Default for PiSessionProvider {
 mod tests {
     use super::*;
     use crate::session::model::{DetectedHost, Host, detect_host};
+    use ztest::TestResult;
 
     /// Create a fresh temp root with a `sessions` subdirectory.
-    fn fixture_root(tag: &str) -> PathBuf {
-        let dir = ztest::temp_dir(&format!("zutil-pi-{tag}"));
+    fn fixture_root(tag: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let dir = ztest::temp_dir(&format!("zutil-pi-{tag}"))?;
         let sessions = dir.join("sessions");
-        std::fs::create_dir_all(&sessions).expect("create sessions dir");
-        dir
+        std::fs::create_dir_all(&sessions)?;
+        Ok(dir)
     }
 
     /// Write one session file under `<root>/sessions/<cwd_dir>/<name>`.
-    fn write_session(root: &Path, cwd_dir: &str, name: &str, lines: &[String]) {
+    fn write_session(
+        root: &Path,
+        cwd_dir: &str,
+        name: &str,
+        lines: &[String],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = root.join("sessions").join(cwd_dir);
-        std::fs::create_dir_all(&dir).expect("create cwd dir");
-        std::fs::write(dir.join(format!("{name}.jsonl")), lines.join("\n"))
-            .expect("write session file");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(format!("{name}.jsonl")), lines.join("\n"))?;
+        Ok(())
     }
 
     /// Serialize a JSON value as one `JSONL` line.
@@ -918,19 +924,17 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_full_session_with_tool_usage_result() {
-        let root = fixture_root("full");
+    fn test_parse_full_session_with_tool_usage_result() -> TestResult {
+        let root = fixture_root("full")?;
         write_session(
             &root,
             "--Users-teapot-Code-ZooKeeper--",
             "2026-08-29T04-22-13-268Z_01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
             &full_session_lines(),
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
-        let session = provider
-            .open("01a04bc0-fa14-76d5-95ec-a8d5ee80f706")
-            .expect("open full fixture");
+        let session = provider.open("01a04bc0-fa14-76d5-95ec-a8d5ee80f706")?;
         assert_eq!(session.meta.id, "01a04bc0-fa14-76d5-95ec-a8d5ee80f706");
         assert_eq!(
             session.meta.parent_id.as_deref(),
@@ -984,7 +988,9 @@ mod tests {
                     "provider/model of the assistant message"
                 );
             }
-            other => panic!("expected usage, got {other:?}"),
+            other => {
+                return Err(format!("expected usage, got {other:?}").into());
+            }
         }
         assert_eq!(
             session.events[1],
@@ -997,11 +1003,12 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_tolerates_unknown_and_malformed_lines() {
-        let root = fixture_root("unknown");
+    fn test_tolerates_unknown_and_malformed_lines() -> TestResult {
+        let root = fixture_root("unknown")?;
         let lines = vec![
             line(&serde_json::json!({
                 "type": "session", "version": 3,
@@ -1045,10 +1052,10 @@ mod tests {
             "--tmp--",
             "2026-08-29T04-22-13-268Z_01a04bc0-fa14-76d5-95ec-a8d5ee80f706",
             &lines,
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
-        let session = provider.open("01a04bc0").expect("tolerant parse");
+        let session = provider.open("01a04bc0")?;
         assert_eq!(session.events.len(), 2);
         assert_eq!(session.meta.cwd, "/tmp");
         assert_eq!(
@@ -1061,34 +1068,41 @@ mod tests {
                 assert_eq!(role, "user");
                 assert_eq!(text, "hello pi");
             }
-            other => panic!("expected user message, got {other:?}"),
+            other => {
+                return Err(
+                    format!("expected user message, got {other:?}").into()
+                );
+            }
         }
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_list_empty_sessions_dir() {
-        let root = fixture_root("empty");
+    fn test_list_empty_sessions_dir() -> TestResult {
+        let root = fixture_root("empty")?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
-        let metas = provider.list().expect("list on empty dir");
+        let metas = provider.list()?;
         assert_eq!(metas, [] as [SessionMeta; 0]);
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_list_missing_sessions_dir() {
-        let dir = ztest::temp_dir("zutil-pi-missing");
+    fn test_list_missing_sessions_dir() -> TestResult {
+        let dir = ztest::temp_dir("zutil-pi-missing")?;
         // No `sessions` subdirectory at all.
         let provider = PiSessionProvider::with_data_dir(dir.to_string_lossy());
-        let metas = provider.list().expect("list on missing dir");
+        let metas = provider.list()?;
         assert_eq!(metas, [] as [SessionMeta; 0]);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]
-    fn test_list_sorted_by_started_at() {
-        let root = fixture_root("sorted");
+    fn test_list_sorted_by_started_at() -> TestResult {
+        let root = fixture_root("sorted")?;
         write_session(
             &root,
             "--a--",
@@ -1097,7 +1111,7 @@ mod tests {
                 "type": "session", "id": "01a04bc0-fa14-76d5-95ec-111111111111",
                 "timestamp": "2026-08-29T04:20:00.000Z", "cwd": "/a",
             }))],
-        );
+        )?;
         write_session(
             &root,
             "--b--",
@@ -1106,9 +1120,9 @@ mod tests {
                 "type": "session", "id": "01a04bc0-fa14-76d5-95ec-222222222222",
                 "timestamp": "2026-08-29T04:10:00.000Z", "cwd": "/b",
             }))],
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
-        let metas = provider.list().expect("list two sessions");
+        let metas = provider.list()?;
         assert_eq!(metas.len(), 2);
         assert_eq!(
             metas[0].id, "01a04bc0-fa14-76d5-95ec-222222222222",
@@ -1116,10 +1130,11 @@ mod tests {
         );
         assert_eq!(metas[1].id, "01a04bc0-fa14-76d5-95ec-111111111111");
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     /// Three sessions sharing prefixes, written under one root.
-    fn prefix_fixture(root: &Path) {
+    fn prefix_fixture(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         for (name, id) in [
             ("a", "01a04bc0-fa14-76d5-95ec-a8d5ee80f706"),
             ("b", "01a04bc0-fa14-76d5-95ec-b9e6f11a2233"),
@@ -1133,42 +1148,42 @@ mod tests {
                     "type": "session", "id": id,
                     "timestamp": "2026-08-29T04:20:00.000Z", "cwd": "/w",
                 }))],
-            );
+            )?;
         }
+        Ok(())
     }
 
     #[test]
-    fn test_open_by_exact_id() {
-        let root = fixture_root("exact");
-        prefix_fixture(&root);
+    fn test_open_by_exact_id() -> TestResult {
+        let root = fixture_root("exact")?;
+        prefix_fixture(&root)?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
-        let session = provider
-            .open("02a04bc1-fa14-76d5-95ec-c8d5ee80f707")
-            .expect("exact id");
+        let session = provider.open("02a04bc1-fa14-76d5-95ec-c8d5ee80f707")?;
         assert_eq!(session.meta.cwd, "/w");
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_open_by_unique_prefix() {
-        let root = fixture_root("prefix");
-        prefix_fixture(&root);
+    fn test_open_by_unique_prefix() -> TestResult {
+        let root = fixture_root("prefix")?;
+        prefix_fixture(&root)?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
-        let session = provider
-            .open("01a04bc0-fa14-76d5-95ec-b9e6")
-            .expect("unique prefix");
+        let session = provider.open("01a04bc0-fa14-76d5-95ec-b9e6")?;
         assert_eq!(session.meta.id, "01a04bc0-fa14-76d5-95ec-b9e6f11a2233");
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_open_ambiguous_prefix_errors() {
-        let root = fixture_root("ambiguous");
-        prefix_fixture(&root);
+    fn test_open_ambiguous_prefix_errors() -> TestResult {
+        let root = fixture_root("ambiguous")?;
+        prefix_fixture(&root)?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
         let err = provider
             .open("01a04bc0-fa14-76d5-95ec-")
-            .expect_err("shared prefix must be ambiguous");
+            .err()
+            .ok_or("shared prefix must be ambiguous")?;
         match err {
             ResolveError::Ambiguous { matches, .. } => {
                 assert!(
@@ -1180,14 +1195,17 @@ mod tests {
                     "{matches:?}"
                 );
             }
-            other => panic!("expected Ambiguous, got {other:?}"),
+            other => {
+                return Err(format!("expected Ambiguous, got {other:?}").into());
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_open_exact_match_wins_over_prefix() {
-        let root = fixture_root("exactwins");
+    fn test_open_exact_match_wins_over_prefix() -> TestResult {
+        let root = fixture_root("exactwins")?;
         // One id is a prefix of the other; the exact id must win.
         write_session(
             &root,
@@ -1198,7 +1216,7 @@ mod tests {
                 "id": "01a04bc0-fa14-76d5-95ec-111111111111",
                 "timestamp": "2026-08-29T04:20:00.000Z", "cwd": "/short",
             }))],
-        );
+        )?;
         write_session(
             &root,
             "--dir--",
@@ -1208,30 +1226,30 @@ mod tests {
                 "id": "01a04bc0-fa14-76d5-95ec-1111111111112222",
                 "timestamp": "2026-08-29T04:21:00.000Z", "cwd": "/long",
             }))],
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
-        let session = provider
-            .open("01a04bc0-fa14-76d5-95ec-111111111111")
-            .expect("exact match wins");
+        let session = provider.open("01a04bc0-fa14-76d5-95ec-111111111111")?;
         assert_eq!(session.meta.cwd, "/short");
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_open_not_found_errors() {
-        let root = fixture_root("notfound");
-        prefix_fixture(&root);
+    fn test_open_not_found_errors() -> TestResult {
+        let root = fixture_root("notfound")?;
+        prefix_fixture(&root)?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
         for id in ["zzz-no-such-session", ""] {
-            let err = provider.open(id).expect_err("must be not found");
+            let err = provider.open(id).err().ok_or("must be not found")?;
             assert!(matches!(err, ResolveError::NotFound { .. }), "id {id:?}");
         }
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_search_hits_and_misses() {
-        let root = fixture_root("search");
+    fn test_search_hits_and_misses() -> TestResult {
+        let root = fixture_root("search")?;
         write_session(
             &root,
             "--dir--",
@@ -1270,30 +1288,31 @@ mod tests {
                     },
                 })),
             ],
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
         // Case-insensitive hit on user text and on toolResult output.
         for query in ["parser", "PARSER", "build passed"] {
-            let hits = provider.search(query).expect("search ok");
+            let hits = provider.search(query)?;
             assert_eq!(hits.len(), 1, "query {query:?} must hit");
             assert_eq!(hits[0].id, "01a04bc0-fa14-76d5-95ec-a8d5ee80f706");
         }
         // Misses: no such term, and JSON keys are not searched.
         for query in ["zzz-no-such-term", "toolCall", "arguments"] {
-            let hits = provider.search(query).expect("search ok");
+            let hits = provider.search(query)?;
             assert!(hits.is_empty(), "query {query:?} must miss");
         }
         // Empty query never matches everything.
-        let hits = provider.search("").expect("search ok");
+        let hits = provider.search("")?;
         assert_eq!(hits, [] as [SessionMeta; 0]);
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_search_matches_untruncated_first_user_message() {
-        let root = fixture_root("longtitle");
+    fn test_search_matches_untruncated_first_user_message() -> TestResult {
+        let root = fixture_root("longtitle")?;
         let long_title = "refactor the entire authentication flow and add \
                           integration tests for the new session model";
         assert!(
@@ -1318,14 +1337,14 @@ mod tests {
                     ]},
                 })),
             ],
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
         let id = "01a04bc0-fa14-76d5-95ec-a8d5ee80f706";
 
         // Substring search matches the full, untruncated first user
         // message text.
         for query in [long_title, "authentication flow", "new session model"] {
-            let hits = provider.search(query).expect("search ok");
+            let hits = provider.search(query)?;
             assert_eq!(hits.len(), 1, "query {query:?} must hit");
             assert_eq!(hits[0].id, id);
             assert_eq!(
@@ -1341,7 +1360,7 @@ mod tests {
         }
 
         // The open() path derives the same untruncated title.
-        let session = provider.open("01a04bc0").expect("open");
+        let session = provider.open("01a04bc0")?;
         assert_eq!(session.meta.title.as_deref(), Some(long_title));
         assert_eq!(
             session.meta.label.as_deref().map(|l| l.chars().count()),
@@ -1349,14 +1368,15 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_list_populates_labels_and_parents() {
-        let root = fixture_root("labels");
-        write_session(&root, "--dir--", "s1", &full_session_lines());
+    fn test_list_populates_labels_and_parents() -> TestResult {
+        let root = fixture_root("labels")?;
+        write_session(&root, "--dir--", "s1", &full_session_lines())?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
-        let metas = provider.list().expect("list");
+        let metas = provider.list()?;
         assert_eq!(metas.len(), 1);
         assert_eq!(
             metas[0].label.as_deref(),
@@ -1373,14 +1393,16 @@ mod tests {
             "list metadata also carries the session model"
         );
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_host_events_defaults_to_none() {
-        let root = fixture_root("hostevents");
+    fn test_host_events_defaults_to_none() -> TestResult {
+        let root = fixture_root("hostevents")?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
         assert!(provider.host_events("any-session").is_none());
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
@@ -1439,8 +1461,8 @@ mod tests {
     }
 
     #[test]
-    fn test_find_events_matches_ids_and_orders_stream() {
-        let root = fixture_root("findevents");
+    fn test_find_events_matches_ids_and_orders_stream() -> TestResult {
+        let root = fixture_root("findevents")?;
         // Newest file (2.jsonl) holds a user message and a tool call+
         // result; the older file holds its own user message.
         write_session(
@@ -1461,7 +1483,7 @@ mod tests {
                     ),
                 ],
             ),
-        );
+        )?;
         write_session(
             &root,
             "--dir--",
@@ -1470,10 +1492,10 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-111111111111",
                 vec![user_msg("m1a", 1_715_000_000_000, "first")],
             ),
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
-        let hits = provider.find_events(&["m2a".into()], 10).expect("find");
+        let hits = provider.find_events(&["m2a".into()], 10)?;
         assert_eq!(hits.len(), 1, "only the matching session reports events");
         let (meta, events) = &hits[0];
         assert_eq!(meta.id, "01a04bc0-fa14-76d5-95ec-222222222222");
@@ -1489,7 +1511,7 @@ mod tests {
 
         // A tool-call id matches both the use and the result events, in
         // stream order.
-        let hits = provider.find_events(&["call-2".into()], 10).expect("find");
+        let hits = provider.find_events(&["call-2".into()], 10)?;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].1.len(), 2, "ToolUse + ToolResult");
         assert!(matches!(hits[0].1[0], SessionEvent::ToolUse { .. }));
@@ -1497,16 +1519,17 @@ mod tests {
 
         // Records matching no wanted prefix contribute nothing.
         assert_eq!(
-            provider.find_events(&["zzz-nope".into()], 10).expect("find"),
+            provider.find_events(&["zzz-nope".into()], 10)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_find_events_scan_picks_newest_across_cwd_dirs() {
-        let root = fixture_root("crossdir");
+    fn test_find_events_scan_picks_newest_across_cwd_dirs() -> TestResult {
+        let root = fixture_root("crossdir")?;
         // The newer session lives in the alphabetically-first cwd
         // directory; a full-path sort would let the older `--z--`
         // session win the first scan slot and `--scan 1` would miss the
@@ -1520,7 +1543,7 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-222222222222",
                 vec![user_msg("mnew", 1_715_000_100_000, "newest")],
             ),
-        );
+        )?;
         write_session(
             &root,
             "--z--",
@@ -1529,27 +1552,28 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-111111111111",
                 vec![user_msg("mold", 1_715_000_000_000, "oldest")],
             ),
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
         // A scan of one session covers only the newest file — the one in
         // the `--a--` directory — even though `--z--` sorts later by
         // path.
-        let hits = provider.find_events(&["mnew".into()], 1).expect("find");
+        let hits = provider.find_events(&["mnew".into()], 1)?;
         assert_eq!(hits.len(), 1, "the newer file must win the scan slot");
         assert_eq!(hits[0].0.id, "01a04bc0-fa14-76d5-95ec-222222222222");
         // The older decoy file is not consulted within the scan budget.
         assert_eq!(
-            provider.find_events(&["mold".into()], 1).expect("find"),
+            provider.find_events(&["mold".into()], 1)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_find_events_honors_max_sessions() {
-        let root = fixture_root("findlimit");
+    fn test_find_events_honors_max_sessions() -> TestResult {
+        let root = fixture_root("findlimit")?;
         // The match lives only in the OLDER file.
         write_session(
             &root,
@@ -1559,7 +1583,7 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-222222222222",
                 vec![user_msg("m2a", 1_715_000_100_000, "second")],
             ),
-        );
+        )?;
         write_session(
             &root,
             "--dir--",
@@ -1568,31 +1592,32 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-111111111111",
                 vec![user_msg("m1a", 1_715_000_000_000, "first")],
             ),
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
         // Scanning 1 session covers only the newest file (2.jsonl), which
         // has no match for the requested id.
         assert_eq!(
-            provider.find_events(&["m1a".into()], 1).expect("find"),
+            provider.find_events(&["m1a".into()], 1)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
         // Zero scan and no ids short-circuit.
         assert_eq!(
-            provider.find_events(&["m1a".into()], 0).expect("find"),
+            provider.find_events(&["m1a".into()], 0)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
         assert_eq!(
-            provider.find_events(&[], 10).expect("find"),
+            provider.find_events(&[], 10)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_find_events_stops_early_when_all_ids_found() {
-        let root = fixture_root("findsafe");
+    fn test_find_events_stops_early_when_all_ids_found() -> TestResult {
+        let root = fixture_root("findsafe")?;
         // The newest file holds both wanted ids; the older file's
         // duplicate must never be opened once every id is found.
         write_session(
@@ -1606,7 +1631,7 @@ mod tests {
                     tool_call_msg("m2c", 1_715_000_102_000, "call-2", "bash"),
                 ],
             ),
-        );
+        )?;
         write_session(
             &root,
             "--dir--",
@@ -1615,12 +1640,11 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-111111111111",
                 vec![tool_call_msg("m1x", 1_715_000_000_000, "call-1", "bash")],
             ),
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
-        let hits = provider
-            .find_events(&["call-1".into(), "call-2".into()], 10)
-            .expect("find");
+        let hits =
+            provider.find_events(&["call-1".into(), "call-2".into()], 10)?;
         assert_eq!(
             hits.len(),
             1,
@@ -1630,11 +1654,12 @@ mod tests {
         assert_eq!(hits[0].0.id, "01a04bc0-fa14-76d5-95ec-222222222222");
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]
-    fn test_find_events_skips_unmatched_large_file() {
-        let root = fixture_root("findbig");
+    fn test_find_events_skips_unmatched_large_file() -> TestResult {
+        let root = fixture_root("findbig")?;
         // A large newest file whose lines never carry the wanted id: the
         // line pre-filter skips them without parsing, so only the small
         // matching file contributes.
@@ -1653,7 +1678,7 @@ mod tests {
                     })));
             }
             lines
-        });
+        })?;
         write_session(
             &root,
             "--dir--",
@@ -1662,15 +1687,16 @@ mod tests {
                 "01a04bc0-fa14-76d5-95ec-111111111111",
                 vec![user_msg("m1a", 1_715_000_000_000, "first")],
             ),
-        );
+        )?;
         let provider = PiSessionProvider::with_data_dir(root.to_string_lossy());
 
-        let hits = provider.find_events(&["m1a".into()], 10).expect("find");
+        let hits = provider.find_events(&["m1a".into()], 10)?;
         assert_eq!(hits.len(), 1, "only the small matching file contributes");
         assert_eq!(hits[0].0.id, "01a04bc0-fa14-76d5-95ec-111111111111");
         assert_eq!(hits[0].1.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
     }
 
     #[test]

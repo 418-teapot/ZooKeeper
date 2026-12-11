@@ -48,9 +48,7 @@ pub fn cmd_verify(root: &Path, json: bool, domain: Option<&str>) {
                 })
             })
             .collect();
-        crate::print_stdout_line(
-            serde_json::to_string_pretty(&output).unwrap(),
-        );
+        crate::print_json(&serde_json::Value::Array(output));
     } else if stale.is_empty() {
         crate::print_stdout_line("所有 analysis/synthesis 页面均基于最新来源");
     } else {
@@ -131,30 +129,25 @@ pub fn collect_stale_pairs(
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use ztest::TestResult;
 
     use super::*;
 
-    // -------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------
-
-    /// A temp root holding the bundle named `wiki`.
-    fn wiki_root(name: &str) -> PathBuf {
-        let dir = crate::bundle::testutil::temp_dir(name);
+    fn wiki_root(name: &str) -> std::io::Result<PathBuf> {
+        let dir = crate::bundle::testutil::temp_dir(name)?;
         fs::write(
             dir.join("bundle.toml"),
             "[package]\nname = \"wiki\"\nversion = \"0.1.0\"\n\n\
              [export]\ninclude = [\"**/*.md\"]\n",
-        )
-        .unwrap();
-        dir
+        )?;
+        Ok(dir)
     }
 
-    fn write(path: &PathBuf, text: &str) {
+    fn write(path: &PathBuf, text: &str) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("failed to create parent");
+            fs::create_dir_all(parent)?;
         }
-        fs::write(path, text).expect("failed to write file");
+        fs::write(path, text)
     }
 
     /// Page text with `type`, `timestamp`, and `extra` frontmatter lines.
@@ -165,18 +158,13 @@ mod tests {
         )
     }
 
-    // -------------------------------------------------------------------
-    // collect_stale_pairs
-    // -------------------------------------------------------------------
-
     #[test]
-    fn test_collect_stale_pairs_basic() {
-        // Source newer than the derived page → one stale pair.
-        let dir = wiki_root("collect_basic");
+    fn test_collect_stale_pairs_basic() -> TestResult {
+        let dir = wiki_root("collect_basic")?;
         write(
             &dir.join("shared/sources/bar.md"),
             &page_text("source", "2024-06-01T00:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("shared/analysis/foo.md"),
             &page_text(
@@ -184,25 +172,24 @@ mod tests {
                 "2024-01-01T00:00:00Z",
                 "sources: [shared/sources/bar.md]\n",
             ),
-        );
+        )?;
 
-        let stale = collect_stale_pairs(&dir, None).expect("valid pages");
+        let stale = collect_stale_pairs(&dir, None)?;
         assert_eq!(stale.len(), 1, "should detect one stale pair");
         assert_eq!(stale[0].derived_page, "shared/analysis/foo.md");
         assert_eq!(stale[0].source_page, "shared/sources/bar.md");
         assert_eq!(stale[0].source_timestamp, "2024-06-01T00:00:00Z");
         assert_eq!(stale[0].derived_timestamp, "2024-01-01T00:00:00Z");
+        Ok(())
     }
 
     #[test]
-    fn test_collect_stale_pairs_markdown_link_source() {
-        // A `sources` entry may carry a markdown link; both the bare and the
-        // explicit form name the same source page.
-        let dir = wiki_root("collect_markdown_link");
+    fn test_collect_stale_pairs_markdown_link_source() -> TestResult {
+        let dir = wiki_root("collect_markdown_link")?;
         write(
             &dir.join("shared/sources/bar.md"),
             &page_text("source", "2024-06-01T00:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("shared/analysis/foo.md"),
             &page_text(
@@ -211,24 +198,24 @@ mod tests {
                 "sources: ['[Bar](shared/sources/bar.md)', \
                  '[Bar](@wiki/shared/sources/bar.md)']\n",
             ),
-        );
+        )?;
 
-        let stale = collect_stale_pairs(&dir, None).expect("valid pages");
+        let stale = collect_stale_pairs(&dir, None)?;
         assert_eq!(stale.len(), 1, "both spellings name one stale pair");
         assert_eq!(
             stale[0].source_page, "shared/sources/bar.md",
             "the pair names the source page: {stale:?}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_collect_stale_pairs_domain_filter() {
-        // Pages in different domains; filter should exclude out-of-domain.
-        let dir = wiki_root("collect_domain");
+    fn test_collect_stale_pairs_domain_filter() -> TestResult {
+        let dir = wiki_root("collect_domain")?;
         write(
             &dir.join("domain1/sources/bar.md"),
             &page_text("source", "2024-06-01T00:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("domain1/analysis/foo.md"),
             &page_text(
@@ -236,11 +223,11 @@ mod tests {
                 "2024-01-01T00:00:00Z",
                 "sources: [domain1/sources/bar.md]\n",
             ),
-        );
+        )?;
         write(
             &dir.join("domain2/sources/baz.md"),
             &page_text("source", "2024-06-01T00:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("domain2/analysis/qux.md"),
             &page_text(
@@ -248,27 +235,24 @@ mod tests {
                 "2024-01-01T00:00:00Z",
                 "sources: [domain2/sources/baz.md]\n",
             ),
-        );
+        )?;
 
-        // Only domain1 should be included.
-        let stale =
-            collect_stale_pairs(&dir, Some("domain1")).expect("valid pages");
+        let stale = collect_stale_pairs(&dir, Some("domain1"))?;
         assert_eq!(stale.len(), 1, "domain filter should exclude domain2");
         assert_eq!(stale[0].derived_page, "domain1/analysis/foo.md");
 
-        // No domain filter → both domains.
-        let stale_all = collect_stale_pairs(&dir, None).expect("valid pages");
+        let stale_all = collect_stale_pairs(&dir, None)?;
         assert_eq!(stale_all.len(), 2, "no domain filter should include both");
+        Ok(())
     }
 
     #[test]
-    fn test_collect_stale_pairs_no_stale() {
-        // Source timestamp equals the derived page timestamp → no stale.
-        let dir = wiki_root("collect_none");
+    fn test_collect_stale_pairs_no_stale() -> TestResult {
+        let dir = wiki_root("collect_none")?;
         write(
             &dir.join("shared/sources/bar.md"),
             &page_text("source", "2024-06-01T00:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("shared/analysis/foo.md"),
             &page_text(
@@ -276,21 +260,20 @@ mod tests {
                 "2024-06-01T00:00:00Z",
                 "sources: [shared/sources/bar.md]\n",
             ),
-        );
+        )?;
 
-        let stale = collect_stale_pairs(&dir, None).expect("valid pages");
+        let stale = collect_stale_pairs(&dir, None)?;
         assert!(stale.is_empty(), "no stale when the source is not newer");
+        Ok(())
     }
 
     #[test]
-    fn test_collect_stale_pairs_same_day_later_time() {
-        // The whole timestamp is compared, so a source later on the same
-        // day is still newer.
-        let dir = wiki_root("collect_same_day");
+    fn test_collect_stale_pairs_same_day_later_time() -> TestResult {
+        let dir = wiki_root("collect_same_day")?;
         write(
             &dir.join("shared/sources/bar.md"),
             &page_text("source", "2024-06-01T12:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("shared/analysis/foo.md"),
             &page_text(
@@ -298,21 +281,21 @@ mod tests {
                 "2024-06-01T11:00:00Z",
                 "sources: [shared/sources/bar.md]\n",
             ),
-        );
+        )?;
 
-        let stale = collect_stale_pairs(&dir, None).expect("valid pages");
+        let stale = collect_stale_pairs(&dir, None)?;
         assert_eq!(stale.len(), 1, "same-day later source counts as newer");
         assert_eq!(stale[0].derived_timestamp, "2024-06-01T11:00:00Z");
+        Ok(())
     }
 
     #[test]
-    fn test_collect_stale_pairs_json_shape() {
-        // Verify the JSON output structure is correct.
-        let dir = wiki_root("collect_json");
+    fn test_collect_stale_pairs_json_shape() -> TestResult {
+        let dir = wiki_root("collect_json")?;
         write(
             &dir.join("shared/sources/bar.md"),
             &page_text("source", "2024-06-01T00:00:00Z", ""),
-        );
+        )?;
         write(
             &dir.join("shared/analysis/foo.md"),
             &page_text(
@@ -320,9 +303,9 @@ mod tests {
                 "2024-01-01T00:00:00Z",
                 "sources: [shared/sources/bar.md]\n",
             ),
-        );
+        )?;
 
-        let stale = collect_stale_pairs(&dir, None).expect("valid pages");
+        let stale = collect_stale_pairs(&dir, None)?;
         let json_output: Vec<serde_json::Value> = stale
             .iter()
             .map(|s| {
@@ -342,10 +325,9 @@ mod tests {
         assert_eq!(obj["source_timestamp"], "2024-06-01T00:00:00Z");
         assert_eq!(obj["derived_timestamp"], "2024-01-01T00:00:00Z");
 
-        // Verify pretty-print produces valid JSON.
-        let pretty = serde_json::to_string_pretty(&json_output).unwrap();
-        let parsed: Vec<serde_json::Value> =
-            serde_json::from_str(&pretty).unwrap();
+        let pretty = serde_json::to_string_pretty(&json_output)?;
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&pretty)?;
         assert_eq!(parsed.len(), 1);
+        Ok(())
     }
 }

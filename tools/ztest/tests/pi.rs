@@ -3,8 +3,7 @@
 use std::fs;
 
 use serde_json::{Value, json};
-use ztest::TestEnv;
-use ztest::pi;
+use ztest::{TestEnv, TestResult, pi};
 
 /// The header timestamp shared by the pi fixtures, in epoch milliseconds.
 const TS: i64 = 1_715_000_000_000;
@@ -13,27 +12,29 @@ const TS: i64 = 1_715_000_000_000;
 const TS_ISO: &str = "2024-05-06T12:53:20.000000Z";
 
 #[test]
-fn session_lines_start_with_a_parsable_header() {
+fn session_lines_start_with_a_parsable_header() -> TestResult {
     let lines = pi::session_lines("s1", TS, &[]);
     assert_eq!(lines.len(), 1);
-    let header: Value = serde_json::from_str(&lines[0]).expect("header JSON");
+    let header: Value = serde_json::from_str(&lines[0])?;
     assert_eq!(header["type"], "session");
     assert_eq!(header["version"], 3);
     assert_eq!(header["id"], "s1");
     assert_eq!(header["timestamp"], TS_ISO);
     assert_eq!(header["cwd"], "/w");
+    Ok(())
 }
 
 #[test]
-fn session_lines_append_messages_in_order() {
+fn session_lines_append_messages_in_order() -> TestResult {
     let lines = pi::session_lines(
         "s1",
         TS,
         &[pi::user_message("m1", TS + 1_000, "hello")],
     );
     assert_eq!(lines.len(), 2);
-    let message: Value = serde_json::from_str(&lines[1]).expect("message JSON");
+    let message: Value = serde_json::from_str(&lines[1])?;
     assert_eq!(message["id"], "m1");
+    Ok(())
 }
 
 #[test]
@@ -63,7 +64,7 @@ fn assistant_message_carries_usage_only_when_given() {
 }
 
 #[test]
-fn assistant_message_appends_a_tool_call_part() {
+fn assistant_message_appends_a_tool_call_part() -> TestResult {
     let msg = pi::assistant_message(
         "m1",
         TS,
@@ -71,12 +72,14 @@ fn assistant_message_appends_a_tool_call_part() {
         None,
         Some(("call-1", "bash")),
     );
-    let content = msg["message"]["content"].as_array().expect("content array");
+    let content =
+        msg["message"]["content"].as_array().ok_or("missing content array")?;
     assert_eq!(content.len(), 2);
     assert_eq!(content[0]["type"], "text");
     assert_eq!(content[1]["type"], "toolCall");
     assert_eq!(content[1]["id"], "call-1");
     assert_eq!(content[1]["name"], "bash");
+    Ok(())
 }
 
 #[test]
@@ -89,19 +92,19 @@ fn tool_result_message_references_the_call() {
 }
 
 #[test]
-fn data_dir_writes_one_parsable_jsonl_file_per_session() {
-    let env = TestEnv::new();
+fn data_dir_writes_one_parsable_jsonl_file_per_session() -> TestResult {
+    let env = TestEnv::new()?;
     let lines =
         pi::session_lines("s1", TS, &[pi::user_message("m1", TS, "hi")]);
-    pi::data_dir(env.pi_data(), &[("s1", &lines)]);
+    pi::data_dir(env.pi_data(), &[("s1", &lines)])?;
 
     let path = env.pi_data().join("sessions").join("--cwd--").join("s1.jsonl");
-    let written = fs::read_to_string(&path).expect("session file");
+    let written = fs::read_to_string(&path)?;
     assert_eq!(written, lines.join("\n"));
 
-    let parsed: Vec<Value> = written
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("jsonl line"))
-        .collect();
-    assert_eq!(parsed.len(), 2);
+    for line in written.lines() {
+        serde_json::from_str::<Value>(line)?;
+    }
+    assert_eq!(written.lines().count(), 2);
+    Ok(())
 }

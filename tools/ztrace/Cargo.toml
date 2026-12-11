@@ -1,11 +1,11 @@
 [package]
 name = "ztrace"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 description = "ZooKeeper trace -- full orchestration trace with timeline merging for OpenCode and pi sessions."
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
 sha2 = "0.10"
@@ -16,3 +16,6 @@ rich_rust = "0.2.2"
 rusqlite = { version = "0.31", features = ["bundled"] }
 tempfile = "3"
 ztest = { path = "../ztest" }
+
+[lints]
+workspace = true

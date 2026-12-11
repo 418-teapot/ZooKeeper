@@ -850,29 +850,35 @@ mod tests {
     }
 
     /// Create an empty open Case with no workspaces.
-    fn init_case(case_dir: &Path) {
-        init_case_with_workspaces(case_dir, &[]);
+    fn init_case(case_dir: &Path) -> Result<(), ZdebugError> {
+        init_case_with_workspaces(case_dir, &[])
     }
 
     /// Create an empty open Case bound to `workspaces`.
-    fn init_case_with_workspaces(case_dir: &Path, workspaces: &[Value]) {
-        EventStore::new(case_dir)
-            .initialize(
-                "CASE-1",
-                &json!({
-                    "title": "t",
-                    "objective": "o",
-                    "workspaces": workspaces,
-                    "baseline": [],
-                    "default_interpreter": null,
-                }),
-            )
-            .unwrap();
+    fn init_case_with_workspaces(
+        case_dir: &Path,
+        workspaces: &[Value],
+    ) -> Result<(), ZdebugError> {
+        EventStore::new(case_dir).initialize(
+            "CASE-1",
+            &json!({
+                "title": "t",
+                "objective": "o",
+                "workspaces": workspaces,
+                "baseline": [],
+                "default_interpreter": null,
+            }),
+        )?;
+        Ok(())
     }
 
     /// Plan `EX-001` from `script`.
-    fn plan_with_script(case_dir: &Path, script: &Path) {
-        plan_spec(case_dir, script, Some("EX-001")).unwrap();
+    fn plan_with_script(
+        case_dir: &Path,
+        script: &Path,
+    ) -> Result<(), ZdebugError> {
+        plan_spec(case_dir, script, Some("EX-001"))?;
+        Ok(())
     }
 
     /// Plan an Experiment from `script` with an optional explicit id.
@@ -912,19 +918,24 @@ mod tests {
     }
 
     /// Read the last event of the Case log.
-    fn last_event(case_dir: &Path) -> Value {
-        let (events, _) = EventStore::new(case_dir).read_events(false).unwrap();
-        events.last().cloned().unwrap()
+    fn last_event(
+        case_dir: &Path,
+    ) -> Result<Value, Box<dyn std::error::Error>> {
+        let (events, _) = EventStore::new(case_dir).read_events(false)?;
+        events
+            .into_iter()
+            .last()
+            .ok_or_else(|| "expected at least one event".into())
     }
 
     #[test]
-    fn test_plan_copies_script_and_hashes_the_copy() {
+    fn test_plan_copies_script_and_hashes_the_copy() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "printf 'one\\n'\n").unwrap();
+        fs::write(&script, "printf 'one\\n'\n")?;
 
         let event = {
             let interpretations =
@@ -943,32 +954,30 @@ mod tests {
                 timeout_ms: None,
                 cwd: &case_dir,
             };
-            plan_experiment(&case_dir, &spec).unwrap()
+            plan_experiment(&case_dir, &spec)?
         };
 
         // Editing the original after planning must not touch the copy.
-        fs::write(&script, "printf 'two\\n'\n").unwrap();
+        fs::write(&script, "printf 'two\\n'\n")?;
         let stored = case_dir.join("artifacts/experiments/EX-001/procedure");
-        assert_eq!(fs::read_to_string(&stored).unwrap(), "printf 'one\\n'\n");
+        assert_eq!(fs::read_to_string(&stored)?, "printf 'one\\n'\n");
         assert_eq!(
             event["payload"]["procedure_artifact"],
             "artifacts/experiments/EX-001/procedure"
         );
-        assert_eq!(
-            event["payload"]["procedure_sha256"],
-            sha256_file(&stored).unwrap()
-        );
+        assert_eq!(event["payload"]["procedure_sha256"], sha256_file(&stored)?);
         assert_eq!(event["payload"]["interpreter"], "/bin/sh");
+        Ok(())
     }
 
     #[test]
-    fn test_plan_rejects_empty_interpretations() {
+    fn test_plan_rejects_empty_interpretations() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "exit 0\n").unwrap();
+        fs::write(&script, "exit 0\n")?;
         let interpretations: Vec<Value> = Vec::new();
         let related_claims: Vec<String> = Vec::new();
         let controlled: Vec<String> = Vec::new();
@@ -984,90 +993,95 @@ mod tests {
             timeout_ms: None,
             cwd: &case_dir,
         };
-        let err = plan_experiment(&case_dir, &spec).unwrap_err();
+        let err = plan_experiment(&case_dir, &spec)
+            .err()
+            .ok_or("expected MISSING_INTERPRETATIONS")?;
         assert_eq!(err.code(), "MISSING_INTERPRETATIONS");
+        Ok(())
     }
 
     #[test]
-    fn test_plan_allocates_the_next_free_id() {
+    fn test_plan_allocates_the_next_free_id() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(&script, "#!/bin/sh\nexit 0\n")?;
 
-        let first = plan_spec(&case_dir, &script, None).unwrap();
+        let first = plan_spec(&case_dir, &script, None)?;
         assert_eq!(first["payload"]["id"], "EX-001");
-        let second = plan_spec(&case_dir, &script, None).unwrap();
+        let second = plan_spec(&case_dir, &script, None)?;
         assert_eq!(second["payload"]["id"], "EX-002");
+        Ok(())
     }
 
     #[test]
-    fn test_plan_duplicate_id_leaves_no_orphan() {
+    fn test_plan_duplicate_id_leaves_no_orphan() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-        plan_with_script(&case_dir, &script);
+        fs::write(&script, "#!/bin/sh\nexit 0\n")?;
+        plan_with_script(&case_dir, &script)?;
 
-        fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
-        let err = plan_spec(&case_dir, &script, Some("EX-001")).unwrap_err();
+        fs::write(&script, "#!/bin/sh\nexit 1\n")?;
+        let err = plan_spec(&case_dir, &script, Some("EX-001"))
+            .err()
+            .ok_or("expected DUPLICATE_EXPERIMENT")?;
         assert_eq!(err.code(), "DUPLICATE_EXPERIMENT");
         // The stored procedure is untouched and no staging file survives.
         let stored = case_dir.join("artifacts/experiments/EX-001/procedure");
-        assert_eq!(fs::read_to_string(&stored).unwrap(), "#!/bin/sh\nexit 0\n");
+        assert_eq!(fs::read_to_string(&stored)?, "#!/bin/sh\nexit 0\n");
         assert_eq!(
-            fs::read_dir(case_dir.join("artifacts/experiments"))
-                .unwrap()
-                .count(),
+            fs::read_dir(case_dir.join("artifacts/experiments"))?.count(),
             1
         );
+        Ok(())
     }
 
     #[test]
-    fn test_plan_closed_case_leaves_no_directory() {
+    fn test_plan_closed_case_leaves_no_directory() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let repository = CaseRepository::new(&case_dir);
-        repository.finalize().unwrap();
-        repository.close("completed").unwrap();
+        repository.finalize()?;
+        repository.close("completed")?;
 
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-        let err = plan_spec(&case_dir, &script, Some("EX-001")).unwrap_err();
+        fs::write(&script, "#!/bin/sh\nexit 0\n")?;
+        let err = plan_spec(&case_dir, &script, Some("EX-001"))
+            .err()
+            .ok_or("expected CASE_CLOSED")?;
         assert_eq!(err.code(), "CASE_CLOSED");
         assert!(!case_dir.join("artifacts/experiments/EX-001").exists());
         assert_eq!(
-            fs::read_dir(case_dir.join("artifacts/experiments"))
-                .unwrap()
-                .count(),
+            fs::read_dir(case_dir.join("artifacts/experiments"))?.count(),
             0
         );
+        Ok(())
     }
 
     #[test]
-    fn test_run_records_exit_code_and_artifacts() {
+    fn test_run_records_exit_code_and_artifacts() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 7\n").unwrap();
-        plan_with_script(&case_dir, &script);
+        fs::write(&script, "#!/bin/sh\nexit 7\n")?;
+        plan_with_script(&case_dir, &script)?;
 
         let metadata =
-            run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())
-                .unwrap();
+            run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())?;
         assert_eq!(metadata["exit_code"], 7);
         assert_eq!(metadata["status"], "completed");
         assert!(metadata["signal"].is_null());
         assert_eq!(metadata["attempt_id"], "EX-001-A001");
-        let resolved_interpreter = fs::canonicalize("/bin/sh").unwrap();
+        let resolved_interpreter = fs::canonicalize("/bin/sh")?;
         assert_eq!(metadata["interpreter"], json!([resolved_interpreter]));
 
         let attempt_dir =
@@ -1078,10 +1092,9 @@ mod tests {
 
         // execution.json carries the platform, interpreter version, and
         // redacted environment snapshot.
-        let execution: Value = serde_json::from_str(
-            &fs::read_to_string(attempt_dir.join("execution.json")).unwrap(),
-        )
-        .unwrap();
+        let execution: Value = serde_json::from_str(&fs::read_to_string(
+            attempt_dir.join("execution.json"),
+        )?)?;
         assert_eq!(execution["exit_code"], 7);
         assert_eq!(
             execution["procedure"],
@@ -1091,101 +1104,106 @@ mod tests {
         assert!(execution["system"]["platform"].is_string());
         assert!(execution["environment"]["value_hashes"].is_object());
 
-        let finished = last_event(&case_dir);
+        let finished = last_event(&case_dir)?;
         assert_eq!(finished["type"], "experiment-attempt-finished");
         assert_eq!(finished["payload"]["exit_code"], 7);
         assert_eq!(finished["payload"]["signal"], Value::Null);
         assert_eq!(finished["payload"]["status"], "completed");
         assert_eq!(
-            finished["payload"]["metadata_sha256"].as_str().unwrap(),
-            sha256_file(&attempt_dir.join("execution.json")).unwrap()
+            finished["payload"]["metadata_sha256"]
+                .as_str()
+                .ok_or("metadata_sha256 str")?,
+            sha256_file(&attempt_dir.join("execution.json"))?
         );
         assert_eq!(
-            finished["payload"]["stdout_sha256"].as_str().unwrap(),
-            sha256_file(&attempt_dir.join("stdout.log")).unwrap()
+            finished["payload"]["stdout_sha256"]
+                .as_str()
+                .ok_or("stdout_sha256 str")?,
+            sha256_file(&attempt_dir.join("stdout.log"))?
         );
 
         // The persisted log folds back into a finished Attempt.
-        let (events, _) =
-            EventStore::new(&case_dir).read_events(false).unwrap();
-        let state = model::replay(&events).unwrap();
+        let (events, _) = EventStore::new(&case_dir).read_events(false)?;
+        let state = model::replay(&events)?;
         let attempt = &state.experiments["EX-001"]["attempts"][0];
         assert_eq!(attempt["status"], "completed");
         assert_eq!(attempt["exit_code"], 7);
+        Ok(())
     }
 
     #[test]
-    fn test_run_records_workspace_snapshots() {
+    fn test_run_records_workspace_snapshots() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
         let workspace = dir.path().join("workspace");
-        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&workspace)?;
         init_case_with_workspaces(
             &case_dir,
             &[json!(workspace.to_string_lossy())],
-        );
+        )?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-        plan_with_script(&case_dir, &script);
+        fs::write(&script, "#!/bin/sh\nexit 0\n")?;
+        plan_with_script(&case_dir, &script)?;
 
         let metadata =
-            run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())
-                .unwrap();
+            run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())?;
         assert_eq!(metadata["workspace_before"][0]["kind"], "directory");
         assert_eq!(metadata["workspace_after"][0]["kind"], "directory");
         assert_eq!(
-            last_event(&case_dir)["payload"]["workspace_after"][0]["kind"],
+            last_event(&case_dir)?["payload"]["workspace_after"][0]["kind"],
             "directory"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_run_records_signal_when_child_is_killed() {
+    fn test_run_records_signal_when_child_is_killed() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nkill -KILL $$\n").unwrap();
-        plan_with_script(&case_dir, &script);
+        fs::write(&script, "#!/bin/sh\nkill -KILL $$\n")?;
+        plan_with_script(&case_dir, &script)?;
 
         let metadata =
-            run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())
-                .unwrap();
+            run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())?;
         // The child was killed by SIGKILL, which Python reports as -9.
         assert_eq!(metadata["exit_code"], -9);
         // No signal reached the runner itself, so this is not "interrupted".
         assert_eq!(metadata["status"], "completed");
         assert!(metadata["signal"].is_null());
         assert_eq!(metadata["timed_out"], false);
+        Ok(())
     }
 
     #[test]
-    fn test_plan_records_timeout_ms() {
+    fn test_plan_records_timeout_ms() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(&script, "#!/bin/sh\nexit 0\n")?;
 
         let event = plan_spec_with_timeout(
             &case_dir,
             &script,
             Some("EX-001"),
             Some(1500),
-        )
-        .unwrap();
+        )?;
         assert_eq!(event["payload"]["timeout_ms"], 1500);
+        Ok(())
     }
 
     #[test]
-    fn test_run_timeout_kills_process_group_and_marks_attempt() {
+    fn test_run_timeout_kills_process_group_and_marks_attempt()
+    -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let pidfile = dir.path().join("grand.pid");
         let script = dir.path().join("procedure.sh");
         fs::write(
@@ -1195,10 +1213,8 @@ mod tests {
              grand=$!\n\
              printf '%s' \"$grand\" > \"$PIDFILE\"\n\
              wait \"$grand\"\n",
-        )
-        .unwrap();
-        plan_spec_with_timeout(&case_dir, &script, Some("EX-001"), Some(1000))
-            .unwrap();
+        )?;
+        plan_spec_with_timeout(&case_dir, &script, Some("EX-001"), Some(1000))?;
 
         let mut overrides = BTreeMap::new();
         overrides.insert(
@@ -1207,8 +1223,9 @@ mod tests {
         );
 
         let start = Instant::now();
-        let err =
-            run_experiment(&case_dir, "EX-001", None, &overrides).unwrap_err();
+        let err = run_experiment(&case_dir, "EX-001", None, &overrides)
+            .err()
+            .ok_or("expected TIMED_OUT")?;
         assert_eq!(err.code(), "TIMED_OUT");
         // The limit kills far sooner than the background `sleep 30`.
         assert!(
@@ -1219,17 +1236,15 @@ mod tests {
 
         let attempt_dir =
             case_dir.join("artifacts/experiments/EX-001/EX-001-A001");
-        let execution: Value = serde_json::from_str(
-            &fs::read_to_string(attempt_dir.join("execution.json")).unwrap(),
-        )
-        .unwrap();
+        let execution: Value = serde_json::from_str(&fs::read_to_string(
+            attempt_dir.join("execution.json"),
+        )?)?;
         assert_eq!(execution["timed_out"], true);
         assert_eq!(execution["exit_code"], -9);
-        assert_eq!(last_event(&case_dir)["payload"]["timed_out"], true);
+        assert_eq!(last_event(&case_dir)?["payload"]["timed_out"], true);
 
-        let (events, _) =
-            EventStore::new(&case_dir).read_events(false).unwrap();
-        let state = model::replay(&events).unwrap();
+        let (events, _) = EventStore::new(&case_dir).read_events(false)?;
+        let state = model::replay(&events)?;
         assert_eq!(
             state.experiments["EX-001"]["attempts"][0]["timed_out"],
             true
@@ -1237,8 +1252,7 @@ mod tests {
 
         // The background grandchild shares the killed process group, so it
         // cannot outlive the Attempt.
-        let grandchild: i32 =
-            fs::read_to_string(&pidfile).unwrap().parse().unwrap();
+        let grandchild: i32 = fs::read_to_string(&pidfile)?.parse()?;
         let pid = Pid::from_raw(grandchild);
         let deadline = Instant::now() + Duration::from_secs(5);
         while nix::sys::signal::kill(pid, None::<Signal>).is_ok()
@@ -1250,15 +1264,17 @@ mod tests {
             nix::sys::signal::kill(pid, None::<Signal>).is_err(),
             "grandchild {grandchild} survived the timeout"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_kill_expired_group_marks_timeout_while_child_runs() {
+    fn test_kill_expired_group_marks_timeout_while_child_runs()
+    -> ztest::TestResult {
         let _guard = run_guard();
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "sleep 30"]).process_group(0);
-        let mut child = command.spawn().unwrap();
-        let pgid = i32::try_from(child.id()).unwrap();
+        let mut child = command.spawn()?;
+        let pgid = i32::try_from(child.id())?;
 
         assert!(
             kill_expired_process_group(pgid),
@@ -1266,33 +1282,36 @@ mod tests {
         );
 
         let _ = child.wait();
+        Ok(())
     }
 
     #[test]
-    fn test_kill_expired_group_skips_timeout_once_child_is_reaped() {
+    fn test_kill_expired_group_skips_timeout_once_child_is_reaped()
+    -> ztest::TestResult {
         let _guard = run_guard();
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "exit 0"]).process_group(0);
-        let mut child = command.spawn().unwrap();
-        let pgid = i32::try_from(child.id()).unwrap();
+        let mut child = command.spawn()?;
+        let pgid = i32::try_from(child.id())?;
 
         // Reap the child so its process group no longer exists. This is the
         // race outcome: the child exited between `try_wait` and the kill, so
         // there is nothing left to kill and its exit status must stand.
-        let _ = child.wait().unwrap();
+        let _ = child.wait()?;
 
         assert!(
             !kill_expired_process_group(pgid),
             "a vanished process group must not be recorded as a timeout"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_run_forwards_signal_to_process_group() {
+    fn test_run_forwards_signal_to_process_group() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
 
         let marker = dir.path().join("marker");
         let pidfile = dir.path().join("grand.pid");
@@ -1303,8 +1322,7 @@ mod tests {
              trap 'touch \"$MARKER\"; exit 0' TERM\n\
              printf '%s' \"$$\" > \"$PIDFILE\"\n\
              sleep 30\n",
-        )
-        .unwrap();
+        )?;
         let script = dir.path().join("procedure.sh");
         fs::write(
             &script,
@@ -1314,9 +1332,8 @@ mod tests {
              while [ ! -f \"$PIDFILE\" ]; do sleep 0.05; done\n\
              kill -TERM \"$RUNNER_PID\"\n\
              wait \"$grand\"\n",
-        )
-        .unwrap();
-        plan_with_script(&case_dir, &script);
+        )?;
+        plan_with_script(&case_dir, &script)?;
 
         let mut overrides = BTreeMap::new();
         overrides
@@ -1332,11 +1349,10 @@ mod tests {
         overrides
             .insert("MARKER".to_owned(), marker.to_string_lossy().into_owned());
 
-        let metadata =
-            run_experiment(&case_dir, "EX-001", None, &overrides).unwrap();
+        let metadata = run_experiment(&case_dir, "EX-001", None, &overrides)?;
         assert_eq!(metadata["signal"], 15);
         assert_eq!(metadata["status"], "interrupted");
-        assert_eq!(last_event(&case_dir)["payload"]["signal"], 15);
+        assert_eq!(last_event(&case_dir)?["payload"]["signal"], 15);
 
         // The grandchild only receives the signal through the process-group
         // forward, so let it finish its trap before checking the marker.
@@ -1348,128 +1364,137 @@ mod tests {
             marker.exists(),
             "grandchild did not receive the forwarded signal"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_run_rejects_when_attempt_already_running() {
+    fn test_run_rejects_when_attempt_already_running() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let script = dir.path().join("procedure.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-        plan_with_script(&case_dir, &script);
+        fs::write(&script, "#!/bin/sh\nexit 0\n")?;
+        plan_with_script(&case_dir, &script)?;
 
-        EventStore::new(&case_dir)
-            .append(
-                "experiment-attempt-started",
-                &json!({
-                    "experiment_id": "EX-001",
-                    "attempt_id": "EX-001-A001",
-                }),
-            )
-            .unwrap();
+        EventStore::new(&case_dir).append(
+            "experiment-attempt-started",
+            &json!({
+                "experiment_id": "EX-001",
+                "attempt_id": "EX-001-A001",
+            }),
+        )?;
 
         let err = run_experiment(&case_dir, "EX-001", None, &BTreeMap::new())
-            .unwrap_err();
+            .err()
+            .ok_or("expected ATTEMPT_RUNNING")?;
         assert_eq!(err.code(), "ATTEMPT_RUNNING");
+        Ok(())
     }
 
     #[test]
-    fn test_run_unknown_experiment() {
+    fn test_run_unknown_experiment() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let case_dir = dir.path().join("case");
-        init_case(&case_dir);
+        init_case(&case_dir)?;
         let err = run_experiment(&case_dir, "EX-404", None, &BTreeMap::new())
-            .unwrap_err();
+            .err()
+            .ok_or("expected EXPERIMENT_NOT_FOUND")?;
         assert_eq!(err.code(), "EXPERIMENT_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_interpreter_prefers_explicit_spec() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_resolve_interpreter_prefers_explicit_spec() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let procedure = dir.path().join("procedure.sh");
-        fs::write(&procedure, "#!/bin/bash\nexit 0\n").unwrap();
-        let resolved =
-            resolve_interpreter(Some("/bin/sh -e"), &procedure).unwrap();
+        fs::write(&procedure, "#!/bin/bash\nexit 0\n")?;
+        let resolved = resolve_interpreter(Some("/bin/sh -e"), &procedure)?;
         assert!(resolved[0].ends_with("sh"));
         assert_eq!(resolved[1], "-e");
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_interpreter_reads_shebang() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_resolve_interpreter_reads_shebang() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let procedure = dir.path().join("procedure.sh");
-        fs::write(&procedure, "#!/bin/sh\nexit 0\n").unwrap();
-        let resolved = resolve_interpreter(None, &procedure).unwrap();
+        fs::write(&procedure, "#!/bin/sh\nexit 0\n")?;
+        let resolved = resolve_interpreter(None, &procedure)?;
         assert_eq!(resolved.len(), 1);
         assert!(resolved[0].ends_with("sh"));
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_interpreter_defaults_to_bash() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_resolve_interpreter_defaults_to_bash() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let procedure = dir.path().join("procedure.sh");
-        fs::write(&procedure, "exit 0\n").unwrap();
+        fs::write(&procedure, "exit 0\n")?;
         if which_executable("bash").is_none() {
-            return;
+            return Ok(());
         }
-        let resolved = resolve_interpreter(None, &procedure).unwrap();
+        let resolved = resolve_interpreter(None, &procedure)?;
         assert!(resolved[0].ends_with("bash"));
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_interpreter_missing_program() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_resolve_interpreter_missing_program() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let procedure = dir.path().join("procedure.sh");
-        fs::write(&procedure, "exit 0\n").unwrap();
+        fs::write(&procedure, "exit 0\n")?;
         let err = resolve_interpreter(
             Some("zdebug-definitely-missing-interpreter"),
             &procedure,
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INTERPRETER_NOT_FOUND")?;
         assert_eq!(err.code(), "INTERPRETER_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_interpreter_rejects_non_executable_absolute_path() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_resolve_interpreter_rejects_non_executable_absolute_path()
+    -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let procedure = dir.path().join("procedure.sh");
-        fs::write(&procedure, "exit 0\n").unwrap();
+        fs::write(&procedure, "exit 0\n")?;
         let program = dir.path().join("not-executable");
-        fs::write(&program, "exit 0\n").unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o644))
-            .unwrap();
+        fs::write(&program, "exit 0\n")?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o644))?;
         let specification = program.to_string_lossy().into_owned();
-        let err =
-            resolve_interpreter(Some(&specification), &procedure).unwrap_err();
+        let err = resolve_interpreter(Some(&specification), &procedure)
+            .err()
+            .ok_or("expected INTERPRETER_NOT_FOUND")?;
         assert_eq!(err.code(), "INTERPRETER_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_interpreter_version_captures_output() {
+    fn test_interpreter_version_captures_output() -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let script = dir.path().join("version.sh");
-        fs::write(&script, "#!/bin/sh\nprintf 'fake 1.2.3\\n'\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-            .unwrap();
+        fs::write(&script, "#!/bin/sh\nprintf 'fake 1.2.3\\n'\n")?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
 
         let interpreter = vec![script.to_string_lossy().into_owned()];
         let version =
             interpreter_version(&interpreter, INTERPRETER_VERSION_TIMEOUT);
         assert_eq!(version, "fake 1.2.3");
+        Ok(())
     }
 
     #[test]
-    fn test_interpreter_version_times_out_on_hanging_probe() {
+    fn test_interpreter_version_times_out_on_hanging_probe() -> ztest::TestResult
+    {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let script = dir.path().join("hanging.sh");
-        fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-            .unwrap();
+        fs::write(&script, "#!/bin/sh\nexec sleep 30\n")?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
 
         let interpreter = vec![script.to_string_lossy().into_owned()];
         let start = Instant::now();
@@ -1482,17 +1507,17 @@ mod tests {
             "probe blocked for {:?}",
             start.elapsed()
         );
+        Ok(())
     }
 
     #[test]
-    fn test_interpreter_version_merges_stderr_into_stdout() {
+    fn test_interpreter_version_merges_stderr_into_stdout() -> ztest::TestResult
+    {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let script = dir.path().join("merged.sh");
-        fs::write(&script, "#!/bin/sh\necho err-first >&2\necho out-second\n")
-            .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-            .unwrap();
+        fs::write(&script, "#!/bin/sh\necho err-first >&2\necho out-second\n")?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
 
         let interpreter = vec![script.to_string_lossy().into_owned()];
         let version =
@@ -1501,17 +1526,17 @@ mod tests {
         // the script writes first is also the first line returned. Separate
         // pipes read stdout first and would yield "out-second" instead.
         assert_eq!(version, "err-first");
+        Ok(())
     }
 
     #[test]
-    fn test_interpreter_version_returns_when_descendant_holds_pipe() {
+    fn test_interpreter_version_returns_when_descendant_holds_pipe()
+    -> ztest::TestResult {
         let _guard = run_guard();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let script = dir.path().join("leaky.sh");
-        fs::write(&script, "#!/bin/sh\nprintf 'fake 9.9.9\\n'\nsleep 8 &\n")
-            .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
-            .unwrap();
+        fs::write(&script, "#!/bin/sh\nprintf 'fake 9.9.9\\n'\nsleep 8 &\n")?;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
 
         let interpreter = vec![script.to_string_lossy().into_owned()];
         let start = Instant::now();
@@ -1525,14 +1550,18 @@ mod tests {
             "probe blocked for {:?}",
             start.elapsed()
         );
+        Ok(())
     }
 
     #[test]
-    fn test_resolve_interpreter_empty_spec() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_resolve_interpreter_empty_spec() -> ztest::TestResult {
+        let dir = tempfile::tempdir()?;
         let procedure = dir.path().join("procedure.sh");
-        fs::write(&procedure, "#!/bin/sh\nexit 0\n").unwrap();
-        let err = resolve_interpreter(Some("   "), &procedure).unwrap_err();
+        fs::write(&procedure, "#!/bin/sh\nexit 0\n")?;
+        let err = resolve_interpreter(Some("   "), &procedure)
+            .err()
+            .ok_or("expected INVALID_INTERPRETER")?;
         assert_eq!(err.code(), "INVALID_INTERPRETER");
+        Ok(())
     }
 }

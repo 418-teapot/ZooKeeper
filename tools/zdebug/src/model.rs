@@ -1185,7 +1185,7 @@ mod tests {
     }
 
     /// Build a state that has just handled `case-created`.
-    fn created() -> State {
+    fn created() -> Result<State, ZdebugError> {
         let mut state = State::default();
         let payload = json!({
             "title": "t",
@@ -1193,8 +1193,8 @@ mod tests {
             "workspaces": [],
             "baseline": [],
         });
-        apply_event(&mut state, &event("case-created", 1, payload)).unwrap();
-        state
+        apply_event(&mut state, &event("case-created", 1, payload))?;
+        Ok(state)
     }
 
     /// Apply an event to a state at the next sequence number.
@@ -1208,17 +1208,16 @@ mod tests {
     }
 
     /// Add an open Claim.
-    fn with_claim(state: &mut State, id: &str) {
+    fn with_claim(state: &mut State, id: &str) -> Result<(), ZdebugError> {
         apply(
             state,
             "claim-created",
             json!({"id": id, "statement": "s", "scope": {}}),
         )
-        .unwrap();
     }
 
     /// Add Evidence with a non-experiment provenance.
-    fn with_evidence(state: &mut State, id: &str) {
+    fn with_evidence(state: &mut State, id: &str) -> Result<(), ZdebugError> {
         apply(
             state,
             "evidence-created",
@@ -1228,17 +1227,15 @@ mod tests {
                 "provenance": {"kind": "observation"},
             }),
         )
-        .unwrap();
     }
 
     /// Add an Artifact.
-    fn with_artifact(state: &mut State, id: &str) {
+    fn with_artifact(state: &mut State, id: &str) -> Result<(), ZdebugError> {
         apply(state, "artifact-created", json!({"id": id, "storage": "copy"}))
-            .unwrap();
     }
 
     /// Add a required Deliverable with one criterion.
-    fn with_deliverable(state: &mut State) {
+    fn with_deliverable(state: &mut State) -> Result<(), ZdebugError> {
         apply(
             state,
             "deliverable-created",
@@ -1250,7 +1247,6 @@ mod tests {
                 "criteria": [{"id": "CR-001", "description": "tests pass"}],
             }),
         )
-        .unwrap();
     }
 
     /// Relate `evidence_id` to `claim_id`.
@@ -1259,7 +1255,7 @@ mod tests {
         evidence_id: &str,
         relation: &str,
         claim_id: &str,
-    ) {
+    ) -> Result<(), ZdebugError> {
         apply(
             state,
             "evidence-related",
@@ -1270,15 +1266,14 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap();
     }
 
     /// Build a state whose delivery gate is satisfied.
-    fn closeable() -> State {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_deliverable(&mut state);
-        with_artifact(&mut state, "AR-001");
+    fn closeable() -> Result<State, ZdebugError> {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_deliverable(&mut state)?;
+        with_artifact(&mut state, "AR-001")?;
         apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1288,8 +1283,7 @@ mod tests {
                 "disposition": "satisfied",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "deliverable-content-attached",
@@ -1298,29 +1292,29 @@ mod tests {
                 "artifact_id": "AR-001",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "workspace-finalized",
             json!({"snapshots": [{"kind": "git"}]}),
-        )
-        .unwrap();
-        state
+        )?;
+        Ok(state)
     }
 
     // ── case-created ────────────────────────────────────────────────────────
 
     #[test]
-    fn test_event_without_sequence_is_invalid() {
+    fn test_event_without_sequence_is_invalid() -> ztest::TestResult {
         let mut state = State::default();
         let mut missing = event(
             "case-created",
             1,
             json!({"title": "t", "objective": "o", "workspaces": []}),
         );
-        missing.as_object_mut().unwrap().remove("seq");
-        let err = apply_event(&mut state, &missing).unwrap_err();
+        missing.as_object_mut().ok_or("event object")?.remove("seq");
+        let err = apply_event(&mut state, &missing)
+            .err()
+            .ok_or("expected INVALID_EVENT")?;
         assert_eq!(err.code(), "INVALID_EVENT");
         assert_eq!(state.last_seq, 0);
 
@@ -1330,13 +1324,16 @@ mod tests {
             json!({"title": "t", "objective": "o", "workspaces": []}),
         );
         non_integer["seq"] = json!("one");
-        let err = apply_event(&mut state, &non_integer).unwrap_err();
+        let err = apply_event(&mut state, &non_integer)
+            .err()
+            .ok_or("expected INVALID_EVENT")?;
         assert_eq!(err.code(), "INVALID_EVENT");
         assert_eq!(state.last_seq, 0);
+        Ok(())
     }
 
     #[test]
-    fn test_case_created_initializes_state() {
+    fn test_case_created_initializes_state() -> ztest::TestResult {
         let mut state = State::default();
         apply_event(
             &mut state,
@@ -1351,8 +1348,7 @@ mod tests {
                     "default_interpreter": "bash",
                 }),
             ),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.case_id, "case-1");
         assert_eq!(state.lifecycle, "OPEN");
         assert_eq!(state.title, "bug");
@@ -1362,18 +1358,20 @@ mod tests {
         assert_eq!(state.baseline, vec![json!({"kind": "git"})]);
         assert!(state.verify.is_none());
         assert_eq!(state.last_seq, 1);
+        Ok(())
     }
 
     #[test]
-    fn test_case_created_has_no_verify_pointer() {
-        let state = created();
+    fn test_case_created_has_no_verify_pointer() -> ztest::TestResult {
+        let state = created()?;
         assert!(state.verify.is_none());
         assert!(state.to_dict()["verify"].is_null());
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_case_rejected() {
-        let mut state = created();
+    fn test_duplicate_case_rejected() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "case-created",
@@ -1384,39 +1382,50 @@ mod tests {
                 "baseline": [],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DUPLICATE_CASE")?;
         assert_eq!(err.code(), "DUPLICATE_CASE");
+        Ok(())
     }
 
     #[test]
-    fn test_event_before_case_created_rejected() {
+    fn test_event_before_case_created_rejected() -> ztest::TestResult {
         let mut state = State::default();
         let err = apply_event(
             &mut state,
             &event("claim-created", 1, json!({"id": "CL-001"})),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected MISSING_CASE_EVENT")?;
         assert_eq!(err.code(), "MISSING_CASE_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_unknown_event_type_rejected() {
-        let mut state = created();
-        let err = apply(&mut state, "note-added", json!({})).unwrap_err();
+    fn test_unknown_event_type_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        let err = apply(&mut state, "note-added", json!({}))
+            .err()
+            .ok_or("expected UNKNOWN_EVENT_TYPE")?;
         assert_eq!(err.code(), "UNKNOWN_EVENT_TYPE");
+        Ok(())
     }
 
     // ── replay ──────────────────────────────────────────────────────────────
 
     #[test]
-    fn test_replay_rejects_empty_stream() {
-        assert_eq!(replay(&[]).unwrap_err().code(), "MISSING_CASE_EVENT");
+    fn test_replay_rejects_empty_stream() -> ztest::TestResult {
+        let err = replay(&[]).err().ok_or("expected MISSING_CASE_EVENT")?;
+        assert_eq!(err.code(), "MISSING_CASE_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_replay_requires_case_created_first() {
+    fn test_replay_requires_case_created_first() -> ztest::TestResult {
         let stream = vec![event("claim-created", 1, json!({"id": "CL-001"}))];
-        assert_eq!(replay(&stream).unwrap_err().code(), "MISSING_CASE_EVENT");
+        let err = replay(&stream).err().ok_or("expected MISSING_CASE_EVENT")?;
+        assert_eq!(err.code(), "MISSING_CASE_EVENT");
+        Ok(())
     }
 
     /// Events 1-9 of the canonical happy path.
@@ -1551,10 +1560,10 @@ mod tests {
     }
 
     #[test]
-    fn test_replay_rebuilds_state_from_full_stream() {
+    fn test_replay_rebuilds_state_from_full_stream() -> ztest::TestResult {
         let mut stream = discovery_events();
         stream.extend(delivery_events());
-        let state = replay(&stream).unwrap();
+        let state = replay(&stream)?;
         assert_eq!(state.case_id, "case-1");
         assert_eq!(state.lifecycle, "CLOSED");
         assert_eq!(state.close_reason.as_deref(), Some("completed"));
@@ -1567,14 +1576,15 @@ mod tests {
         assert_eq!(state.deliverables["DL-001"]["content_artifact"], "AR-001");
         assert!(state.final_snapshot.is_some());
         assert_eq!(state.evidence_relations.len(), 1);
+        Ok(())
     }
 
     // ── deliverable ─────────────────────────────────────────────────────────
 
     #[test]
-    fn test_deliverable_created_indexes_criteria() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_deliverable_created_indexes_criteria() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let deliverable = &state.deliverables["DL-001"];
         assert_eq!(deliverable["required"], json!(true));
         assert_eq!(
@@ -1586,12 +1596,13 @@ mod tests {
             Value::Null
         );
         assert_eq!(deliverable["content_artifact"], Value::Null);
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_deliverable_rejected() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_duplicate_deliverable_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-created",
@@ -1603,15 +1614,17 @@ mod tests {
                 "criteria": [],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DUPLICATE_DELIVERABLE")?;
         assert_eq!(err.code(), "DUPLICATE_DELIVERABLE");
+        Ok(())
     }
 
     #[test]
-    fn test_criterion_disposed_satisfied() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_deliverable(&mut state);
+    fn test_criterion_disposed_satisfied() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_deliverable(&mut state)?;
         apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1621,17 +1634,17 @@ mod tests {
                 "disposition": "satisfied",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         let criterion = &state.deliverables["DL-001"]["criteria"]["CR-001"];
         assert_eq!(criterion["disposition"], "satisfied");
         assert_eq!(criterion["references"], json!(["CL-001"]));
+        Ok(())
     }
 
     #[test]
-    fn test_satisfied_criterion_requires_references() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_satisfied_criterion_requires_references() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1641,14 +1654,16 @@ mod tests {
                 "disposition": "satisfied",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected MISSING_REFERENCES")?;
         assert_eq!(err.code(), "MISSING_REFERENCES");
+        Ok(())
     }
 
     #[test]
-    fn test_invalid_disposition_rejected() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_invalid_disposition_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1658,14 +1673,16 @@ mod tests {
                 "disposition": "done",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_DISPOSITION")?;
         assert_eq!(err.code(), "INVALID_DISPOSITION");
+        Ok(())
     }
 
     #[test]
-    fn test_blocked_criterion_requires_reason() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_blocked_criterion_requires_reason() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1675,7 +1692,8 @@ mod tests {
                 "disposition": "blocked",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected MISSING_REASON")?;
         assert_eq!(err.code(), "MISSING_REASON");
         apply(
             &mut state,
@@ -1686,17 +1704,17 @@ mod tests {
                 "disposition": "waived",
                 "reason": "out of scope",
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(
             state.deliverables["DL-001"]["criteria"]["CR-001"]["disposition"],
             "waived"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_criterion_disposed_missing_deliverable() {
-        let mut state = created();
+    fn test_criterion_disposed_missing_deliverable() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1707,14 +1725,16 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DELIVERABLE_NOT_FOUND")?;
         assert_eq!(err.code(), "DELIVERABLE_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_criterion_disposed_missing_criterion() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_criterion_disposed_missing_criterion() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1725,14 +1745,16 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected CRITERION_NOT_FOUND")?;
         assert_eq!(err.code(), "CRITERION_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_reference_unknown_prefix_rejected() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_reference_unknown_prefix_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1743,14 +1765,16 @@ mod tests {
                 "references": ["XX-001"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_REFERENCE")?;
         assert_eq!(err.code(), "INVALID_REFERENCE");
+        Ok(())
     }
 
     #[test]
-    fn test_reference_missing_claim_rejected() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_reference_missing_claim_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1761,21 +1785,23 @@ mod tests {
                 "references": ["CL-404"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected CLAIM_NOT_FOUND")?;
         assert_eq!(err.code(), "CLAIM_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_satisfied_reference_invalidated_evidence_rejected() {
-        let mut state = created();
-        with_deliverable(&mut state);
-        with_evidence(&mut state, "EV-001");
+    fn test_satisfied_reference_invalidated_evidence_rejected()
+    -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
+        with_evidence(&mut state, "EV-001")?;
         apply(
             &mut state,
             "evidence-invalidated",
             json!({"evidence_id": "EV-001", "reason": "stale"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -1786,15 +1812,17 @@ mod tests {
                 "references": ["EV-001"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALIDATED_EVIDENCE")?;
         assert_eq!(err.code(), "INVALIDATED_EVIDENCE");
+        Ok(())
     }
 
     #[test]
-    fn test_content_attached() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_deliverable(&mut state);
+    fn test_content_attached() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_deliverable(&mut state)?;
         apply(
             &mut state,
             "deliverable-content-attached",
@@ -1803,16 +1831,16 @@ mod tests {
                 "artifact_id": "AR-001",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         let deliverable = &state.deliverables["DL-001"];
         assert_eq!(deliverable["content_artifact"], "AR-001");
         assert_eq!(deliverable["content_references"], json!(["CL-001"]));
+        Ok(())
     }
 
     #[test]
-    fn test_content_attached_missing_deliverable() {
-        let mut state = created();
+    fn test_content_attached_missing_deliverable() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "deliverable-content-attached",
@@ -1822,40 +1850,45 @@ mod tests {
                 "references": [],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DELIVERABLE_NOT_FOUND")?;
         assert_eq!(err.code(), "DELIVERABLE_NOT_FOUND");
+        Ok(())
     }
 
     // ── claim ───────────────────────────────────────────────────────────────
 
     #[test]
-    fn test_claim_created_defaults() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_claim_created_defaults() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let claim = &state.claims["CL-001"];
         assert_eq!(claim["assessment"], "open");
         assert_eq!(claim["assessment_reason"], Value::Null);
         assert_eq!(claim["invalidated"], json!(false));
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_claim_rejected() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_duplicate_claim_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let err = apply(
             &mut state,
             "claim-created",
             json!({"id": "CL-001", "statement": "s", "scope": {}}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DUPLICATE_CLAIM")?;
         assert_eq!(err.code(), "DUPLICATE_CLAIM");
+        Ok(())
     }
 
     #[test]
-    fn test_claim_related_recorded() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_claim(&mut state, "CL-002");
+    fn test_claim_related_recorded() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_claim(&mut state, "CL-002")?;
         apply(
             &mut state,
             "claim-related",
@@ -1865,16 +1898,16 @@ mod tests {
                 "target": "CL-002",
                 "reason": "r",
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.claim_relations.len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn test_invalid_claim_relation_rejected() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_claim(&mut state, "CL-002");
+    fn test_invalid_claim_relation_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_claim(&mut state, "CL-002")?;
         let err = apply(
             &mut state,
             "claim-related",
@@ -1885,14 +1918,16 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_CLAIM_RELATION")?;
         assert_eq!(err.code(), "INVALID_CLAIM_RELATION");
+        Ok(())
     }
 
     #[test]
-    fn test_self_relation_rejected() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_self_relation_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let err = apply(
             &mut state,
             "claim-related",
@@ -1903,14 +1938,16 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected SELF_RELATION")?;
         assert_eq!(err.code(), "SELF_RELATION");
+        Ok(())
     }
 
     #[test]
-    fn test_claim_related_missing_target() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_claim_related_missing_target() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let err = apply(
             &mut state,
             "claim-related",
@@ -1921,14 +1958,16 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected CLAIM_NOT_FOUND")?;
         assert_eq!(err.code(), "CLAIM_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_invalid_assessment_rejected() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_invalid_assessment_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let err = apply(
             &mut state,
             "claim-assessed",
@@ -1938,14 +1977,16 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_ASSESSMENT")?;
         assert_eq!(err.code(), "INVALID_ASSESSMENT");
+        Ok(())
     }
 
     #[test]
-    fn test_supported_assessment_requires_support() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_supported_assessment_requires_support() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let err = apply(
             &mut state,
             "claim-assessed",
@@ -1955,11 +1996,12 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected MISSING_SUPPORT")?;
         assert_eq!(err.code(), "MISSING_SUPPORT");
 
-        with_evidence(&mut state, "EV-001");
-        relate(&mut state, "EV-001", "supports", "CL-001");
+        with_evidence(&mut state, "EV-001")?;
+        relate(&mut state, "EV-001", "supports", "CL-001")?;
         apply(
             &mut state,
             "claim-assessed",
@@ -1969,19 +2011,19 @@ mod tests {
                 "reason": "r",
                 "evidence": ["EV-001"],
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.claims["CL-001"]["assessment"], "supported");
+        Ok(())
     }
 
     #[test]
-    fn test_established_requires_addressed_challenges() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_evidence(&mut state, "EV-001");
-        with_evidence(&mut state, "EV-002");
-        relate(&mut state, "EV-001", "supports", "CL-001");
-        relate(&mut state, "EV-002", "challenges", "CL-001");
+    fn test_established_requires_addressed_challenges() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_evidence(&mut state, "EV-001")?;
+        with_evidence(&mut state, "EV-002")?;
+        relate(&mut state, "EV-001", "supports", "CL-001")?;
+        relate(&mut state, "EV-002", "challenges", "CL-001")?;
         let err = apply(
             &mut state,
             "claim-assessed",
@@ -1992,7 +2034,8 @@ mod tests {
                 "evidence": ["EV-001"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected UNADDRESSED_CHALLENGE")?;
         assert_eq!(err.code(), "UNADDRESSED_CHALLENGE");
         assert_eq!(err.details()["missing"], json!(["EV-002"]));
 
@@ -2006,29 +2049,28 @@ mod tests {
                 "evidence": ["EV-001"],
                 "addressed_challenges": ["EV-002"],
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.claims["CL-001"]["assessment"], "established");
         assert_eq!(
             state.claims["CL-001"]["addressed_challenges"],
             json!(["EV-002"])
         );
+        Ok(())
     }
 
     #[test]
-    fn test_invalidated_challenge_not_required() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_evidence(&mut state, "EV-001");
-        with_evidence(&mut state, "EV-002");
-        relate(&mut state, "EV-001", "supports", "CL-001");
-        relate(&mut state, "EV-002", "challenges", "CL-001");
+    fn test_invalidated_challenge_not_required() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_evidence(&mut state, "EV-001")?;
+        with_evidence(&mut state, "EV-002")?;
+        relate(&mut state, "EV-001", "supports", "CL-001")?;
+        relate(&mut state, "EV-002", "challenges", "CL-001")?;
         apply(
             &mut state,
             "evidence-invalidated",
             json!({"evidence_id": "EV-002", "reason": "stale"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "claim-assessed",
@@ -2038,15 +2080,15 @@ mod tests {
                 "reason": "r",
                 "evidence": ["EV-001"],
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.claims["CL-001"]["assessment"], "established");
+        Ok(())
     }
 
     #[test]
-    fn test_rejected_assessment_requires_challenge() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_rejected_assessment_requires_challenge() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         let err = apply(
             &mut state,
             "claim-assessed",
@@ -2056,11 +2098,12 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected MISSING_CHALLENGE")?;
         assert_eq!(err.code(), "MISSING_CHALLENGE");
 
-        with_evidence(&mut state, "EV-001");
-        relate(&mut state, "EV-001", "challenges", "CL-001");
+        with_evidence(&mut state, "EV-001")?;
+        relate(&mut state, "EV-001", "challenges", "CL-001")?;
         apply(
             &mut state,
             "claim-assessed",
@@ -2070,17 +2113,17 @@ mod tests {
                 "reason": "r",
                 "evidence": ["EV-001"],
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.claims["CL-001"]["assessment"], "rejected");
+        Ok(())
     }
 
     // ── experiment ──────────────────────────────────────────────────────────
 
     #[test]
-    fn test_experiment_planned_records_attempts() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
+    fn test_experiment_planned_records_attempts() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
         apply(
             &mut state,
             "experiment-planned",
@@ -2090,53 +2133,54 @@ mod tests {
                 "procedure_artifact": "AR-001",
                 "related_claims": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.experiments["EX-001"]["attempts"], json!([]));
+        Ok(())
     }
 
     #[test]
-    fn test_experiment_planned_without_timeout_is_backward_compatible() {
-        let mut state = created();
+    fn test_experiment_planned_without_timeout_is_backward_compatible()
+    -> ztest::TestResult {
+        let mut state = created()?;
         // An event planned before timeouts existed has no `timeout_ms` key.
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         assert!(state.experiments["EX-001"].get("timeout_ms").is_none());
         // A timed plan records the declared limit.
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-002", "question": "q", "timeout_ms": 750}),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.experiments["EX-002"]["timeout_ms"], 750);
+        Ok(())
     }
 
     #[test]
-    fn test_duplicate_experiment_rejected() {
-        let mut state = created();
+    fn test_duplicate_experiment_rejected() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DUPLICATE_EXPERIMENT")?;
         assert_eq!(err.code(), "DUPLICATE_EXPERIMENT");
+        Ok(())
     }
 
     #[test]
-    fn test_experiment_related_claim_missing() {
-        let mut state = created();
+    fn test_experiment_related_claim_missing() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "experiment-planned",
@@ -2146,25 +2190,25 @@ mod tests {
                 "related_claims": ["CL-404"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected CLAIM_NOT_FOUND")?;
         assert_eq!(err.code(), "CLAIM_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_attempt_started_and_finished() {
-        let mut state = created();
+    fn test_attempt_started_and_finished() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A001"}),
-        )
-        .unwrap();
+        )?;
         assert_eq!(
             state.experiments["EX-001"]["attempts"][0]["status"],
             "running"
@@ -2178,46 +2222,45 @@ mod tests {
                 "status": "finished",
                 "exit_code": 0,
             }),
-        )
-        .unwrap();
+        )?;
         let attempt = &state.experiments["EX-001"]["attempts"][0];
         assert_eq!(attempt["status"], "finished");
         assert_eq!(attempt["exit_code"], 0);
+        Ok(())
     }
 
     #[test]
-    fn test_second_attempt_running_rejected() {
-        let mut state = created();
+    fn test_second_attempt_running_rejected() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A001"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A002"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected ATTEMPT_RUNNING")?;
         assert_eq!(err.code(), "ATTEMPT_RUNNING");
+        Ok(())
     }
 
     #[test]
-    fn test_attempt_finished_not_found() {
-        let mut state = created();
+    fn test_attempt_finished_not_found() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "experiment-attempt-finished",
@@ -2227,25 +2270,25 @@ mod tests {
                 "status": "finished",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected ATTEMPT_NOT_FOUND")?;
         assert_eq!(err.code(), "ATTEMPT_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_attempt_finished_not_running() {
-        let mut state = created();
+    fn test_attempt_finished_not_running() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A001"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-finished",
@@ -2254,8 +2297,7 @@ mod tests {
                 "attempt_id": "EX-001-A001",
                 "status": "finished",
             }),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "experiment-attempt-finished",
@@ -2265,25 +2307,25 @@ mod tests {
                 "status": "finished",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected ATTEMPT_NOT_RUNNING")?;
         assert_eq!(err.code(), "ATTEMPT_NOT_RUNNING");
+        Ok(())
     }
 
     #[test]
-    fn test_attempt_recovered() {
-        let mut state = created();
+    fn test_attempt_recovered() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A001"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-recovered",
@@ -2293,22 +2335,21 @@ mod tests {
                 "reason": "crashed",
                 "finished_at": "2026-01-01T00:00:01.000Z",
             }),
-        )
-        .unwrap();
+        )?;
         let attempt = &state.experiments["EX-001"]["attempts"][0];
         assert_eq!(attempt["status"], "interrupted");
         assert_eq!(attempt["recovery_reason"], "crashed");
+        Ok(())
     }
 
     #[test]
-    fn test_attempt_recovered_not_running() {
-        let mut state = created();
+    fn test_attempt_recovered_not_running() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "experiment-attempt-recovered",
@@ -2319,59 +2360,65 @@ mod tests {
                 "finished_at": "2026-01-01T00:00:01.000Z",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected ATTEMPT_NOT_RUNNING")?;
         assert_eq!(err.code(), "ATTEMPT_NOT_RUNNING");
+        Ok(())
     }
 
     // ── artifact ────────────────────────────────────────────────────────────
 
     #[test]
-    fn test_artifact_created_and_duplicate() {
-        let mut state = created();
-        with_artifact(&mut state, "AR-001");
+    fn test_artifact_created_and_duplicate() -> ztest::TestResult {
+        let mut state = created()?;
+        with_artifact(&mut state, "AR-001")?;
         assert_eq!(state.artifacts["AR-001"]["invalidated"], json!(false));
         let err = apply(
             &mut state,
             "artifact-created",
             json!({"id": "AR-001", "storage": "copy"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DUPLICATE_ARTIFACT")?;
         assert_eq!(err.code(), "DUPLICATE_ARTIFACT");
+        Ok(())
     }
 
     #[test]
-    fn test_artifact_invalidated() {
-        let mut state = created();
-        with_artifact(&mut state, "AR-001");
+    fn test_artifact_invalidated() -> ztest::TestResult {
+        let mut state = created()?;
+        with_artifact(&mut state, "AR-001")?;
         apply(
             &mut state,
             "artifact-invalidated",
             json!({"artifact_id": "AR-001", "reason": "stale"}),
-        )
-        .unwrap();
+        )?;
         let artifact = &state.artifacts["AR-001"];
         assert_eq!(artifact["invalidated"], json!(true));
         assert_eq!(artifact["invalidation_reason"], "stale");
+        Ok(())
     }
 
     #[test]
-    fn test_artifact_invalidated_not_found() {
-        let mut state = created();
+    fn test_artifact_invalidated_not_found() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "artifact-invalidated",
             json!({"artifact_id": "AR-404", "reason": "stale"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected ARTIFACT_NOT_FOUND")?;
         assert_eq!(err.code(), "ARTIFACT_NOT_FOUND");
+        Ok(())
     }
 
     // ── evidence ────────────────────────────────────────────────────────────
 
     #[test]
-    fn test_evidence_created_and_duplicate() {
-        let mut state = created();
-        with_evidence(&mut state, "EV-001");
+    fn test_evidence_created_and_duplicate() -> ztest::TestResult {
+        let mut state = created()?;
+        with_evidence(&mut state, "EV-001")?;
         assert_eq!(state.evidence["EV-001"]["invalidated"], json!(false));
         let err = apply(
             &mut state,
@@ -2382,16 +2429,18 @@ mod tests {
                 "provenance": {"kind": "observation"},
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected DUPLICATE_EVIDENCE")?;
         assert_eq!(err.code(), "DUPLICATE_EVIDENCE");
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_related_requires_valid_evidence() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_evidence(&mut state, "EV-001");
-        relate(&mut state, "EV-001", "supports", "CL-001");
+    fn test_evidence_related_requires_valid_evidence() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_evidence(&mut state, "EV-001")?;
+        relate(&mut state, "EV-001", "supports", "CL-001")?;
         assert_eq!(state.evidence_relations.len(), 1);
 
         let err = apply(
@@ -2404,21 +2453,23 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_EVIDENCE_RELATION")?;
         assert_eq!(err.code(), "INVALID_EVIDENCE_RELATION");
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_related_rejects_invalidated_evidence() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_evidence(&mut state, "EV-001");
+    fn test_evidence_related_rejects_invalidated_evidence() -> ztest::TestResult
+    {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_evidence(&mut state, "EV-001")?;
         apply(
             &mut state,
             "evidence-invalidated",
             json!({"evidence_id": "EV-001", "reason": "stale"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "evidence-related",
@@ -2429,25 +2480,26 @@ mod tests {
                 "reason": "r",
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALIDATED_EVIDENCE")?;
         assert_eq!(err.code(), "INVALIDATED_EVIDENCE");
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_provenance_requires_finished_attempt() {
-        let mut state = created();
+    fn test_evidence_provenance_requires_finished_attempt() -> ztest::TestResult
+    {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A001"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "evidence-created",
@@ -2461,7 +2513,8 @@ mod tests {
                 },
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_PROVENANCE")?;
         assert_eq!(err.code(), "INVALID_PROVENANCE");
 
         apply(
@@ -2472,8 +2525,7 @@ mod tests {
                 "attempt_id": "EX-001-A001",
                 "status": "finished",
             }),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "evidence-created",
@@ -2486,21 +2538,21 @@ mod tests {
                     "attempt_id": "EX-001-A001",
                 },
             }),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.evidence["EV-001"]["invalidated"], json!(false));
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_attachment_invalidated_artifact_rejected() {
-        let mut state = created();
-        with_artifact(&mut state, "AR-001");
+    fn test_evidence_attachment_invalidated_artifact_rejected()
+    -> ztest::TestResult {
+        let mut state = created()?;
+        with_artifact(&mut state, "AR-001")?;
         apply(
             &mut state,
             "artifact-invalidated",
             json!({"artifact_id": "AR-001", "reason": "stale"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "evidence-created",
@@ -2511,13 +2563,16 @@ mod tests {
                 "attachments": ["AR-001"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALIDATED_ARTIFACT")?;
         assert_eq!(err.code(), "INVALIDATED_ARTIFACT");
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_attachment_missing_artifact_rejected() {
-        let mut state = created();
+    fn test_evidence_attachment_missing_artifact_rejected() -> ztest::TestResult
+    {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "evidence-created",
@@ -2528,144 +2583,156 @@ mod tests {
                 "attachments": ["AR-404"],
             }),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected ARTIFACT_NOT_FOUND")?;
         assert_eq!(err.code(), "ARTIFACT_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_evidence_invalidated_not_found() {
-        let mut state = created();
+    fn test_evidence_invalidated_not_found() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "evidence-invalidated",
             json!({"evidence_id": "EV-404", "reason": "stale"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected EVIDENCE_NOT_FOUND")?;
         assert_eq!(err.code(), "EVIDENCE_NOT_FOUND");
+        Ok(())
     }
 
     // ── workspace, recovery, verify ─────────────────────────────────────────
 
     #[test]
-    fn test_workspace_finalized_sets_snapshot() {
-        let mut state = created();
+    fn test_workspace_finalized_sets_snapshot() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "workspace-finalized",
             json!({"snapshots": [{"kind": "git"}]}),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.final_snapshot, Some(vec![json!({"kind": "git"})]));
+        Ok(())
     }
 
     #[test]
-    fn test_case_recovered_appends() {
-        let mut state = created();
+    fn test_case_recovered_appends() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "case-recovered",
             json!({"reason": "truncated-tail", "artifact": "a.bin"}),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.recoveries.len(), 1);
         assert_eq!(state.recoveries[0]["reason"], "truncated-tail");
+        Ok(())
     }
 
     #[test]
-    fn test_case_verify_updated_points_at_experiment() {
-        let mut state = created();
+    fn test_case_verify_updated_points_at_experiment() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "case-verify-updated",
             json!({"experiment": "EX-001", "source": "agent"}),
-        )
-        .unwrap();
+        )?;
         assert_eq!(state.verify.as_deref(), Some("EX-001"));
         assert_eq!(state.to_dict()["verify"], json!({"experiment": "EX-001"}));
+        Ok(())
     }
 
     #[test]
-    fn test_case_verify_updated_requires_experiment() {
-        let mut state = created();
+    fn test_case_verify_updated_requires_experiment() -> ztest::TestResult {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "case-verify-updated",
             json!({"source": "agent"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_EVENT")?;
         assert_eq!(err.code(), "INVALID_EVENT");
+        Ok(())
     }
 
     #[test]
-    fn test_case_verify_updated_rejects_unknown_experiment() {
-        let mut state = created();
+    fn test_case_verify_updated_rejects_unknown_experiment() -> ztest::TestResult
+    {
+        let mut state = created()?;
         let err = apply(
             &mut state,
             "case-verify-updated",
             json!({"experiment": "EX-404", "source": "agent"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected EXPERIMENT_NOT_FOUND")?;
         assert_eq!(err.code(), "EXPERIMENT_NOT_FOUND");
+        Ok(())
     }
 
     #[test]
-    fn test_case_verify_updated_rejects_bad_source() {
-        let mut state = created();
+    fn test_case_verify_updated_rejects_bad_source() -> ztest::TestResult {
+        let mut state = created()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         let err = apply(
             &mut state,
             "case-verify-updated",
             json!({"experiment": "EX-001", "source": "robot"}),
         )
-        .unwrap_err();
+        .err()
+        .ok_or("expected INVALID_VERIFY_SOURCE")?;
         assert_eq!(err.code(), "INVALID_VERIFY_SOURCE");
+        Ok(())
     }
 
     // ── close gate ──────────────────────────────────────────────────────────
 
     #[test]
-    fn test_close_happy_path() {
-        let mut state = closeable();
-        apply(&mut state, "case-closed", json!({"reason": "completed"}))
-            .unwrap();
+    fn test_close_happy_path() -> ztest::TestResult {
+        let mut state = closeable()?;
+        apply(&mut state, "case-closed", json!({"reason": "completed"}))?;
         assert_eq!(state.lifecycle, "CLOSED");
         assert_eq!(state.close_reason.as_deref(), Some("completed"));
+        Ok(())
     }
 
     #[test]
-    fn test_close_not_open_rejected() {
-        let mut state = closeable();
-        apply(&mut state, "case-closed", json!({"reason": "completed"}))
-            .unwrap();
+    fn test_close_not_open_rejected() -> ztest::TestResult {
+        let mut state = closeable()?;
+        apply(&mut state, "case-closed", json!({"reason": "completed"}))?;
         let err =
             apply(&mut state, "case-closed", json!({"reason": "completed"}))
-                .unwrap_err();
+                .err()
+                .ok_or("expected CASE_NOT_OPEN")?;
         assert_eq!(err.code(), "CASE_NOT_OPEN");
+        Ok(())
     }
 
     #[test]
-    fn test_close_invalid_reason_rejected() {
-        let mut state = closeable();
+    fn test_close_invalid_reason_rejected() -> ztest::TestResult {
+        let mut state = closeable()?;
         let err = apply(&mut state, "case-closed", json!({"reason": "nope"}))
-            .unwrap_err();
+            .err()
+            .ok_or("expected INVALID_CLOSE_REASON")?;
         assert_eq!(err.code(), "INVALID_CLOSE_REASON");
+        Ok(())
     }
 
     #[test]
-    fn test_close_incomplete_deliverable_rejected() {
-        let mut state = created();
-        with_deliverable(&mut state);
+    fn test_close_incomplete_deliverable_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_deliverable(&mut state)?;
         apply(
             &mut state,
             "deliverable-content-attached",
@@ -2674,22 +2741,22 @@ mod tests {
                 "artifact_id": "AR-001",
                 "references": [],
             }),
-        )
-        .unwrap();
-        apply(&mut state, "workspace-finalized", json!({"snapshots": []}))
-            .unwrap();
+        )?;
+        apply(&mut state, "workspace-finalized", json!({"snapshots": []}))?;
         let err =
             apply(&mut state, "case-closed", json!({"reason": "completed"}))
-                .unwrap_err();
+                .err()
+                .ok_or("expected INCOMPLETE_DELIVERABLE")?;
         assert_eq!(err.code(), "INCOMPLETE_DELIVERABLE");
         assert_eq!(err.details()["criteria"], json!(["CR-001"]));
+        Ok(())
     }
 
     #[test]
-    fn test_close_missing_deliverable_content_rejected() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_deliverable(&mut state);
+    fn test_close_missing_deliverable_content_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_deliverable(&mut state)?;
         apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -2699,22 +2766,22 @@ mod tests {
                 "disposition": "satisfied",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
-        apply(&mut state, "workspace-finalized", json!({"snapshots": []}))
-            .unwrap();
+        )?;
+        apply(&mut state, "workspace-finalized", json!({"snapshots": []}))?;
         let err =
             apply(&mut state, "case-closed", json!({"reason": "completed"}))
-                .unwrap_err();
+                .err()
+                .ok_or("expected MISSING_DELIVERABLE_CONTENT")?;
         assert_eq!(err.code(), "MISSING_DELIVERABLE_CONTENT");
+        Ok(())
     }
 
     #[test]
-    fn test_close_requires_final_snapshot() {
-        let mut state = created();
-        with_claim(&mut state, "CL-001");
-        with_deliverable(&mut state);
-        with_artifact(&mut state, "AR-001");
+    fn test_close_requires_final_snapshot() -> ztest::TestResult {
+        let mut state = created()?;
+        with_claim(&mut state, "CL-001")?;
+        with_deliverable(&mut state)?;
+        with_artifact(&mut state, "AR-001")?;
         apply(
             &mut state,
             "deliverable-criterion-disposed",
@@ -2724,8 +2791,7 @@ mod tests {
                 "disposition": "satisfied",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "deliverable-content-attached",
@@ -2734,38 +2800,39 @@ mod tests {
                 "artifact_id": "AR-001",
                 "references": ["CL-001"],
             }),
-        )
-        .unwrap();
+        )?;
         let err =
             apply(&mut state, "case-closed", json!({"reason": "completed"}))
-                .unwrap_err();
+                .err()
+                .ok_or("expected MISSING_FINAL_SNAPSHOT")?;
         assert_eq!(err.code(), "MISSING_FINAL_SNAPSHOT");
+        Ok(())
     }
 
     #[test]
-    fn test_close_with_running_attempt_rejected() {
-        let mut state = closeable();
+    fn test_close_with_running_attempt_rejected() -> ztest::TestResult {
+        let mut state = closeable()?;
         apply(
             &mut state,
             "experiment-planned",
             json!({"id": "EX-001", "question": "q"}),
-        )
-        .unwrap();
+        )?;
         apply(
             &mut state,
             "experiment-attempt-started",
             json!({"experiment_id": "EX-001", "attempt_id": "EX-001-A001"}),
-        )
-        .unwrap();
+        )?;
         let err =
             apply(&mut state, "case-closed", json!({"reason": "completed"}))
-                .unwrap_err();
+                .err()
+                .ok_or("expected ATTEMPT_RUNNING")?;
         assert_eq!(err.code(), "ATTEMPT_RUNNING");
+        Ok(())
     }
 
     #[test]
-    fn test_close_skips_optional_deliverable() {
-        let mut state = closeable();
+    fn test_close_skips_optional_deliverable() -> ztest::TestResult {
+        let mut state = closeable()?;
         apply(
             &mut state,
             "deliverable-created",
@@ -2776,36 +2843,39 @@ mod tests {
                 "required": false,
                 "criteria": [{"id": "CR-001", "description": "d"}],
             }),
-        )
-        .unwrap();
-        apply(&mut state, "case-closed", json!({"reason": "completed"}))
-            .unwrap();
+        )?;
+        apply(&mut state, "case-closed", json!({"reason": "completed"}))?;
         assert_eq!(state.lifecycle, "CLOSED");
+        Ok(())
     }
 
     #[test]
-    fn test_reopen_after_close() {
-        let mut state = closeable();
-        apply(&mut state, "case-closed", json!({"reason": "completed"}))
-            .unwrap();
-        apply(&mut state, "case-reopened", json!({})).unwrap();
+    fn test_reopen_after_close() -> ztest::TestResult {
+        let mut state = closeable()?;
+        apply(&mut state, "case-closed", json!({"reason": "completed"}))?;
+        apply(&mut state, "case-reopened", json!({}))?;
         assert_eq!(state.lifecycle, "OPEN");
+        Ok(())
     }
 
     #[test]
-    fn test_reopen_not_closed_rejected() {
-        let mut state = created();
-        let err = apply(&mut state, "case-reopened", json!({})).unwrap_err();
+    fn test_reopen_not_closed_rejected() -> ztest::TestResult {
+        let mut state = created()?;
+        let err = apply(&mut state, "case-reopened", json!({}))
+            .err()
+            .ok_or("expected CASE_NOT_CLOSED")?;
         assert_eq!(err.code(), "CASE_NOT_CLOSED");
+        Ok(())
     }
 
     #[test]
-    fn test_validate_close_directly() {
-        let state = closeable();
+    fn test_validate_close_directly() -> ztest::TestResult {
+        let state = closeable()?;
         assert!(validate_close(&state, "cancelled").is_ok());
-        assert_eq!(
-            validate_close(&state, "bogus").unwrap_err().code(),
-            "INVALID_CLOSE_REASON"
-        );
+        let err = validate_close(&state, "bogus")
+            .err()
+            .ok_or("expected INVALID_CLOSE_REASON")?;
+        assert_eq!(err.code(), "INVALID_CLOSE_REASON");
+        Ok(())
     }
 }

@@ -27,6 +27,7 @@ pub fn template(page_type: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ztest::TestResult;
     use zwiki::document::PageDocument;
 
     #[test]
@@ -42,33 +43,26 @@ mod tests {
     /// Every template is a complete page, and rendering it changes no byte,
     /// so `template` shows the same text `page create` writes.
     #[test]
-    fn test_template_renders_unchanged() {
+    fn test_template_renders_unchanged() -> TestResult {
         for page_type in TEMPLATE_TYPES {
-            let content = template(page_type).expect("template");
-            let document = PageDocument::parse(content)
-                .unwrap_or_else(|e| panic!("{page_type}: {e}"));
+            let content = template(page_type).ok_or("missing template")?;
+            let document = PageDocument::parse(content)?;
             assert_eq!(document.metadata.page_type, *page_type);
-            let rendered = document
-                .render()
-                .unwrap_or_else(|e| panic!("{page_type}: {e}"));
+            let rendered = document.render()?;
             assert_eq!(rendered, content, "{page_type} drifts from the model");
         }
+        Ok(())
     }
 
     #[test]
-    fn test_template_round_trip_is_idempotent() {
+    fn test_template_round_trip_is_idempotent() -> TestResult {
         for page_type in TEMPLATE_TYPES {
-            let content = template(page_type).expect("template");
-            let once = PageDocument::parse(content)
-                .expect("parse")
-                .render()
-                .expect("render");
-            let twice = PageDocument::parse(&once)
-                .expect("reparse")
-                .render()
-                .expect("rerender");
+            let content = template(page_type).ok_or("missing template")?;
+            let once = PageDocument::parse(content)?.render()?;
+            let twice = PageDocument::parse(&once)?.render()?;
             assert_eq!(once, twice, "{page_type} is not idempotent");
         }
+        Ok(())
     }
 
     #[test]
@@ -79,20 +73,20 @@ mod tests {
     /// The lifecycle guidance block belongs to the template contract:
     /// `page create` fills the fields and keeps the guidance as written.
     #[test]
-    fn test_template_keeps_the_lifecycle_guidance() {
+    fn test_template_keeps_the_lifecycle_guidance() -> TestResult {
         for page_type in TEMPLATE_TYPES {
-            let content = template(page_type).expect("template");
+            let content = template(page_type).ok_or("missing template")?;
             assert!(content.contains("# supersedes:\n"), "{page_type}");
         }
+        Ok(())
     }
 
     /// Guidance lines are comments, so they never become page fields.
     #[test]
-    fn test_template_guidance_is_not_parsed_as_fields() {
+    fn test_template_guidance_is_not_parsed_as_fields() -> TestResult {
         for page_type in TEMPLATE_TYPES {
-            let content = template(page_type).expect("template");
-            let document =
-                PageDocument::parse(content).expect("template is a page");
+            let content = template(page_type).ok_or("missing template")?;
+            let document = PageDocument::parse(content)?;
             let metadata = &document.metadata;
 
             assert_eq!(metadata.supersedes, None, "{page_type}");
@@ -100,6 +94,7 @@ mod tests {
             assert_eq!(metadata.contradictions, None, "{page_type}");
             assert!(metadata.extensions.is_empty(), "{page_type}");
         }
+        Ok(())
     }
 
     #[test]

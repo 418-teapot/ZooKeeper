@@ -6,7 +6,7 @@
 //! `show`, and `export` subcommands.
 //!
 //! Three data sources are simulated via the fixture: a SQLite database,
-//! a ZooKeeper JSONL log (`~/.zoo/log/`), and the main opencode
+//! a `ZooKeeper` JSONL log (`~/.zoo/log/`), and the main opencode
 //! key=value log (`~/.local/share/opencode/log/opencode.log`).
 
 use std::fs;
@@ -15,7 +15,7 @@ use std::process::Command;
 
 use rusqlite::Connection;
 use tempfile::TempDir;
-use ztest::TestEnv;
+use ztest::{TestEnv, TestResult};
 
 /// Path to the `ztrace` binary, set by `cargo test`.
 const ZTRACE_BIN: &str = env!("CARGO_BIN_EXE_ztrace");
@@ -26,13 +26,9 @@ const NO_DB: &str = "/tmp/ztrace-test-nonexistent.db";
 // ── Basic CLI tests ──────────────────────────────────────────────────────────
 
 #[test]
-fn test_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .arg("--help")
-        .output()
-        .expect("failed to run ztrace --help");
+fn test_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).arg("--help").output()?;
     assert!(
         output.status.success(),
         "ztrace --help should exit 0, got {}",
@@ -41,16 +37,13 @@ fn test_help_exits_0() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("ZooKeeper"), "help should mention 'ZooKeeper'");
     assert!(stdout.contains("tokens"), "help should show 'tokens' subcommand");
+    Ok(())
 }
 
 #[test]
-fn test_tokens_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .args(["tokens", "--help"])
-        .output()
-        .expect("failed to run ztrace tokens --help");
+fn test_tokens_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).args(["tokens", "--help"]).output()?;
     assert!(
         output.status.success(),
         "ztrace tokens --help should exit 0, got {}",
@@ -61,35 +54,60 @@ fn test_tokens_help_exits_0() {
         stdout.contains("SESSION_ID"),
         "tokens --help should mention SESSION_ID positional arg"
     );
+    Ok(())
 }
 
 #[test]
-fn test_no_subcommand_exits_1() {
+fn test_no_subcommand_exits_1() -> TestResult {
     // No subcommand given → print help and exit 1 (consistent with
     // zfind, zinspect, zlog)
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .output()
-        .expect("failed to run ztrace with no args");
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).output()?;
     assert_eq!(
         output.status.code(),
         Some(1),
         "ztrace with no args should exit 1, got {:?}",
         output.status.code()
     );
+    assert!(
+        !String::from_utf8_lossy(&output.stdout).trim().is_empty(),
+        "ztrace with no args should print help to stdout"
+    );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_no_session_exits_2() {
-    // tokens requires a session_id positional arg; clap exits 2 when
+fn test_parse_errors_exit_2() -> TestResult {
+    let env = TestEnv::new()?;
+    for args in [
+        &["--unknown-flag"][..],
+        &["unknown-subcmd"][..],
+        &["--host", "bogus", "show", "ses-001"][..],
+        &["export", "ses-001", "--format", "bogus"][..],
+        &["steps", "ses-001", "--min-cache-drop", "bad"][..],
+        &["steps", "ses-001", "--hook-overlays=maybe"][..],
+    ] {
+        let output = env.command(ZTRACE_BIN).args(args).output()?;
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "args {args:?} should exit 2, stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stderr).trim().is_empty(),
+            "parse error should write to stderr for {args:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn test_tokens_no_session_exits_2() -> TestResult {
+    // tokens requires a session_id positional arg; exit 2 when
     // a required positional argument is missing.
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .arg("tokens")
-        .output()
-        .expect("failed to run ztrace tokens with no session");
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).arg("tokens").output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -101,18 +119,15 @@ fn test_tokens_no_session_exits_2() {
         stderr.contains("SESSION_ID"),
         "stderr should mention SESSION_ID, got: {stderr}"
     );
+    Ok(())
 }
 
 // ── Steps subcommand tests ────────────────────────────────────────────────────
 
 #[test]
-fn test_steps_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .args(["steps", "--help"])
-        .output()
-        .expect("failed to run ztrace steps --help");
+fn test_steps_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).args(["steps", "--help"]).output()?;
     assert!(
         output.status.success(),
         "ztrace steps --help should exit 0, got {}",
@@ -131,16 +146,13 @@ fn test_steps_help_exits_0() {
         stdout.contains("hook-overlays"),
         "steps --help should mention --hook-overlays"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_no_session_exits_2() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .arg("steps")
-        .output()
-        .expect("failed to run ztrace steps with no session");
+fn test_steps_no_session_exits_2() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).arg("steps").output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -152,16 +164,14 @@ fn test_steps_no_session_exits_2() {
         stderr.contains("SESSION_ID"),
         "stderr should mention SESSION_ID, got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_invalid_session_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["steps", "nonexistent-session"])
-        .output()
-        .expect("failed to run ztrace steps <invalid>");
+fn test_steps_invalid_session_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output =
+        fix.ztrace().args(["steps", "nonexistent-session"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -173,16 +183,13 @@ fn test_steps_invalid_session_exits_2() {
         stderr.contains("no session found matching"),
         "stderr should mention 'no session found matching', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_ambiguous_prefix_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["steps", "ses-"])
-        .output()
-        .expect("failed to run ztrace steps ses-");
+fn test_steps_ambiguous_prefix_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["steps", "ses-"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -194,16 +201,13 @@ fn test_steps_ambiguous_prefix_exits_2() {
         stderr.contains("ambiguous session ID prefix"),
         "stderr should mention 'ambiguous session ID prefix', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_table() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["steps", "ses-001"])
-        .output()
-        .expect("failed to run ztrace steps ses-001");
+fn test_steps_table() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["steps", "ses-001"]).output()?;
     assert!(
         output.status.success(),
         "steps ses-001 should exit 0, got {:?}",
@@ -240,11 +244,11 @@ fn test_steps_table() {
     );
     // Step indices should appear
     assert!(
-        stdout.contains("1"),
+        stdout.contains('1'),
         "output should contain step index 1, got: {stdout}"
     );
     assert!(
-        stdout.contains("2"),
+        stdout.contains('2'),
         "output should contain step index 2, got: {stdout}"
     );
     // Summary row
@@ -257,24 +261,19 @@ fn test_steps_table() {
         stdout.contains("subagent-prompt"),
         "output should contain hook name from log, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_json() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["steps", "ses-001", "--json"])
-        .output()
-        .expect("failed to run ztrace steps ses-001 --json");
+fn test_steps_json() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["steps", "ses-001", "--json"]).output()?;
     assert!(
         output.status.success(),
         "steps ses-001 --json should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
 
     // Top-level keys
     assert!(parsed.get("steps").is_some(), "JSON should contain steps array");
@@ -284,7 +283,7 @@ fn test_steps_json() {
     );
 
     // steps array should have 2 entries (ses-001 has 2 step-finish parts)
-    let steps = parsed["steps"].as_array().unwrap();
+    let steps = parsed["steps"].as_array().ok_or("expected steps array")?;
     assert_eq!(steps.len(), 2, "should have 2 steps");
 
     // First step
@@ -310,7 +309,7 @@ fn test_steps_json() {
         "reasoning_tokens should be ~5"
     );
     assert_eq!(
-        steps[0]["reason"].as_str().unwrap(),
+        steps[0]["reason"].as_str().ok_or("expected reason str")?,
         "completed",
         "reason should come from the step-finish part"
     );
@@ -331,11 +330,11 @@ fn test_steps_json() {
         "second step reasoning_tokens should be ~12"
     );
     assert_eq!(
-        steps[1]["reason"].as_str().unwrap(),
+        steps[1]["reason"].as_str().ok_or("expected reason str")?,
         "tool_use",
         "second step reason should come from its step-finish part"
     );
-    let tools = steps[1]["tools"].as_array().unwrap();
+    let tools = steps[1]["tools"].as_array().ok_or("expected tools array")?;
     assert!(
         tools.iter().any(|t| t.as_str() == Some("read")),
         "step 2 should have 'read' tool"
@@ -347,18 +346,18 @@ fn test_steps_json() {
         "step 1 has no model (owning message records none)"
     );
     assert_eq!(
-        steps[1]["model"].as_str().unwrap(),
+        steps[1]["model"].as_str().ok_or("expected model str")?,
         "gpt-4",
         "step 2 model should come from its owning message data"
     );
 
     // Hooks should be present (hook_overlays enabled by default)
-    let hooks0 = steps[0]["hooks"].as_array().unwrap();
+    let hooks0 = steps[0]["hooks"].as_array().ok_or("expected hooks array")?;
     assert_eq!(hooks0.len(), 1, "step 1 should have 1 hook");
     assert_eq!(hooks0[0], "subagent-prompt");
 
-    let hooks1 = steps[1]["hooks"].as_array().unwrap();
-    assert!(!hooks1.is_empty(), "step 2 should have hooks");
+    let hooks1 = steps[1]["hooks"].as_array().ok_or("expected hooks array")?;
+    assert_ne!(hooks1.as_slice(), &[] as &[serde_json::Value]);
 
     // Summary structure
     let summary = &parsed["summary"];
@@ -375,16 +374,16 @@ fn test_steps_json() {
         summary["total_hooks"].as_u64().unwrap_or(0) > 0,
         "total_hooks should be > 0"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_hook_overlays_false() {
-    let fix = TestFixture::new();
+fn test_steps_hook_overlays_false() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .ztrace()
         .args(["steps", "ses-001", "--hook-overlays", "false"])
-        .output()
-        .expect("failed to run ztrace steps ses-001 --hook-overlays false");
+        .output()?;
     assert!(
         output.status.success(),
         "steps with hook_overlays false should exit 0, got {:?}",
@@ -401,28 +400,23 @@ fn test_steps_hook_overlays_false() {
         !stdout.contains("subagent-prompt"),
         "output should not contain hook name when overlays disabled, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_pi_hosted_session_finds_zoo_log() {
-    let fix = TestFixture::new();
+fn test_steps_pi_hosted_session_finds_zoo_log() -> TestResult {
+    let fix = TestFixture::new()?;
     // ses-002 has no step-finish parts, but its zoo log lives in the
     // `pi-ses-002.log` file. `show` must resolve the session log through
     // the pi prefix and surface the zoo events in the timeline.
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-002", "--json"])
-        .output()
-        .expect("failed to run ztrace show ses-002 --json");
+    let output = fix.ztrace().args(["show", "ses-002", "--json"]).output()?;
     assert!(
         output.status.success(),
         "show pi-hosted ses-002 should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    let events = parsed.as_array().expect("JSON output should be an array");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("JSON output should be an array")?;
     let sources: Vec<&str> = events
         .iter()
         .filter_map(|ev| ev.get("source").and_then(|v| v.as_str()))
@@ -431,29 +425,24 @@ fn test_steps_pi_hosted_session_finds_zoo_log() {
         sources.contains(&"zoo"),
         "pi-hosted session should surface zoo events, got: {sources:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_attaches_usage_duration_to_assistant_reply() {
+fn test_show_attaches_usage_duration_to_assistant_reply() -> TestResult {
     // The LLM-duration pipeline restore: the `Usage.duration_ms` of an
     // assistant message (OpenCode msg-002: 1715000020000→1715000025000)
     // must surface as `[5.0s]` — i.e. `duration_sec` — on the matching
     // `assistant_reply` timeline row, keyed by the shared message id.
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-001", "--json"])
-        .output()
-        .expect("failed to run ztrace show ses-001 --json");
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "ses-001", "--json"]).output()?;
     assert!(
         output.status.success(),
         "show ses-001 --json should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON array");
-    let events = parsed.as_array().expect("JSON output should be an array");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("JSON output should be an array")?;
     let reply = events
         .iter()
         .find(|ev| {
@@ -461,7 +450,7 @@ fn test_show_attaches_usage_duration_to_assistant_reply() {
                 && ev.get("message_id").and_then(|v| v.as_str())
                     == Some("msg-002")
         })
-        .unwrap_or_else(|| panic!("no assistant_reply row for msg-002"));
+        .ok_or("no assistant_reply row for msg-002")?;
     assert!(
         (reply["duration_sec"].as_f64().unwrap_or(0.0) - 5.0).abs() < 0.1,
         "assistant reply should carry the usage duration, got: {reply}"
@@ -477,30 +466,28 @@ fn test_show_attaches_usage_duration_to_assistant_reply() {
                     .and_then(|v| v.as_str())
                     == Some("msg-002")
         })
-        .unwrap_or_else(|| panic!("no usage event for msg-002 in timeline"));
-    assert_eq!(usage["detail"]["message_id"].as_str().unwrap(), "msg-002");
+        .ok_or("no usage event for msg-002 in timeline")?;
+    assert_eq!(
+        usage["detail"]["message_id"].as_str().ok_or("expected message_id")?,
+        "msg-002"
+    );
     assert_eq!(usage["detail"]["duration_ms"].as_i64().unwrap_or(0), 5_000);
+    Ok(())
 }
 
 #[test]
-fn test_pi_show_assistant_reply_has_no_duration() {
+fn test_pi_show_assistant_reply_has_no_duration() -> TestResult {
     // pi reports no per-message duration: assistant reply rows must carry
     // neither a `duration_sec` nor a misleading 0.
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["show", PI_UUID, "--json"])
-        .output()
-        .expect("failed to run ztrace show pi --json");
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["show", PI_UUID, "--json"]).output()?;
     assert!(
         output.status.success(),
         "show pi session should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON array");
-    let events = parsed.as_array().expect("JSON output should be an array");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("JSON output should be an array")?;
     for ev in events.iter().filter(|ev| {
         ev.get("type").and_then(|v| v.as_str()) == Some("assistant_reply")
     }) {
@@ -519,19 +506,16 @@ fn test_pi_show_assistant_reply_has_no_duration() {
             "pi usage must not fabricate a duration_ms, got: {ev}"
         );
     }
+    Ok(())
 }
 
 #[test]
-fn test_pi_steps_table_duration_shows_unknown_dash() {
+fn test_pi_steps_table_duration_shows_unknown_dash() -> TestResult {
     // pi records no duration_ms and its per-step time_created equals
     // time_updated: the Duration cell must show a dash ("—") instead of a
     // misleading 0 that looks like a real zero-length turn.
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["steps", PI_UUID])
-        .output()
-        .expect("failed to run ztrace steps pi (table)");
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["steps", PI_UUID]).output()?;
     assert!(
         output.status.success(),
         "steps pi session (table) should exit 0, got {:?}",
@@ -539,30 +523,25 @@ fn test_pi_steps_table_duration_shows_unknown_dash() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("—"),
+        stdout.contains('—'),
         "pi Duration column should show the unknown dash, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_pi_steps_json_duration_is_null() {
+fn test_pi_steps_json_duration_is_null() -> TestResult {
     // JSON must emit `duration_sec: null` (unknown) for pi steps instead
     // of a fabricated 0.
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["steps", PI_UUID, "--json"])
-        .output()
-        .expect("failed to run ztrace steps pi --json");
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["steps", PI_UUID, "--json"]).output()?;
     assert!(
         output.status.success(),
         "steps pi session should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
-    let steps = parsed["steps"].as_array().unwrap();
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let steps = parsed["steps"].as_array().ok_or("expected steps array")?;
     assert_eq!(steps.len(), 2, "one step per usage event");
     for step in steps {
         assert!(
@@ -575,18 +554,15 @@ fn test_pi_steps_json_duration_is_null() {
         "pi summary total_duration_sec must be null (unknown), got: {}",
         parsed["summary"]["total_duration_sec"]
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_table_surfaces_assistant_reply_duration_marker() {
+fn test_show_table_surfaces_assistant_reply_duration_marker() -> TestResult {
     // End-to-end restore check: the compact ops summary must render the
     // provider duration as `[5.0s]` on the msg-002 assistant line.
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-001"])
-        .output()
-        .expect("failed to run ztrace show ses-001");
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "ses-001"]).output()?;
     assert!(
         output.status.success(),
         "show ses-001 should exit 0, got {:?}",
@@ -598,18 +574,18 @@ fn test_show_table_surfaces_assistant_reply_duration_marker() {
         "assistant reply line should show the [5.0s] duration marker, \
          got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_min_cache_drop_no_steps_remaining() {
-    let fix = TestFixture::new();
+fn test_steps_min_cache_drop_no_steps_remaining() -> TestResult {
+    let fix = TestFixture::new()?;
     // All steps have positive delta_cache (10 and 50), so no step satisfies
     // delta_cache < -threshold for any positive threshold.
     let output = fix
         .ztrace()
         .args(["steps", "ses-001", "--min-cache-drop", "1"])
-        .output()
-        .expect("failed to run ztrace steps ses-001 --min-cache-drop 1");
+        .output()?;
     assert!(
         output.status.success(),
         "steps with --min-cache-drop should exit 0, got {:?}",
@@ -620,26 +596,24 @@ fn test_steps_min_cache_drop_no_steps_remaining() {
         stdout.contains("No steps to display"),
         "output should indicate no steps after filtering, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_min_cache_drop_json() {
-    let fix = TestFixture::new();
+fn test_steps_min_cache_drop_json() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .ztrace()
         .args(["steps", "ses-001", "--min-cache-drop", "1", "--json"])
-        .output()
-        .expect("failed to run ztrace steps ses-001 --min-cache-drop 1 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "steps with --min-cache-drop --json should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
     // Empty steps array
-    let steps = parsed["steps"].as_array().unwrap();
+    let steps = parsed["steps"].as_array().ok_or("expected steps array")?;
     assert!(steps.is_empty(), "steps should be empty after filter");
     // Summary with 0 steps
     let summary = &parsed["summary"];
@@ -648,14 +622,15 @@ fn test_steps_min_cache_drop_json() {
         0,
         "total_steps should be 0"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_min_cache_drop_with_overlays_disabled() {
+fn test_steps_min_cache_drop_with_overlays_disabled() -> TestResult {
     // Combining `--hook-overlays false` with `--min-cache-drop`: the filter
     // must run without touching the (empty) hook map. The zoo log is not
     // resolved or parsed on this path.
-    let fix = TestFixture::new();
+    let fix = TestFixture::new()?;
     let output = fix
         .ztrace()
         .args([
@@ -666,8 +641,7 @@ fn test_steps_min_cache_drop_with_overlays_disabled() {
             "--min-cache-drop",
             "1",
         ])
-        .output()
-        .expect("failed to run ztrace steps with overlays disabled and filter");
+        .output()?;
     assert!(
         output.status.success(),
         "steps with overlays disabled + filter should exit 0, got {:?}",
@@ -682,17 +656,14 @@ fn test_steps_min_cache_drop_with_overlays_disabled() {
         !stdout.contains("subagent-prompt"),
         "hook names must not appear when overlays are disabled, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_empty_session() {
-    let fix = TestFixture::new();
+fn test_steps_empty_session() -> TestResult {
+    let fix = TestFixture::new()?;
     // ses-002 has no step-finish parts → empty result
-    let output = fix
-        .ztrace()
-        .args(["steps", "ses-002"])
-        .output()
-        .expect("failed to run ztrace steps ses-002");
+    let output = fix.ztrace().args(["steps", "ses-002"]).output()?;
     assert!(
         output.status.success(),
         "steps ses-002 (no steps) should exit 0, got {:?}",
@@ -703,16 +674,16 @@ fn test_steps_empty_session() {
         stdout.contains("No steps to display"),
         "empty session should show no steps message, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_invalid_session_exits_2() {
-    let env = TestEnv::new();
+fn test_tokens_invalid_session_exits_2() -> TestResult {
+    let env = TestEnv::new()?;
     let output = env
         .command(ZTRACE_BIN)
         .args(["--db", NO_DB, "tokens", "nonexistent-session"])
-        .output()
-        .expect("failed to run ztrace tokens <invalid>");
+        .output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -724,16 +695,16 @@ fn test_tokens_invalid_session_exits_2() {
         stderr.contains("no session found matching"),
         "stderr should mention 'no session found matching', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_json_invalid_session_exits_2() {
-    let env = TestEnv::new();
+fn test_tokens_json_invalid_session_exits_2() -> TestResult {
+    let env = TestEnv::new()?;
     let output = env
         .command(ZTRACE_BIN)
         .args(["--db", NO_DB, "--json", "tokens", "nonexistent"])
-        .output()
-        .expect("failed to run ztrace --json tokens <invalid>");
+        .output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -745,6 +716,7 @@ fn test_tokens_json_invalid_session_exits_2() {
         stderr.contains("no session found matching"),
         "stderr should mention 'no session found matching', got: {stderr}"
     );
+    Ok(())
 }
 
 // ── Test Fixture ──────────────────────────────────────────────────────────────
@@ -764,28 +736,31 @@ struct TestFixture {
 
 impl TestFixture {
     /// Create a new fixture with a populated database and log files.
-    fn new() -> Self {
-        let env = TestEnv::new().with_columns(200);
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let env = TestEnv::new()?.with_columns(200);
 
         // Create log directory structure: ~/.zoo/log/
         let log_dir = env.zoo_log_dir();
-        fs::create_dir_all(&log_dir).expect("create log dir");
+        fs::create_dir_all(&log_dir)?;
 
         // Create opencode log directory: <data dir>/log/
         let opencode_log_dir = env.opencode_data().join("log");
-        fs::create_dir_all(&opencode_log_dir).expect("create opencode log dir");
+        fs::create_dir_all(&opencode_log_dir)?;
 
         let db_path = env.opencode_data().join("opencode.db");
         let db_path_str = db_path.to_string_lossy().to_string();
 
-        Self::create_db(&db_path);
-        Self::create_log_file(&log_dir.join("opencode-ses-001.log"), "ses-001");
+        Self::create_db(&db_path)?;
+        Self::create_log_file(
+            &log_dir.join("opencode-ses-001.log"),
+            "ses-001",
+        )?;
         // A pi-hosted session log: resolution must find it via the `pi-`
         // prefix even though it is not an opencode session.
-        Self::create_log_file(&log_dir.join("pi-ses-002.log"), "ses-002");
-        Self::create_opencode_log_file(&opencode_log_dir.join("opencode.log"));
+        Self::create_log_file(&log_dir.join("pi-ses-002.log"), "ses-002")?;
+        Self::create_opencode_log_file(&opencode_log_dir.join("opencode.log"))?;
 
-        Self { env, db_path: db_path_str }
+        Ok(Self { env, db_path: db_path_str })
     }
 
     /// Build a `Command` that runs `ztrace` against the fixture database.
@@ -799,96 +774,105 @@ impl TestFixture {
 
     // ── Database setup ────────────────────────────────────────────────────
 
-    fn create_db(path: &Path) {
-        let conn = Connection::open(path).expect("open test db");
+    fn insert_part(
+        conn: &Connection,
+        id: &str,
+        msg_id: &str,
+        ses_id: &str,
+        created: i64,
+        updated: i64,
+        data: &str,
+    ) -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
+            rusqlite::params![id, msg_id, ses_id, created, updated, data],
+        )?;
+        Ok(())
+    }
 
-        zutil::test_db::create_common_tables(&conn);
-        zutil::test_db::create_part_table(&conn);
-
-        // ── ses-001 (root, "auth middleware debug") ───────────────────────
-        zutil::test_db::seed_common_sessions(&conn);
-
+    fn seed_ses_001_messages(
+        conn: &Connection,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // msg-001 (user role, text part + step-finish)
         zutil::test_db::insert_message(
-            &conn,
+            conn,
             "msg-001",
             "ses-001",
             1_715_000_010_000,
             r#"{"role":"user","agent":"beaver","time":{"created":1715000010000,"completed":1715000015000}}"#,
-        );
-
-        // Text part for msg-001
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-001",
-                "msg-001",
-                "ses-001",
-                1_715_000_010_000_i64,
-                1_715_000_010_000_i64,
-                r#"{"type":"text","text":"fix the auth middleware bug"}"#,
-            ],
-        )
-        .expect("insert part-001");
-
-        // Step-finish for msg-001 (filtered from segments, but counted in tokens)
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-002", "msg-001", "ses-001",
-                1_715_000_010_000_i64, 1_715_000_015_000_i64,
-                concat!(
-                    r#"{"type":"step-finish","#,
-                    r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10},"reasoning":5},"cost":0.005,"reason":"completed"}"#,
-                ),
-            ],
-        )
-        .expect("insert part-002");
+        )?;
+        Self::insert_part(
+            conn,
+            "part-001",
+            "msg-001",
+            "ses-001",
+            1_715_000_010_000,
+            1_715_000_010_000,
+            r#"{"type":"text","text":"fix the auth middleware bug"}"#,
+        )?;
+        Self::insert_part(
+            conn,
+            "part-002",
+            "msg-001",
+            "ses-001",
+            1_715_000_010_000,
+            1_715_000_015_000,
+            concat!(
+                r#"{"type":"step-finish","#,
+                r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10},"reasoning":5},"cost":0.005,"reason":"completed"}"#,
+            ),
+        )?;
 
         // msg-002 (assistant with tool → tool_use role_class)
         zutil::test_db::insert_message(
-            &conn,
+            conn,
             "msg-002",
             "ses-001",
             1_715_000_020_000,
             r#"{"role":"assistant","agent":"beaver","modelID":"gpt-4","time":{"created":1715000020000,"completed":1715000025000}}"#,
-        );
+        )?;
+        Self::insert_part(
+            conn,
+            "part-003",
+            "msg-002",
+            "ses-001",
+            1_715_000_020_000,
+            1_715_000_020_000,
+            r#"{"type":"text","text":"Let me check the middleware file for auth issues"}"#,
+        )?;
+        Self::insert_part(
+            conn,
+            "part-004",
+            "msg-002",
+            "ses-001",
+            1_715_000_020_000,
+            1_715_000_025_000,
+            concat!(
+                r#"{"type":"step-finish","#,
+                r#""tokens":{"input":200,"output":100,"cache":{"read":80,"write":20},"reasoning":12},"cost":0.008,"reason":"tool_use"}"#,
+            ),
+        )?;
+        Self::insert_part(
+            conn,
+            "part-005",
+            "msg-002",
+            "ses-001",
+            1_715_000_021_000,
+            1_715_000_021_000,
+            r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts"},"output":{"content":"// auth middleware code"}}}"#,
+        )?;
+        Ok(())
+    }
 
-        // Text part for msg-002
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-003", "msg-002", "ses-001",
-                1_715_000_020_000_i64, 1_715_000_020_000_i64,
-                r#"{"type":"text","text":"Let me check the middleware file for auth issues"}"#,
-            ],
-        )
-        .expect("insert part-003");
+    fn create_db(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        let conn = Connection::open(path)?;
 
-        // Step-finish for msg-002
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-004", "msg-002", "ses-001",
-                1_715_000_020_000_i64, 1_715_000_025_000_i64,
-                concat!(
-                    r#"{"type":"step-finish","#,
-                    r#""tokens":{"input":200,"output":100,"cache":{"read":80,"write":20},"reasoning":12},"cost":0.008,"reason":"tool_use"}"#,
-                ),
-            ],
-        )
-        .expect("insert part-004");
+        zutil::test_db::create_common_tables(&conn)?;
+        zutil::test_db::create_part_table(&conn)?;
 
-        // Tool part for msg-002
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-005", "msg-002", "ses-001",
-                1_715_000_021_000_i64, 1_715_000_021_000_i64,
-                r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts"},"output":{"content":"// auth middleware code"}}}"#,
-            ],
-        )
-        .expect("insert part-005");
+        // ── ses-001 (root, "auth middleware debug") ───────────────────────
+        zutil::test_db::seed_common_sessions(&conn)?;
+        Self::seed_ses_001_messages(&conn)?;
 
         // msg-003 (assistant without tool → "assistant" role_class)
         zutil::test_db::insert_message(
@@ -897,18 +881,16 @@ impl TestFixture {
             "ses-001",
             1_715_000_030_000,
             r#"{"role":"assistant","agent":"beaver","modelID":"gpt-4"}"#,
-        );
-
-        // Text part for msg-003 only (no tool parts)
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-006", "msg-003", "ses-001",
-                1_715_000_030_000_i64, 1_715_000_030_000_i64,
-                r#"{"type":"text","text":"I found the issue in the auth middleware ordering"}"#,
-            ],
-        )
-        .expect("insert part-006");
+        )?;
+        Self::insert_part(
+            &conn,
+            "part-006",
+            "msg-003",
+            "ses-001",
+            1_715_000_030_000,
+            1_715_000_030_000,
+            r#"{"type":"text","text":"I found the issue in the auth middleware ordering"}"#,
+        )?;
 
         // msg-004 (tool role → "tool_result" role_class)
         zutil::test_db::insert_message(
@@ -917,18 +899,16 @@ impl TestFixture {
             "ses-001",
             1_715_000_040_000,
             r#"{"role":"tool","agent":"beaver"}"#,
-        );
-
-        // Text part for msg-004
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![
-                "part-007", "msg-004", "ses-001",
-                1_715_000_040_000_i64, 1_715_000_040_000_i64,
-                r#"{"type":"text","text":"The auth middleware fix has been applied"}"#,
-            ],
-        )
-        .expect("insert part-007");
+        )?;
+        Self::insert_part(
+            &conn,
+            "part-007",
+            "msg-004",
+            "ses-001",
+            1_715_000_040_000,
+            1_715_000_040_000,
+            r#"{"type":"text","text":"The auth middleware fix has been applied"}"#,
+        )?;
 
         // ── ses-003 (child of ses-001, no messages) ───────────────────────
         zutil::test_db::insert_session(
@@ -950,14 +930,15 @@ impl TestFixture {
                 tokens_cache_read: 0.0,
                 tokens_cache_write: 0.0,
             },
-        );
+        )?;
 
-        conn.close().expect("close test db");
+        conn.close().map_err(|(_, e)| e)?;
+        Ok(())
     }
 
     // ── Zoo JSONL log setup ─────────────────────────────────────────────
 
-    fn create_log_file(path: &Path, session_id: &str) {
+    fn create_log_file(path: &Path, session_id: &str) -> std::io::Result<()> {
         // Timestamps are aligned with step time_created values:
         //   Step 1 (part-002, msg-001): 2024-05-06T12:53:30.000000Z
         //   Step 2 (part-004, msg-002): 2024-05-06T12:53:40.000000Z
@@ -979,8 +960,9 @@ impl TestFixture {
 
         let content = lines.join("\n");
         if !content.is_empty() {
-            fs::write(path, &content).expect("write log file");
+            fs::write(path, &content)?;
         }
+        Ok(())
     }
 
     // ── Opencode key=value log setup ─────────────────────────────────────
@@ -992,7 +974,7 @@ impl TestFixture {
     ///   step 1 (part-002):   2024-05-06T12:53:30.000000Z
     ///   step 2 (part-004):   2024-05-06T12:53:40.000000Z
     ///   zoo events:          12:53:25Z / 12:53:36Z / 12:53:45Z
-    fn create_opencode_log_file(path: &Path) {
+    fn create_opencode_log_file(path: &Path) -> std::io::Result<()> {
         // ── Alignment guide ─────────────────────────────────────────────
         // 12:53:20  message=created         id=ses-001
         // 12:53:28  llm runtime selected    ses-001
@@ -1041,20 +1023,16 @@ impl TestFixture {
             r#"session_id=ses-001"#,
             "\n",
         );
-        fs::write(path, content).expect("write opencode log file");
+        fs::write(path, content)
     }
 }
 
 // ── Fixture-based integration tests: tokens ───────────────────────────────────
 
 #[test]
-fn test_tokens_table() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["tokens", "ses-001"])
-        .output()
-        .expect("failed to run ztrace tokens ses-001");
+fn test_tokens_table() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["tokens", "ses-001"]).output()?;
     assert!(
         output.status.success(),
         "tokens ses-001 should exit 0, got {:?}",
@@ -1108,11 +1086,12 @@ fn test_tokens_table() {
         stdout.contains("Total tokens"),
         "output should contain total tokens summary, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_narrow_terminal_keeps_model_columns_aligned() {
-    let fix = TestFixture::new();
+fn test_tokens_narrow_terminal_keeps_model_columns_aligned() -> TestResult {
+    let fix = TestFixture::new()?;
     // COLUMNS=80 (< 110) drops the wide-only Segments/Preview columns.
     // The show_model branch must emit exactly the 6 narrow cells
     // (# Role Model Tokens Size ID); before the fix its 8 cells shifted
@@ -1121,8 +1100,7 @@ fn test_tokens_narrow_terminal_keeps_model_columns_aligned() {
         .ztrace()
         .env("COLUMNS", "80")
         .args(["tokens", "ses-001"])
-        .output()
-        .expect("failed to run ztrace tokens ses-001 at COLUMNS=80");
+        .output()?;
     assert!(
         output.status.success(),
         "tokens at COLUMNS=80 should exit 0, got {:?}",
@@ -1157,17 +1135,17 @@ fn test_tokens_narrow_terminal_keeps_model_columns_aligned() {
         stdout.contains("msg-002"),
         "narrow output should show msg-002 in the ID column, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_wide_terminal_shows_segments_and_preview() {
-    let fix = TestFixture::new();
+fn test_tokens_wide_terminal_shows_segments_and_preview() -> TestResult {
+    let fix = TestFixture::new()?;
     let output = fix
         .ztrace()
         .env("COLUMNS", "200")
         .args(["tokens", "ses-001"])
-        .output()
-        .expect("failed to run ztrace tokens ses-001 at COLUMNS=200");
+        .output()?;
     assert!(
         output.status.success(),
         "tokens at COLUMNS=200 should exit 0, got {:?}",
@@ -1182,24 +1160,19 @@ fn test_tokens_wide_terminal_shows_segments_and_preview() {
         stdout.contains("Preview"),
         "wide output should show the Preview column, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_json() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["tokens", "ses-001", "--json"])
-        .output()
-        .expect("failed to run ztrace tokens ses-001 --json");
+fn test_tokens_json() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["tokens", "ses-001", "--json"]).output()?;
     assert!(
         output.status.success(),
         "tokens ses-001 --json should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
 
     // Top-level keys
     assert!(
@@ -1212,24 +1185,28 @@ fn test_tokens_json() {
     );
 
     // messages array: one row per usage event (ses-001 has 2 step-finishes)
-    let msgs = parsed["messages"].as_array().unwrap();
+    let msgs =
+        parsed["messages"].as_array().ok_or("expected messages array")?;
     assert_eq!(msgs.len(), 2, "should have 2 usage rows");
 
     // First usage row (part-002: input 100 / output 50). The id is the
     // provider-reported message id (msg-001), not a synthetic usage-N.
     assert_eq!(msgs[0]["id"], "msg-001");
     assert_eq!(msgs[0]["role"], "assistant");
-    assert_eq!(msgs[0]["tokens"].as_u64().unwrap(), 150);
-    assert_eq!(msgs[0]["segments"].as_u64().unwrap(), 0);
+    assert_eq!(msgs[0]["tokens"].as_u64().ok_or("expected tokens")?, 150);
+    assert_eq!(msgs[0]["segments"].as_u64().ok_or("expected segments")?, 0);
 
     // Second usage row (part-004: input 200 / output 100) with its
     // attached tool call (read) and the assistant text as preview.
     assert_eq!(msgs[1]["id"], "msg-002");
     assert_eq!(msgs[1]["role"], "assistant");
-    assert_eq!(msgs[1]["tokens"].as_u64().unwrap(), 300);
-    assert_eq!(msgs[1]["segments"].as_u64().unwrap(), 1);
+    assert_eq!(msgs[1]["tokens"].as_u64().ok_or("expected tokens")?, 300);
+    assert_eq!(msgs[1]["segments"].as_u64().ok_or("expected segments")?, 1);
     assert!(
-        msgs[1]["preview"].as_str().unwrap().contains("middleware"),
+        msgs[1]["preview"]
+            .as_str()
+            .ok_or("expected preview str")?
+            .contains("middleware"),
         "preview should contain assistant text, got: {}",
         msgs[1]["preview"]
     );
@@ -1241,7 +1218,7 @@ fn test_tokens_json() {
         "total_tokens should be 450"
     );
     assert!(
-        summary.get("by_role").unwrap().is_object(),
+        summary.get("by_role").ok_or("expected by_role")?.is_object(),
         "by_role should be an object"
     );
     assert_eq!(
@@ -1258,11 +1235,18 @@ fn test_tokens_json() {
         "max_tokens should be > 0"
     );
     assert!(
-        summary.get("largest_messages").unwrap().is_array(),
+        summary
+            .get("largest_messages")
+            .ok_or("expected largest_messages")?
+            .is_array(),
         "largest_messages should be an array"
     );
     assert!(
-        summary["largest_messages"].as_array().unwrap().len() <= 3,
+        summary["largest_messages"]
+            .as_array()
+            .ok_or("expected largest_messages array")?
+            .len()
+            <= 3,
         "largest_messages should have at most 3 entries"
     );
     assert!(
@@ -1274,17 +1258,14 @@ fn test_tokens_json() {
         0,
         "no usage row is empty"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_empty_session() {
-    let fix = TestFixture::new();
+fn test_tokens_empty_session() -> TestResult {
+    let fix = TestFixture::new()?;
     // ses-002 has no messages → empty result
-    let output = fix
-        .ztrace()
-        .args(["tokens", "ses-002"])
-        .output()
-        .expect("failed to run ztrace tokens ses-002");
+    let output = fix.ztrace().args(["tokens", "ses-002"]).output()?;
     assert!(
         output.status.success(),
         "tokens ses-002 (no messages) should exit 0, got {:?}",
@@ -1296,26 +1277,22 @@ fn test_tokens_empty_session() {
         stdout.trim().is_empty(),
         "empty session should produce no table output, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_empty_session_json() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["tokens", "ses-002", "--json"])
-        .output()
-        .expect("failed to run ztrace tokens ses-002 --json");
+fn test_tokens_empty_session_json() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["tokens", "ses-002", "--json"]).output()?;
     assert!(
         output.status.success(),
         "tokens ses-002 --json should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
     // Empty messages array
-    let msgs = parsed["messages"].as_array().unwrap();
+    let msgs =
+        parsed["messages"].as_array().ok_or("expected messages array")?;
     assert!(msgs.is_empty(), "empty session should have empty messages array");
     // Summary should still be present with zero values
     let summary = &parsed["summary"];
@@ -1329,17 +1306,14 @@ fn test_tokens_empty_session_json() {
         0,
         "empty_parts_count should be 0"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_ambiguous_prefix_exits_2() {
-    let fix = TestFixture::new();
+fn test_tokens_ambiguous_prefix_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
     // "ses-" matches ses-001, ses-002, ses-003 → ambiguous
-    let output = fix
-        .ztrace()
-        .args(["tokens", "ses-"])
-        .output()
-        .expect("failed to run ztrace tokens ses-");
+    let output = fix.ztrace().args(["tokens", "ses-"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1351,16 +1325,13 @@ fn test_tokens_ambiguous_prefix_exits_2() {
         stderr.contains("ambiguous session ID prefix"),
         "stderr should mention 'ambiguous session ID prefix', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_tokens_ambiguous_prefix_json_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["tokens", "ses-", "--json"])
-        .output()
-        .expect("failed to run ztrace tokens ses- --json");
+fn test_tokens_ambiguous_prefix_json_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["tokens", "ses-", "--json"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1372,18 +1343,15 @@ fn test_tokens_ambiguous_prefix_json_exits_2() {
         stderr.contains("ambiguous session ID prefix"),
         "stderr should mention 'ambiguous session ID prefix', got: {stderr}"
     );
+    Ok(())
 }
 
 // ── Show subcommand tests ──────────────────────────────────────────────────────
 
 #[test]
-fn test_show_basic() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-001"])
-        .output()
-        .expect("failed to run ztrace show ses-001");
+fn test_show_basic() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "ses-001"]).output()?;
     assert!(
         output.status.success(),
         "show ses-001 should exit 0, got {:?}",
@@ -1415,16 +1383,13 @@ fn test_show_basic() {
         stdout.contains("Turns:"),
         "output should contain a turns indicator, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_verbose() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-001", "-v"])
-        .output()
-        .expect("failed to run ztrace show ses-001 -v");
+fn test_show_verbose() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "ses-001", "-v"]).output()?;
     assert!(
         output.status.success(),
         "show ses-001 -v should exit 0, got {:?}",
@@ -1446,26 +1411,21 @@ fn test_show_verbose() {
         stdout.contains("Session"),
         "verbose output should contain 'Session', got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_json() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-001", "--json"])
-        .output()
-        .expect("failed to run ztrace show ses-001 --json");
+fn test_show_json() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "ses-001", "--json"]).output()?;
     assert!(
         output.status.success(),
         "show ses-001 --json should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON array");
-    let events = parsed.as_array().expect("JSON output should be an array");
-    assert!(!events.is_empty(), "timeline should contain events");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("JSON output should be an array")?;
+    assert_ne!(events.as_slice(), &[] as &[serde_json::Value]);
     // Each event should have timestamp and source
     for ev in events {
         assert!(
@@ -1491,16 +1451,13 @@ fn test_show_json() {
         sources.contains(&"db"),
         "JSON should contain db events, got: {sources:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_invalid_session_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "nonexistent-session"])
-        .output()
-        .expect("failed to run ztrace show <invalid>");
+fn test_show_invalid_session_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "nonexistent-session"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1512,16 +1469,13 @@ fn test_show_invalid_session_exits_2() {
         stderr.contains("no session found matching"),
         "stderr should mention 'no session found matching', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_ambiguous_prefix_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["show", "ses-"])
-        .output()
-        .expect("failed to run ztrace show ses-");
+fn test_show_ambiguous_prefix_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["show", "ses-"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1533,6 +1487,7 @@ fn test_show_ambiguous_prefix_exits_2() {
         stderr.contains("ambiguous session ID prefix"),
         "stderr should mention 'ambiguous session ID prefix', got: {stderr}"
     );
+    Ok(())
 }
 
 // ── Export subcommand tests ────────────────────────────────────────────────────
@@ -1547,15 +1502,11 @@ fn run_export_test(
     output_path: &str,
     extra_args: &[&str],
     expected_labels: &[&str],
-    check_json: fn(&serde_json::Value),
-) {
+    check_json: fn(&serde_json::Value) -> TestResult,
+) -> TestResult {
     let mut args: Vec<&str> = vec!["export", "ses-001", "-o", output_path];
     args.extend_from_slice(extra_args);
-    let output = fix
-        .ztrace()
-        .args(&args)
-        .output()
-        .unwrap_or_else(|e| panic!("failed to run ztrace export: {e}"));
+    let output = fix.ztrace().args(&args).output()?;
     assert!(
         output.status.success(),
         "export ses-001 should exit 0, got {:?}",
@@ -1577,22 +1528,15 @@ fn run_export_test(
         "output should mention output path, got: {stdout}"
     );
     // Verify file was created and is valid JSON
-    let file_content = fs::read_to_string(output_path).unwrap_or_else(|e| {
-        panic!("export file should exist at {output_path}: {e}")
-    });
-    let doc: serde_json::Value = serde_json::from_str(&file_content)
-        .unwrap_or_else(|e| panic!("export file should be valid JSON: {e}"));
-    check_json(&doc);
+    let file_content = fs::read_to_string(output_path)?;
+    let doc: serde_json::Value = serde_json::from_str(&file_content)?;
+    check_json(&doc)
 }
 
 #[test]
-fn test_export_help_exits_0() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .args(["export", "--help"])
-        .output()
-        .expect("failed to run ztrace export --help");
+fn test_export_help_exits_0() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).args(["export", "--help"]).output()?;
     assert!(
         output.status.success(),
         "ztrace export --help should exit 0, got {}",
@@ -1605,23 +1549,25 @@ fn test_export_help_exits_0() {
     );
     assert!(stdout.contains("format"), "export --help should mention --format");
     assert!(stdout.contains("output"), "export --help should mention --output");
+    Ok(())
 }
 
 #[test]
-fn test_export_jaeger_default() {
-    let fix = TestFixture::new();
-    let dir = TempDir::new().expect("create temp dir for export");
+fn test_export_jaeger_default() -> TestResult {
+    let fix = TestFixture::new()?;
+    let dir = TempDir::new()?;
     let output_path = dir.path().join("ztrace-export-jaeger.json");
     let output_path_str = output_path.to_string_lossy().to_string();
     run_export_test(&fix, &output_path_str, &[], &["spans"], |doc| {
         assert!(doc.get("data").is_some(), "Jaeger doc should contain 'data'");
-    });
+        Ok(())
+    })
 }
 
 #[test]
-fn test_export_chrome() {
-    let fix = TestFixture::new();
-    let dir = TempDir::new().expect("create temp dir for export");
+fn test_export_chrome() -> TestResult {
+    let fix = TestFixture::new()?;
+    let dir = TempDir::new()?;
     let output_path = dir.path().join("ztrace-export-chrome.json");
     let output_path_str = output_path.to_string_lossy().to_string();
     run_export_test(
@@ -1631,8 +1577,8 @@ fn test_export_chrome() {
         &["trace events"],
         |doc| {
             let events =
-                doc.as_array().expect("chrome trace should be a JSON array");
-            assert!(!events.is_empty(), "chrome trace should have events");
+                doc.as_array().ok_or("chrome trace should be a JSON array")?;
+            assert_ne!(events.as_slice(), &[] as &[serde_json::Value]);
             for ev in events {
                 assert!(
                     ev.get("name").is_some(),
@@ -1644,21 +1590,21 @@ fn test_export_chrome() {
                     "chrome event should have ph='X'"
                 );
             }
+            Ok(())
         },
-    );
+    )
 }
 
 #[test]
-fn test_export_json_envelope() {
-    let fix = TestFixture::new();
-    let dir = TempDir::new().expect("create temp dir for export");
+fn test_export_json_envelope() -> TestResult {
+    let fix = TestFixture::new()?;
+    let dir = TempDir::new()?;
     let output_path = dir.path().join("ztrace-export-envelope.json");
     let output_path_str = output_path.to_string_lossy().to_string();
     let output = fix
         .ztrace()
         .args(["export", "ses-001", "--json", "-o", &output_path_str])
-        .output()
-        .expect("failed to run ztrace export ses-001 --json");
+        .output()?;
     assert!(
         output.status.success(),
         "export ses-001 --json should exit 0, got {:?}",
@@ -1666,26 +1612,22 @@ fn test_export_json_envelope() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let envelope_start =
-        stdout.rfind('{').expect("stdout should contain JSON envelope");
+        stdout.rfind('{').ok_or("stdout should contain JSON envelope")?;
     let envelope_str = &stdout[envelope_start..];
-    let parsed: serde_json::Value = serde_json::from_str(envelope_str)
-        .expect("JSON envelope should be valid JSON");
+    let parsed: serde_json::Value = serde_json::from_str(envelope_str)?;
     assert_eq!(parsed["status"].as_str(), Some("ok"), "status should be 'ok'");
     assert!(parsed.get("format").is_some(), "envelope should contain format");
     assert!(
         parsed.get("events").is_some(),
         "envelope should contain events count"
     );
+    Ok(())
 }
 
 #[test]
-fn test_export_no_session_exits_2() {
-    let env = TestEnv::new();
-    let output = env
-        .command(ZTRACE_BIN)
-        .arg("export")
-        .output()
-        .expect("failed to run ztrace export with no session");
+fn test_export_no_session_exits_2() -> TestResult {
+    let env = TestEnv::new()?;
+    let output = env.command(ZTRACE_BIN).arg("export").output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1697,16 +1639,14 @@ fn test_export_no_session_exits_2() {
         stderr.contains("SESSION_ID"),
         "stderr should mention SESSION_ID, got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_export_invalid_session_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["export", "nonexistent-session"])
-        .output()
-        .expect("failed to run ztrace export <invalid>");
+fn test_export_invalid_session_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output =
+        fix.ztrace().args(["export", "nonexistent-session"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1718,16 +1658,13 @@ fn test_export_invalid_session_exits_2() {
         stderr.contains("no session found matching"),
         "stderr should mention 'no session found matching', got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_export_ambiguous_prefix_exits_2() {
-    let fix = TestFixture::new();
-    let output = fix
-        .ztrace()
-        .args(["export", "ses-"])
-        .output()
-        .expect("failed to run ztrace export ses-");
+fn test_export_ambiguous_prefix_exits_2() -> TestResult {
+    let fix = TestFixture::new()?;
+    let output = fix.ztrace().args(["export", "ses-"]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1739,44 +1676,43 @@ fn test_export_ambiguous_prefix_exits_2() {
         stderr.contains("ambiguous session ID prefix"),
         "stderr should mention 'ambiguous session ID prefix', got: {stderr}"
     );
+    Ok(())
 }
 
 // ── Default aggregation across multiple databases ───────────────────────────
 
 /// Populate a hermetic environment's opencode data dir with both fixture
 /// databases.
-fn two_db_env() -> TestEnv {
-    let env = TestEnv::new();
-    TestFixture::create_db(&env.opencode_data().join("opencode.db"));
+fn two_db_env() -> Result<TestEnv, Box<dyn std::error::Error>> {
+    let env = TestEnv::new()?;
+    TestFixture::create_db(&env.opencode_data().join("opencode.db"))?;
     zutil::test_db::create_second_db(
         &env.opencode_data().join("opencode-stable.db"),
-    );
-    env
+    )?;
+    Ok(env)
 }
 
 #[test]
-fn test_show_default_finds_session_in_second_db() {
+fn test_show_default_finds_session_in_second_db() -> TestResult {
     // No `--db`: both hosts are auto-detected. The harness pins HOME and
     // pi to empty dirs so the real `~/.zoo/log` / `~/.pi/agent` cannot
     // leak into the run.
-    let env = two_db_env();
+    let env = two_db_env()?;
 
     // ses-900 lives only in the second DB, but the aggregate view
     // resolves it and surfaces its message in the timeline.
     let output = env
         .command(ZTRACE_BIN)
         .args(["--no-color", "show", "ses-900", "--json"])
-        .output()
-        .expect("failed to run ztrace show ses-900 (default aggregation)");
+        .output()?;
     assert!(
         output.status.success(),
         "default show should exit 0, got {:?}",
         output.status.code()
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON array");
-    let events = parsed.as_array().expect("output should be an array");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("output should be an array")?;
     let has_db_message = events.iter().any(|ev| {
         ev.get("source").and_then(|v| v.as_str()) == Some("db")
             && ev.get("content").and_then(|v| v.as_str())
@@ -1786,11 +1722,12 @@ fn test_show_default_finds_session_in_second_db() {
         has_db_message,
         "second-DB message should surface in the timeline, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_show_explicit_db_only_sees_that_db() {
-    let env = two_db_env();
+fn test_show_explicit_db_only_sees_that_db() -> TestResult {
+    let env = two_db_env()?;
     let data_dir = env.opencode_data().to_string_lossy().to_string();
 
     // First DB only: ses-900 is invisible → exit 2.
@@ -1804,8 +1741,7 @@ fn test_show_explicit_db_only_sees_that_db() {
             "ses-900",
             "--json",
         ])
-        .output()
-        .expect("failed to run ztrace show ses-900 --db first.db");
+        .output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -1829,17 +1765,15 @@ fn test_show_explicit_db_only_sees_that_db() {
             "ses-900",
             "--json",
         ])
-        .output()
-        .expect("failed to run ztrace show ses-900 --db stable.db");
+        .output()?;
     assert!(
         output.status.success(),
         "show ses-900 --db stable.db should exit 0, got {:?}",
         output.status.code()
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON array");
-    let events = parsed.as_array().expect("output should be an array");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("output should be an array")?;
     let has_db_message = events.iter().any(|ev| {
         ev.get("source").and_then(|v| v.as_str()) == Some("db")
             && ev.get("content").and_then(|v| v.as_str())
@@ -1849,6 +1783,7 @@ fn test_show_explicit_db_only_sees_that_db() {
         has_db_message,
         "stable-DB message should surface in the timeline, got: {stdout}"
     );
+    Ok(())
 }
 
 // ── Pi host tests ────────────────────────────────────────────────────────────
@@ -1866,12 +1801,12 @@ struct PiFixture {
 }
 
 impl PiFixture {
-    fn new() -> Self {
-        let env = TestEnv::new().with_columns(200);
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let env = TestEnv::new()?.with_columns(200);
 
         // Session file: <data>/sessions/<cwd-dir>/<name>.jsonl
         let sessions = env.pi_data().join("sessions").join("--work--");
-        fs::create_dir_all(&sessions).expect("create pi sessions dir");
+        fs::create_dir_all(&sessions)?;
         let lines = [
             r#"{"type":"session","version":3,"id":"01a04bc0-fa14-76d5-95ec-a8d5ee80f706","timestamp":"2026-08-29T04:22:13.268Z","cwd":"/Users/teapot/Code/ZooKeeper"}"#.to_string(),
             r#"{"type":"message","id":"m1","parentId":null,"timestamp":"2026-08-29T04:22:13.289Z","message":{"role":"user","content":[{"type":"text","text":"build the parser and run tests"}]}}"#.to_string(),
@@ -1882,21 +1817,19 @@ impl PiFixture {
         fs::write(
             sessions.join(format!("2026-08-29T04-22-13-268Z_{PI_UUID}.jsonl")),
             lines.join("\n"),
-        )
-        .expect("write pi session file");
+        )?;
 
         // Zoo overlay for the pi session.
         let zoo_dir = env.zoo_log_dir();
-        fs::create_dir_all(&zoo_dir).expect("create zoo log dir");
+        fs::create_dir_all(&zoo_dir)?;
         fs::write(
             zoo_dir.join(format!("pi-{PI_UUID}.log")),
             format!(
                 r#"{{"hook":"subagent-prompt","event":"trigger","level":"info","timestamp":"2026-08-29T04:22:14.000Z","sessionId":"{PI_UUID}"}}"#
             ),
-        )
-        .expect("write pi zoo log");
+        )?;
 
-        Self { env }
+        Ok(Self { env })
     }
 
     /// Build a `Command` for `ztrace` pointed at the pi fixture.
@@ -1908,22 +1841,16 @@ impl PiFixture {
 }
 
 #[test]
-fn test_pi_show_json_includes_messages_tools_usage_and_zoo() {
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["show", PI_UUID, "--json"])
-        .output()
-        .expect("failed to run ztrace show pi --json");
+fn test_pi_show_json_includes_messages_tools_usage_and_zoo() -> TestResult {
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["show", PI_UUID, "--json"]).output()?;
     assert!(
         output.status.success(),
         "show pi session should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON array");
-    let events = parsed.as_array().expect("output should be an array");
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("output should be an array")?;
     let types: Vec<&str> = events
         .iter()
         .filter_map(|ev| ev.get("type").and_then(|v| v.as_str()))
@@ -1960,16 +1887,13 @@ fn test_pi_show_json_includes_messages_tools_usage_and_zoo() {
         stderr.contains("does not provide host lifecycle events"),
         "missing host events should be noted on stderr, got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_pi_show_non_json_exits_0() {
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["show", PI_UUID])
-        .output()
-        .expect("failed to run ztrace show pi");
+fn test_pi_show_non_json_exits_0() -> TestResult {
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["show", PI_UUID]).output()?;
     assert!(
         output.status.success(),
         "show pi session (table) should exit 0, got {:?}",
@@ -1992,16 +1916,13 @@ fn test_pi_show_non_json_exits_0() {
         stdout.contains("该 host 不提供"),
         "compact panel should note pi does not provide turns, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_pi_steps_table_shows_model_column() {
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["steps", PI_UUID])
-        .output()
-        .expect("failed to run ztrace steps pi (table)");
+fn test_pi_steps_table_shows_model_column() -> TestResult {
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["steps", PI_UUID]).output()?;
     assert!(
         output.status.success(),
         "steps pi session (table) should exit 0, got {:?}",
@@ -2018,15 +1939,16 @@ fn test_pi_steps_table_shows_model_column() {
         stdout.contains("MoonShot/k3-256k"),
         "steps table should show the pi model, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_steps_table_hides_model_column_when_absent() {
+fn test_steps_table_hides_model_column_when_absent() -> TestResult {
     // A session whose message data records no model: the steps table
     // must not render a Model column at all.
-    let env = TestEnv::new();
+    let env = TestEnv::new()?;
     let db_path = env.opencode_data().join("opencode.db");
-    let conn = Connection::open(&db_path).expect("open test db");
+    let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "CREATE TABLE session (
             id TEXT PRIMARY KEY,
@@ -2050,8 +1972,7 @@ fn test_steps_table_hides_model_column_when_absent() {
             time_updated INTEGER,
             data TEXT
         );",
-    )
-    .expect("create tables");
+    )?;
     conn.execute(
         concat!(
             "INSERT INTO session VALUES ",
@@ -2074,8 +1995,7 @@ fn test_steps_table_hides_model_column_when_absent() {
             0.0,
             0.0,
         ],
-    )
-    .expect("insert ses-x");
+    )?;
     // The assistant message carries no model field at all.
     conn.execute(
         "INSERT INTO message VALUES (?1,?2,?3,?4)",
@@ -2085,8 +2005,7 @@ fn test_steps_table_hides_model_column_when_absent() {
             1_715_000_010_000_i64,
             r#"{"role":"assistant","agent":"beaver"}"#,
         ],
-    )
-    .expect("insert msg-x");
+    )?;
     conn.execute(
         "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
         rusqlite::params![
@@ -2094,9 +2013,8 @@ fn test_steps_table_hides_model_column_when_absent() {
             1_715_000_010_000_i64, 1_715_000_015_000_i64,
             r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}},"cost":0.005,"reason":"completed"}"#,
         ],
-    )
-    .expect("insert part-x");
-    conn.close().expect("close test db");
+    )?;
+    conn.close().map_err(|(_, e)| e)?;
 
     // The harness pins width and HOME so the table output does not depend
     // on the test environment: `zutil::get_terminal_width` reads `COLUMNS`
@@ -2112,8 +2030,7 @@ fn test_steps_table_hides_model_column_when_absent() {
             "steps",
             "ses-x",
         ])
-        .output()
-        .expect("failed to run ztrace steps ses-x");
+        .output()?;
     assert!(
         output.status.success(),
         "steps ses-x should exit 0, got {:?}",
@@ -2129,26 +2046,21 @@ fn test_steps_table_hides_model_column_when_absent() {
         "steps table should omit the Model column when no step records \
          a model, got: {stdout}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_pi_steps_json_from_usage_events() {
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["steps", PI_UUID, "--json"])
-        .output()
-        .expect("failed to run ztrace steps pi --json");
+fn test_pi_steps_json_from_usage_events() -> TestResult {
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["steps", PI_UUID, "--json"]).output()?;
     assert!(
         output.status.success(),
         "steps pi session should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
 
-    let steps = parsed["steps"].as_array().unwrap();
+    let steps = parsed["steps"].as_array().ok_or("expected steps array")?;
     assert_eq!(steps.len(), 2, "one step per usage event");
 
     // Step 1: usage 300/50 with cache 20/10 and its bash tool call.
@@ -2164,13 +2076,13 @@ fn test_pi_steps_json_from_usage_events() {
     );
     // The step model is `Provider/modelId` from the assistant message.
     assert_eq!(
-        steps[0]["model"].as_str().unwrap(),
+        steps[0]["model"].as_str().ok_or("expected model str")?,
         "MoonShot/k3-256k",
         "step model should combine provider and modelId"
     );
-    let tools = steps[0]["tools"].as_array().unwrap();
+    let tools = steps[0]["tools"].as_array().ok_or("expected tools array")?;
     assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0].as_str().unwrap(), "bash");
+    assert_eq!(tools[0].as_str().ok_or("expected tool str")?, "bash");
 
     // Step 2: usage 100/25 with cache 5/0.
     assert_eq!(steps[1]["step"], 2);
@@ -2194,45 +2106,39 @@ fn test_pi_steps_json_from_usage_events() {
         1,
         "the pi zoo overlay hook should be attached"
     );
+    Ok(())
 }
 
 #[test]
-fn test_pi_tokens_json_from_usage_events() {
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["tokens", PI_UUID, "--json"])
-        .output()
-        .expect("failed to run ztrace tokens pi --json");
+fn test_pi_tokens_json_from_usage_events() -> TestResult {
+    let pif = PiFixture::new()?;
+    let output = pif.ztrace().args(["tokens", PI_UUID, "--json"]).output()?;
     assert!(
         output.status.success(),
         "tokens pi session should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
 
-    let msgs = parsed["messages"].as_array().unwrap();
+    let msgs =
+        parsed["messages"].as_array().ok_or("expected messages array")?;
     assert_eq!(msgs.len(), 2, "one row per usage event");
     assert_eq!(msgs[0]["role"], "assistant");
-    assert_eq!(msgs[0]["tokens"].as_u64().unwrap(), 350);
-    assert_eq!(msgs[1]["tokens"].as_u64().unwrap(), 125);
+    assert_eq!(msgs[0]["tokens"].as_u64().ok_or("expected tokens")?, 350);
+    assert_eq!(msgs[1]["tokens"].as_u64().ok_or("expected tokens")?, 125);
     assert_eq!(
         parsed["summary"]["total_tokens"].as_f64().unwrap_or(0.0),
         475.0,
         "total tokens should sum both usages"
     );
+    Ok(())
 }
 
 #[test]
-fn test_host_override_opencode_misses_pi_session() {
-    let pif = PiFixture::new();
-    let output = pif
-        .ztrace()
-        .args(["--host", "opencode", "steps", PI_UUID])
-        .output()
-        .expect("failed to run ztrace --host opencode steps pi");
+fn test_host_override_opencode_misses_pi_session() -> TestResult {
+    let pif = PiFixture::new()?;
+    let output =
+        pif.ztrace().args(["--host", "opencode", "steps", PI_UUID]).output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -2244,35 +2150,34 @@ fn test_host_override_opencode_misses_pi_session() {
         stderr.contains("no session found matching"),
         "stderr should mention the miss, got: {stderr}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_host_override_pi_explicit() {
-    let pif = PiFixture::new();
+fn test_host_override_pi_explicit() -> TestResult {
+    let pif = PiFixture::new()?;
     let output = pif
         .ztrace()
         .args(["--host", "pi", "steps", PI_UUID, "--json"])
-        .output()
-        .expect("failed to run ztrace --host pi steps");
+        .output()?;
     assert!(
         output.status.success(),
         "--host pi steps should exit 0, got {:?}",
         output.status.code()
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
-        .expect("output should be valid JSON");
+    let parsed = ztest::parse_stdout_json(&output)?;
     assert_eq!(
         parsed["summary"]["total_steps"].as_u64().unwrap_or(0),
         2,
         "explicit --host pi must still resolve the pi session"
     );
+    Ok(())
 }
 
 #[test]
-fn test_export_json_envelope_reports_host_events() {
-    let pif = PiFixture::new();
-    let dir = TempDir::new().expect("create temp dir for export");
+fn test_export_json_envelope_reports_host_events() -> TestResult {
+    let pif = PiFixture::new()?;
+    let dir = TempDir::new()?;
     let output_path = dir.path().join("pi-export.json");
     let output_path_str = output_path.to_string_lossy().to_string();
     let output = pif
@@ -2286,8 +2191,7 @@ fn test_export_json_envelope_reports_host_events() {
             "-o",
             &output_path_str,
         ])
-        .output()
-        .expect("failed to run ztrace export pi --json");
+        .output()?;
     assert!(
         output.status.success(),
         "export pi session should exit 0, got {:?}",
@@ -2295,10 +2199,9 @@ fn test_export_json_envelope_reports_host_events() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let envelope_start =
-        stdout.rfind('{').expect("stdout should contain JSON envelope");
+        stdout.rfind('{').ok_or("stdout should contain JSON envelope")?;
     let envelope_str = &stdout[envelope_start..];
-    let parsed: serde_json::Value = serde_json::from_str(envelope_str)
-        .expect("JSON envelope should be valid JSON");
+    let parsed: serde_json::Value = serde_json::from_str(envelope_str)?;
     assert_eq!(parsed["status"].as_str(), Some("ok"));
     assert_eq!(
         parsed["host_events"].as_str(),
@@ -2307,24 +2210,22 @@ fn test_export_json_envelope_reports_host_events() {
     );
 
     // The exported file itself must still be a valid chrome trace.
-    let file_content =
-        fs::read_to_string(&output_path_str).expect("export file should exist");
-    let doc: serde_json::Value = serde_json::from_str(&file_content)
-        .expect("export file should be valid JSON");
-    let events = doc.as_array().expect("chrome trace should be an array");
-    assert!(!events.is_empty(), "chrome trace should have events");
+    let file_content = fs::read_to_string(&output_path_str)?;
+    let doc: serde_json::Value = serde_json::from_str(&file_content)?;
+    let events = doc.as_array().ok_or("chrome trace should be an array")?;
+    assert_ne!(events.as_slice(), &[] as &[serde_json::Value]);
+    Ok(())
 }
 
 #[test]
-fn test_pi_ambiguous_prefix_exits_2() {
-    let pif = PiFixture::new();
+fn test_pi_ambiguous_prefix_exits_2() -> TestResult {
+    let pif = PiFixture::new()?;
     // The prefix matches the single session; a shared prefix case needs
     // two sessions, so here a non-matching prefix must be a clean miss.
     let output = pif
         .ztrace()
         .args(["show", "01a04bc0-fa14-76d5-95ec-222222222222"])
-        .output()
-        .expect("failed to run ztrace show pi miss");
+        .output()?;
     assert_eq!(
         output.status.code(),
         Some(2),
@@ -2336,4 +2237,5 @@ fn test_pi_ambiguous_prefix_exits_2() {
         stderr.contains("no session found matching"),
         "stderr should mention the miss, got: {stderr}"
     );
+    Ok(())
 }

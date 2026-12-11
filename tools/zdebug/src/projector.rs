@@ -653,24 +653,25 @@ mod tests {
     }
 
     /// Replay the sample stream into a State.
-    fn sample_state() -> State {
-        replay(&events()).expect("sample event stream replays")
+    fn sample_state() -> Result<State, Box<dyn std::error::Error>> {
+        Ok(replay(&events())?)
     }
 
     /// Create a Case directory holding the sample Experiment procedure.
-    fn case_dir() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+    fn case_dir() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
         let procedure =
             dir.path().join("artifacts/experiments/EX-001/procedure");
-        std::fs::create_dir_all(procedure.parent().unwrap()).unwrap();
-        std::fs::write(&procedure, "pytest -q\n").unwrap();
-        dir
+        let parent = procedure.parent().ok_or("procedure parent")?;
+        std::fs::create_dir_all(parent)?;
+        std::fs::write(&procedure, "pytest -q\n")?;
+        Ok(dir)
     }
 
     #[test]
-    fn test_render_contains_all_sections() {
-        let dir = case_dir();
-        let rendered = render(&sample_state(), dir.path());
+    fn test_render_contains_all_sections() -> ztest::TestResult {
+        let dir = case_dir()?;
+        let rendered = render(&sample_state()?, dir.path());
         let expected = [
             "# Auto Debug Case: case-1",
             "- Lifecycle: `OPEN`",
@@ -718,13 +719,15 @@ mod tests {
         for section in expected {
             assert!(rendered.contains(section), "missing line: {section}");
         }
+        Ok(())
     }
 
     #[test]
-    fn test_verify_view_reports_timeout_and_backward_compat() {
-        let dir = case_dir();
+    fn test_verify_view_reports_timeout_and_backward_compat()
+    -> ztest::TestResult {
+        let dir = case_dir()?;
         // An Experiment planned before timeouts existed renders `null`.
-        let before = verify_view(dir.path(), &sample_state());
+        let before = verify_view(dir.path(), &sample_state()?);
         assert_eq!(before["experiment"], "EX-001");
         assert_eq!(before["command"], "pytest -q");
         assert_eq!(before["timeout_ms"], Value::Null);
@@ -742,31 +745,32 @@ mod tests {
                 "timeout_ms": 2500,
             }),
         );
-        let state = replay(&events).unwrap();
+        let state = replay(&events)?;
         assert_eq!(verify_view(dir.path(), &state)["timeout_ms"], 2500);
         let rendered = render(&state, dir.path());
         assert!(
             rendered.contains("- Timeout: `2500 ms`"),
             "missing timeout line: {rendered}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_render_is_idempotent_and_project_writes_same() {
-        let state = sample_state();
-        let dir = case_dir();
+    fn test_render_is_idempotent_and_project_writes_same() -> ztest::TestResult
+    {
+        let state = sample_state()?;
+        let dir = case_dir()?;
         let first = render(&state, dir.path());
         assert_eq!(first, render(&state, dir.path()));
-        assert_eq!(first, render(&replay(&events()).unwrap(), dir.path()));
+        assert_eq!(first, render(&replay(&events())?, dir.path()));
 
-        project(dir.path(), &state).unwrap();
-        let written =
-            std::fs::read_to_string(dir.path().join(SUMMARY_FILE)).unwrap();
+        project(dir.path(), &state)?;
+        let written = std::fs::read_to_string(dir.path().join(SUMMARY_FILE))?;
         assert_eq!(written, first);
 
-        project(dir.path(), &state).unwrap();
-        let again =
-            std::fs::read_to_string(dir.path().join(SUMMARY_FILE)).unwrap();
+        project(dir.path(), &state)?;
+        let again = std::fs::read_to_string(dir.path().join(SUMMARY_FILE))?;
         assert_eq!(again, first);
+        Ok(())
     }
 }

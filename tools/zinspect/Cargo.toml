@@ -1,13 +1,12 @@
 [package]
 name = "zinspect"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 description = "ZooKeeper session inspector -- stats, timeline, and impact analysis for OpenCode and pi sessions."
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
 serde_json = "1"
-serde = { version = "1", features = ["derive"] }
 chrono = "0.4"
 zutil = { path = "../zutil", features = ["db-helpers"] }
 rich_rust = "0.2.2"
@@ -15,3 +14,6 @@ rich_rust = "0.2.2"
 [dev-dependencies]
 rusqlite = { version = "0.31", features = ["bundled"] }
 ztest = { path = "../ztest" }
+
+[lints]
+workspace = true

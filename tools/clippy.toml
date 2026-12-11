@@ -1,2 +1,3 @@
 # Clippy configuration for ZooKeeper Rust tools.
 cognitive-complexity-threshold = 25
+allowed-duplicate-crates = ["cpufeatures", "getrandom", "hashbrown", "windows-sys"]

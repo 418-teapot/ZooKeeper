@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::str::FromStr;
 
 use serde_json::{Value, json};
 
@@ -23,14 +24,24 @@ use zutil::session::{
 const PREVIEW_WIDTH: usize = 120;
 
 /// CLI `--host` selector.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostArg {
     /// `OpenCode` sessions (`ses_...` ids, `SQLite` storage)
-    #[value(name = "opencode")]
     OpenCode,
     /// pi sessions (UUID ids, `JSONL` storage)
-    #[value(name = "pi")]
     Pi,
+}
+
+impl FromStr for HostArg {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "opencode" => Ok(Self::OpenCode),
+            "pi" => Ok(Self::Pi),
+            _ => Err(format!("invalid host '{s}' (expected opencode or pi)")),
+        }
+    }
 }
 
 impl HostArg {
@@ -514,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn show_row_carries_event_fields() {
+    fn show_row_carries_event_fields() -> ztest::TestResult {
         let row = show_row(
             Host::Pi,
             0,
@@ -529,7 +540,9 @@ mod tests {
         assert_eq!(row["role"], "tool_result");
         assert_eq!(row["id"], "c9");
         assert_eq!(row["host"], "pi");
-        assert!(row["preview"].as_str().unwrap().contains("[error]"));
-        assert!(row["preview"].as_str().unwrap().contains("bash"));
+        let preview = row["preview"].as_str().ok_or("preview should be str")?;
+        assert!(preview.contains("[error]"));
+        assert!(preview.contains("bash"));
+        Ok(())
     }
 }

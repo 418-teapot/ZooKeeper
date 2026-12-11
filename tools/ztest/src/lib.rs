@@ -1,4 +1,4 @@
-//! Shared test harness for the ZooKeeper CLI integration tests.
+//! Shared test harness for the `ZooKeeper` CLI integration tests.
 //!
 //! Spawning a CLI with `Command::new` inherits the developer's environment,
 //! so an integration test can accidentally read the real `~/.zoo/log`,
@@ -11,12 +11,16 @@
 pub mod pi;
 
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 use tempfile::TempDir;
+
+/// Standard result type returned by test functions.
+pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// Terminal width pinned for spawned commands unless overridden.
 ///
@@ -54,21 +58,23 @@ pub struct TestEnv {
 
 impl TestEnv {
     /// Create an environment backed by fresh, empty temporary directories.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            home: TempDir::new().expect("create temp HOME"),
-            opencode_data: TempDir::new()
-                .expect("create temp opencode data dir"),
-            pi_data: TempDir::new().expect("create temp pi data dir"),
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if any temporary directory cannot be created.
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            home: TempDir::new()?,
+            opencode_data: TempDir::new()?,
+            pi_data: TempDir::new()?,
             columns: DEFAULT_COLUMNS,
-        }
+        })
     }
 
     /// Pin `COLUMNS` to `columns` for every command built from this
     /// environment, instead of [`DEFAULT_COLUMNS`].
     #[must_use]
-    pub fn with_columns(mut self, columns: u16) -> Self {
+    pub const fn with_columns(mut self, columns: u16) -> Self {
         self.columns = columns;
         self
     }
@@ -119,23 +125,17 @@ impl TestEnv {
     }
 }
 
-impl Default for TestEnv {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Parse a spawned command's stdout as JSON, ignoring surrounding
 /// whitespace.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if stdout is not valid JSON (test-only — a command under test
-/// that should emit JSON emitted something else).
-#[must_use]
-pub fn parse_stdout_json(output: &std::process::Output) -> Value {
+/// Returns a JSON parse error if stdout is not valid JSON.
+pub fn parse_stdout_json(
+    output: &std::process::Output,
+) -> Result<Value, serde_json::Error> {
     let stdout = String::from_utf8_lossy(&output.stdout);
-    serde_json::from_str(stdout.trim()).expect("stdout should be valid JSON")
+    serde_json::from_str(stdout.trim())
 }
 
 /// Create a unique temporary directory for a test.
@@ -148,14 +148,17 @@ pub fn parse_stdout_json(output: &std::process::Output) -> Value {
 /// (e.g. generated index titles) from the directory name.  A stale
 /// directory left by a crashed run under a recycled pid is removed
 /// first; no live process can own the same pid + counter pair.
-#[must_use]
-pub fn temp_dir(name: &str) -> PathBuf {
+///
+/// # Errors
+///
+/// Returns an I/O error if the temporary directory cannot be created.
+pub fn temp_dir(name: &str) -> io::Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir()
         .join(format!("zoo-test-{}-{id}", std::process::id()))
         .join(name);
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("failed to create temp dir");
-    dir
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }

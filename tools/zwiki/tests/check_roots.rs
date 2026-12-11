@@ -9,8 +9,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use ztest::temp_dir;
-
 pub mod common;
 
 /// Body text long enough to stay clear of the stub and sparse thresholds.
@@ -50,19 +48,21 @@ fn analysis_page(title: &str, validated: &str, sources: &str) -> String {
 }
 
 /// Write `text` at `rel` below `root`.
-fn write_page(root: &Path, rel: &str, text: &str) {
+fn write_page(root: &Path, rel: &str, text: &str) -> std::io::Result<()> {
     let path = root.join(rel);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, text)
 }
 
 /// A writable bundle source root named `name`.
-fn writable_root(name: &str) -> PathBuf {
-    let root = temp_dir(name);
-    common::write_bundle_manifest(&root);
-    std::fs::create_dir_all(root.join("logs")).unwrap();
-    std::fs::write(root.join("logs/.gitkeep"), "").unwrap();
-    root
+fn writable_root(name: &str) -> std::io::Result<PathBuf> {
+    let root = ztest::temp_dir(name)?;
+    common::write_bundle_manifest(&root)?;
+    std::fs::create_dir_all(root.join("logs"))?;
+    std::fs::write(root.join("logs/.gitkeep"), "")?;
+    Ok(root)
 }
 
 /// The lock text of one installed bundle named `name` at `target`.
@@ -75,91 +75,95 @@ fn lock_text(name: &str, target: &str) -> String {
 }
 
 /// An installed store root named `name` that holds one bundle named `core`.
-fn store_root(name: &str) -> PathBuf {
-    let root = temp_dir(name);
-    write_page(&root, "index.md", "# Index\n\n- [Core](core/index.md)\n");
-    write_page(&root, "core/index.md", "# Core\n");
-    std::fs::create_dir_all(root.join("core/logs")).unwrap();
-    common::write_bundle_manifest(&root.join("core"));
-    std::fs::write(root.join("zwiki.lock"), lock_text("core", "core")).unwrap();
-    root
+fn store_root(name: &str) -> std::io::Result<PathBuf> {
+    let root = ztest::temp_dir(name)?;
+    write_page(&root, "index.md", "# Index\n\n- [Core](core/index.md)\n")?;
+    write_page(&root, "core/index.md", "# Core\n")?;
+    std::fs::create_dir_all(root.join("core/logs"))?;
+    common::write_bundle_manifest(&root.join("core"))?;
+    std::fs::write(root.join("zwiki.lock"), lock_text("core", "core"))?;
+    Ok(root)
 }
 
 /// Run `zwiki --root <root> check` and return its output.
-fn check(root: &Path, json: bool) -> Output {
+fn check(root: &Path, json: bool) -> std::io::Result<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_zwiki"));
     command.arg("--root").arg(root.to_string_lossy().as_ref()).arg("check");
     if json {
         command.arg("--json");
     }
-    command.output().expect("run zwiki check")
+    command.output()
 }
 
 /// Run `check --json` and parse the single document it prints.
-fn check_json(root: &Path) -> (serde_json::Value, Option<i32>) {
-    let output = check(root, true);
+fn check_json(
+    root: &Path,
+) -> Result<(serde_json::Value, Option<i32>), Box<dyn std::error::Error>> {
+    let output = check(root, true)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout.matches("\"schema_version\"").count(),
         1,
         "check --json prints one document: {stdout}"
     );
-    let report = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
-        panic!("check --json prints one JSON document: {e}\n{stdout}")
-    });
-    (report, output.status.code())
+    let report = serde_json::from_str(stdout.trim()).map_err(|e| {
+        format!("check --json prints one JSON document: {e}\n{stdout}")
+    })?;
+    Ok((report, output.status.code()))
 }
 
 /// The `(path, kind)` pairs of the report changes, sorted.
-fn changes(report: &serde_json::Value) -> Vec<(String, String)> {
-    let mut pairs: Vec<(String, String)> = report["changes"]
-        .as_array()
-        .expect("changes is an array")
-        .iter()
-        .map(|change| {
-            (
-                change["path"].as_str().expect("path").to_string(),
-                change["kind"].as_str().expect("kind").to_string(),
-            )
-        })
-        .collect();
+fn changes(
+    report: &serde_json::Value,
+) -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
+    let arr = report["changes"].as_array().ok_or("changes is an array")?;
+    let mut pairs = Vec::with_capacity(arr.len());
+    for change in arr {
+        let path = change["path"].as_str().ok_or("path")?.to_string();
+        let kind = change["kind"].as_str().ok_or("kind")?.to_string();
+        pairs.push((path, kind));
+    }
     pairs.sort();
-    pairs
+    Ok(pairs)
 }
 
 /// The rule names the report lists, sorted.
-fn rules(report: &serde_json::Value) -> Vec<String> {
-    let mut names: Vec<String> = report["issues"]
-        .as_array()
-        .expect("issues is an array")
-        .iter()
-        .map(|issue| issue["rule"].as_str().expect("rule").to_string())
-        .collect();
+fn rules(
+    report: &serde_json::Value,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let arr = report["issues"].as_array().ok_or("issues is an array")?;
+    let mut names = Vec::with_capacity(arr.len());
+    for issue in arr {
+        names.push(issue["rule"].as_str().ok_or("rule")?.to_string());
+    }
     names.sort();
-    names
+    Ok(names)
 }
 
 /// Snapshot every file under `dir` as `(relative path, contents)` pairs.
-fn snapshot(dir: &Path) -> Vec<(PathBuf, String)> {
-    let mut files: Vec<(PathBuf, String)> = walk(dir, dir);
+fn snapshot(dir: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    let mut files: Vec<(PathBuf, String)> = walk(dir, dir)?;
     files.sort();
-    files
+    Ok(files)
 }
 
-fn walk(root: &Path, dir: &Path) -> Vec<(PathBuf, String)> {
+fn walk(root: &Path, dir: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let entry = entry.unwrap();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
         if path.is_dir() {
-            out.extend(walk(root, &path));
+            out.extend(walk(root, &path)?);
         } else {
-            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            let rel = path
+                .strip_prefix(root)
+                .map_err(std::io::Error::other)?
+                .to_path_buf();
             let contents = std::fs::read_to_string(&path).unwrap_or_default();
             out.push((rel, contents));
         }
     }
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -167,11 +171,8 @@ fn walk(root: &Path, dir: &Path) -> Vec<(PathBuf, String)> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_read_only_root_reports_unapplied_changes() {
-    // A bare directory accepts no write.  The pages need backlinks and
-    // indexes, so the run reports those as unapplied changes and fails even
-    // though no issue remains.
-    let root = temp_dir("check_roots_readonly_dir");
+fn test_read_only_root_reports_unapplied_changes() -> ztest::TestResult {
+    let root = ztest::temp_dir("check_roots_readonly_dir")?;
     write_page(
         &root,
         "concepts/target.md",
@@ -179,7 +180,7 @@ fn test_read_only_root_reports_unapplied_changes() {
             "Target",
             &format!("{BODY}\n\nSee [Linker](concepts/linker.md)."),
         ),
-    );
+    )?;
     write_page(
         &root,
         "concepts/linker.md",
@@ -187,23 +188,23 @@ fn test_read_only_root_reports_unapplied_changes() {
             "Linker",
             &format!("{BODY}\n\nSee [Target](concepts/target.md)."),
         ),
-    );
-    let before = snapshot(&root);
+    )?;
+    let before = snapshot(&root)?;
 
-    let (report, code) = check_json(&root);
+    let (report, code) = check_json(&root)?;
 
     assert_eq!(code, Some(1), "an unapplied change fails the run: {report}");
     assert_eq!(report["status"], "issues");
     assert_eq!(report["read_only"], true);
     assert!(
-        report["issues"].as_array().unwrap().is_empty(),
+        report["issues"].as_array().ok_or("issues is an array")?.is_empty(),
         "a write would repair every finding, so none remains: {report}"
     );
     assert!(
-        !rules(&report).contains(&"index_entry_missing".to_string()),
+        !rules(&report)?.contains(&"index_entry_missing".to_string()),
         "the pending index repair is a change, not an issue: {report}"
     );
-    let pending = changes(&report);
+    let pending = changes(&report)?;
     assert!(
         pending.contains(&(
             "concepts/target.md".to_string(),
@@ -216,49 +217,48 @@ fn test_read_only_root_reports_unapplied_changes() {
             .contains(&("concepts/index.md".to_string(), "index".to_string())),
         "the generated index stays unapplied: {report}"
     );
-    assert_eq!(snapshot(&root), before, "a read-only root is never written");
+    assert_eq!(snapshot(&root)?, before, "a read-only root is never written");
 
-    let output = check(&root, false);
+    let output = check(&root, false)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("未应用变更（"), "{stdout}");
     assert!(stdout.contains("`concepts/target.md` — 反向链接"), "{stdout}");
     assert!(stdout.contains("结果：存在问题"), "{stdout}");
+    Ok(())
 }
 
 #[test]
-fn test_read_only_root_keeps_an_issue_no_write_repairs() {
-    let root = temp_dir("check_roots_readonly_broken");
+fn test_read_only_root_keeps_an_issue_no_write_repairs() -> ztest::TestResult {
+    let root = ztest::temp_dir("check_roots_readonly_broken")?;
     write_page(
         &root,
         "concepts/referrer.md",
         &page("Referrer", &format!("{BODY}\n\nSee [Gone](gone.md).")),
-    );
+    )?;
 
-    let (report, code) = check_json(&root);
+    let (report, code) = check_json(&root)?;
 
     assert_eq!(code, Some(1), "a remaining issue fails the run: {report}");
     assert_eq!(report["status"], "issues");
     assert!(
-        rules(&report).contains(&"broken_link".to_string()),
+        rules(&report)?.contains(&"broken_link".to_string()),
         "a broken link is no automatic repair: {report}"
     );
     assert!(
         report["issues"]
             .as_array()
-            .unwrap()
+            .ok_or("issues is an array")?
             .iter()
             .any(|issue| { issue["path"] == "concepts/referrer.md" }),
         "the issue names the page: {report}"
     );
-    assert!(!changes(&report).is_empty(), "the root still needs a write");
+    assert!(!changes(&report)?.is_empty(), "the root still needs a write");
+    Ok(())
 }
 
 #[test]
-fn test_read_only_store_root_reports_unapplied_changes() {
-    // An installed store accepts no write.  Its bundle pages need the same
-    // normalization a bundle source would store, so the run lists it as
-    // unapplied and judges the remaining issues on that state.
-    let root = store_root("check_roots_store");
+fn test_read_only_store_root_reports_unapplied_changes() -> ztest::TestResult {
+    let root = store_root("check_roots_store")?;
     write_page(
         &root,
         "core/concepts/target.md",
@@ -267,7 +267,7 @@ fn test_read_only_store_root_reports_unapplied_changes() {
             "[a]",
             &format!("{BODY}\n\nSee [Linker](concepts/linker.md)."),
         ),
-    );
+    )?;
     write_page(
         &root,
         "core/concepts/linker.md",
@@ -275,23 +275,22 @@ fn test_read_only_store_root_reports_unapplied_changes() {
             "Linker",
             &format!("{BODY}\n\nSee [Target](concepts/target.md)."),
         ),
-    );
+    )?;
     write_page(
         &root,
         "core/index.md",
         "# Core\n\n- [Target](concepts/target.md)\n- [Linker](concepts/linker.md)\n",
-    );
-    let before = snapshot(&root);
+    )?;
+    let before = snapshot(&root)?;
 
-    let output = check(&root, true);
+    let output = check(&root, true)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let report: serde_json::Value = serde_json::from_str(stdout.trim())
-        .unwrap_or_else(|e| panic!("one JSON document: {e}\n{stdout}"));
+    let report: serde_json::Value = serde_json::from_str(stdout.trim())?;
 
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert_eq!(report["status"], "issues");
     assert_eq!(report["read_only"], true);
-    let pending = changes(&report);
+    let pending = changes(&report)?;
     assert!(
         pending.contains(&(
             "core/concepts/target.md".to_string(),
@@ -307,24 +306,25 @@ fn test_read_only_store_root_reports_unapplied_changes() {
         "the missing backlinks stay unapplied: {report}"
     );
     assert!(
-        !rules(&report).contains(&"invalid_date".to_string()),
+        !rules(&report)?.contains(&"invalid_date".to_string()),
         "the pending repair is a change, not an issue: {report}"
     );
     assert!(
-        !rules(&report).contains(&"index_entry_missing".to_string()),
+        !rules(&report)?.contains(&"index_entry_missing".to_string()),
         "the bundle index lists both pages: {report}"
     );
-    assert_eq!(snapshot(&root), before, "a store root is never written");
+    assert_eq!(snapshot(&root)?, before, "a store root is never written");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("只读根"), "{stderr}");
 
-    let output = check(&root, false);
+    let output = check(&root, false)?;
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("未应用变更（"), "{text}");
     assert!(
         text.contains("`core/concepts/target.md` — 格式"),
         "the text names the unapplied update: {text}"
     );
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -332,18 +332,18 @@ fn test_read_only_store_root_reports_unapplied_changes() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_store_root_reports_a_missing_bundle() {
-    let root = temp_dir("check_roots_missing_bundle");
-    write_page(&root, "index.md", "# Index\n\n- [Core](core/index.md)\n");
-    std::fs::write(root.join("zwiki.lock"), lock_text("core", "core")).unwrap();
+fn test_store_root_reports_a_missing_bundle() -> ztest::TestResult {
+    let root = ztest::temp_dir("check_roots_missing_bundle")?;
+    write_page(&root, "index.md", "# Index\n\n- [Core](core/index.md)\n")?;
+    std::fs::write(root.join("zwiki.lock"), lock_text("core", "core"))?;
 
-    let (report, code) = check_json(&root);
+    let (report, code) = check_json(&root)?;
 
     assert_eq!(code, Some(1), "a missing bundle fails the run: {report}");
     assert_eq!(report["status"], "issues");
     let missing: Vec<&serde_json::Value> = report["issues"]
         .as_array()
-        .unwrap()
+        .ok_or("issues is an array")?
         .iter()
         .filter(|issue| issue["rule"] == "bundle_missing")
         .collect();
@@ -354,23 +354,24 @@ fn test_store_root_reports_a_missing_bundle() {
         "the issue carries a message: {report}"
     );
 
-    let output = check(&root, false);
+    let output = check(&root, false)?;
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("`core`"), "the text names the bundle: {text}");
+    Ok(())
 }
 
 #[test]
-fn test_store_root_reports_an_unlinked_root_index() {
-    let root = store_root("check_roots_root_index");
-    write_page(&root, "index.md", "# Index\n");
+fn test_store_root_reports_an_unlinked_root_index() -> ztest::TestResult {
+    let root = store_root("check_roots_root_index")?;
+    write_page(&root, "index.md", "# Index\n")?;
 
-    let (report, code) = check_json(&root);
+    let (report, code) = check_json(&root)?;
 
     assert_eq!(code, Some(1), "an unlinked root index fails: {report}");
     assert_eq!(report["status"], "issues");
     let root_index: Vec<&serde_json::Value> = report["issues"]
         .as_array()
-        .unwrap()
+        .ok_or("issues is an array")?
         .iter()
         .filter(|issue| issue["rule"] == "root_index")
         .collect();
@@ -380,15 +381,16 @@ fn test_store_root_reports_an_unlinked_root_index() {
         root_index[0]["message"].as_str().is_some_and(|m| m.contains("core")),
         "the issue names the unreferenced bundle: {report}"
     );
+    Ok(())
 }
 
 #[test]
-fn test_unreadable_lock_is_one_error_report() {
-    let root = temp_dir("check_roots_corrupt_lock");
-    write_page(&root, "index.md", "# Index\n");
-    std::fs::write(root.join("zwiki.lock"), "bundles = [\n").unwrap();
+fn test_unreadable_lock_is_one_error_report() -> ztest::TestResult {
+    let root = ztest::temp_dir("check_roots_corrupt_lock")?;
+    write_page(&root, "index.md", "# Index\n")?;
+    std::fs::write(root.join("zwiki.lock"), "bundles = [\n")?;
 
-    let (report, code) = check_json(&root);
+    let (report, code) = check_json(&root)?;
 
     assert_eq!(code, Some(1), "a broken lock stops the run: {report}");
     assert_eq!(report["status"], "error");
@@ -399,10 +401,11 @@ fn test_unreadable_lock_is_one_error_report() {
         "the error names the lock: {report}"
     );
 
-    let output = check(&root, false);
+    let output = check(&root, false)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("错误："), "{stdout}");
     assert!(stdout.contains("结果：执行失败"), "{stdout}");
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -410,31 +413,28 @@ fn test_unreadable_lock_is_one_error_report() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_temp_root_reports_unapplied_changes() {
+fn test_temp_root_reports_unapplied_changes() -> ztest::TestResult {
     let doc = page("Doc", &format!("{BODY}\n\nSee [Index](index.md)."));
-    let tar = common::make_bundle_tar("check_roots_temp", &doc);
-    let archive = std::fs::read(&tar).unwrap();
+    let tar = common::make_bundle_tar("check_roots_temp", &doc)?;
+    let archive = std::fs::read(&tar)?;
 
-    let (report, code) = check_json(&tar);
+    let (report, code) = check_json(&tar)?;
 
     assert_eq!(code, Some(1), "an unapplied change fails the run: {report}");
     assert_eq!(report["status"], "issues");
     assert_eq!(report["read_only"], true);
     assert!(
-        changes(&report)
+        changes(&report)?
             .contains(&("index.md".to_string(), "index".to_string())),
         "the generated root index stays unapplied: {report}"
     );
-    assert_eq!(
-        std::fs::read(&tar).unwrap(),
-        archive,
-        "the archive is never written"
-    );
+    assert_eq!(std::fs::read(&tar)?, archive, "the archive is never written");
 
-    let output = check(&tar, false);
+    let output = check(&tar, false)?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("未应用变更（"), "{stdout}");
     assert!(stdout.contains("结果：存在问题"), "{stdout}");
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -442,43 +442,52 @@ fn test_temp_root_reports_unapplied_changes() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_source_newer_issues_do_not_depend_on_source_order() {
-    let first = writable_root("check_roots_source_order_a");
-    let second = writable_root("check_roots_source_order_b");
+fn test_source_newer_issues_do_not_depend_on_source_order() -> ztest::TestResult
+{
+    let first = writable_root("check_roots_source_order_a")?;
+    let second = writable_root("check_roots_source_order_b")?;
     for root in [&first, &second] {
-        write_page(root, "bar.md", &source_page("Bar", "2026-11-20T10:00:00Z"));
-        write_page(root, "aaa.md", &source_page("Aaa", "2026-11-21T10:00:00Z"));
+        write_page(
+            root,
+            "bar.md",
+            &source_page("Bar", "2026-11-20T10:00:00Z"),
+        )?;
+        write_page(
+            root,
+            "aaa.md",
+            &source_page("Aaa", "2026-11-21T10:00:00Z"),
+        )?;
     }
     write_page(
         &first,
         "foo.md",
         &analysis_page("Foo", "2026-11-20T09:00:00Z", "[bar.md, aaa.md]"),
-    );
+    )?;
     write_page(
         &second,
         "foo.md",
         &analysis_page("Foo", "2026-11-20T09:00:00Z", "[aaa.md, bar.md]"),
-    );
+    )?;
 
-    let (first_report, _) = check_json(&first);
-    let (second_report, _) = check_json(&second);
+    let (first_report, _) = check_json(&first)?;
+    let (second_report, _) = check_json(&second)?;
 
     assert_eq!(
         first_report["issues"], second_report["issues"],
         "the report never depends on the declared source order"
     );
-    let sources: Vec<&str> = first_report["issues"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|issue| issue["rule"] == "source_newer")
-        .map(|issue| issue["details"]["source"].as_str().expect("source"))
-        .collect();
+    let mut sources = Vec::new();
+    for issue in first_report["issues"].as_array().ok_or("issues array")? {
+        if issue["rule"] == "source_newer" {
+            sources.push(issue["details"]["source"].as_str().ok_or("source")?);
+        }
+    }
     assert_eq!(
         sources,
         vec!["aaa.md", "bar.md"],
         "the issues are sorted by source: {first_report}"
     );
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -486,21 +495,21 @@ fn test_source_newer_issues_do_not_depend_on_source_order() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_every_root_form_prints_one_document() {
-    let writable = writable_root("check_roots_forms_writable");
-    write_page(&writable, "concept.md", &page("Concept", BODY));
+fn test_every_root_form_prints_one_document() -> ztest::TestResult {
+    let writable = writable_root("check_roots_forms_writable")?;
+    write_page(&writable, "concept.md", &page("Concept", BODY))?;
 
-    let readonly = temp_dir("check_roots_forms_readonly");
-    write_page(&readonly, "concept.md", &page("Concept", BODY));
+    let readonly = ztest::temp_dir("check_roots_forms_readonly")?;
+    write_page(&readonly, "concept.md", &page("Concept", BODY))?;
 
-    let store = store_root("check_roots_forms_store");
-    write_page(&store, "core/concept.md", &page("Concept", BODY));
+    let store = store_root("check_roots_forms_store")?;
+    write_page(&store, "core/concept.md", &page("Concept", BODY))?;
 
     let tar =
-        common::make_bundle_tar("check_roots_forms_temp", &page("Doc", BODY));
+        common::make_bundle_tar("check_roots_forms_temp", &page("Doc", BODY))?;
 
     for root in [&writable, &readonly, &store, &tar] {
-        let output = check(root, true);
+        let output = check(root, true)?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(
             stdout.matches("\"schema_version\"").count(),
@@ -508,15 +517,9 @@ fn test_every_root_form_prints_one_document() {
             "one document for {}: {stdout}",
             root.display()
         );
-        let report: serde_json::Value = serde_json::from_str(stdout.trim())
-            .unwrap_or_else(|e| {
-                panic!(
-                    "one JSON document for {}: {e}\n{stdout}",
-                    root.display()
-                )
-            });
+        let report: serde_json::Value = serde_json::from_str(stdout.trim())?;
         assert_eq!(
-            object_keys(&report),
+            object_keys(&report)?,
             [
                 "changes",
                 "error",
@@ -529,14 +532,22 @@ fn test_every_root_form_prints_one_document() {
             "every root reports the same layout: {report}"
         );
         assert_eq!(
-            object_keys(&report["summary"]),
+            object_keys(&report["summary"])?,
             ["changes", "issues", "pages"],
             "every root counts the same summary: {report}"
         );
     }
+    Ok(())
 }
 
 /// The keys of a JSON object, sorted.
-fn object_keys(value: &serde_json::Value) -> Vec<&str> {
-    value.as_object().expect("an object").keys().map(String::as_str).collect()
+fn object_keys(
+    value: &serde_json::Value,
+) -> Result<Vec<&str>, Box<dyn std::error::Error>> {
+    Ok(value
+        .as_object()
+        .ok_or("an object")?
+        .keys()
+        .map(String::as_str)
+        .collect())
 }

@@ -42,12 +42,11 @@ fn format_bundle_table(lock: &lock::ZwikiLock) -> String {
 
     let mut out = String::new();
 
-    writeln!(
+    let _ = writeln!(
         out,
         " {header_name:<max_name$}  {header_version:<max_version$}  {header_target:<max_target$}  {header_installed}",
-    )
-    .expect("write to string");
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         " {:-<width_name$}  {:-<width_ver$}  {:-<width_tgt$}  {:-<10}",
         "",
@@ -57,12 +56,11 @@ fn format_bundle_table(lock: &lock::ZwikiLock) -> String {
         width_name = max_name,
         width_ver = max_version,
         width_tgt = max_target,
-    )
-    .expect("write to string");
+    );
 
     for entry in &lock.entries {
         let date = zutil::ts_display(&entry.installed_at);
-        writeln!(
+        let _ = writeln!(
             out,
             " {:<width_name$}  {:<width_ver$}  {:<width_tgt$}  {}",
             entry.name,
@@ -72,8 +70,7 @@ fn format_bundle_table(lock: &lock::ZwikiLock) -> String {
             width_name = max_name,
             width_ver = max_version,
             width_tgt = max_target,
-        )
-        .expect("write to string");
+        );
     }
 
     out
@@ -114,7 +111,7 @@ pub fn cmd_list_installed_inner(
 
     if use_json {
         crate::print_stdout_line(
-            serde_json::to_string_pretty(&l)
+            serde_json::to_string_pretty(&l.to_json())
                 .map_err(|e| format!("JSON 序列化失败: {e}"))?,
         );
         return Ok(());

@@ -26,7 +26,7 @@ pub fn style_text(text: &str, style: &Style) -> String {
 
 /// Convert `rich_rust` segments to an ANSI-colored string.
 #[must_use]
-pub fn render_segments_to_ansi(segments: &[Segment]) -> String {
+pub fn render_segments_to_ansi(segments: &[Segment<'_>]) -> String {
     if !COLOR.load(Ordering::SeqCst) {
         let total_len: usize = segments.iter().map(|s| s.text.len()).sum();
         let mut output = String::with_capacity(total_len);

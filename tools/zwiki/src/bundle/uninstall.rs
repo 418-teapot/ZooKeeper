@@ -54,9 +54,7 @@ pub fn cmd_uninstall_inner(
                         "status": "ok",
                         "name": args.name,
                     });
-                    crate::print_stdout_line(
-                        serde_json::to_string_pretty(&output).unwrap(),
-                    );
+                    crate::print_json(&output);
                 } else {
                     crate::print_stdout_line(format!("已卸载: {}", args.name));
                 }
@@ -111,6 +109,7 @@ mod tests {
     use crate::bundle::args::UninstallArgs;
     use crate::bundle::lock;
     use crate::bundle::testutil::*;
+    use ztest::TestResult;
 
     #[test]
     fn test_uninstall_args_parse() {
@@ -127,14 +126,14 @@ mod tests {
     }
 
     #[test]
-    fn test_uninstall_bundle_entry_removes_dir_and_lock_entry() {
-        let tmp = temp_dir("uninstall_entry");
+    fn test_uninstall_bundle_entry_removes_dir_and_lock_entry() -> TestResult {
+        let tmp = temp_dir("uninstall_entry")?;
         let wiki_root = tmp.join(".zoo").join("wiki");
-        std::fs::create_dir_all(&wiki_root).unwrap();
+        std::fs::create_dir_all(&wiki_root)?;
 
         let bundle_dir = wiki_root.join("test-pkg");
-        std::fs::create_dir_all(&bundle_dir).unwrap();
-        std::fs::write(bundle_dir.join("doc.md"), "content").unwrap();
+        std::fs::create_dir_all(&bundle_dir)?;
+        std::fs::write(bundle_dir.join("doc.md"), "content")?;
 
         let entry = lock::ZwikiLockEntry {
             name: "test-pkg".to_string(),
@@ -149,35 +148,34 @@ mod tests {
             lock::ZwikiLock { entries: vec![entry], ..Default::default() };
 
         let lock_path = wiki_root.join("zwiki.lock");
-        let lock_toml = toml::to_string_pretty(&l).unwrap();
-        std::fs::write(&lock_path, &lock_toml).unwrap();
+        let lock_toml = l.to_toml_string()?;
+        std::fs::write(&lock_path, &lock_toml)?;
 
         assert!(bundle_dir.exists());
         assert!(lock_path.exists());
 
         let removed_entry = l.entries.remove(0);
-        let result =
-            uninstall_bundle_entry_inner(&l, &removed_entry, &wiki_root, false);
-        assert!(result.is_ok(), "uninstall should succeed");
+        uninstall_bundle_entry_inner(&l, &removed_entry, &wiki_root, false)?;
 
         assert!(!bundle_dir.exists(), "bundle dir should be removed");
 
-        let content = std::fs::read_to_string(&lock_path).unwrap();
-        let parsed: lock::ZwikiLock = toml::from_str(&content).unwrap();
+        let content = std::fs::read_to_string(&lock_path)?;
+        let parsed = lock::ZwikiLock::from_toml_str(&content)?;
         assert!(parsed.entries.is_empty(), "lock should have no entries");
 
         let index_path = wiki_root.join("index.md");
         assert!(index_path.exists(), "index.md should exist");
-        let index_content = std::fs::read_to_string(&index_path).unwrap();
+        let index_content = std::fs::read_to_string(&index_path)?;
         assert!(
             !index_content.contains("- ["),
             "index should list no bundles: {index_content}"
         );
+        Ok(())
     }
 
     #[test]
-    fn test_cmd_uninstall_inner_returns_err_on_not_found() {
-        let wiki_root = temp_dir("uninstall_inner_not_found");
+    fn test_cmd_uninstall_inner_returns_err_on_not_found() -> TestResult {
+        let wiki_root = temp_dir("uninstall_inner_not_found")?;
         let args =
             UninstallArgs { name: "nonexistent".to_string(), json: false };
         let result = cmd_uninstall_inner(&args, false, &wiki_root);
@@ -185,5 +183,6 @@ mod tests {
             result.is_err(),
             "uninstall of non-existent bundle should return Err"
         );
+        Ok(())
     }
 }
