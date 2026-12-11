@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import installer.backup as backup_mod
+import installer.hosts.antigravity as antigravity_mod
 from installer.backup import BACKUP_KEEP
 from installer.engine import apply_plan, run_install
 from installer.hosts.antigravity import (
@@ -22,6 +23,7 @@ from installer.hosts.antigravity import (
     validate_plugin_dir,
 )
 from installer.plan import InstallPlan, Skip
+from installer.runtime_state import build_runtime_state
 from installer.spec import build_spec, load_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -30,24 +32,24 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 def _make_spec(tmp_path: Path):
     spec, _warnings, err = build_spec(
         {
-            "antigravity": {"model_tiers": {"ZOO_WHALE_MODEL": "pro"}},
-            "zoo": {
-                "mode": {
-                    "poly": {
-                        "agents": ["dolphin"],
-                        "hooks": ["subagent-prompt"],
-                    }
-                },
+            "hosts": {"antigravity": {"tier_map": {"whale": "pro"}}},
+            "profiles": {
+                "poly": {
+                    "agents": ["dolphin"],
+                    "hooks": ["subagent-prompt"],
+                }
+            },
+            "runtime": {
                 "validation": {
                     "context_word_limit": 200,
                     "prompt_word_limit": 500,
                 },
             },
-            "agent": {
+            "agents": {
                 "dolphin": {
                     "mode": "primary",
-                    "model": "{env:ZOO_WHALE_MODEL}",
-                    "permission": {"websearch": "deny"},
+                    "tier": "whale",
+                    "permissions": {"deny": ["websearch"]},
                 }
             },
         },
@@ -92,26 +94,17 @@ def test_antigravity_target_maps_bundle_into_install_plan(tmp_path) -> None:
     )
     plan = target.plan(spec)
     assert isinstance(plan, InstallPlan)
+    assert not hasattr(antigravity_mod, "_serialize_permissions")
+    assert set(captured_payload) == {
+        "projectDir",
+        "runtimeState",
+        "tierMap",
+        "version",
+    }
     assert captured_payload["projectDir"] == str(tmp_path / "repo")
     assert captured_payload["version"] == "0.2.21"
-    assert captured_payload["profile"]["agents"] == ["dolphin"]
-    assert captured_payload["profile"]["hooks"] == ["subagent-prompt"]
-    assert "validation" not in captured_payload
-    assert captured_payload["zoo"] == {
-        "mode": {
-            "poly": {
-                "agents": ["dolphin"],
-                "hooks": ["subagent-prompt"],
-            }
-        },
-        "validation": {
-            "context_word_limit": 200,
-            "prompt_word_limit": 500,
-        },
-    }
-    assert captured_payload["agents"]["dolphin"]["modelEnvVar"] == (
-        "ZOO_WHALE_MODEL"
-    )
+    assert captured_payload["tierMap"] == {"whale": "pro"}
+    assert captured_payload["runtimeState"] == build_runtime_state(spec)
 
     plugin_dir = (
         tmp_path / "home" / ".gemini" / "config" / "plugins" / "zookeeper"

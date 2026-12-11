@@ -44,7 +44,7 @@ const WAKE_ECHO = {
   parts: [{ type: "text", text: CONTINUATION_PROMPT }],
 };
 
-const RAW_AGENTS = { agent: { dolphin: { mode: "primary" } } };
+const HOST_AGENTS = { agent: { dolphin: { mode: "primary" } } };
 const CONTINUATION_PROFILE = {
   agents: ["dolphin"],
   skills: [],
@@ -53,9 +53,16 @@ const CONTINUATION_PROFILE = {
   commands: [],
 };
 
-function zooConfig(maxWakes = 3, hooks = ["todo-continuation"]) {
+function rawConfig(hooks = ["todo-continuation"]) {
   return {
-    mode: { poly: { ...CONTINUATION_PROFILE, hooks } },
+    mode: "poly",
+    profile: { ...CONTINUATION_PROFILE, hooks },
+    agents: { dolphin: { mode: "primary" } },
+  };
+}
+
+function runtimeConfig(maxWakes = 3) {
+  return {
     continuation: { max_wakes: maxWakes },
   };
 }
@@ -80,7 +87,7 @@ function makeClient(
   const calls: PromptCall[] = [];
   let transcript = opts.messages ?? WORKED_TURN;
   const client = {
-    config: { get: async () => ({ data: RAW_AGENTS }) },
+    config: { get: async () => ({ data: HOST_AGENTS }) },
     session: {
       todo: async () => ({ data: opts.todos ?? ACTIVE_TODOS }),
       messages: opts.onMessages ?? (async () => ({ data: transcript })),
@@ -133,7 +140,7 @@ afterEach(() => {
 describe("session.idle — host gates and settle-cause classification", () => {
   it("wakes orchestrator with reminder text and skips non-orchestrator or disabled hook", async () => {
     const { client, calls } = makeClient();
-    const plugin = await buildPlugin({ client }, zooConfig(), RAW_AGENTS);
+    const plugin = await buildPlugin({ client }, runtimeConfig(), rawConfig());
     await bindAgent(plugin, "dolphin");
     await idle(plugin);
     assert.equal(calls.length, 1);
@@ -145,8 +152,8 @@ describe("session.idle — host gates and settle-cause classification", () => {
     const sub = makeClient();
     const p2 = await buildPlugin(
       { client: sub.client },
-      zooConfig(),
-      RAW_AGENTS,
+      runtimeConfig(),
+      rawConfig(),
     );
     await bindAgent(p2, "beaver");
     await idle(p2);
@@ -155,8 +162,8 @@ describe("session.idle — host gates and settle-cause classification", () => {
     const noHook = makeClient();
     const p3 = await buildPlugin(
       { client: noHook.client },
-      zooConfig(3, []),
-      RAW_AGENTS,
+      runtimeConfig(3),
+      rawConfig([]),
     );
     await bindAgent(p3, "dolphin");
     await idle(p3);
@@ -173,11 +180,8 @@ describe("session.idle — host gates and settle-cause classification", () => {
       const { client, calls } = makeClient();
       const plugin = await buildPlugin(
         { client },
-        {
-          mode: { poly: CONTINUATION_PROFILE },
-          ...(continuation === undefined ? {} : { continuation }),
-        },
-        RAW_AGENTS,
+        continuation === undefined ? {} : { continuation },
+        rawConfig(),
       );
       await bindAgent(plugin, "dolphin");
       await idle(plugin);
@@ -209,7 +213,11 @@ describe("session.idle — host gates and settle-cause classification", () => {
           },
         ],
       });
-      const plugin = await buildPlugin({ client }, zooConfig(), RAW_AGENTS);
+      const plugin = await buildPlugin(
+        { client },
+        runtimeConfig(),
+        rawConfig(),
+      );
       await bindAgent(plugin, "dolphin");
       await idle(plugin);
       assert.equal(calls.length, expectedCalls);
@@ -220,8 +228,8 @@ describe("session.idle — host gates and settle-cause classification", () => {
     const e1 = makeClient();
     const p1 = await buildPlugin(
       { client: e1.client },
-      zooConfig(),
-      RAW_AGENTS,
+      runtimeConfig(),
+      rawConfig(),
     );
     await bindAgent(p1, "dolphin");
     await p1.event({
@@ -243,8 +251,8 @@ describe("session.idle — host gates and settle-cause classification", () => {
     });
     const p2 = await buildPlugin(
       { client: e2.client },
-      zooConfig(),
-      RAW_AGENTS,
+      runtimeConfig(),
+      rawConfig(),
     );
     await bindAgent(p2, "dolphin");
     await idle(p2);
@@ -257,8 +265,8 @@ describe("session.idle — host gates and settle-cause classification", () => {
     });
     const p3 = await buildPlugin(
       { client: e3.client },
-      zooConfig(),
-      RAW_AGENTS,
+      runtimeConfig(),
+      rawConfig(),
     );
     await bindAgent(p3, "dolphin");
     await idle(p3);
@@ -271,7 +279,7 @@ describe("session.idle — host gates and settle-cause classification", () => {
         throw new Error("boom");
       },
     });
-    const plugin = await buildPlugin({ client }, zooConfig(), RAW_AGENTS);
+    const plugin = await buildPlugin({ client }, runtimeConfig(), rawConfig());
     await bindAgent(plugin, "dolphin");
     await idle(plugin);
     assert.equal(calls.length, 1);
@@ -301,7 +309,7 @@ describe("session.idle — echo filtering, progress lock, and budget reset", () 
 
   it("ignores wake echo messageID and resets budget + lock only on real user message", async () => {
     const { client, calls, setTranscript } = makeClient();
-    const plugin = await buildPlugin({ client }, zooConfig(1), RAW_AGENTS);
+    const plugin = await buildPlugin({ client }, runtimeConfig(1), rawConfig());
     await bindAgent(plugin, "dolphin");
 
     await idle(plugin);
@@ -335,7 +343,7 @@ describe("session.idle — echo filtering, progress lock, and budget reset", () 
 
   it("releases awaiting-progress lock on read-only tool call without double-spending budget", async () => {
     const { client, calls, setTranscript } = makeClient();
-    const plugin = await buildPlugin({ client }, zooConfig(2), RAW_AGENTS);
+    const plugin = await buildPlugin({ client }, runtimeConfig(2), rawConfig());
     await bindAgent(plugin, "dolphin");
 
     await idle(plugin);
@@ -369,18 +377,23 @@ describe("session.idle — echo filtering, progress lock, and budget reset", () 
   });
 });
 
-function autoDebugZooConfig(maxWakes = 3) {
+function autoDebugRuntimeConfig(maxWakes = 3) {
   return {
-    mode: {
-      poly: {
-        agents: ["dolphin"],
-        skills: [],
-        hooks: ["auto-debug"],
-        tools: [],
-        commands: [],
-      },
-    },
     autodebug: { max_wakes: maxWakes },
+  };
+}
+
+function autoDebugRawConfig() {
+  return {
+    mode: "poly",
+    profile: {
+      agents: ["dolphin"],
+      skills: [],
+      hooks: ["auto-debug"],
+      tools: [],
+      commands: [],
+    },
+    agents: { dolphin: { mode: "primary" } },
   };
 }
 
@@ -401,8 +414,8 @@ describe("session.idle — auto-debug end to end", () => {
     const { client, calls } = makeClient();
     const plugin = await buildPlugin(
       { client, directory: fixture.workspace },
-      autoDebugZooConfig(maxWakes),
-      RAW_AGENTS,
+      autoDebugRuntimeConfig(maxWakes),
+      autoDebugRawConfig(),
     );
     return { plugin, calls };
   }
@@ -538,8 +551,8 @@ const timer = setInterval(() => {
           const { client, calls } = makeClient();
           const plugin = await buildPlugin(
             { client, directory: workspace },
-            autoDebugZooConfig(),
-            RAW_AGENTS,
+            autoDebugRuntimeConfig(),
+            autoDebugRawConfig(),
           );
           await bindAgent(plugin, "dolphin");
 
@@ -589,7 +602,11 @@ const timer = setInterval(() => {
           return {};
         },
       });
-      const plugin = await buildPlugin({ client }, zooConfig(1), RAW_AGENTS);
+      const plugin = await buildPlugin(
+        { client },
+        runtimeConfig(1),
+        rawConfig(),
+      );
       await bindAgent(plugin, "dolphin");
 
       const settling = idle(plugin);

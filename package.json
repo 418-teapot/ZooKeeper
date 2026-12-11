@@ -1,5 +1,11 @@
 {
+  "name": "zookeeper",
   "type": "module",
+  "exports": {
+    ".": "./src/opencode.ts",
+    "./tui": "./src/adapters/opencode/tui/index.tsx",
+    "./rpc": "./src/adapters/opencode/rpc.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "biome lint src/ tests/",
@@ -10,16 +16,22 @@
     "test:host:pi": "bun test tests/host/pi/harness && bun tests/host/pi/run.ts",
     "test:host:pi:harness": "bun test tests/host/pi/harness"
   },
+  "dependencies": {
+    "@opencode/plugin": "^2.5.1"
+  },
   "peerDependencies": {
-    "@earendil-works/pi-tui": "*"
+    "@earendil-works/pi-tui": "*",
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
   },
   "devDependencies": {
     "@biomejs/biome": "latest",
     "@earendil-works/pi-coding-agent": "1.4.0",
     "@earendil-works/pi-tui": "1.4.0",
-    "@opencode-ai/plugin": "^1.4.3",
-    "@opentui/core": "^0.4.2",
-    "@opentui/solid": "^0.4.2",
+    "@opencode/sdk": "^2.5.1",
+    "@opentui/core": "^0.9.17",
+    "@opentui/solid": "^0.9.17",
     "@types/node": "^25.9.2",
     "solid-js": "^1.9.12",
     "typescript": "^6.0.3"

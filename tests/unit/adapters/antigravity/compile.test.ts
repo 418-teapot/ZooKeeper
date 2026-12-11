@@ -13,6 +13,7 @@ import { compileAntigravityBundle } from "../../../../src/adapters/antigravity/c
 import { PLUGIN_SCHEMA } from "../../../../src/adapters/antigravity/manifest.js";
 import type {
   AntigravityCompileInput,
+  AntigravityRuntimeState,
   BundlePlan,
 } from "../../../../src/adapters/antigravity/types.js";
 import {
@@ -31,13 +32,13 @@ function makeSkillUnit(name: string) {
   });
 }
 
-function polyInput(
-  overrides: Partial<AntigravityCompileInput> = {},
-): AntigravityCompileInput {
+function polyRuntimeState(
+  overrides: Partial<AntigravityRuntimeState> = {},
+): AntigravityRuntimeState {
   return {
-    projectDir: REPO_ROOT,
+    schemaVersion: 2,
+    mode: "poly",
     profile: {
-      name: "poly",
       agents: ["dolphin", "mola", "beaver", "lynx", "spider", "eagle", "kiwi"],
       skills: [
         "beaver-tdd",
@@ -53,34 +54,29 @@ function polyInput(
     agents: {
       dolphin: {
         mode: "primary",
-        disable: false,
-        modelRaw: "{env:ZOO_WHALE_MODEL}",
-        modelEnvVar: "ZOO_WHALE_MODEL",
-        permission: {
-          websearch: "deny",
-          skill: { "beaver-*": "deny", "kiwi-*": "deny", "mola-*": "deny" },
+        tier: "whale",
+        permissions: {
+          deny: ["websearch"],
+          skills: { "beaver-*": "deny", "kiwi-*": "deny", "mola-*": "deny" },
         },
       },
       mola: {
         mode: "primary",
-        disable: false,
-        modelRaw: "{env:ZOO_WHALE_MODEL}",
-        modelEnvVar: "ZOO_WHALE_MODEL",
-        permission: {
-          edit: { "*": "deny", "**/*.md": "allow" },
-          skill: { "*": "deny", "mola-plan": "allow", "wiki-query": "allow" },
+        tier: "whale",
+        permissions: {
+          rules: [
+            { action: "edit", resource: "*", effect: "deny" },
+            { action: "edit", resource: "**/*.md", effect: "allow" },
+          ],
+          skills: { "*": "deny", "mola-plan": "allow", "wiki-query": "allow" },
         },
       },
       beaver: {
         mode: "subagent",
-        disable: false,
-        modelRaw: "{env:ZOO_ANT_MODEL}",
-        modelEnvVar: "ZOO_ANT_MODEL",
-        permission: {
-          fetch: "deny",
-          websearch: "deny",
-          ask: "deny",
-          skill: {
+        tier: "ant",
+        permissions: {
+          deny: ["fetch", "websearch", "ask"],
+          skills: {
             "*": "deny",
             "beaver-tdd": "allow",
             "git-commit": "allow",
@@ -90,59 +86,52 @@ function polyInput(
       },
       lynx: {
         mode: "subagent",
-        disable: false,
-        modelRaw: "{env:ZOO_ANT_MODEL}",
-        modelEnvVar: "ZOO_ANT_MODEL",
-        permission: {
-          edit: "deny",
-          subagent: "deny",
-          ask: "deny",
-          skill: { "*": "deny", "wiki-query": "allow" },
+        tier: "ant",
+        permissions: {
+          deny: ["edit", "subagent", "ask"],
+          skills: { "*": "deny", "wiki-query": "allow" },
         },
       },
       spider: {
         mode: "subagent",
-        disable: false,
-        modelRaw: "{env:ZOO_ANT_MODEL}",
-        modelEnvVar: "ZOO_ANT_MODEL",
-        permission: {
-          edit: "deny",
-          bash: "deny",
-          subagent: "deny",
-          ask: "deny",
-          skill: { "*": "deny", "wiki-query": "allow" },
+        tier: "ant",
+        permissions: {
+          deny: ["edit", "shell", "subagent", "ask"],
+          skills: { "*": "deny", "wiki-query": "allow" },
         },
       },
       eagle: {
         mode: "subagent",
-        disable: false,
-        modelRaw: "{env:ZOO_HIPPO_MODEL}",
-        modelEnvVar: "ZOO_HIPPO_MODEL",
-        permission: {
-          edit: "deny",
-          subagent: "deny",
-          websearch: "deny",
-          ask: "deny",
-          skill: { "*": "deny", "wiki-query": "allow" },
+        tier: "hippo",
+        permissions: {
+          deny: ["edit", "subagent", "websearch", "ask"],
+          skills: { "*": "deny", "wiki-query": "allow" },
         },
       },
       kiwi: {
         mode: "subagent",
-        disable: false,
-        modelRaw: "{env:ZOO_WHALE_MODEL}",
-        modelEnvVar: "ZOO_WHALE_MODEL",
-        permission: {
-          edit: "deny",
-          subagent: "deny",
-          ask: "deny",
-          skill: { "*": "deny", "kiwi-*": "allow" },
+        tier: "whale",
+        permissions: {
+          deny: ["edit", "subagent", "ask"],
+          skills: { "*": "deny", "kiwi-*": "allow" },
         },
       },
     },
-    modelTiers: {
-      ZOO_WHALE_MODEL: "pro",
-      ZOO_HIPPO_MODEL: "pro",
-      ZOO_ANT_MODEL: "flash",
+    runtime: {},
+    ...overrides,
+  };
+}
+
+function polyInput(
+  overrides: Partial<AntigravityCompileInput> = {},
+): AntigravityCompileInput {
+  return {
+    projectDir: REPO_ROOT,
+    runtimeState: polyRuntimeState(),
+    tierMap: {
+      whale: "pro",
+      hippo: "pro",
+      ant: "flash",
     },
     version: "0.2.21",
     ...overrides,
@@ -152,7 +141,10 @@ function polyInput(
 describe("resolveAntigravityTools", () => {
   it("always returns an explicit tool allowlist and gates subagent tools", () => {
     const fullPrimary = resolveAntigravityTools("primary", {
-      edit: { "*": "deny", "**/*.md": "allow" },
+      rules: [
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "edit", resource: "**/*.md", effect: "allow" },
+      ],
     });
     assert.ok(fullPrimary.includes("write_file"));
     assert.ok(fullPrimary.includes("run_command"));
@@ -162,7 +154,7 @@ describe("resolveAntigravityTools", () => {
 
     const noSearchPrimary = resolveAntigravityTools(
       "primary",
-      { websearch: "deny" },
+      { deny: ["websearch"] },
       false,
     );
     assert.ok(!noSearchPrimary.includes("search_web"));
@@ -171,10 +163,7 @@ describe("resolveAntigravityTools", () => {
     assert.ok(noSearchPrimary.includes("write_file"));
 
     const spiderTools = resolveAntigravityTools("subagent", {
-      edit: "deny",
-      bash: "deny",
-      subagent: "deny",
-      ask: "deny",
+      deny: ["edit", "shell", "subagent", "ask"],
     });
     assert.deepEqual(spiderTools, ["read_file", "search_web", "send_message"]);
   });
@@ -287,11 +276,14 @@ describe("compileAntigravityBundle", () => {
     const base = polyInput();
     const out = await compileAntigravityBundle({
       ...base,
-      profile: {
-        ...base.profile,
-        name: "mono",
-        agents: ["dolphin", "mola"],
-        skills: [],
+      runtimeState: {
+        ...base.runtimeState,
+        mode: "mono",
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin", "mola"],
+          skills: [],
+        },
       },
       version: null,
     });
@@ -333,9 +325,7 @@ describe("compileAntigravityBundle", () => {
       definePromptAgent("bad-skill", "Bad skill prompt", "Bad skill"),
       definePromptAgent("no-desc", "No description prompt"),
       definePromptAgent("bad-mode", "Bad mode prompt", "Bad mode"),
-      definePromptAgent("disabled", "Disabled prompt", "Disabled"),
       definePromptAgent("missing-cfg", "Missing cfg prompt", "Missing"),
-      definePromptAgent("literal-model", "Literal prompt", "Literal"),
       definePromptAgent("unmapped-tier", "Unmapped prompt", "Unmapped"),
       makeSkillUnit("s-allow"),
       makeSkillUnit("s-ask"),
@@ -344,94 +334,67 @@ describe("compileAntigravityBundle", () => {
     const out = await compileAntigravityBundle(
       {
         projectDir: ".",
-        profile: {
-          name: "poly",
-          agents: [
-            "good",
-            "no-model",
-            "deny-all",
-            "bad-skill",
-            "no-desc",
-            "bad-mode",
-            "disabled",
-            "missing-cfg",
-            "literal-model",
-            "unmapped-tier",
-            "unknown-agent",
-          ],
-          skills: ["s-allow", "s-ask", "s-unused"],
-          hooks: [],
-          tools: [],
-          commands: [],
-        },
-        agents: {
-          good: {
-            mode: "primary",
-            disable: false,
-            modelRaw: "{env:BAD_TIER}",
-            modelEnvVar: "BAD_TIER",
-            permission: {
-              skill: { bad: 123, "s-ask": "ask", "s-unused": "deny" },
+        runtimeState: {
+          schemaVersion: 2,
+          mode: "poly",
+          profile: {
+            agents: [
+              "good",
+              "no-model",
+              "deny-all",
+              "bad-skill",
+              "no-desc",
+              "bad-mode",
+              "missing-cfg",
+              "unmapped-tier",
+              "unknown-agent",
+            ],
+            skills: ["s-allow", "s-ask", "s-unused"],
+            hooks: [],
+            tools: [],
+            commands: [],
+          },
+          agents: {
+            good: {
+              mode: "primary",
+              tier: "bad_tier",
+              permissions: {
+                skills: { bad: 123, "s-ask": "ask", "s-unused": "deny" },
+              },
+            },
+            "no-model": {
+              mode: "subagent",
+              tier: null,
+              permissions: { skills: { "s-unused": "deny" } },
+            },
+            "deny-all": {
+              mode: "subagent",
+              tier: null,
+              permissions: { skills: "deny" },
+            },
+            "bad-skill": {
+              mode: "subagent",
+              tier: null,
+              permissions: { skills: 123 },
+            },
+            "no-desc": {
+              mode: "subagent",
+              tier: null,
+              permissions: {},
+            },
+            "bad-mode": {
+              mode: "invalid",
+              tier: null,
+              permissions: {},
+            },
+            "unmapped-tier": {
+              mode: "subagent",
+              tier: "unknown_tier",
+              permissions: { skills: "deny" },
             },
           },
-          "no-model": {
-            mode: "subagent",
-            disable: false,
-            modelRaw: null,
-            modelEnvVar: null,
-            permission: { skill: { "s-unused": "deny" } },
-          },
-          "deny-all": {
-            mode: "subagent",
-            disable: false,
-            modelRaw: null,
-            modelEnvVar: null,
-            permission: { skill: "deny" },
-          },
-          "bad-skill": {
-            mode: "subagent",
-            disable: false,
-            modelRaw: null,
-            modelEnvVar: null,
-            permission: { skill: 123 },
-          },
-          "no-desc": {
-            mode: "subagent",
-            disable: false,
-            modelRaw: null,
-            modelEnvVar: null,
-            permission: {},
-          },
-          "bad-mode": {
-            mode: "invalid",
-            disable: false,
-            modelRaw: null,
-            modelEnvVar: null,
-            permission: {},
-          },
-          disabled: {
-            mode: "subagent",
-            disable: true,
-            modelRaw: null,
-            modelEnvVar: null,
-            permission: {},
-          },
-          "literal-model": {
-            mode: "subagent",
-            disable: false,
-            modelRaw: "Provider/m",
-            modelEnvVar: null,
-            permission: { skill: "deny" },
-          },
-          "unmapped-tier": {
-            mode: "subagent",
-            disable: false,
-            modelRaw: "{env:UNKNOWN_VAR}",
-            modelEnvVar: "UNKNOWN_VAR",
-            permission: { skill: "deny" },
-          },
         },
-        modelTiers: { BAD_TIER: "ultra" },
+        tierMap: { bad_tier: "ultra" },
         version: "1.0.0",
       },
       { units },
@@ -442,7 +405,6 @@ describe("compileAntigravityBundle", () => {
       "plugin.json",
       "subagents/bad-skill.md",
       "subagents/deny-all.md",
-      "subagents/literal-model.md",
       "subagents/no-model.md",
       "subagents/unmapped-tier.md",
     ]);
@@ -461,41 +423,43 @@ describe("compileAntigravityBundle", () => {
     assert.ok(!out.writes["subagents/bad-skill.md"].includes("skills:"));
     assert.ok(out.warnings.some((w) => w.includes("ultra")));
     assert.ok(
-      out.warnings.some((w) => w.includes("[agent.good.permission.skill]")),
+      out.warnings.some((w) => w.includes("[agents.good.permissions.skills]")),
     );
     assert.ok(
       out.warnings.some((w) =>
-        w.includes("[agent.bad-skill.permission.skill]"),
+        w.includes("[agents.bad-skill.permissions.skills]"),
       ),
     );
     assert.ok(out.warnings.some((w) => w.includes("no-desc")));
     assert.ok(out.warnings.some((w) => w.includes("bad-mode")));
     assert.ok(out.warnings.some((w) => w.includes("missing-cfg")));
-    assert.ok(out.warnings.some((w) => w.includes("Provider/m")));
-    assert.ok(out.warnings.some((w) => w.includes("UNKNOWN_VAR")));
+    assert.ok(out.warnings.some((w) => w.includes("unknown_tier")));
     assert.ok(out.warnings.some((w) => w.includes("unknown-agent")));
   });
 
   it("omits plugin.json, copies, and cleans when no agents are exported", async () => {
     const out = await compileAntigravityBundle({
       projectDir: REPO_ROOT,
-      profile: {
-        name: "poly",
-        agents: ["dolphin"],
-        skills: ["git-commit", "nonexistent-skill"],
-        hooks: [],
-        tools: [],
-        commands: [],
+      runtimeState: {
+        schemaVersion: 2,
+        mode: "poly",
+        profile: {
+          agents: ["dolphin"],
+          skills: ["git-commit", "nonexistent-skill"],
+          hooks: [],
+          tools: [],
+          commands: [],
+        },
+        agents: {},
       },
-      agents: {},
-      modelTiers: null,
+      tierMap: null,
       version: null,
     });
     assert.deepEqual(out.writes, {});
     assert.deepEqual(out.copies, {});
     assert.deepEqual(out.cleans, []);
     assert.deepEqual(out.notices, []);
-    assert.ok(out.warnings.some((w) => w.includes("model_tiers")));
+    assert.ok(out.warnings.some((w) => w.includes("tier_map")));
     assert.ok(out.warnings.some((w) => w.includes("nonexistent-skill")));
   });
 
@@ -503,22 +467,25 @@ describe("compileAntigravityBundle", () => {
     const base = polyInput();
     const out = await compileAntigravityBundle({
       ...base,
-      profile: {
-        ...base.profile,
-        hooks: [
-          "auto-debug",
-          "context-pruning",
-          "direct-work-nudge",
-          "json-error-nudge",
-          "post-subagent-nudge",
-          "reply-strip",
-          "subagent-delegation",
-          "subagent-prompt",
-          "todo-continuation",
-        ],
-      },
-      zoo: {
-        validation: { context_word_limit: 200, prompt_word_limit: 500 },
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          hooks: [
+            "auto-debug",
+            "context-pruning",
+            "direct-work-nudge",
+            "json-error-nudge",
+            "post-subagent-nudge",
+            "reply-strip",
+            "subagent-delegation",
+            "subagent-prompt",
+            "todo-continuation",
+          ],
+        },
+        runtime: {
+          validation: { context_word_limit: 200, prompt_word_limit: 500 },
+        },
       },
     });
     assert.deepEqual(out.warnings, []);
@@ -608,11 +575,14 @@ describe("compileAntigravityBundle", () => {
 
     const oneEach = await compileAntigravityBundle({
       ...base,
-      profile: {
-        ...base.profile,
-        agents: ["dolphin"],
-        skills: ["git-commit"],
-        hooks: ["subagent-prompt"],
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin"],
+          skills: ["git-commit"],
+          hooks: ["subagent-prompt"],
+        },
       },
     });
     assert.deepEqual(oneEach.notices, [
@@ -621,11 +591,14 @@ describe("compileAntigravityBundle", () => {
 
     const hooksOnly = await compileAntigravityBundle({
       ...base,
-      profile: {
-        ...base.profile,
-        agents: [],
-        skills: [],
-        hooks: ["subagent-prompt"],
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: [],
+          skills: [],
+          hooks: ["subagent-prompt"],
+        },
       },
     });
     assert.deepEqual(hooksOnly.notices, ["Antigravity 插件: 1 hook"]);
@@ -687,11 +660,14 @@ describe("src/antigravity.ts entrypoint", () => {
     const realBase = polyInput();
     const mono: AntigravityCompileInput = {
       ...realBase,
-      profile: {
-        ...realBase.profile,
-        name: "mono",
-        agents: ["dolphin", "mola"],
-        skills: ["git-commit"],
+      runtimeState: {
+        ...realBase.runtimeState,
+        mode: "mono",
+        profile: {
+          ...realBase.runtimeState.profile,
+          agents: ["dolphin", "mola"],
+          skills: ["git-commit"],
+        },
       },
     };
     const inProc = await runAntigravityCompileJson(JSON.stringify(mono));
@@ -727,29 +703,36 @@ describe("src/antigravity.ts entrypoint", () => {
     const base = polyInput();
     const invalidCfg: AntigravityCompileInput = {
       ...base,
-      profile: {
-        ...base.profile,
-        hooks: ["subagent-prompt"],
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          hooks: ["subagent-prompt"],
+        },
+        runtime: { validation: { context_word_limit: -1 } },
       },
-      zoo: { validation: { context_word_limit: -1 } },
     };
 
     const out = await compileAntigravityBundle(invalidCfg);
     assert.ok(
       out.warnings.some(
         (w) =>
-          w.includes("[zoo.validation]") && w.includes("context_word_limit"),
+          w.includes("[runtime.validation]") &&
+          w.includes("context_word_limit"),
       ),
     );
     assert.ok(Object.hasOwn(out.writes, "hooks/zoo-hook.js"));
 
     const nonObjectOut = await compileAntigravityBundle({
       ...invalidCfg,
-      zoo: { validation: 123 },
+      runtimeState: {
+        ...invalidCfg.runtimeState,
+        runtime: { validation: 123 },
+      },
     });
     assert.ok(
       nonObjectOut.warnings.some(
-        (w) => w.includes("[zoo.validation]") && w.includes("配置无效"),
+        (w) => w.includes("[runtime.validation]") && w.includes("配置无效"),
       ),
     );
     assert.ok(Object.hasOwn(nonObjectOut.writes, "hooks/zoo-hook.js"));
@@ -786,7 +769,10 @@ describe("src/antigravity.ts entrypoint", () => {
     const cliRes = spawnSync("bun", ["run", entryPath], {
       input: JSON.stringify({
         ...invalidCfg,
-        zoo: { validation: { prompt_word_limit: "bad" } },
+        runtimeState: {
+          ...invalidCfg.runtimeState,
+          runtime: { validation: { prompt_word_limit: "bad" } },
+        },
       }),
       encoding: "utf-8",
     });
@@ -796,14 +782,17 @@ describe("src/antigravity.ts entrypoint", () => {
     assert.ok(
       cliPlan.warnings.some(
         (w) =>
-          w.includes("[zoo.validation]") && w.includes("prompt_word_limit"),
+          w.includes("[runtime.validation]") && w.includes("prompt_word_limit"),
       ),
     );
 
     const cliNonObjRes = spawnSync("bun", ["run", entryPath], {
       input: JSON.stringify({
         ...invalidCfg,
-        zoo: { validation: ["bad"] },
+        runtimeState: {
+          ...invalidCfg.runtimeState,
+          runtime: { validation: ["bad"] },
+        },
       }),
       encoding: "utf-8",
     });
@@ -812,7 +801,7 @@ describe("src/antigravity.ts entrypoint", () => {
     const cliNonObjPlan = JSON.parse(cliNonObjRes.stdout) as BundlePlan;
     assert.ok(
       cliNonObjPlan.warnings.some(
-        (w) => w.includes("[zoo.validation]") && w.includes("配置无效"),
+        (w) => w.includes("[runtime.validation]") && w.includes("配置无效"),
       ),
     );
   });
@@ -821,11 +810,14 @@ describe("src/antigravity.ts entrypoint", () => {
     const base = polyInput();
     const withHook: AntigravityCompileInput = {
       ...base,
-      profile: {
-        ...base.profile,
-        agents: ["dolphin"],
-        skills: [],
-        hooks: ["subagent-prompt"],
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin"],
+          skills: [],
+          hooks: ["subagent-prompt"],
+        },
       },
     };
     const bunRef = (globalThis as { Bun?: { build?: unknown } }).Bun;
@@ -863,5 +855,44 @@ describe("src/antigravity.ts entrypoint", () => {
 
     const restored = await compileAntigravityBundle(withHook);
     assert.ok(Object.hasOwn(restored.writes, "hooks/zoo-hook.js"));
+  });
+
+  it("rejects missing or invalid runtimeState payloads", async () => {
+    const valid = polyInput();
+    const invalidPayloads: unknown[] = [
+      null,
+      [],
+      "bad",
+      {},
+      { projectDir: "", runtimeState: valid.runtimeState },
+      { projectDir: REPO_ROOT, runtimeState: null },
+      { projectDir: REPO_ROOT, runtimeState: [] },
+      {
+        projectDir: REPO_ROOT,
+        runtimeState: { ...valid.runtimeState, schemaVersion: 1 },
+      },
+      {
+        projectDir: REPO_ROOT,
+        runtimeState: { ...valid.runtimeState, schemaVersion: undefined },
+      },
+      {
+        projectDir: REPO_ROOT,
+        runtimeState: { ...valid.runtimeState, mode: "  " },
+      },
+      {
+        projectDir: REPO_ROOT,
+        runtimeState: { ...valid.runtimeState, profile: null },
+      },
+      {
+        projectDir: REPO_ROOT,
+        runtimeState: { ...valid.runtimeState, agents: [] },
+      },
+    ];
+    for (const payload of invalidPayloads) {
+      await assert.rejects(
+        () => runAntigravityCompileJson(JSON.stringify(payload)),
+        /Antigravity|runtimeState/,
+      );
+    }
   });
 });

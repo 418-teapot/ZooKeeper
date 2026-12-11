@@ -174,7 +174,7 @@ export function createCompressTool(
         compressCfg.maxRanges === undefined
       ) {
         throw new Error(
-          "[zoo.context.compress] 段缺失或非法：请在 config.toml 配置 " +
+          "[runtime.context.compress] 段缺失或非法：请在 config.toml 配置 " +
             "threshold_tokens（非负整数）与 max_ranges（正整数），" +
             "并重新安装生效。配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
         );
@@ -183,7 +183,7 @@ export function createCompressTool(
       const { activeMessages, activeTokens } = contextConfig;
       if (activeMessages === undefined || activeTokens === undefined) {
         throw new Error(
-          "[zoo.context] 段缺失或非法：请在 config.toml 的 [zoo.context] 段配置 " +
+          "[runtime.context] 段缺失或非法：请在 config.toml 的 [runtime.context] 段配置 " +
             "active_messages 与 active_tokens（非负整数），并重新安装生效。" +
             "配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
         );

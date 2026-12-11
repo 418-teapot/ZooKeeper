@@ -1,4 +1,3 @@
-import config from "../config.toml" with { type: "toml" };
 import { openCodeProcessState } from "./adapters/opencode/process.js";
 import {
   createOpenCodeRuntime,
@@ -8,16 +7,18 @@ import {
 import { initPluginLogger } from "./core/config-parse.js";
 import { createConfigScope } from "./core/config-snapshot.js";
 import { MAIN_ORIGIN, startRuntime } from "./core/runtime.js";
+import { loadRuntimeFile } from "./core/runtime-file.js";
+import { ensureLogger } from "./utils/logger.js";
 
 /** Starts the OpenCode runtime and returns its start publication. */
 export async function buildPlugin(
   input: any,
-  zooConfig: any,
+  runtimeConfig: any,
   rawConfig?: any,
   overrides?: OpenCodeStartOverrides,
 ): Promise<OpenCodeStartPublication> {
-  initPluginLogger(zooConfig, "opencode");
-  const scope = createConfigScope(zooConfig, rawConfig);
+  initPluginLogger(runtimeConfig, "opencode");
+  const scope = createConfigScope(runtimeConfig, rawConfig);
   const process = openCodeProcessState();
   const handle = await startRuntime({
     scope,
@@ -33,9 +34,11 @@ export async function buildPlugin(
   return handle.publication;
 }
 
-/** OpenCode server entry: builds the plugin from the bundled config. */
+/** OpenCode server entry: builds the plugin from `~/.zoo/runtime.json`. */
 export async function zookeeper(input: any) {
-  return buildPlugin(input, (config as any).zoo ?? {}, config as any);
+  ensureLogger("opencode");
+  const state = loadRuntimeFile();
+  return buildPlugin(input, state?.runtime ?? {}, state ?? {});
 }
 
 /** OpenCode plugin module: the id and the server hook the host loads. */

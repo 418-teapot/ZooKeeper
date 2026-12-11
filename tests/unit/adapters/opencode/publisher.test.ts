@@ -19,7 +19,7 @@ import {
 } from "../../../../src/utils/logger.js";
 import {
   POLY_RAW,
-  POLY_ZOO,
+  POLY_RUNTIME,
   polyHostConfig,
   withHostConfig,
 } from "../../../testkits/config.js";
@@ -39,7 +39,7 @@ function polyRuntime(
 ) {
   return createOpenCodeRuntime({
     process: openCodeProcessState(),
-    scope: createConfigScope(POLY_ZOO, POLY_RAW),
+    scope: createConfigScope(POLY_RUNTIME, POLY_RAW),
     pluginInput: hostInput(),
     ...(overrides === undefined ? {} : { overrides }),
   });
@@ -63,7 +63,9 @@ describe("createOpenCodeRuntime — prepare", () => {
 
     assert.deepEqual(Object.keys(publication).sort(), PUBLICATION_KEYS);
     assert.deepEqual(
-      Object.keys(await buildPlugin(hostInput(), POLY_ZOO, POLY_RAW)).sort(),
+      Object.keys(
+        await buildPlugin(hostInput(), POLY_RUNTIME, POLY_RAW),
+      ).sort(),
       PUBLICATION_KEYS,
       "the entry delivers the publisher's publication",
     );
@@ -106,7 +108,7 @@ describe("createOpenCodeRuntime — the runtime owner", () => {
     const owner = polyRuntime();
 
     const handle = await startRuntime({
-      scope: createConfigScope(POLY_ZOO, POLY_RAW),
+      scope: createConfigScope(POLY_RUNTIME, POLY_RAW),
       origin: MAIN_ORIGIN,
       createRuntime: () => owner,
     });
@@ -130,7 +132,7 @@ describe("createOpenCodeRuntime — the runtime owner", () => {
 
     await assert.rejects(
       startRuntime({
-        scope: createConfigScope(POLY_ZOO, POLY_RAW),
+        scope: createConfigScope(POLY_RUNTIME, POLY_RAW),
         origin: MAIN_ORIGIN,
         createRuntime: () => owner,
       }),
@@ -150,7 +152,7 @@ describe("createOpenCodeRuntime — the runtime owner", () => {
       };
       const owner = polyRuntime({ contextRuntime });
       const handle = await startRuntime({
-        scope: createConfigScope(POLY_ZOO, POLY_RAW),
+        scope: createConfigScope(POLY_RUNTIME, POLY_RAW),
         origin: MAIN_ORIGIN,
         createRuntime: () => owner,
       });
@@ -194,7 +196,7 @@ describe("createOpenCodeRuntime — the runtime owner", () => {
       initLogger("opencode", { logDir });
       const owner = polyRuntime();
       const handle = await startRuntime({
-        scope: createConfigScope(POLY_ZOO, POLY_RAW),
+        scope: createConfigScope(POLY_RUNTIME, POLY_RAW),
         origin: MAIN_ORIGIN,
         createRuntime: () => owner,
       });

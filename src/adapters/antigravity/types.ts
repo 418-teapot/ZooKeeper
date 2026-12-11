@@ -1,22 +1,39 @@
 import type { ComposedResult } from "../../core/compose.js";
-import type { ModeProfile } from "../../core/config-types.js";
 import type { Selection, SelectionCategory } from "../../core/selection.js";
 import type { ValidationLimits } from "../../core/validate.js";
 
+export interface AntigravityAgentPermissions {
+  readonly deny?: readonly string[];
+  readonly skills?: unknown;
+  readonly rules?: readonly unknown[];
+}
+
 export interface AntigravityAgentConfig {
   readonly mode: string | null;
-  readonly disable: boolean;
-  readonly modelRaw: string | null;
-  readonly modelEnvVar: string | null;
-  readonly permission: Record<string, unknown>;
+  readonly tier: string | null;
+  readonly permissions: AntigravityAgentPermissions;
+}
+
+export interface AntigravityRuntimeProfile {
+  readonly agents: readonly string[];
+  readonly skills: readonly string[];
+  readonly hooks: readonly string[];
+  readonly tools: readonly string[];
+  readonly commands: readonly string[];
+}
+
+export interface AntigravityRuntimeState {
+  readonly schemaVersion: number;
+  readonly mode: string;
+  readonly profile: AntigravityRuntimeProfile;
+  readonly agents: Record<string, AntigravityAgentConfig>;
+  readonly runtime?: Record<string, unknown> | null;
 }
 
 export interface AntigravityCompileInput {
   readonly projectDir: string;
-  readonly profile: ModeProfile;
-  readonly agents: Record<string, AntigravityAgentConfig>;
-  readonly modelTiers: Record<string, unknown> | null;
-  readonly zoo?: Record<string, unknown> | null;
+  readonly runtimeState: AntigravityRuntimeState;
+  readonly tierMap: Record<string, unknown> | null;
   readonly version: string | null;
 }
 

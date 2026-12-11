@@ -1,15 +1,7 @@
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parse } from "../../../../vendor/smol-toml/index.js";
 
 export const PROVIDER_ID = "e2e";
 
@@ -28,6 +20,7 @@ const HARNESS_OWNED_KEYS = new Set([
   "PI_CODING_AGENT_DIR",
   "PI_CODING_AGENT_SESSION_DIR",
   "ZOO_PI_DATA_DIR",
+  "ZOO_RUNTIME_FILE",
   "PI_OFFLINE",
   "PI_SKIP_VERSION_CHECK",
   "PI_TELEMETRY",
@@ -43,6 +36,7 @@ export interface IsolatedRoot {
   workDir: string;
   artifactsDir: string;
   tracePath: string;
+  runtimeFilePath: string;
   zooEntryPath: string;
   probeEntryPath: string;
 }
@@ -54,6 +48,83 @@ function slug(value: string): string {
 function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function buildIsolatedRuntimeState(
+  repoRoot: string,
+  subagentTimeoutSeconds?: number,
+): Record<string, unknown> {
+  const parsed = parse(
+    readFileSync(join(repoRoot, "config.toml"), "utf8"),
+  ) as Record<string, any>;
+  const profile = isPlainObject(parsed.profiles?.[ZOO_MODE])
+    ? (parsed.profiles[ZOO_MODE] as Record<string, unknown>)
+    : {};
+  const rawAgents = isPlainObject(parsed.agents) ? parsed.agents : {};
+  const e2eModel = {
+    provider: PROVIDER_ID,
+    key: MODEL_ID,
+    id: MODEL_ID,
+    kind: "custom",
+    thinking: null,
+  };
+
+  const agents: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(rawAgents)) {
+    if (!isPlainObject(entry)) continue;
+    const perms = isPlainObject(entry.permissions) ? entry.permissions : {};
+    agents[name] = {
+      mode: entry.mode,
+      tier: entry.tier ?? null,
+      color: entry.color ?? null,
+      model: e2eModel,
+      permissions: {
+        deny: Array.isArray(perms.deny) ? perms.deny : [],
+        skills: isPlainObject(perms.skills) ? perms.skills : {},
+        rules: Array.isArray(perms.rules) ? perms.rules : [],
+      },
+    };
+  }
+
+  const runtime = isPlainObject(parsed.runtime)
+    ? (structuredClone(parsed.runtime) as Record<string, unknown>)
+    : {};
+  if (subagentTimeoutSeconds !== undefined) {
+    const subagent = isPlainObject(runtime.subagent) ? runtime.subagent : {};
+    runtime.subagent = { ...subagent, timeout: subagentTimeoutSeconds };
+  }
+
+  const opencodeAliases = isPlainObject(
+    parsed.hosts?.opencode?.provider_aliases,
+  )
+    ? parsed.hosts.opencode.provider_aliases
+    : {};
+  const piAliases = isPlainObject(parsed.hosts?.pi?.provider_aliases)
+    ? parsed.hosts.pi.provider_aliases
+    : {};
+
+  return {
+    schemaVersion: 2,
+    mode: ZOO_MODE,
+    profile: {
+      agents: Array.isArray(profile.agents) ? profile.agents : [],
+      skills: Array.isArray(profile.skills) ? profile.skills : [],
+      hooks: Array.isArray(profile.hooks) ? profile.hooks : [],
+      tools: Array.isArray(profile.tools) ? profile.tools : [],
+      commands: Array.isArray(profile.commands) ? profile.commands : [],
+    },
+    tiers: {},
+    agents,
+    hostAliases: {
+      opencode: opencodeAliases,
+      pi: piAliases,
+    },
+    runtime,
+  };
 }
 
 export function createIsolatedRoot(options: {
@@ -74,10 +145,7 @@ export function createIsolatedRoot(options: {
   for (const dir of [agentDir, sessionDir, workDir, artifactsDir]) {
     mkdirSync(dir, { recursive: true });
   }
-  const zooEntryPath =
-    options.subagentTimeoutSeconds === undefined
-      ? join(repoRoot, "src", "pi.ts")
-      : createZooCopy(repoRoot, root, options.subagentTimeoutSeconds);
+  const zooEntryPath = join(repoRoot, "src", "pi.ts");
   const probeEntryPath = join(
     repoRoot,
     "tests",
@@ -87,6 +155,7 @@ export function createIsolatedRoot(options: {
     "extension",
     "probe-entry.ts",
   );
+  const runtimeFilePath = join(home, ".zoo", "runtime.json");
 
   writeJson(join(agentDir, "settings.json"), {
     defaultProvider: PROVIDER_ID,
@@ -122,16 +191,10 @@ export function createIsolatedRoot(options: {
     },
   });
 
-  const childModel = { provider: PROVIDER_ID, model: MODEL_ID };
-  writeJson(join(agentDir, "agents.json"), {
-    agents: {
-      lynx: childModel,
-      beaver: childModel,
-      spider: childModel,
-    },
-  });
-
-  writeJson(join(home, ".zoo", "mode.json"), { mode: ZOO_MODE });
+  writeJson(
+    runtimeFilePath,
+    buildIsolatedRuntimeState(repoRoot, options.subagentTimeoutSeconds),
+  );
 
   return {
     repoRoot,
@@ -143,54 +206,10 @@ export function createIsolatedRoot(options: {
     workDir,
     artifactsDir,
     tracePath: join(artifactsDir, "trace.jsonl"),
+    runtimeFilePath,
     zooEntryPath,
     probeEntryPath,
   };
-}
-
-const SHARED_INPUTS = [
-  "node_modules",
-  "vendor",
-  "skills",
-  "build",
-  "tools",
-] as const;
-
-function withSubagentTimeout(text: string, seconds: number): string {
-  const header = "[zoo.subagent]";
-  const start = text.indexOf(header);
-  if (start < 0) return `${text}${header}\ntimeout = ${seconds}\n`;
-  const bodyStart = text.indexOf("\n", start) + 1;
-  const nextSection = text.indexOf("\n[", bodyStart);
-  const bodyEnd = nextSection < 0 ? text.length : nextSection;
-  const body = text.slice(bodyStart, bodyEnd);
-  const replaced = /^timeout\s*=.*$/m.test(body)
-    ? body.replace(/^timeout\s*=.*$/m, `timeout = ${seconds}`)
-    : `timeout = ${seconds}\n${body}`;
-  return `${text.slice(0, bodyStart)}${replaced}${text.slice(bodyEnd)}`;
-}
-
-function createZooCopy(
-  repoRoot: string,
-  root: string,
-  subagentTimeoutSeconds: number,
-): string {
-  const zooDir = join(root, "zoo");
-  mkdirSync(zooDir, { recursive: true });
-  cpSync(join(repoRoot, "src"), join(zooDir, "src"), { recursive: true });
-  copyFileSync(join(repoRoot, "package.json"), join(zooDir, "package.json"));
-  const config = readFileSync(join(repoRoot, "config.toml"), "utf8");
-  writeFileSync(
-    join(zooDir, "config.toml"),
-    withSubagentTimeout(config, subagentTimeoutSeconds),
-  );
-  for (const input of SHARED_INPUTS) {
-    const target = join(repoRoot, input);
-    if (existsSync(target)) {
-      symlinkSync(target, join(zooDir, input), "dir");
-    }
-  }
-  return join(zooDir, "src", "pi.ts");
 }
 
 export function buildChildEnv(
@@ -209,6 +228,7 @@ export function buildChildEnv(
     PI_CODING_AGENT_DIR: isolated.agentDir,
     PI_CODING_AGENT_SESSION_DIR: isolated.sessionDir,
     ZOO_PI_DATA_DIR: isolated.agentDir,
+    ZOO_RUNTIME_FILE: isolated.runtimeFilePath,
     PI_OFFLINE: "1",
     PI_SKIP_VERSION_CHECK: "1",
     PI_TELEMETRY: "0",

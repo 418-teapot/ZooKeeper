@@ -30,158 +30,410 @@ def _opencode_json(plan: InstallPlan, home: Path) -> dict:
     return json.loads(plan.writes[path])
 
 
-def test_opencode_filters_agents_keeps_disabled_and_translates_permissions(
+def test_opencode_v2_outputs_only_opencode_json_plugins_and_agents(
     tmp_path,
 ) -> None:
-    """Emits profile agents plus disable=true agents with host permission keys."""
+    """Emits opencode.json only, plugins directory URI, disabled, and permissions."""
+    (tmp_path / "repo").mkdir()
     toml_data = {
-        "$schema": "https://opencode.ai/config.json",
-        "zoo": {"mode": {"poly": {"agents": ["dolphin"]}}},
-        "provider": {
+        "profiles": {"poly": {"agents": ["dolphin"]}},
+        "providers": {
             "P": {
-                "npm": "@ai-sdk/anthropic",
-                "options": {
-                    "baseURL": "https://api.example.com",
-                    "apiKey": "k",
-                },
-                "models": {"m": {"id": "p/m", "thinking": "high"}},
+                "protocol": "anthropic",
+                "base_url": "https://api.example.com",
+                "api_key": "k",
+                "models": {"m": {}},
             }
         },
-        "agent": {
+        "tiers": {"whale": "P/m"},
+        "agents": {
             "dolphin": {
                 "mode": "primary",
-                "model": "P/m",
-                "permission": {
-                    "subagent": "allow",
-                    "ask": "allow",
-                    "fetch": "deny",
-                    "edit": "allow",
+                "tier": "whale",
+                "color": "#66CCFF",
+                "permissions": {
+                    "deny": ["subagent", "ask", "fetch"],
+                    "skills": {"*": "deny", "wiki-query": "allow"},
+                    "rules": [
+                        {
+                            "action": "shell",
+                            "resource": "rm *",
+                            "effect": "ask",
+                        },
+                        {"action": "edit", "resource": "*", "effect": "deny"},
+                        {
+                            "action": "edit",
+                            "resource": "**/*.md",
+                            "effect": "allow",
+                        },
+                        {
+                            "action": "fetch",
+                            "resource": "https://example.com/*",
+                            "effect": "allow",
+                        },
+                    ],
                 },
             },
-            "unused": {"mode": "subagent", "model": "P/m"},
-            "explore": {"disable": True},
+            "unused": {"mode": "subagent", "tier": "whale"},
         },
-        "defaults": {"model": "P/m"},
+        "hosts": {
+            "opencode": {
+                "schema": "https://opencode.ai/config.json",
+                "disable_builtin_agents": ["explore"],
+            }
+        },
     }
     spec = _make_spec(toml_data, {}, tmp_path)
     plan = OpenCodeTarget().plan(spec)
     assert isinstance(plan, InstallPlan)
 
+    oc_path = os.path.join(
+        str(tmp_path / "home"), ".config", "opencode", "opencode.json"
+    )
+    tui_path = os.path.join(
+        str(tmp_path / "home"), ".config", "opencode", "tui.jsonc"
+    )
+    assert list(plan.writes) == [oc_path]
+    assert tui_path not in plan.writes
+    assert [c.label for c in plan.checks] == ["opencode.json 格式校验"]
+
     cfg = _opencode_json(plan, tmp_path / "home")
-    assert sorted(cfg["agent"]) == ["dolphin", "explore"]
-    assert cfg["agent"]["dolphin"]["permission"] == {
-        "task": "allow",
-        "question": "allow",
-        "webfetch": "deny",
-        "edit": "allow",
+    assert cfg["$schema"] == "https://opencode.ai/config.json"
+    assert cfg["plugins"] == [f"file://{tmp_path / 'repo'}"]
+    assert "plugin" not in cfg
+    assert sorted(cfg["agents"]) == ["dolphin", "explore"]
+    assert cfg["agents"]["explore"] == {"disabled": True}
+    assert cfg["agents"]["dolphin"] == {
+        "mode": "primary",
+        "model": "P/m",
+        "color": "#66CCFF",
+        "permissions": [
+            {"action": "subagent", "resource": "*", "effect": "deny"},
+            {"action": "question", "resource": "*", "effect": "deny"},
+            {"action": "webfetch", "resource": "*", "effect": "deny"},
+            {"action": "skill", "resource": "*", "effect": "deny"},
+            {"action": "skill", "resource": "wiki-query", "effect": "allow"},
+            {"action": "shell", "resource": "rm *", "effect": "ask"},
+            {"action": "edit", "resource": "*", "effect": "deny"},
+            {"action": "edit", "resource": "**/*.md", "effect": "allow"},
+            {
+                "action": "webfetch",
+                "resource": "https://example.com/*",
+                "effect": "allow",
+            },
+        ],
     }
-    assert cfg["provider"]["P"]["models"]["m"]["options"] == {"effort": "high"}
-    assert "thinking" not in cfg["provider"]["P"]["models"]["m"]
     assert len(plan.clean_rules) == 1
     assert plan.clean_rules[0].backup is False
 
 
-def test_opencode_thinking_openai_and_unsupported_npm(tmp_path) -> None:
-    """Translates thinking for OpenAI SDKs and warns on unsupported npm."""
+def test_opencode_v2_providers_models_cost_capabilities_and_thinking(
+    tmp_path,
+) -> None:
+    """Emits V2 provider package, settings, headers/body, and model fields."""
     toml_data = {
-        "zoo": {"mode": {"poly": {"agents": []}}},
-        "provider": {
+        "profiles": {"poly": {"agents": []}},
+        "providers": {
+            "Anth": {
+                "protocol": "anthropic",
+                "base_url": "https://anth.example.com",
+                "api_key": "k-anth",
+                "headers": {"x-prov": "{env:PROV_HDR}"},
+                "body": {"stream": True, "trace": {"id": "{env:TRACE_ID}"}},
+                "models": {
+                    "m": {
+                        "id": "anth/m-real",
+                        "name": "Anth M",
+                        "reasoning": True,
+                        "thinking": "high",
+                        "cost": {
+                            "input": 2.5,
+                            "output": 10,
+                            "cache_read": 0.25,
+                            "cache_write": 1.25,
+                        },
+                        "limit": {"context": 200000, "output": 16000},
+                        "headers": {"x-model": "{env:MOD_HDR}"},
+                        "body": {"temperature": 0.3},
+                    }
+                },
+            },
             "OAI": {
-                "npm": "@ai-sdk/openai-compatible",
-                "options": {"baseURL": "https://x", "apiKey": "k"},
+                "protocol": "openai-compatible",
                 "models": {
                     "a": {"id": "a", "thinking": "max"},
                     "b": {"id": "b", "thinking": "none"},
                 },
             },
+            "Resp": {
+                "protocol": "openai-responses",
+                "base_url": "https://r.example.com",
+                "api_key": "k-resp",
+                "models": {
+                    "c": {"id": "c", "thinking": "low"},
+                },
+            },
             "Other": {
-                "npm": "@ai-sdk/google",
-                "options": {"baseURL": "https://x", "apiKey": "k"},
+                "protocol": "google",
+                "base_url": "https://x.example.com",
+                "api_key": "k-other",
                 "models": {"g": {"id": "g", "thinking": "high"}},
             },
         },
     }
-    spec = _make_spec(toml_data, {}, tmp_path)
-    plan = OpenCodeTarget().plan(spec)
-    assert isinstance(plan, InstallPlan)
-    cfg = _opencode_json(plan, tmp_path / "home")
-    assert cfg["provider"]["OAI"]["models"]["a"]["options"] == {
-        "reasoning_effort": "max"
-    }
-    assert "options" not in cfg["provider"]["OAI"]["models"]["b"]
-    assert "options" not in cfg["provider"]["Other"]["models"]["g"]
-    assert any("不支持该翻译" in w for w in plan.warnings)
-
-
-def test_opencode_builtin_provider_rewrites_and_variants(tmp_path) -> None:
-    """Drops builtin providers, injects per-agent variants, rewrites refs."""
-    toml_data = {
-        "provider": {
-            "OpenAI": {
-                "builtin": True,
-                "opencode_id": "openai",
-                "models": {"gpt-5.5": {}},
-            },
-            "NoId": {"builtin": True, "models": {"x": {}}},
-        },
-        "agent": {
-            "beaver": {"mode": "subagent", "model": "OpenAI/gpt-5.5"},
-            "lynx": {"mode": "subagent", "model": "NoId/x"},
-        },
-        "defaults": {"model": "OpenAI/gpt-5.5", "small_model": "NoId/x"},
-        "zoo": {
-            "mode": {"poly": {"agents": ["beaver", "lynx"]}},
-            "variants": {
-                "OpenAI/gpt-5.5": "high",
-                "beaver": {"OpenAI/gpt-5.5": "low"},
-            },
-        },
-    }
-    spec = _make_spec(toml_data, {}, tmp_path)
-    plan = OpenCodeTarget().plan(spec)
-    assert isinstance(plan, InstallPlan)
-
-    cfg = _opencode_json(plan, tmp_path / "home")
-    assert "provider" not in cfg
-    assert cfg["model"] == "openai/gpt-5.5"
-    assert cfg["small_model"] == "NoId/x"
-    assert cfg["agent"]["beaver"]["model"] == "openai/gpt-5.5"
-    assert cfg["agent"]["beaver"]["variant"] == "low"
-    assert any("opencode_id" in w for w in plan.warnings)
-
-    model_json = os.path.join(
-        str(tmp_path / "home"), ".local", "state", "opencode", "model.json"
+    spec = _make_spec(
+        toml_data,
+        {"PROV_HDR": "pv", "TRACE_ID": "t1", "MOD_HDR": "mv"},
+        tmp_path,
     )
-    assert json.loads(plan.writes[model_json]) == {
-        "recent": [],
-        "favorite": [],
-        "variant": {"openai/gpt-5.5": "high"},
+    plan = OpenCodeTarget().plan(spec)
+    assert isinstance(plan, InstallPlan)
+    cfg = _opencode_json(plan, tmp_path / "home")
+
+    assert cfg["providers"]["Anth"] == {
+        "package": "@opencode/ai/providers/anthropic",
+        "settings": {
+            "baseURL": "https://anth.example.com",
+            "apiKey": "k-anth",
+        },
+        "headers": {"x-prov": "pv"},
+        "body": {"stream": True, "trace": {"id": "t1"}},
+        "models": {
+            "m": {
+                "modelID": "anth/m-real",
+                "name": "Anth M",
+                "capabilities": {
+                    "reasoning": {
+                        "supported": True,
+                        "effort": ["low", "medium", "high", "max"],
+                    }
+                },
+                "cost": {
+                    "input": 2.5,
+                    "output": 10,
+                    "cache": {"read": 0.25, "write": 1.25},
+                },
+                "limit": {"context": 200000, "output": 16000},
+                "headers": {"x-model": "mv"},
+                "body": {"temperature": 0.3},
+                "settings": {"effort": "high"},
+            }
+        },
     }
+    assert cfg["providers"]["OAI"] == {
+        "package": "@opencode/ai/providers/openai-compatible",
+        "models": {
+            "a": {
+                "modelID": "a",
+                "name": "a",
+                "settings": {"reasoningEffort": "max"},
+            },
+            "b": {
+                "modelID": "b",
+                "name": "b",
+            },
+        },
+    }
+    assert "settings" not in cfg["providers"]["OAI"]
+    assert (
+        cfg["providers"]["Resp"]["package"]
+        == "@opencode/ai/providers/openai-compatible-responses"
+    )
+    assert cfg["providers"]["Resp"]["models"]["c"]["settings"] == {
+        "reasoningEffort": "low"
+    }
+    assert "Other" not in cfg["providers"]
+    assert any("protocol" in w for w in plan.warnings)
 
 
-def test_opencode_missing_required_env_returns_plan_error(tmp_path) -> None:
-    """Missing env var referenced by active agent or defaults yields PlanError."""
+def test_opencode_v2_reasoning_capabilities_explicit_vs_omitted(
+    tmp_path,
+) -> None:
+    """Emits capabilities.reasoning only when explicitly configured."""
     toml_data = {
-        "zoo": {"mode": {"poly": {"agents": ["dolphin"]}}},
-        "agent": {"dolphin": {"mode": "primary", "model": "{env:MISSING_M}"}},
+        "profiles": {"poly": {"agents": []}},
+        "providers": {
+            "P": {
+                "protocol": "openai-compatible",
+                "models": {
+                    "on": {"id": "on", "reasoning": True},
+                    "off": {"id": "off", "reasoning": False},
+                    "omitted": {"id": "omitted"},
+                },
+            }
+        },
+    }
+    plan = OpenCodeTarget().plan(_make_spec(toml_data, {}, tmp_path))
+    assert isinstance(plan, InstallPlan)
+    models = _opencode_json(plan, tmp_path / "home")["providers"]["P"][
+        "models"
+    ]
+
+    assert models["on"]["capabilities"] == {
+        "reasoning": {
+            "supported": True,
+            "effort": ["low", "medium", "high", "max"],
+        }
+    }
+    assert models["off"]["capabilities"] == {"reasoning": {"supported": False}}
+    assert "capabilities" not in models["omitted"]
+
+
+def test_opencode_v2_skips_models_with_invalid_explicit_id(tmp_path) -> None:
+    """Omits models whose explicit id is empty or non-string from opencode.json."""
+    toml_data = {
+        "profiles": {"poly": {"agents": []}},
+        "providers": {
+            "P": {
+                "protocol": "openai-compatible",
+                "models": {
+                    "good": {"id": "p/good"},
+                    "bad_int": {"id": 123},
+                    "bad_empty": {"id": ""},
+                },
+            }
+        },
+    }
+    plan = OpenCodeTarget().plan(_make_spec(toml_data, {}, tmp_path))
+    assert isinstance(plan, InstallPlan)
+    models = _opencode_json(plan, tmp_path / "home")["providers"]["P"][
+        "models"
+    ]
+    assert list(models) == ["good"]
+    assert models["good"]["modelID"] == "p/good"
+
+
+def test_opencode_v2_builtin_provider_aliases_thinking_suffix_and_title_agent(
+    tmp_path,
+) -> None:
+    """Skips builtin providers, appends #thinking, and emits agents.title."""
+    toml_data = {
+        "providers": {
+            "OpenAI": {"kind": "builtin", "models": {"gpt-5.5": {}}},
+            "NoId": {"kind": "builtin", "models": {"x": {}}},
+        },
+        "tiers": {
+            "whale": "OpenAI/gpt-5.5#high",
+            "hippo": "OpenAI/gpt-5.5#none",
+            "ant": "NoId/x#low",
+        },
+        "agents": {
+            "beaver": {"mode": "subagent", "tier": "whale"},
+            "lynx": {"mode": "subagent", "tier": "hippo"},
+            "eagle": {
+                "mode": "subagent",
+                "tier": "whale",
+                "model": {"model": "OpenAI/gpt-5.5", "thinking": "medium"},
+            },
+        },
+        "profiles": {"poly": {"agents": ["beaver", "lynx", "eagle"]}},
+        "hosts": {
+            "opencode": {
+                "title_tier": "ant",
+                "provider_aliases": {"OpenAI": "openai"},
+            }
+        },
     }
     spec = _make_spec(toml_data, {}, tmp_path)
-    outcome = OpenCodeTarget().plan(spec)
+    plan = OpenCodeTarget().plan(spec)
+    assert isinstance(plan, InstallPlan)
+    cfg = _opencode_json(plan, tmp_path / "home")
+
+    assert "providers" not in cfg
+    assert "small_model" not in cfg
+    assert cfg["agents"]["beaver"]["model"] == "openai/gpt-5.5#high"
+    assert cfg["agents"]["lynx"]["model"] == "openai/gpt-5.5"
+    assert cfg["agents"]["eagle"]["model"] == "openai/gpt-5.5#medium"
+    assert cfg["agents"]["title"] == {"model": "NoId/x#low"}
+    assert any("provider_aliases" in w for w in plan.warnings)
+
+
+def test_opencode_v2_mcp_servers_nested_and_headers_omitted_when_empty(
+    tmp_path,
+) -> None:
+    """Emits mcp.servers with type/url and omits empty headers."""
+    toml_data = {
+        "profiles": {"poly": {"agents": []}},
+        "mcp": {
+            "gitlab": {
+                "transport": "remote",
+                "url": "{env:GITLAB_URL}",
+                "headers": {"Private-Token": "{env:GITLAB_TOKEN}"},
+            },
+            "wiki": {
+                "transport": "remote",
+                "url": "https://wiki.example.com/mcp",
+                "headers": {},
+            },
+        },
+    }
+    spec = _make_spec(
+        toml_data,
+        {"GITLAB_URL": "https://gl.example.com", "GITLAB_TOKEN": "tok-1"},
+        tmp_path,
+    )
+    plan = OpenCodeTarget().plan(spec)
+    assert isinstance(plan, InstallPlan)
+    cfg = _opencode_json(plan, tmp_path / "home")
+
+    assert cfg["mcp"] == {
+        "servers": {
+            "gitlab": {
+                "type": "remote",
+                "url": "https://gl.example.com",
+                "headers": {"Private-Token": "tok-1"},
+            },
+            "wiki": {
+                "type": "remote",
+                "url": "https://wiki.example.com/mcp",
+            },
+        }
+    }
+
+
+def test_opencode_v2_error_paths_missing_env_and_unknown_tier(
+    tmp_path,
+) -> None:
+    """Missing env or unknown tier on active agent or title_tier yields PlanError."""
+    toml_agent_env = {
+        "profiles": {"poly": {"agents": ["dolphin"]}},
+        "tiers": {"whale": "{env:MISSING_M}"},
+        "agents": {"dolphin": {"mode": "primary", "tier": "whale"}},
+    }
+    outcome = OpenCodeTarget().plan(_make_spec(toml_agent_env, {}, tmp_path))
     assert isinstance(outcome, PlanError)
     assert "MISSING_M" in outcome.reason
 
-    toml_defaults = {
-        "zoo": {"mode": {"poly": {"agents": []}}},
-        "defaults": {"model": "{env:MISSING_DEF}"},
+    toml_agent_tier = {
+        "profiles": {"poly": {"agents": ["dolphin"]}},
+        "tiers": {},
+        "agents": {"dolphin": {"mode": "primary", "tier": "ghost"}},
     }
-    spec2 = _make_spec(toml_defaults, {}, tmp_path)
-    outcome2 = OpenCodeTarget().plan(spec2)
+    outcome2 = OpenCodeTarget().plan(_make_spec(toml_agent_tier, {}, tmp_path))
     assert isinstance(outcome2, PlanError)
-    assert "MISSING_DEF" in outcome2.reason
+    assert "ghost" in outcome2.reason
+
+    toml_title_env = {
+        "profiles": {"poly": {"agents": []}},
+        "tiers": {"ant": "{env:MISSING_TITLE}"},
+        "hosts": {"opencode": {"title_tier": "ant"}},
+    }
+    outcome3 = OpenCodeTarget().plan(_make_spec(toml_title_env, {}, tmp_path))
+    assert isinstance(outcome3, PlanError)
+    assert "MISSING_TITLE" in outcome3.reason
+
+    toml_title_tier = {
+        "profiles": {"poly": {"agents": []}},
+        "tiers": {},
+        "hosts": {"opencode": {"title_tier": "missing_ant"}},
+    }
+    outcome4 = OpenCodeTarget().plan(_make_spec(toml_title_tier, {}, tmp_path))
+    assert isinstance(outcome4, PlanError)
+    assert "missing_ant" in outcome4.reason
 
 
-def test_opencode_plans_real_config_mono_and_poly(tmp_path) -> None:
-    """Real config.toml produces valid poly and mono plans."""
+def test_opencode_v2_plans_real_config_mono_and_poly(tmp_path) -> None:
+    """Real config.toml produces valid V2 poly and mono plans."""
     env_file = tmp_path / ".env"
     env_file.write_text(
         "ZOO_WHALE_MODEL=OpenAI/gpt-5.5\n"
@@ -200,9 +452,20 @@ def test_opencode_plans_real_config_mono_and_poly(tmp_path) -> None:
         assert loaded.spec is not None
         plan = OpenCodeTarget().plan(loaded.spec)
         assert isinstance(plan, InstallPlan)
+
+        oc_path = os.path.join(
+            str(tmp_path / "home"), ".config", "opencode", "opencode.json"
+        )
+        assert list(plan.writes) == [oc_path]
+
         cfg = _opencode_json(plan, tmp_path / "home")
+        assert cfg["plugins"] == [f"file://{REPO_ROOT}"]
+        assert "small_model" not in cfg
+        assert cfg["agents"]["title"] == {"model": "openai/gpt-5.5"}
+        assert cfg["agents"]["plan"] == {"disabled": True}
         active = [
-            name for name, a in cfg["agent"].items() if not a.get("disable")
+            name
+            for name, a in cfg["agents"].items()
+            if not a.get("disabled") and name != "title"
         ]
         assert len(active) == expected_active
-        assert cfg["agent"]["plan"]["disable"] is True

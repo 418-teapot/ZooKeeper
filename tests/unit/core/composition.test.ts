@@ -53,9 +53,13 @@ function scopeOf(
   return createConfigScope(zoo, raw);
 }
 
-const ZOO = { mode: { poly: { agents: [ROLE], skills: [] } } };
+const RUNTIME = {};
 
-const RAW = { agent: { [ROLE]: { mode: "primary" } } };
+const RAW = {
+  mode: "poly",
+  profile: { agents: [ROLE], skills: [] },
+  agents: { [ROLE]: { mode: "primary" } },
+};
 
 function capabilitiesOf(provision: HostCapabilities) {
   return defineExtensionService({
@@ -93,7 +97,7 @@ async function compose(
 
 describe("composition service — ready selection", () => {
   it("composes the scope's profile over the host capabilities", async () => {
-    const scope = scopeOf(ZOO, RAW);
+    const scope = scopeOf(RUNTIME, RAW);
     const assembly = await compose(
       { values: { limits: { contextWordLimit: 200, promptWordLimit: 500 } } },
       { scope, orchestrator: ROLE },
@@ -109,7 +113,7 @@ describe("composition service — ready selection", () => {
 
   it("adopts the selection it composed", async () => {
     const adopted: Selection[] = [];
-    const scope = scopeOf(ZOO, RAW);
+    const scope = scopeOf(RUNTIME, RAW);
 
     await compose(
       {
@@ -129,7 +133,7 @@ describe("composition service — closed selections", () => {
   it("instantiates nothing when the scope declares no profile", async () => {
     const runs: string[] = [];
     const adopted: Selection[] = [];
-    const scope = scopeOf({}, RAW);
+    const scope = scopeOf({}, { agents: RAW.agents });
 
     const assembly = await compose(
       { values: {}, adopt: (selection) => adopted.push(selection) },
@@ -145,7 +149,11 @@ describe("composition service — closed selections", () => {
   it("instantiates nothing when the declared role is not a primary", async () => {
     const runs: string[] = [];
     const adopted: Selection[] = [];
-    const scope = scopeOf(ZOO, { agent: { [ROLE]: { mode: "subagent" } } });
+    const scope = scopeOf(RUNTIME, {
+      mode: RAW.mode,
+      profile: RAW.profile,
+      agents: { [ROLE]: { mode: "subagent" } },
+    });
 
     const assembly = await compose(
       {
@@ -166,7 +174,7 @@ describe("composition service — closed selections", () => {
   });
 
   it("skips a unit whose needs the host cannot bind", async () => {
-    const scope = scopeOf(ZOO, RAW);
+    const scope = scopeOf(RUNTIME, RAW);
 
     const assembly = await compose(
       { values: { limits: { contextWordLimit: 200, promptWordLimit: 500 } } },
@@ -186,7 +194,7 @@ describe("composition service — closed selections", () => {
 
   it("closes the selection when the host cannot answer materialisation", async () => {
     const runs: string[] = [];
-    const scope = scopeOf(ZOO, RAW);
+    const scope = scopeOf(RUNTIME, RAW);
     const materialisation: HostMaterialisation = {
       kind: "unavailable",
       cause: "no-data",
@@ -211,7 +219,7 @@ describe("composition service — closed selections", () => {
   });
 
   it("closes the selection on an agent the host will not materialise", async () => {
-    const scope = scopeOf(ZOO, RAW);
+    const scope = scopeOf(RUNTIME, RAW);
 
     const assembly = await compose(
       {

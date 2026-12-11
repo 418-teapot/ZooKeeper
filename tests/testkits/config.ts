@@ -14,7 +14,7 @@ import { buildPlugin } from "../../src/opencode.js";
 import { REGISTRY } from "../../src/registry.js";
 import { assembleForTest } from "./compose.js";
 
-export const POLY_ZOO: Record<string, unknown> = {
+export const POLY_RUNTIME: Record<string, unknown> = {
   fetch: {
     timeout: 30,
     max_timeout: 300,
@@ -37,20 +37,19 @@ export const POLY_ZOO: Record<string, unknown> = {
     },
     decompress: { max_fill_percent: 90 },
   },
-  mode: {
-    poly: {
-      agents: ["dolphin"],
-      tools: ["compress", "decompress"],
-    },
-  },
 };
 
 export const POLY_RAW: Record<string, unknown> = {
-  agent: { dolphin: { mode: "primary" } },
+  mode: "poly",
+  profile: {
+    agents: ["dolphin"],
+    tools: ["compress", "decompress"],
+  },
+  agents: { dolphin: { mode: "primary" } },
 };
 
 export function polyHostConfig(): Record<string, any> {
-  const modes = POLY_RAW.agent as Record<string, { mode: string }>;
+  const modes = POLY_RAW.agents as Record<string, { mode: string }>;
   const agent: Record<string, any> = {};
   for (const [name, { mode }] of Object.entries(modes)) agent[name] = { mode };
   return { agent };
@@ -69,7 +68,7 @@ export function withHostConfig(
 export function makePlugin(client: unknown = {}): Promise<Record<string, any>> {
   return buildPlugin(
     { client: withHostConfig(client) },
-    POLY_ZOO,
+    POLY_RUNTIME,
     POLY_RAW,
   ) as Promise<Record<string, any>>;
 }

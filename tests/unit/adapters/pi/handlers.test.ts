@@ -42,7 +42,7 @@ import {
   MODES_RAW,
   mockApi,
   POLY_PROFILE,
-  POLY_ZOO,
+  POLY_RUNTIME,
   piScope,
   renderZooWidget,
   resetPiTestState,
@@ -77,11 +77,9 @@ function bindAgent(sessionID: string, name: string): void {
 initTheme();
 
 describe("session_tree — todo cache invalidation", () => {
-  const TODO_ZOO = {
-    ...POLY_ZOO,
-    mode: {
-      poly: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
-    },
+  const TODO_RAW = {
+    ...MODES_RAW,
+    profile: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
   };
 
   function scanCtx(sessionId: string) {
@@ -100,7 +98,7 @@ describe("session_tree — todo cache invalidation", () => {
 
   it("the todo tool registers with its pi card renderers", async () => {
     const api = mockApi();
-    await startInstance(piScope(TODO_ZOO, MODES_RAW), api as any);
+    await startInstance(piScope(POLY_RUNTIME, TODO_RAW), api as any);
     const todo = api.tools.find((tool: any) => tool.name === "todo") as any;
     assert.ok(todo, "the todo tool must register when the profile lists it");
     assert.equal(typeof todo.renderCall, "function");
@@ -110,7 +108,7 @@ describe("session_tree — todo cache invalidation", () => {
   it("the tool restores once per cache miss and session_tree forces a re-scan", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     const todo = api.tools.find((tool: any) => tool.name === "todo") as any;
@@ -145,7 +143,7 @@ describe("session_tree — todo cache invalidation", () => {
   it("is a no-op without a session id in the event context", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     await assert.doesNotReject(handlers.sessionTree());
@@ -159,7 +157,7 @@ describe("session_tree — todo cache invalidation", () => {
 
   it("piApi absent → no store owned → the handler is a no-op", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     await assert.doesNotReject(handlers.sessionTree());
@@ -172,11 +170,9 @@ describe("session_tree — todo cache invalidation", () => {
 });
 
 describe("todo view — widget cache refresh triggers", () => {
-  const TODO_ZOO = {
-    ...POLY_ZOO,
-    mode: {
-      poly: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
-    },
+  const TODO_RAW = {
+    ...MODES_RAW,
+    profile: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
   };
 
   async function flush(): Promise<void> {
@@ -199,7 +195,7 @@ describe("todo view — widget cache refresh triggers", () => {
   it("a successful todo tool_result refreshes the widget's todo cache", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     const { calls, ctx } = todoWidgetCtx("sess-todo-widget");
@@ -245,7 +241,7 @@ describe("todo view — widget cache refresh triggers", () => {
   it("ignores other tool names and error results", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     const { calls, ctx } = todoWidgetCtx("sess-todo-ignore");
@@ -293,7 +289,7 @@ describe("todo view — widget cache refresh triggers", () => {
   it("session_tree re-fetches the todo cache for the widget", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     const scans = { count: 0 };
@@ -323,7 +319,7 @@ describe("todo view — widget cache refresh triggers", () => {
   it("keeps each session's widget and todo column on that session", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     bindAgent("sess-widget-a", "dolphin");
@@ -398,7 +394,7 @@ describe("todo view — widget cache refresh triggers", () => {
 
   it("no store → the three triggers stay harmless", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     await assert.doesNotReject(handlers.sessionTree());
@@ -423,7 +419,7 @@ describe("todo view — widget cache refresh triggers", () => {
 describe("startPi — prompt injection + skill discovery", () => {
   it("poly full → default primary prompt prepended, all 11 skill dirs discovered", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = await handlers.beforeAgentStart(
@@ -470,12 +466,11 @@ describe("startPi — prompt injection + skill discovery", () => {
 
   it("profile without the orchestrator → prompt untouched; no skill paths", async () => {
     bindAgent(SESSION_ID, "ghost");
-    const zoo = {
-      mode: {
-        poly: { ...POLY_PROFILE, agents: ["mola"], skills: ["git-commit"] },
-      },
+    const raw = {
+      ...MODES_RAW,
+      profile: { ...POLY_PROFILE, agents: ["mola"], skills: ["git-commit"] },
     };
-    const handlers = await startInstance(piScope(zoo, MODES_RAW), undefined);
+    const handlers = await startInstance(piScope({}, raw), undefined);
     const result = await handlers.beforeAgentStart(
       {
         messageType: "user",
@@ -494,12 +489,13 @@ describe("startPi — prompt injection + skill discovery", () => {
 
 describe("startPi — resourcesDiscover skill filtering", () => {
   const MOLA_SKILLS_RAW = {
-    agent: {
+    ...MODES_RAW,
+    agents: {
       dolphin: { mode: "primary" },
       mola: {
         mode: "primary",
-        permission: {
-          skill: {
+        permissions: {
+          skills: {
             "*": "deny",
             "first-principles": "allow",
             grill: "allow",
@@ -512,11 +508,12 @@ describe("startPi — resourcesDiscover skill filtering", () => {
   };
 
   const DOLPHIN_SKILLS_RAW = {
-    agent: {
+    ...MODES_RAW,
+    agents: {
       dolphin: {
         mode: "primary",
-        permission: {
-          skill: {
+        permissions: {
+          skills: {
             "beaver-*": "deny",
             "kiwi-*": "deny",
             "mola-*": "deny",
@@ -528,7 +525,7 @@ describe("startPi — resourcesDiscover skill filtering", () => {
 
   it("primary mola → only his allowed skills are contributed", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MOLA_SKILLS_RAW),
+      piScope(POLY_RUNTIME, MOLA_SKILLS_RAW),
       undefined,
     );
     bindAgent(SESSION_ID, "mola");
@@ -544,7 +541,7 @@ describe("startPi — resourcesDiscover skill filtering", () => {
 
   it("primary dolphin → his denied globs are excluded, the rest stay", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, DOLPHIN_SKILLS_RAW),
+      piScope(POLY_RUNTIME, DOLPHIN_SKILLS_RAW),
       undefined,
     );
     const resources = await handlers.resourcesDiscover(undefined, SESSION_CTX);
@@ -561,7 +558,7 @@ describe("startPi — resourcesDiscover skill filtering", () => {
   it("no skill rules for the seeded primary → full profile list unfiltered", async () => {
     bindAgent(SESSION_ID, "ghost");
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const resources = await handlers.resourcesDiscover(undefined, SESSION_CTX);
@@ -571,7 +568,7 @@ describe("startPi — resourcesDiscover skill filtering", () => {
 
   it("primary without a skill rules entry → unfiltered (machinery-off)", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const resources = await handlers.resourcesDiscover(undefined, SESSION_CTX);
@@ -583,7 +580,7 @@ describe("startPi — resourcesDiscover skill filtering", () => {
 describe("startPi — identity-dispatch prompt injection", () => {
   it("default primary prompt is prepended", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
 
@@ -609,7 +606,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
       "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
 
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
 
@@ -627,7 +624,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
 
   it("a session bound to the other primary gets that prompt", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     bindAgent(SESSION_ID, "mola");
@@ -649,7 +646,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
 
   it("a sub-session runtime injects its fixed agent's prompt", async () => {
     const { publication: handlers } = await startPiRuntime(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
       undefined,
       piProcess,
@@ -665,7 +662,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
 
   it("a sub-session runtime injects a non-orchestrator agent's prompt", async () => {
     const { publication: handlers } = await startPiRuntime(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
       undefined,
       piProcess,
@@ -687,20 +684,18 @@ describe("startPi — identity-dispatch prompt injection", () => {
 
   it("invalid profile → zero injection; resolveAgent stays unresolved", async () => {
     bindAgent(SESSION_ID, "ghost");
-    const zoo = {
-      mode: {
-        poly: {
-          agents: ["beaver"],
-          skills: [],
-          hooks: ["direct-work-nudge"],
-          tools: [],
-          commands: [],
-        },
+    const raw = {
+      mode: "poly",
+      profile: {
+        agents: ["beaver"],
+        skills: [],
+        hooks: ["direct-work-nudge"],
+        tools: [],
+        commands: [],
       },
+      agents: { beaver: { mode: "subagent" } },
     };
-    const scope = piScope(zoo, {
-      agent: { beaver: { mode: "subagent" } },
-    });
+    const scope = piScope({}, raw);
     const { composed } = await composePi(scope);
     assert.deepEqual(scope.snapshot.agentModes, { beaver: "subagent" });
     assert.deepEqual(composed.agents, []);
@@ -710,12 +705,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
       primaries: [],
     });
 
-    const handlers = await startInstance(
-      piScope(zoo, {
-        agent: { beaver: { mode: "subagent" } },
-      }),
-      undefined,
-    );
+    const handlers = await startInstance(piScope({}, raw), undefined);
     const promptResult = await handlers.beforeAgentStart(
       {
         messageType: "user",
@@ -743,7 +733,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
 describe("startPi — compose-driven tool_result", () => {
   it("json-error-nudge in hooks → JSON reminder appended to error output", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = await handlers.toolResult(
@@ -764,16 +754,14 @@ describe("startPi — compose-driven tool_result", () => {
   });
 
   it("hooks without json-error-nudge → tool_result adds no JSON reminder", async () => {
-    const zoo = {
-      ...POLY_ZOO,
-      mode: {
-        poly: {
-          ...POLY_PROFILE,
-          hooks: POLY_PROFILE.hooks.filter((h) => h !== "json-error-nudge"),
-        },
+    const raw = {
+      ...MODES_RAW,
+      profile: {
+        ...POLY_PROFILE,
+        hooks: POLY_PROFILE.hooks.filter((h) => h !== "json-error-nudge"),
       },
     };
-    const handlers = await startInstance(piScope(zoo, MODES_RAW), undefined);
+    const handlers = await startInstance(piScope(POLY_RUNTIME, raw), undefined);
     const result = await handlers.toolResult(
       {
         type: "tool_result",
@@ -789,7 +777,7 @@ describe("startPi — compose-driven tool_result", () => {
 
   it("direct-work-nudge in hooks + primary agent → edit nudge appended", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = await handlers.toolResult(
@@ -810,11 +798,11 @@ describe("startPi — compose-driven tool_result", () => {
   });
 
   it("profile without a primary agent → direct-work nudge skipped", async () => {
-    const zoo = {
-      ...POLY_ZOO,
-      mode: { poly: { ...POLY_PROFILE, agents: ["mola"] } },
+    const raw = {
+      ...MODES_RAW,
+      profile: { ...POLY_PROFILE, agents: ["mola"] },
     };
-    const handlers = await startInstance(piScope(zoo, MODES_RAW), undefined);
+    const handlers = await startInstance(piScope(POLY_RUNTIME, raw), undefined);
     const result = await handlers.toolResult(
       {
         type: "tool_result",
@@ -830,7 +818,7 @@ describe("startPi — compose-driven tool_result", () => {
 
   it("subagent tool_result → post-subagent nudge fires on the canonical name", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = await handlers.toolResult(
@@ -852,7 +840,7 @@ describe("startPi — compose-driven tool_result", () => {
 
   it("subagent tool_result with JSON error prose → no JSON reminder", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = await handlers.toolResult(
@@ -874,16 +862,14 @@ describe("startPi — compose-driven tool_result", () => {
   });
 
   it("hooks without direct-work-nudge → no delegation nudge even for a primary", async () => {
-    const zoo = {
-      ...POLY_ZOO,
-      mode: {
-        poly: {
-          ...POLY_PROFILE,
-          hooks: POLY_PROFILE.hooks.filter((h) => h !== "direct-work-nudge"),
-        },
+    const raw = {
+      ...MODES_RAW,
+      profile: {
+        ...POLY_PROFILE,
+        hooks: POLY_PROFILE.hooks.filter((h) => h !== "direct-work-nudge"),
       },
     };
-    const handlers = await startInstance(piScope(zoo, MODES_RAW), undefined);
+    const handlers = await startInstance(piScope(POLY_RUNTIME, raw), undefined);
     const result = await handlers.toolResult(
       {
         type: "tool_result",
@@ -901,7 +887,7 @@ describe("startPi — compose-driven tool_result", () => {
 describe("subagent child session must not get the direct-work nudge", () => {
   it("edit in a beaver child session is untouched; the root session still nudges", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     piProcess.runs.start({
@@ -952,7 +938,7 @@ describe("subagent child session must not get the direct-work nudge", () => {
 describe("startPi — compose-driven context handler", () => {
   it("returns the native pi messages, possibly modified by pruning", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = (await handlers.contextHandler(
@@ -969,7 +955,7 @@ describe("startPi — compose-driven context handler", () => {
 
   it("returns an empty replacement for an empty message array", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     const result = (await handlers.contextHandler(
@@ -997,24 +983,22 @@ describe("startPi — tool_call delegation gate", () => {
   }
 
   it("registers the gate handler only when the profile composes judges", async () => {
-    const gated = await startInstance(piScope(POLY_ZOO, MODES_RAW), undefined);
+    const gated = await startInstance(
+      piScope(POLY_RUNTIME, MODES_RAW),
+      undefined,
+    );
     assert.equal(gated.hasGateHandlers, true);
 
     const ungated = await startInstance(
-      piScope(
-        {
-          ...POLY_ZOO,
-          mode: {
-            poly: {
-              ...POLY_PROFILE,
-              hooks: POLY_PROFILE.hooks.filter(
-                (h) => h !== "subagent-delegation" && h !== "subagent-prompt",
-              ),
-            },
-          },
+      piScope(POLY_RUNTIME, {
+        ...MODES_RAW,
+        profile: {
+          ...POLY_PROFILE,
+          hooks: POLY_PROFILE.hooks.filter(
+            (h) => h !== "subagent-delegation" && h !== "subagent-prompt",
+          ),
         },
-        MODES_RAW,
-      ),
+      }),
       undefined,
     );
     assert.equal(ungated.hasGateHandlers, false);
@@ -1026,7 +1010,7 @@ describe("startPi — tool_call delegation gate", () => {
 
   it("blocks a refused delegation and passes the rest through", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     bindAgent(SESSION_ID, "beaver");
@@ -1058,10 +1042,10 @@ describe("startPi — tool_call delegation gate", () => {
   it("refuses an unselected subagent and a primary target", async () => {
     const agents = POLY_PROFILE.agents.filter((name) => name !== "lynx");
     const handlers = await startInstance(
-      piScope(
-        { ...POLY_ZOO, mode: { poly: { ...POLY_PROFILE, agents } } },
-        MODES_RAW,
-      ),
+      piScope(POLY_RUNTIME, {
+        ...MODES_RAW,
+        profile: { ...POLY_PROFILE, agents },
+      }),
       undefined,
     );
     bindAgent(SESSION_ID, "beaver");
@@ -1088,11 +1072,9 @@ describe("startPi — tool_call delegation gate", () => {
 });
 
 describe("lifecycle scope", () => {
-  const TODO_ZOO = {
-    ...POLY_ZOO,
-    mode: {
-      poly: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
-    },
+  const TODO_RAW = {
+    ...MODES_RAW,
+    profile: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
   };
 
   function lifecycleCtx(sessionId: string) {
@@ -1118,7 +1100,7 @@ describe("lifecycle scope", () => {
   it("ensures the session from the first turn without a session_start", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     const { state, ctx } = lifecycleCtx("sess-first-turn");
@@ -1135,7 +1117,7 @@ describe("lifecycle scope", () => {
   it("re-registers on a repeated start without stacking a listener", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     const { state, ctx } = lifecycleCtx("sess-reregister");
@@ -1150,7 +1132,7 @@ describe("lifecycle scope", () => {
 
   it("repaints the fleet for each restored run through the run-change feed", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
     );
     const delegation = (id: string, timestamp: number): PiHistoryEntry[] => [
@@ -1254,7 +1236,7 @@ describe("lifecycle scope", () => {
   it("creates and registers nothing without a session id", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     const state = { widgets: 0, binds: 0 };
@@ -1282,7 +1264,7 @@ describe("lifecycle scope", () => {
   it("session_shutdown releases the session resources and stops further writes", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     const { state, ctx } = lifecycleCtx("sess-shutdown");
@@ -1310,7 +1292,7 @@ describe("lifecycle scope", () => {
   it("a tool execution bridge admits the call for the event's session", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     assert.ok(handlers, "handlers are wired");
@@ -1337,7 +1319,7 @@ describe("lifecycle scope", () => {
 
   it("publishes the tool event's context before ensuring the session", async () => {
     const api = mockApi();
-    await startInstance(piScope(TODO_ZOO, MODES_RAW), api as any);
+    await startInstance(piScope(POLY_RUNTIME, TODO_RAW), api as any);
     const todo = api.tools.find((tool: any) => tool.name === "todo") as any;
     const ctx = {
       sessionManager: {
@@ -1383,7 +1365,7 @@ describe("lifecycle scope", () => {
   it("restores two interleaved sessions' plans from their own transcripts", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     const todo = api.tools.find((tool: any) => tool.name === "todo") as any;
@@ -1446,7 +1428,7 @@ describe("lifecycle scope", () => {
   it("a stopped session's todo state is not resurrected by a late tool call", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(TODO_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, TODO_RAW),
       api as any,
     );
     const todo = api.tools.find((tool: any) => tool.name === "todo") as any;
@@ -1484,7 +1466,7 @@ describe("lifecycle scope", () => {
   it("a command execution bridge admits the call for the event's session", async () => {
     const api = mockApi();
     const dir = makeTmpDir("zoo-pi-command-bridge");
-    await startInstance(piScope(POLY_ZOO, MODES_RAW), api as any, {
+    await startInstance(piScope(POLY_RUNTIME, MODES_RAW), api as any, {
       directory: dir,
     });
     const go = api.commands.find((command) => command.name === "go");

@@ -48,7 +48,7 @@ function validateFetchArgs(
   return { url, ...(timeout !== undefined ? { timeout } : {}) };
 }
 
-/** Builds the fetch tool from host converters and `[zoo.fetch]` limits. */
+/** Builds the fetch tool from host converters and `[runtime.fetch]` limits. */
 export function createFetchTool(
   converter: HtmlConverter,
   truncate: TruncateHeadFn,

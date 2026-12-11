@@ -4,21 +4,29 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import { piProcessState } from "../../src/adapters/pi/process.js";
 import { JSON_ERROR_REMINDER_MARKER } from "../../src/core/prompts.js";
 import { zookeeperPi } from "../../src/pi.js";
-import { withModeFile } from "../testkits/mode-file.js";
+import { _getBufferForTesting } from "../../src/utils/logger.js";
 import {
   joinedText,
   mockApi,
   resetPiTestState,
   SESSION_CTX,
 } from "../testkits/pi-wiring.js";
+import {
+  buildRuntimeStateFromToml,
+  withMissingRuntimeFile,
+  withRuntimeFile,
+} from "../testkits/runtime-file.js";
 
 afterEach(resetPiTestState);
 
 initTheme();
 
+const POLY_STATE = buildRuntimeStateFromToml("poly");
+const MONO_STATE = buildRuntimeStateFromToml("mono");
+
 describe("zookeeperPi — thin entry wiring", () => {
-  it("registers the resident event handlers against the real config.toml (poly full)", async () => {
-    await withModeFile(JSON.stringify({ mode: "poly" }), async () => {
+  it("registers the resident event handlers against runtime.json (poly full)", async () => {
+    await withRuntimeFile(POLY_STATE, async () => {
       const api = mockApi();
       await zookeeperPi(api as any);
       assert.equal(typeof api.handlers.session_start, "function");
@@ -108,11 +116,55 @@ describe("zookeeperPi — thin entry wiring", () => {
       assert.equal(messageEnd?.message?.content[0]?.text, "hello");
     });
   });
+  it("fails closed when runtime.json is missing or invalid", async () => {
+    await withMissingRuntimeFile(async () => {
+      const api = mockApi();
+      await zookeeperPi(api as any);
+      assert.equal(api.tools.length, 0);
+      assert.equal(api.commands.length, 0);
+      assert.equal(typeof api.handlers.session_start, "function");
+    });
+  });
+
+  it("initializes pi logger before loadConfig when runtime.json is missing or invalid", async () => {
+    const stderrChunks: string[] = [];
+    const origWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+
+    try {
+      await withMissingRuntimeFile(async () => {
+        await zookeeperPi(mockApi() as any);
+      });
+      await withRuntimeFile("{not-json", async () => {
+        await zookeeperPi(mockApi() as any);
+      });
+    } finally {
+      process.stderr.write = origWrite;
+    }
+
+    assert.equal(
+      stderrChunks.some((line) =>
+        line.includes("logger used before initLogger"),
+      ),
+      false,
+      `unexpected stderr warning: ${stderrChunks.join("")}`,
+    );
+    const invalidEvents = _getBufferForTesting().filter(
+      (entry) => entry.event === "runtime_file_invalid",
+    );
+    assert.equal(invalidEvents.length, 2);
+    for (const entry of invalidEvents) {
+      assert.equal(entry.host, "pi");
+    }
+  });
 });
 
 describe("zookeeperPi — configuration generations", () => {
   it("keeps the session identities and the run records across a reload", async () => {
-    await withModeFile(JSON.stringify({ mode: "mono" }), async () => {
+    await withRuntimeFile(MONO_STATE, async () => {
       await zookeeperPi(mockApi() as any);
     });
     const process = piProcessState();
@@ -124,7 +176,7 @@ describe("zookeeperPi — configuration generations", () => {
       startedAt: 100,
     });
 
-    await withModeFile(JSON.stringify({ mode: "poly" }), async () => {
+    await withRuntimeFile(POLY_STATE, async () => {
       const api = mockApi();
       await zookeeperPi(api as any);
 
@@ -157,7 +209,7 @@ describe("zookeeperPi — configuration generations", () => {
   });
 
   it("parses a new generation on reload", async () => {
-    await withModeFile(JSON.stringify({ mode: "mono" }), async () => {
+    await withRuntimeFile(MONO_STATE, async () => {
       const api = mockApi();
       await zookeeperPi(api as any);
       assert.equal(
@@ -177,7 +229,7 @@ describe("zookeeperPi — configuration generations", () => {
       );
     });
 
-    await withModeFile(JSON.stringify({ mode: "poly" }), async () => {
+    await withRuntimeFile(POLY_STATE, async () => {
       const api = mockApi();
       await zookeeperPi(api as any);
       assert.equal(

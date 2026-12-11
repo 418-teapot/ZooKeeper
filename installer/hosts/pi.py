@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 from typing import Any
@@ -14,46 +15,46 @@ from installer.plan import (
     json_file_check,
 )
 from installer.spec import (
+    AgentSpec,
     InstallSpec,
     ProviderSpec,
+    resolve_model_target,
     split_model_ref,
 )
 
 _PI_RESERVED_KEYS = ("extensions", "defaultProvider", "defaultModel")
 
-
-def _npm_to_api_type(npm: str) -> str | None:
-    lower = npm.lower()
-    if "anthropic" in lower:
-        return "anthropic-messages"
-    if "openai" in lower:
-        return "openai-completions"
-    return None
+_PROTOCOL_TO_API = {
+    "anthropic": "anthropic-messages",
+    "openai-compatible": "openai-completions",
+    "openai-responses": "openai-responses",
+}
 
 
 def _convert_provider(
     prov: ProviderSpec,
     warnings: list[str],
 ) -> dict[str, Any] | None:
-    if prov.builtin:
+    if prov.kind == "builtin":
         return None
-    if prov.npm is None:
-        warnings.append(f"provider.{prov.name} 缺少 npm 字段，跳过")
+    if prov.protocol is None:
+        warnings.append(f"providers.{prov.name} 缺少 protocol 字段，跳过")
         return None
-    api_type = _npm_to_api_type(prov.npm)
+    api_type = _PROTOCOL_TO_API.get(prov.protocol)
     if api_type is None:
         warnings.append(
-            f"provider.{prov.name} 的 npm 类型无法识别 ('{prov.npm}')，跳过"
+            f"providers.{prov.name} 的 protocol 类型无法识别"
+            f" ('{prov.protocol}')，跳过"
         )
         return None
 
-    base_url = prov.options.get("baseURL")
+    base_url = prov.base_url
     if not isinstance(base_url, str) or not base_url:
-        warnings.append(f"provider.{prov.name} 的 baseURL 缺失或无效，跳过")
+        warnings.append(f"providers.{prov.name} 的 base_url 缺失或无效，跳过")
         return None
-    api_key = prov.options.get("apiKey")
+    api_key = prov.api_key
     if not isinstance(api_key, str) or not api_key:
-        warnings.append(f"provider.{prov.name} 的 apiKey 缺失或无效，跳过")
+        warnings.append(f"providers.{prov.name} 的 api_key 缺失或无效，跳过")
         return None
 
     if api_type == "anthropic-messages":
@@ -61,13 +62,22 @@ def _convert_provider(
         if base_url.endswith("/v1"):
             base_url = base_url[:-3]
 
-    headers = prov.options.get("headers")
-    headers_map = headers if isinstance(headers, dict) else {}
+    if prov.body:
+        warnings.append(
+            f"providers.{prov.name} 设置了自定义 body，pi 宿主不支持该字段，已忽略"
+        )
 
     models_list: list[dict[str, Any]] = []
     for model in prov.models.values():
+        if model.registry_id is None:
+            continue
+        if model.body:
+            warnings.append(
+                f"providers.{prov.name}.models.{model.key}"
+                " 设置了自定义 body，pi 宿主不支持该字段，已忽略"
+            )
         entry: dict[str, Any] = {
-            "id": model.registry_id if model.registry_id else model.key,
+            "id": model.registry_id,
             "name": model.name,
         }
         if model.reasoning:
@@ -83,6 +93,8 @@ def _convert_provider(
                 "cacheRead": model.cost.cache_read,
                 "cacheWrite": model.cost.cache_write,
             }
+        if model.headers:
+            entry["headers"] = copy.deepcopy(model.headers)
         if model.thinking is not None:
             entry["compat"] = {"forceAdaptiveThinking": True}
         models_list.append(entry)
@@ -91,7 +103,7 @@ def _convert_provider(
         "baseUrl": base_url,
         "api": api_type,
         "apiKey": api_key,
-        "headers": headers_map,
+        "headers": copy.deepcopy(prov.headers),
         "models": models_list,
     }
 
@@ -110,6 +122,24 @@ def _build_models(
     return pi_providers
 
 
+def _translate_retry(raw_retry: dict[str, Any]) -> dict[str, Any]:
+    translated: dict[str, Any] = {}
+    for key, value in raw_retry.items():
+        if key == "max_retries":
+            translated["maxRetries"] = value
+        else:
+            translated[key] = copy.deepcopy(value)
+    return translated
+
+
+def _find_default_primary_agent(spec: InstallSpec) -> AgentSpec | None:
+    for agent_name in spec.profile.agents:
+        agent = spec.agents.get(agent_name)
+        if agent is not None and agent.mode == "primary":
+            return agent
+    return None
+
+
 def _build_settings(
     spec: InstallSpec,
     pi_provider_names: set[str],
@@ -118,32 +148,58 @@ def _build_settings(
     extension_path = os.path.join(spec.project_dir, "src", "pi.ts")
     settings: dict[str, Any] = {"extensions": [extension_path]}
 
-    if isinstance(spec.pi_section, dict):
-        for reserved in _PI_RESERVED_KEYS:
-            if reserved in spec.pi_section:
-                warnings.append(f"pi.{reserved} 由安装器管理，配置值被忽略")
-        settings.update(
-            {
-                key: value
-                for key, value in spec.pi_section.items()
-                if key not in _PI_RESERVED_KEYS
-            }
+    pi_host = spec.hosts.pi
+    if pi_host.invalid_section is not None:
+        warnings.append(
+            f"hosts.pi 节值 {pi_host.invalid_section!r} 无效（需为表），跳过"
         )
-    elif spec.pi_section is not None:
-        warnings.append(f"pi 节值 {spec.pi_section!r} 无效（需为表），跳过")
+    elif pi_host.configured:
+        for reserved in _PI_RESERVED_KEYS:
+            if reserved in pi_host.extra:
+                warnings.append(
+                    f"hosts.pi.{reserved} 由安装器管理，配置值被忽略"
+                )
+        if pi_host.default_thinking_level is not None:
+            settings["defaultThinkingLevel"] = pi_host.default_thinking_level
+        if pi_host.retry is not None:
+            settings["retry"] = _translate_retry(pi_host.retry)
+        for key, value in pi_host.extra.items():
+            if key not in _PI_RESERVED_KEYS:
+                settings[key] = copy.deepcopy(value)
 
-    resolved = spec.defaults.model_resolved if spec.defaults else None
+    primary_agent = _find_default_primary_agent(spec)
+    if primary_agent is None:
+        warnings.append(
+            "当前激活 profile 缺少 mode = 'primary' 的默认主代理，"
+            "跳过 defaultProvider/defaultModel"
+        )
+        return settings
+
+    resolved, _missing, _thinking, unknown_tier = resolve_model_target(
+        model_raw=primary_agent.model_raw,
+        model_resolved=primary_agent.model_resolved,
+        model_missing_vars=primary_agent.model_missing_vars,
+        thinking=primary_agent.thinking,
+        tier_name=primary_agent.tier,
+        tiers=spec.tiers,
+    )
+    if unknown_tier is not None:
+        warnings.append(
+            f"默认主代理 agents.{primary_agent.name} 的 tier '{unknown_tier}'"
+            " 未在 [tiers] 中定义，跳过 defaultProvider/defaultModel"
+        )
+        return settings
     if resolved is None:
         warnings.append(
-            "defaults.model 缺失、不是字符串、解析后为空"
-            "或引用的环境变量未设置，跳过 defaultProvider/defaultModel"
+            f"默认主代理 agents.{primary_agent.name} 的模型缺失、"
+            "解析后为空或引用的环境变量未设置，跳过 defaultProvider/defaultModel"
         )
         return settings
 
     parts = split_model_ref(resolved)
     if parts is None:
         warnings.append(
-            f"defaults.model 值 '{resolved}' 无效"
+            f"默认主代理 agents.{primary_agent.name} 的模型值 '{resolved}' 无效"
             "（空或缺少 '/' 分隔），跳过 defaultProvider/defaultModel"
         )
         return settings
@@ -167,14 +223,15 @@ def _build_settings(
             return settings
         model_id = model_spec.registry_id
 
-    if prov_spec is not None and prov_spec.builtin:
-        if not prov_spec.pi_id:
-            warnings.append(
-                f"默认模型 provider '{provider}' 是内置 provider"
-                "但缺少 pi_id 字段，跳过 defaultProvider/defaultModel"
-            )
-            return settings
-        provider = prov_spec.pi_id
+    if provider in pi_host.provider_aliases:
+        provider = pi_host.provider_aliases[provider]
+    elif prov_spec is not None and prov_spec.kind == "builtin":
+        warnings.append(
+            f"默认模型 provider '{provider}' 是内置 provider"
+            " 但缺少 hosts.pi.provider_aliases 映射，"
+            "跳过 defaultProvider/defaultModel"
+        )
+        return settings
     elif provider not in pi_provider_names:
         warnings.append(
             f"默认模型 provider '{provider}' 不在本次生成的 pi providers 中"
@@ -184,72 +241,6 @@ def _build_settings(
     settings["defaultProvider"] = provider
     settings["defaultModel"] = model_id
     return settings
-
-
-def _build_agents(
-    spec: InstallSpec,
-    warnings: list[str],
-) -> dict[str, dict[str, str]]:
-    resolved_agents: dict[str, dict[str, str]] = {}
-    for agent in spec.agents.values():
-        if agent.model_raw is None:
-            continue
-        if agent.model_resolved is None:
-            warnings.append(
-                f"agent.{agent.name} 的 model 缺失或解析后为空，跳过"
-            )
-            continue
-        parts = split_model_ref(agent.model_resolved)
-        if parts is None:
-            warnings.append(
-                f"agent.{agent.name} 的 model 值 '{agent.model_resolved}' 无效"
-                "（空或缺少 '/' 分隔），跳过"
-            )
-            continue
-        provider, model_key = parts
-        prov_spec = spec.providers.get(provider)
-        if prov_spec is None:
-            warnings.append(
-                f"agent.{agent.name} 的 provider '{provider}' 不在 [provider] 中"
-                f"（来自 model 值 '{agent.model_resolved}'），跳过"
-            )
-            continue
-        if not prov_spec.models:
-            warnings.append(
-                f"agent.{agent.name} 的 provider '{provider}' 没有 models 表"
-                f"（来自 model 值 '{agent.model_resolved}'），跳过"
-            )
-            continue
-        model_spec = prov_spec.models.get(model_key)
-        if model_spec is None:
-            warnings.append(
-                f"agent.{agent.name} 的模型 key '{model_key}' 不在 provider"
-                f" '{provider}' 的 models 下（来自 model 值"
-                f" '{agent.model_resolved}'），跳过"
-            )
-            continue
-        if model_spec.registry_id is None:
-            warnings.append(
-                f"agent.{agent.name} 的模型 '{provider}/{model_key}'"
-                " id 字段不是字符串，跳过"
-            )
-            continue
-
-        resolved_provider = provider
-        if prov_spec.builtin:
-            if not prov_spec.pi_id:
-                warnings.append(
-                    f"agent.{agent.name} 的 provider '{provider}' 是内置"
-                    " provider 但缺少 pi_id 字段，跳过"
-                )
-                continue
-            resolved_provider = prov_spec.pi_id
-
-        resolved_agents[agent.name] = {
-            "provider": resolved_provider,
-            "model": model_spec.registry_id,
-        }
-    return resolved_agents
 
 
 class PiTarget:
@@ -267,17 +258,14 @@ class PiTarget:
         warnings: list[str] = []
         pi_providers = _build_models(spec, warnings)
         pi_settings = _build_settings(spec, set(pi_providers), warnings)
-        pi_agents = _build_agents(spec, warnings)
 
         pi_dir = os.path.join(spec.home_dir, ".pi", "agent")
         settings_path = os.path.join(pi_dir, "settings.json")
         models_path = os.path.join(pi_dir, "models.json")
-        agents_path = os.path.join(pi_dir, "agents.json")
 
         writes = {
             settings_path: format_json(pi_settings),
             models_path: format_json({"providers": pi_providers}),
-            agents_path: format_json({"agents": pi_agents}),
         }
         return InstallPlan(
             host=self.name,
@@ -285,12 +273,9 @@ class PiTarget:
             checks=(
                 json_file_check(settings_path, "settings.json"),
                 json_file_check(models_path, "models.json"),
-                json_file_check(agents_path, "agents.json"),
             ),
             notices=("Pi 扩展: src/pi.ts",),
             warnings=tuple(warnings),
             tips=(f"{bold('验证:')}  pi --list-models",),
-            written_summary=(
-                f"配置已写入: {settings_path}, {models_path}, {agents_path}",
-            ),
+            written_summary=(f"配置已写入: {settings_path}, {models_path}",),
         )

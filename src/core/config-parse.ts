@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { initLogger, log } from "../utils/logger.js";
 import type {
   AgentColorMap,
@@ -43,16 +40,16 @@ type RemovedKey = { key: string; from: string; to: string };
 const REMOVED_CONTEXT_KEYS: readonly RemovedKey[] = [
   {
     key: "protected_messages",
-    from: "[zoo.context].protected_messages",
-    to: "[zoo.context].active_messages",
+    from: "[runtime.context].protected_messages",
+    to: "[runtime.context].active_messages",
   },
 ];
 
 const REMOVED_COMPRESS_KEYS: readonly RemovedKey[] = [
   {
     key: "protected_tokens",
-    from: "[zoo.context.compress].protected_tokens",
-    to: "[zoo.context].active_tokens",
+    from: "[runtime.context.compress].protected_tokens",
+    to: "[runtime.context].active_tokens",
   },
 ];
 
@@ -68,54 +65,6 @@ function warnRemovedKeys(table: unknown, removed: readonly RemovedKey[]): void {
       to: entry.to,
     });
   }
-}
-
-function resolveModeFilePath(): string {
-  const override = process.env.ZOO_MODE_FILE;
-  if (override) return override;
-  return join(homedir(), ".zoo", "mode.json");
-}
-
-function warnModeFileInvalid(
-  reason: string,
-  extra?: Record<string, unknown>,
-): void {
-  log.warn({
-    hook: "config",
-    event: "mode_file_invalid",
-    path: resolveModeFilePath(),
-    reason,
-    ...extra,
-  });
-}
-
-function readModeFile(): string | null {
-  let text: string;
-  try {
-    text = readFileSync(resolveModeFilePath(), "utf-8");
-  } catch {
-    warnModeFileInvalid("unreadable");
-    return null;
-  }
-
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    warnModeFileInvalid("malformed");
-    return null;
-  }
-  if (!isRecord(data)) {
-    warnModeFileInvalid("not-object");
-    return null;
-  }
-
-  const modeName = data.mode;
-  if (typeof modeName !== "string" || modeName.length === 0) {
-    warnModeFileInvalid("mode-not-string");
-    return null;
-  }
-  return modeName;
 }
 
 const isNonNegativeNumber = (v: unknown): boolean =>
@@ -181,10 +130,10 @@ function parseSection<T>(
 
 /** Reads validation word limits; a bad section yields no limits. */
 export function parseLimits(
-  zooConfig: any,
+  runtimeConfig: any,
   onInvalid?: (key: string, value: unknown) => void,
 ): ValidationLimits {
-  const v = zooConfig.validation as unknown;
+  const v = runtimeConfig?.validation as unknown;
   if (v == null) {
     return { contextWordLimit: undefined, promptWordLimit: undefined };
   }
@@ -216,9 +165,9 @@ export function parseLimits(
 }
 
 /** Reads the ask section; a missing or invalid section yields undefined. */
-export function parseAskConfig(zooConfig: any): AskConfig | undefined {
+export function parseAskConfig(runtimeConfig: any): AskConfig | undefined {
   return parseSection(
-    zooConfig.ask,
+    runtimeConfig?.ask,
     "ask",
     (t) => [["timeout", t.timeout, isOptionalPositiveNumber]],
     (t) => ({ timeoutSeconds: t.timeout as number | undefined }),
@@ -240,10 +189,10 @@ const isOptionalSubagentTimeout = (v: unknown): boolean =>
  * Reads the subagent section; a missing or invalid section yields undefined.
  */
 export function parseSubagentConfig(
-  zooConfig: any,
+  runtimeConfig: any,
 ): SubagentConfig | undefined {
   return parseSection(
-    zooConfig.subagent,
+    runtimeConfig?.subagent,
     "subagent",
     (t) => [["timeout", t.timeout, isOptionalSubagentTimeout]],
     (t) => ({ timeoutSeconds: t.timeout as number | undefined }),
@@ -268,26 +217,26 @@ function parseMaxWakesSection(
  * Reads the continuation section; absent or invalid yields undefined.
  */
 export function parseContinuationConfig(
-  zooConfig: any,
+  runtimeConfig: any,
 ): ContinuationConfig | undefined {
-  return parseMaxWakesSection(zooConfig.continuation, "continuation");
+  return parseMaxWakesSection(runtimeConfig?.continuation, "continuation");
 }
 
 /**
  * Reads the autodebug section; absent or invalid yields undefined.
  */
 export function parseAutoDebugConfig(
-  zooConfig: any,
+  runtimeConfig: any,
 ): AutoDebugConfig | undefined {
-  return parseMaxWakesSection(zooConfig.autodebug, "autodebug");
+  return parseMaxWakesSection(runtimeConfig?.autodebug, "autodebug");
 }
 
 const BYTES_PER_MB = 1024 * 1024;
 
 /** Reads the fetch section; absent or invalid yields undefined. */
-export function parseFetchConfig(zooConfig: any): FetchConfig | undefined {
+export function parseFetchConfig(runtimeConfig: any): FetchConfig | undefined {
   return parseSection(
-    zooConfig.fetch,
+    runtimeConfig?.fetch,
     "fetch",
     (t) => [
       [
@@ -346,42 +295,33 @@ function parseProfileEntry(name: string, profile: unknown): ModeProfile | null {
   };
 }
 
-/**
- * Picks the active mode profile; several modes resolve through the mode file.
- */
-export function parseModeProfile(zooConfig: any): ModeProfile | null {
-  const mode = zooConfig.mode as unknown;
-  if (mode == null) return null;
-  if (!isRecord(mode)) {
+/** Reads the active mode and profile directly from the runtime state object. */
+export function parseModeProfile(rawConfig: any): ModeProfile | null {
+  if (!isRecord(rawConfig)) {
+    warnSectionInvalid("mode", ["runtime", rawConfig, () => false]);
+    return null;
+  }
+
+  const mode = rawConfig.mode;
+  if (typeof mode !== "string" || mode.trim().length === 0) {
     warnSectionInvalid("mode", ["mode", mode, () => false]);
     return null;
   }
 
-  const entries = Object.entries(mode);
-  if (entries.length === 0) {
-    warnSectionInvalid("mode", ["mode", mode, () => false]);
+  const profile = rawConfig.profile;
+  if (!isRecord(profile)) {
+    warnSectionInvalid("mode", ["profile", profile, () => false]);
     return null;
   }
 
-  if (entries.length > 1) {
-    const selected = readModeFile();
-    if (selected === null) return null;
-    const entry = entries.find(([name]) => name === selected);
-    if (entry === undefined) {
-      warnModeFileInvalid("unknown-mode", { mode: selected });
-      return null;
-    }
-    return parseProfileEntry(entry[0], entry[1]);
-  }
-
-  return parseProfileEntry(entries[0][0], entries[0][1]);
+  return parseProfileEntry(mode.trim(), profile);
 }
 
 function collectAgentEntries<T>(
   rawConfig: any,
   parseEntry: (name: string, entry: Record<string, unknown>) => T | undefined,
 ): Record<string, T> {
-  const agents = rawConfig.agent as unknown;
+  const agents = rawConfig?.agents as unknown;
   if (!isRecord(agents)) return {};
 
   const result: Record<string, T> = {};
@@ -418,7 +358,7 @@ function warnAgentModeInvalid(agent: string, mode: unknown): void {
  */
 export function parseAgentColors(rawConfig: any): AgentColorMap {
   return collectAgentEntries(rawConfig, (name, entry) => {
-    if (entry.color === undefined) return undefined;
+    if (entry.color == null) return undefined;
     const hex = parseHexColor(entry.color);
     if (hex === null) {
       warnAgentColorInvalid(name, entry.color);
@@ -453,7 +393,7 @@ function warnAgentColorInvalid(agent: string, color: unknown): void {
 /** Collects denied tools by agent; agents with no denials are omitted. */
 export function parseAgentPermissions(rawConfig: any): AgentPermissionMap {
   return collectAgentEntries(rawConfig, (_name, entry) => {
-    const denied = extractDeniedTools(entry.permission);
+    const denied = extractDeniedTools(entry.permissions);
     return denied.length > 0 ? denied : undefined;
   });
 }
@@ -491,8 +431,8 @@ function parseProducerGate(
  * Reads the context pruning sections; an invalid section is dropped on its
  * own.
  */
-export function parseContextConfig(zooConfig: any): ContextPruningConfig {
-  const rawContext = zooConfig.context as unknown;
+export function parseContextConfig(runtimeConfig: any): ContextPruningConfig {
+  const rawContext = runtimeConfig?.context as unknown;
   if (rawContext != null && !isRecord(rawContext)) {
     warnSectionInvalid("context", ["context", rawContext, () => false]);
     return {};
@@ -585,8 +525,8 @@ export function parseContextConfig(zooConfig: any): ContextPruningConfig {
 /**
  * Starts the logger with host defaults or the configured rotation limits.
  */
-export function initPluginLogger(zooConfig: any, host: string): void {
-  const lc = zooConfig.logging as unknown;
+export function initPluginLogger(runtimeConfig: any, host: string): void {
+  const lc = runtimeConfig?.logging as unknown;
   if (lc == null) {
     initLogger(host);
     return;
@@ -632,17 +572,18 @@ export interface CommonConfig {
 
 /** Missing or invalid sections skip their feature; never use defaults. */
 export function parseCommonConfig(
-  zooConfig: any,
+  runtimeConfig: any,
   rawConfig: any,
 ): CommonConfig {
+  const rt = runtimeConfig ?? {};
   const root = rawConfig ?? {};
   return {
-    modeProfile: parseModeProfile(zooConfig),
-    limits: parseLimits(zooConfig),
-    contextConfig: parseContextConfig(zooConfig),
-    continuationConfig: parseContinuationConfig(zooConfig),
-    autoDebugConfig: parseAutoDebugConfig(zooConfig),
-    fetchConfig: parseFetchConfig(zooConfig),
+    modeProfile: parseModeProfile(root),
+    limits: parseLimits(rt),
+    contextConfig: parseContextConfig(rt),
+    continuationConfig: parseContinuationConfig(rt),
+    autoDebugConfig: parseAutoDebugConfig(rt),
+    fetchConfig: parseFetchConfig(rt),
     agentModes: parseAgentModes(root),
     agentPermissions: parseAgentPermissions(root),
   };

@@ -64,20 +64,21 @@ const HOST_HELPERS = {
   borderColorizeForRun: () => undefined,
 };
 
-const SETTLE_ZOO = {
-  mode: {
-    poly: {
-      agents: ["dolphin"],
-      skills: [],
-      hooks: ["todo-continuation"],
-      tools: [],
-      commands: [],
-    },
-  },
+const SETTLE_RUNTIME = {
   continuation: { max_wakes: 3 },
 };
 
-const SETTLE_RAW = { agent: { dolphin: { mode: "primary" } } };
+const SETTLE_RAW = {
+  mode: "poly",
+  profile: {
+    agents: ["dolphin"],
+    skills: [],
+    hooks: ["todo-continuation"],
+    tools: [],
+    commands: [],
+  },
+  agents: { dolphin: { mode: "primary" } },
+};
 
 function phase(contents: string[]): TodoPhase[] {
   return [
@@ -265,10 +266,10 @@ describe("pi settle state", () => {
 describe("pi host services — declarations", () => {
   function buildHost(
     piApi?: ExtensionAPI,
-    zoo: any = {},
+    runtime: any = {},
     raw: any = {},
   ): PiServiceHost {
-    const scope = piScope(zoo, raw);
+    const scope = piScope(runtime, raw);
     return {
       scope,
       process: piProcess,
@@ -777,7 +778,7 @@ describe("pi host services — declarations", () => {
   it("gives each session scope its own loop handle", async () => {
     const { api } = fakeApi(["edit"]);
     const declarations = createPiHostServices(
-      buildHost(api, SETTLE_ZOO, SETTLE_RAW),
+      buildHost(api, SETTLE_RUNTIME, SETTLE_RAW),
     );
     const wiring = createPiLifecycleWiring({
       extensionServices: declarations.extension,
@@ -820,7 +821,7 @@ describe("pi host services — declarations", () => {
   it("drops a session's loop state with its scope", async () => {
     const { api } = fakeApi(["edit"]);
     const declarations = createPiHostServices(
-      buildHost(api, SETTLE_ZOO, SETTLE_RAW),
+      buildHost(api, SETTLE_RUNTIME, SETTLE_RAW),
     );
     const kernel = createLifecycleKernel({
       extension: declarations.extension,

@@ -52,7 +52,7 @@ function assertSingleInvalidWarn(
 }
 
 describe("fail-to-skip", () => {
-  describe("core group ([zoo.context])", () => {
+  describe("core group ([runtime.context])", () => {
     for (const [label, context, expectedKey, expectedValue] of [
       [
         "string active_messages",
@@ -231,8 +231,8 @@ describe("fail-to-skip", () => {
 
   describe("absent section → no warn", () => {
     for (const [label, raw] of [
-      ["[zoo.context] is entirely absent", {}],
-      ["[zoo.context] is present but empty", { context: {} }],
+      ["[runtime.context] is entirely absent", {}],
+      ["[runtime.context] is present but empty", { context: {} }],
     ] as const) {
       it(`does not log any *_config_invalid when ${label}`, () => {
         const result = parseContextConfig(raw);
@@ -321,7 +321,7 @@ describe("fail-to-skip", () => {
       ["boolean", true],
       ["array", [1, 2]],
     ] as const) {
-      it(`drops [zoo.context] and warns context_config_invalid for ${label}`, () => {
+      it(`drops [runtime.context] and warns context_config_invalid for ${label}`, () => {
         const result = parseContextConfig({ context });
         assert.equal(result.activeMessages, undefined);
         assert.equal(result.activeTokens, undefined);
@@ -365,7 +365,7 @@ describe("fail-to-skip", () => {
       });
     }
 
-    it("treats null [zoo.context] as absent without crashing or warning", () => {
+    it("treats null [runtime.context] as absent without crashing or warning", () => {
       const result = parseContextConfig({ context: null });
       assert.equal(result.activeMessages, undefined);
       assert.equal(sectionWarnCount(), 0);
@@ -499,7 +499,7 @@ describe("strict section validation", () => {
       assert.equal(warnCount("compress_config_invalid"), 0);
     });
 
-    it("ignores active_tokens inside [zoo.context.compress]", () => {
+    it("ignores active_tokens inside [runtime.context.compress]", () => {
       const result = parseContextConfig({
         context: {
           compress: { threshold_tokens: 1000, max_ranges: 3, active_tokens: 5 },
@@ -769,7 +769,7 @@ describe("nudge strict validation", () => {
 });
 
 describe("unknown keys ignored", () => {
-  it("ignores unknown top-level key in [zoo.context]", () => {
+  it("ignores unknown top-level key in [runtime.context]", () => {
     const result = parseContextConfig({
       context: {
         active_messages: 3,
@@ -869,7 +869,7 @@ describe("unknown keys ignored", () => {
       },
     ],
   ] as const) {
-    it(`ignores unknown key in [zoo.context.${section}]`, () => {
+    it(`ignores unknown key in [runtime.context.${section}]`, () => {
       const result = parseContextConfig({ context: { [section]: input } });
       assert.deepEqual(result[field], expected);
       assert.equal(warnCount(warnEvent), 0);
@@ -905,8 +905,8 @@ describe("removed key migration warns", () => {
     const warns = warnsOf("context_config_key_removed");
     assert.equal(warns.length, 1);
     assert.equal(warns[0].key, "protected_messages");
-    assert.equal(warns[0].from, "[zoo.context].protected_messages");
-    assert.equal(warns[0].to, "[zoo.context].active_messages");
+    assert.equal(warns[0].from, "[runtime.context].protected_messages");
+    assert.equal(warns[0].to, "[runtime.context].active_messages");
     assert.equal(warnCount("context_config_invalid"), 0);
   });
 
@@ -929,8 +929,8 @@ describe("removed key migration warns", () => {
     const warns = warnsOf("context_config_key_removed");
     assert.equal(warns.length, 1);
     assert.equal(warns[0].key, "protected_tokens");
-    assert.equal(warns[0].from, "[zoo.context.compress].protected_tokens");
-    assert.equal(warns[0].to, "[zoo.context].active_tokens");
+    assert.equal(warns[0].from, "[runtime.context.compress].protected_tokens");
+    assert.equal(warns[0].to, "[runtime.context].active_tokens");
     assert.equal(warnCount("compress_config_invalid"), 0);
   });
 
@@ -981,13 +981,13 @@ describe("removed key migration warns", () => {
       [
         [
           "protected_messages",
-          "[zoo.context].protected_messages",
-          "[zoo.context].active_messages",
+          "[runtime.context].protected_messages",
+          "[runtime.context].active_messages",
         ],
         [
           "protected_tokens",
-          "[zoo.context.compress].protected_tokens",
-          "[zoo.context].active_tokens",
+          "[runtime.context.compress].protected_tokens",
+          "[runtime.context].active_tokens",
         ],
       ],
     );
@@ -1082,8 +1082,8 @@ describe("parseContextConfig — fully valid config", () => {
 describe("parseAgentModes", () => {
   it("parses explicit primary and subagent entries into the mode map", () => {
     const result = parseAgentModes({
-      agent: {
-        dolphin: { model: "m", color: "#fff", mode: "primary" },
+      agents: {
+        dolphin: { tier: "whale", color: "#fff", mode: "primary" },
         mola: { mode: "primary" },
         beaver: { mode: "subagent" },
         lynx: { mode: "subagent" },
@@ -1099,13 +1099,13 @@ describe("parseAgentModes", () => {
   });
 
   for (const [label, entry, expectedValue] of [
-    ["a missing mode", { model: "m", color: "#fff" }, undefined],
+    ["a missing mode", { tier: "whale", color: "#fff" }, undefined],
     ["an invalid mode value (e.g. primar)", { mode: "primar" }, "primar"],
     ["a non-string mode value", { mode: 42 }, 42],
   ] as const) {
     it(`skips an agent with ${label} and logs one warn`, () => {
       const result = parseAgentModes({
-        agent: {
+        agents: {
           dolphin: entry,
           beaver: { mode: "subagent" },
         },
@@ -1117,24 +1117,24 @@ describe("parseAgentModes", () => {
 
   it("all agents missing mode → empty primary set (empty map, no crash)", () => {
     const result = parseAgentModes({
-      agent: {
-        dolphin: { model: "m" },
-        mola: { model: "m" },
+      agents: {
+        dolphin: { tier: "whale" },
+        mola: { tier: "whale" },
       },
     });
     assert.deepEqual(result, {});
     assert.equal(Object.keys(result).length, 0);
   });
 
-  it("absent agent table → empty map with no warn", () => {
-    const result = parseAgentModes({});
-    assert.deepEqual(result, {});
+  it("absent or null rawConfig / agents table → empty map with no warn", () => {
+    assert.deepEqual(parseAgentModes(null), {});
+    assert.deepEqual(parseAgentModes({}), {});
     assert.equal(warnCount("agent_mode_invalid"), 0);
   });
 
   it("ignores non-object agent entries silently", () => {
     const result = parseAgentModes({
-      agent: {
+      agents: {
         dolphin: "string-entry",
         beaver: null,
         lynx: { mode: "subagent" },
@@ -1146,66 +1146,75 @@ describe("parseAgentModes", () => {
 });
 
 describe("parseAgentPermissions", () => {
-  it("maps top-level deny keys into sorted denied tool lists", () => {
+  it("maps permissions.deny verbs into sorted denied tool lists", () => {
     const result = parseAgentPermissions({
-      agent: {
+      agents: {
         dolphin: {
-          permission: { webfetch: "deny", websearch: "deny", bash: {} },
+          permissions: {
+            deny: ["websearch", "fetch"],
+            skills: { "beaver-*": "deny" },
+          },
         },
-        mola: { permission: {} },
+        mola: { permissions: {} },
       },
     });
-    assert.deepEqual(result, { dolphin: ["webfetch", "websearch"] });
+    assert.deepEqual(result, { dolphin: ["fetch", "websearch"] });
   });
 
-  it("does not treat sub-tables or non-deny scalars as tool-level denies", () => {
+  it("does not treat skills or rules as tool-level denies", () => {
     const result = parseAgentPermissions({
-      agent: {
+      agents: {
         mola: {
-          permission: {
-            bash: { "git commit *": "deny", "rm *": "deny" },
-            edit: { "*": "deny", "**/*.md": "allow" },
-            skill: { "*": "deny" },
+          permissions: {
+            skills: { "*": "deny" },
+            rules: [
+              { action: "shell", resource: "rm *", effect: "deny" },
+              { action: "edit", resource: "*", effect: "deny" },
+            ],
           },
         },
         lynx: {
-          permission: { edit: "deny", task: "deny", bash: { "rm *": "deny" } },
+          permissions: {
+            deny: ["edit", "subagent"],
+            rules: [{ action: "shell", resource: "rm *", effect: "deny" }],
+          },
         },
       },
     });
-    assert.deepEqual(result, { lynx: ["edit", "task"] });
+    assert.deepEqual(result, { lynx: ["edit", "subagent"] });
   });
 
-  it("omits agents with no permission table (empty deny set)", () => {
+  it("omits agents with no permissions table (empty deny set)", () => {
     const result = parseAgentPermissions({
-      agent: { dolphin: { model: "m" }, mola: { permission: {} } },
+      agents: { dolphin: { tier: "whale" }, mola: { permissions: {} } },
     });
     assert.deepEqual(result, {});
   });
 
-  it("returns an empty map for an absent or non-object agent table", () => {
+  it("returns an empty map for a null, absent, or non-object agents table", () => {
+    assert.deepEqual(parseAgentPermissions(null), {});
     assert.deepEqual(parseAgentPermissions({}), {});
-    assert.deepEqual(parseAgentPermissions({ agent: "nope" }), {});
-    assert.deepEqual(parseAgentPermissions({ agent: null }), {});
-    assert.deepEqual(parseAgentPermissions({ agent: ["dolphin"] }), {});
+    assert.deepEqual(parseAgentPermissions({ agents: "nope" }), {});
+    assert.deepEqual(parseAgentPermissions({ agents: null }), {});
+    assert.deepEqual(parseAgentPermissions({ agents: ["dolphin"] }), {});
   });
 
   it("skips non-object agent entries silently", () => {
     const result = parseAgentPermissions({
-      agent: {
+      agents: {
         dolphin: "string-entry",
         beaver: null,
-        lynx: { permission: { task: "deny" } },
+        lynx: { permissions: { deny: ["subagent"] } },
       },
     });
-    assert.deepEqual(result, { lynx: ["task"] });
+    assert.deepEqual(result, { lynx: ["subagent"] });
   });
 });
 
 describe("parseAgentColors", () => {
   it("parses explicit #RRGGBB colors into the name→hex map", () => {
     const result = parseAgentColors({
-      agent: {
+      agents: {
         dolphin: { color: "#66CCFF" },
         mola: { color: "#FFA500" },
         beaver: { color: "#39C5BB" },
@@ -1226,7 +1235,7 @@ describe("parseAgentColors", () => {
 
   it("accepts and normalizes lowercase and #RGB shorthand hex", () => {
     const result = parseAgentColors({
-      agent: {
+      agents: {
         dolphin: { color: "#66ccff" },
         mola: { color: "#fA5" },
       },
@@ -1238,9 +1247,13 @@ describe("parseAgentColors", () => {
     assert.equal(warnCount("agent_color_invalid"), 0);
   });
 
-  it("omits an agent with a missing color silently (no warn)", () => {
+  it("omits an agent with a missing or null color silently (no warn)", () => {
     const result = parseAgentColors({
-      agent: { dolphin: { mode: "primary" }, mola: { color: "#FFA500" } },
+      agents: {
+        dolphin: { mode: "primary" },
+        spider: { color: null },
+        mola: { color: "#FFA500" },
+      },
     });
     assert.deepEqual(result, { mola: "#FFA500" });
     assert.equal(warnCount("agent_color_invalid"), 0);
@@ -1248,7 +1261,7 @@ describe("parseAgentColors", () => {
 
   it("omits an agent with a malformed color and logs one warn", () => {
     const result = parseAgentColors({
-      agent: {
+      agents: {
         dolphin: { color: "red" },
         mola: { color: "#12" },
         beaver: { color: "123456" },
@@ -1265,11 +1278,11 @@ describe("parseAgentColors", () => {
     ]);
   });
 
-  it("omits agents with non-string or non-object color entries and logs one warn each", () => {
+  it("omits agents with non-string or object color entries and logs one warn each", () => {
     const result = parseAgentColors({
-      agent: {
+      agents: {
         dolphin: { color: 123456 },
-        beaver: { color: null },
+        beaver: { color: {} },
         lynx: { color: "#66CCFF" },
       },
     });
@@ -1279,17 +1292,18 @@ describe("parseAgentColors", () => {
     assert.deepEqual(warns.map((w) => w.key).sort(), ["beaver", "dolphin"]);
   });
 
-  it("returns an empty map for an absent or non-object agent table", () => {
+  it("returns an empty map for a null, absent, or non-object agents table", () => {
+    assert.deepEqual(parseAgentColors(null), {});
     assert.deepEqual(parseAgentColors({}), {});
-    assert.deepEqual(parseAgentColors({ agent: "nope" }), {});
-    assert.deepEqual(parseAgentColors({ agent: null }), {});
-    assert.deepEqual(parseAgentColors({ agent: ["dolphin"] }), {});
+    assert.deepEqual(parseAgentColors({ agents: "nope" }), {});
+    assert.deepEqual(parseAgentColors({ agents: null }), {});
+    assert.deepEqual(parseAgentColors({ agents: ["dolphin"] }), {});
     assert.equal(warnCount("agent_color_invalid"), 0);
   });
 
   it("skips non-object agent entries silently (no warn)", () => {
     const result = parseAgentColors({
-      agent: {
+      agents: {
         dolphin: "string-entry",
         beaver: null,
         lynx: { color: "#FFE211" },
@@ -1543,7 +1557,7 @@ describe("parseAutoDebugConfig", () => {
 describe("parseLimits", () => {
   for (const [label, cfg] of [
     ["empty config", {}],
-    ["missing validation section", { zoo: {} }],
+    ["missing validation section", { runtime: {} }],
   ] as const) {
     it(`returns undefined fields for ${label}`, () => {
       const result = parseLimits(cfg);

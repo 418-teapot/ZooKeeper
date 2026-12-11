@@ -167,7 +167,7 @@ describe("/debug unit — auto-debug config gate", () => {
     commands: ["debug"],
   };
 
-  it("registers no command while [zoo.autodebug] is absent", () => {
+  it("registers no command while [runtime.autodebug] is absent", () => {
     const result = composeForTest(PROFILE, [unit], makeDeps());
     assert.deepEqual(result.commands, {});
     assert.deepEqual(result.report.skipped, [
@@ -175,7 +175,7 @@ describe("/debug unit — auto-debug config gate", () => {
     ]);
   });
 
-  it("registers the command when [zoo.autodebug] is present", () => {
+  it("registers the command when [runtime.autodebug] is present", () => {
     const result = composeForTest(PROFILE, [unit], {
       ...makeDeps(),
       autoDebugConfig: { maxWakes: 3 },

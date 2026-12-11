@@ -12,24 +12,24 @@ afterEach(() => {
 });
 
 describe("plugin wiring", () => {
-  const POLY_ZOO = {
-    mode: {
-      poly: {
-        agents: ["dolphin"],
-        skills: [],
-        hooks: [
-          "subagent-prompt",
-          "subagent-delegation",
-          "direct-work-nudge",
-          "post-subagent-nudge",
-          "json-error-nudge",
-          "context-pruning",
-          "reply-strip",
-        ],
-        tools: [],
-        commands: ["go"],
-      },
+  const POLY_RAW = {
+    mode: "poly",
+    profile: {
+      agents: ["dolphin"],
+      skills: [],
+      hooks: [
+        "subagent-prompt",
+        "subagent-delegation",
+        "direct-work-nudge",
+        "post-subagent-nudge",
+        "json-error-nudge",
+        "context-pruning",
+        "reply-strip",
+      ],
+      tools: [],
+      commands: ["go"],
     },
+    agents: { dolphin: { mode: "primary" } },
   };
 
   function hostClient(agent: Record<string, any>): Record<string, any> {
@@ -39,8 +39,8 @@ describe("plugin wiring", () => {
   it("exposes all profile-driven hook handlers when the poly profile is active", async () => {
     const plugin = (await buildPlugin(
       { client: hostClient({ dolphin: { mode: "primary" } }) },
-      POLY_ZOO,
-      { agent: { dolphin: { mode: "primary" } } },
+      {},
+      POLY_RAW,
     )) as Record<string, unknown>;
     const handlerNames = [
       "config",
@@ -169,19 +169,17 @@ describe("plugin wiring — /go handoff executor", () => {
           }),
           directory: dir,
         },
+        {},
         {
-          mode: {
-            poly: {
-              agents: ["mola", "dolphin"],
-              skills: [],
-              hooks: [],
-              tools: [],
-              commands: ["go"],
-            },
+          mode: "poly",
+          profile: {
+            agents: ["mola", "dolphin"],
+            skills: [],
+            hooks: [],
+            tools: [],
+            commands: ["go"],
           },
-        },
-        {
-          agent: {
+          agents: {
             dolphin: { mode: "primary" },
             mola: { mode: "primary" },
           },
@@ -211,18 +209,18 @@ describe("plugin wiring — /go handoff executor", () => {
           }),
           directory: dir,
         },
+        {},
         {
-          mode: {
-            poly: {
-              agents: ["dolphin"],
-              skills: [],
-              hooks: [],
-              tools: [],
-              commands: ["go"],
-            },
+          mode: "poly",
+          profile: {
+            agents: ["dolphin"],
+            skills: [],
+            hooks: [],
+            tools: [],
+            commands: ["go"],
           },
+          agents: { dolphin: { mode: "primary" } },
         },
-        { agent: { dolphin: { mode: "primary" } } },
       )) as Record<string, any>;
 
       await runGo(plugin, "ses-parent");
@@ -246,18 +244,18 @@ describe("plugin wiring — /go handoff executor", () => {
           }),
           directory: dir,
         },
+        {},
         {
-          mode: {
-            poly: {
-              agents: ["beaver"],
-              skills: [],
-              hooks: [],
-              tools: [],
-              commands: ["go"],
-            },
+          mode: "poly",
+          profile: {
+            agents: ["beaver"],
+            skills: [],
+            hooks: [],
+            tools: [],
+            commands: ["go"],
           },
+          agents: { beaver: { mode: "subagent" } },
         },
-        { agent: { beaver: { mode: "subagent" } } },
       )) as Record<string, any>;
 
       assert.equal(plugin["command.execute.before"], undefined);

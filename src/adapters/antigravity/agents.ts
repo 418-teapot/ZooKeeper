@@ -7,6 +7,7 @@ import {
 import { isRecord } from "../../core/records.js";
 import type {
   AntigravityAgentConfig,
+  AntigravityAgentPermissions,
   BundleDelta,
   CompileContext,
   PluginComponent,
@@ -27,37 +28,41 @@ export const VALID_MODEL_TIERS: ReadonlySet<string> = new Set([
 function resolveModelTier(
   name: string,
   cfg: AntigravityAgentConfig,
-  modelTiers: Record<string, unknown> | null,
+  tierMap: Record<string, unknown> | null,
   warnings: string[],
 ): string | null {
-  if (!isRecord(modelTiers) || cfg.modelRaw === null) {
+  if (
+    !isRecord(tierMap) ||
+    typeof cfg.tier !== "string" ||
+    cfg.tier.length === 0
+  ) {
     return null;
   }
-  if (cfg.modelEnvVar === null) {
+  if (!Object.hasOwn(tierMap, cfg.tier)) {
     warnings.push(
-      `agent.${name} 的 model 不是环境变量档位引用` +
-        `（${JSON.stringify(cfg.modelRaw)}），跳过 model 字段`,
+      `agents.${name} 引用的 tier ${JSON.stringify(cfg.tier)} 未在` +
+        " [hosts.antigravity.tier_map] 中映射，跳过 model 字段",
     );
     return null;
   }
-  if (!Object.hasOwn(modelTiers, cfg.modelEnvVar)) {
-    warnings.push(
-      `agent.${name} 引用的 ${cfg.modelEnvVar} 未在` +
-        " [antigravity.model_tiers] 中映射，跳过 model 字段",
-    );
-    return null;
-  }
-  const tier = modelTiers[cfg.modelEnvVar];
+  const tier = tierMap[cfg.tier];
   if (typeof tier !== "string" || !VALID_MODEL_TIERS.has(tier)) {
     const valid = [...VALID_MODEL_TIERS].sort().join(", ");
     warnings.push(
-      `[antigravity.model_tiers].${cfg.modelEnvVar} 的值无效` +
+      `[hosts.antigravity.tier_map].${cfg.tier} 的值无效` +
         `（${JSON.stringify(tier)}），仅支持 ${valid}，` +
-        `跳过 agent.${name} 的 model 字段`,
+        `跳过 agents.${name} 的 model 字段`,
     );
     return null;
   }
   return tier;
+}
+
+function getDeniedVerbs(permissions: AntigravityAgentPermissions): Set<string> {
+  if (!Array.isArray(permissions.deny)) return new Set();
+  return new Set(
+    permissions.deny.filter((item): item is string => typeof item === "string"),
+  );
 }
 
 /**
@@ -67,17 +72,18 @@ function resolveModelTier(
  */
 export function resolveAntigravityTools(
   mode: "primary" | "subagent",
-  permission: Record<string, unknown>,
+  permissions: AntigravityAgentPermissions,
   allowSubagents = true,
 ): string[] {
+  const denied = getDeniedVerbs(permissions);
   const tools: string[] = ["read_file"];
-  if (permission.edit !== "deny") tools.push("write_file", "edit_file");
-  if (permission.bash !== "deny") tools.push("run_command", "manage_task");
-  if (permission.websearch !== "deny") tools.push("search_web");
-  if (allowSubagents && permission.subagent !== "deny") {
+  if (!denied.has("edit")) tools.push("write_file", "edit_file");
+  if (!denied.has("shell")) tools.push("run_command", "manage_task");
+  if (!denied.has("websearch")) tools.push("search_web");
+  if (allowSubagents && !denied.has("subagent")) {
     tools.push("invoke_subagent", "manage_subagents");
   }
-  if (permission.ask !== "deny") tools.push("ask_question");
+  if (!denied.has("ask")) tools.push("ask_question");
   if (mode === "primary") tools.push("update_steps");
   tools.push("send_message");
   return tools;
@@ -139,11 +145,14 @@ export const agentsComponent: PluginComponent = {
   categories: ["agents", "skills"],
   compile(ctx: CompileContext): BundleDelta {
     const warnings: string[] = [];
-    const { agents: agentConfigs, modelTiers } = ctx.input;
-    const validTiers = isRecord(modelTiers) ? modelTiers : null;
+    const { runtimeState, tierMap } = ctx.input;
+    const agentConfigs = isRecord(runtimeState.agents)
+      ? runtimeState.agents
+      : {};
+    const validTiers = isRecord(tierMap) ? tierMap : null;
     if (validTiers === null && ctx.selection.agents.length > 0) {
       warnings.push(
-        "[antigravity.model_tiers] 未配置，跳过 agent 的 model 档位写入",
+        "[hosts.antigravity.tier_map] 未配置，跳过 agent 的 model 档位写入",
       );
     }
 
@@ -156,25 +165,25 @@ export const agentsComponent: PluginComponent = {
       const contribution = byName.get(name);
       if (contribution === undefined) continue;
 
-      const cfg = Object.hasOwn(agentConfigs, name)
+      const rawCfg = Object.hasOwn(agentConfigs, name)
         ? agentConfigs[name]
         : undefined;
-      if (cfg === undefined) {
-        warnings.push(`config.toml 缺少 [agent.${name}] 配置，跳过导出`);
+      if (!isRecord(rawCfg)) {
+        warnings.push(`config.toml 缺少 [agents.${name}] 配置，跳过导出`);
         continue;
       }
-      if (cfg.disable) continue;
+      const cfg = rawCfg as unknown as AntigravityAgentConfig;
 
       if (cfg.mode !== "primary" && cfg.mode !== "subagent") {
         warnings.push(
-          `agent.${name} 的 mode 缺失或无效（${JSON.stringify(cfg.mode)}），跳过导出`,
+          `agents.${name} 的 mode 缺失或无效（${JSON.stringify(cfg.mode)}），跳过导出`,
         );
         continue;
       }
 
       const description = contribution.description?.trim() ?? "";
       if (description.length === 0) {
-        warnings.push(`agent.${name} 缺少 description 声明，跳过导出`);
+        warnings.push(`agents.${name} 缺少 description 声明，跳过导出`);
         continue;
       }
 
@@ -183,7 +192,13 @@ export const agentsComponent: PluginComponent = {
         mode: cfg.mode,
         description,
         prompt: contribution.prompt,
-        cfg,
+        cfg: {
+          mode: cfg.mode,
+          tier: typeof cfg.tier === "string" ? cfg.tier : null,
+          permissions: isRecord(cfg.permissions)
+            ? (cfg.permissions as AntigravityAgentPermissions)
+            : {},
+        },
       });
     }
 
@@ -206,21 +221,26 @@ export const agentsComponent: PluginComponent = {
 
     for (const entry of exportable) {
       const { name, mode, description, prompt, cfg } = entry;
-      const delegated =
-        cfg.permission.subagent === "deny"
-          ? []
-          : exportedSubagents.filter(
-              (target) =>
-                target !== name && isDelegationAllowed(name, target).allowed,
-            );
+      const denied = getDeniedVerbs(cfg.permissions);
+      const delegated = denied.has("subagent")
+        ? []
+        : exportedSubagents.filter(
+            (target) =>
+              target !== name && isDelegationAllowed(name, target).allowed,
+          );
       const agentPaths = delegated.map((target) =>
         mode === "primary"
           ? `../${SUBAGENTS_DIR}/${target}.md`
           : `./${target}.md`,
       );
-      const skillRules = parseAgentSkillRules(cfg.permission, (key) => {
-        warnings.push(`[agent.${name}.permission.skill].${key} 的值无效，跳过`);
-      });
+      const skillRules =
+        cfg.permissions.skills === undefined
+          ? undefined
+          : parseAgentSkillRules(cfg.permissions, (key) => {
+              warnings.push(
+                `[agents.${name}.permissions.skills].${key} 的值无效，跳过`,
+              );
+            });
       const allowedSkills = filterAllowedSkills(selectedSkills, skillRules);
       for (const skill of allowedSkills) referencedSkills.add(skill);
       const skillPaths = allowedSkills.map(
@@ -230,7 +250,7 @@ export const agentsComponent: PluginComponent = {
       const model = resolveModelTier(name, cfg, validTiers, warnings);
       const tools = resolveAntigravityTools(
         mode,
-        cfg.permission,
+        cfg.permissions,
         agentPaths.length > 0,
       );
       const dir = mode === "primary" ? AGENTS_DIR : SUBAGENTS_DIR;

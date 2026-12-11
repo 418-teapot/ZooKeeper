@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { initTheme } from "@earendil-works/pi-coding-agent";
-import { loadAgentsJson } from "../../src/adapters/pi/agent-models.js";
+import { resolvePiAgentModels } from "../../src/adapters/pi/agent-models.js";
 import {
   createPiScope,
   loadConfig,
@@ -12,9 +12,12 @@ import { buildPiSubagentExtension } from "../../src/adapters/pi/publisher.js";
 import { buildPlugin } from "../../src/opencode.js";
 import { zookeeperPi } from "../../src/pi.js";
 import { _resetForTesting } from "../../src/utils/logger.js";
-import { POLY_RAW, POLY_ZOO, withHostConfig } from "../testkits/config.js";
-import { withModeFile } from "../testkits/mode-file.js";
+import { POLY_RAW, POLY_RUNTIME, withHostConfig } from "../testkits/config.js";
 import { mockApi, resetPiTestState } from "../testkits/pi-wiring.js";
+import {
+  buildRuntimeStateFromToml,
+  withRuntimeFile,
+} from "../testkits/runtime-file.js";
 
 afterEach(() => {
   resetPiTestState();
@@ -23,15 +26,15 @@ afterEach(() => {
 
 initTheme();
 
-const POLY_MODE = JSON.stringify({ mode: "poly" });
+const POLY_STATE = buildRuntimeStateFromToml("poly");
 
 function realPiScope(): PiProcessScope {
   const rawConfig = loadConfig();
-  const zooConfig = rawConfig.zoo ?? {};
+  const runtimeConfig = rawConfig.runtime ?? {};
   return createPiScope({
-    zooConfig,
+    runtimeConfig,
     rawConfig,
-    subagentModels: loadAgentsJson(),
+    subagentModels: resolvePiAgentModels(rawConfig),
   });
 }
 
@@ -53,7 +56,7 @@ describe("start protocol — every real entry", () => {
   it("delivers the same pi surface to the main and the subagent entry", async () => {
     const mainApi = mockApi();
     const childApi = mockApi();
-    await withModeFile(POLY_MODE, async () => {
+    await withRuntimeFile(POLY_STATE, async () => {
       await zookeeperPi(mainApi as any);
       await buildPiSubagentExtension(realPiScope(), {
         agent: "beaver",
@@ -76,7 +79,7 @@ describe("start protocol — every real entry", () => {
   it("rethrows the pi main entry's own start error and runs no later write", async () => {
     const api = failingApi("main write failed");
 
-    await withModeFile(POLY_MODE, async () => {
+    await withRuntimeFile(POLY_STATE, async () => {
       await assert.rejects(zookeeperPi(api as any), /main write failed/);
     });
 
@@ -88,14 +91,16 @@ describe("start protocol — every real entry", () => {
     const api = failingApi("child write failed");
     const closes: unknown[] = [];
 
-    await assert.rejects(
-      buildPiSubagentExtension(realPiScope(), {
-        agent: "beaver",
-        process: piProcessState(),
-        onClose: (close) => closes.push(close),
-      })(api as any),
-      /child write failed/,
-    );
+    await withRuntimeFile(POLY_STATE, async () => {
+      await assert.rejects(
+        buildPiSubagentExtension(realPiScope(), {
+          agent: "beaver",
+          process: piProcessState(),
+          onClose: (close) => closes.push(close),
+        })(api as any),
+        /child write failed/,
+      );
+    });
 
     assert.equal(api.renderers.length, 0, "the renderer write never runs");
     assert.deepEqual(closes, [], "the failed start closed its own runtime");
@@ -105,7 +110,7 @@ describe("start protocol — every real entry", () => {
     const input = { client: withHostConfig({}), directory: "/workspace" };
 
     await assert.rejects(
-      buildPlugin(input, POLY_ZOO, POLY_RAW, {
+      buildPlugin(input, POLY_RUNTIME, POLY_RAW, {
         scanSkills(): string[] {
           throw new Error("scan failed");
         },

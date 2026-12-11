@@ -10,8 +10,8 @@ import { agentsComponent } from "./agents.js";
 import { hooksComponent } from "./hooks.js";
 import { renderPluginManifest } from "./manifest.js";
 import type {
-  AntigravityAgentConfig,
   AntigravityCompileInput,
+  AntigravityRuntimeState,
   BundlePlan,
   CleanSpec,
   PluginComponent,
@@ -27,12 +27,34 @@ const NON_SKILL_UNITS: readonly UnitDescriptor[] = REGISTRY.filter(
   (unit) => unit.kind !== "skill",
 );
 
-function buildAgentModes(
-  agents: Record<string, AntigravityAgentConfig>,
-): AgentModeMap {
+function readStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function extractProfile(runtimeState: AntigravityRuntimeState): ModeProfile {
+  const rawProfile: Record<string, unknown> = isRecord(runtimeState.profile)
+    ? (runtimeState.profile as unknown as Record<string, unknown>)
+    : {};
+  const mode =
+    typeof runtimeState.mode === "string" && runtimeState.mode.trim().length > 0
+      ? runtimeState.mode.trim()
+      : "";
+  return {
+    name: mode,
+    agents: readStringList(rawProfile.agents),
+    skills: readStringList(rawProfile.skills),
+    hooks: readStringList(rawProfile.hooks),
+    tools: readStringList(rawProfile.tools),
+    commands: readStringList(rawProfile.commands),
+  };
+}
+
+function buildAgentModes(agents: unknown): AgentModeMap {
+  if (!isRecord(agents)) return {};
   const modes: AgentModeMap = {};
   for (const [name, cfg] of Object.entries(agents)) {
-    if (cfg.mode === "primary" || cfg.mode === "subagent") {
+    if (isRecord(cfg) && (cfg.mode === "primary" || cfg.mode === "subagent")) {
       modes[name] = cfg.mode;
     }
   }
@@ -100,31 +122,34 @@ export async function compileAntigravityBundle(
   const copies: Record<string, string> = {};
   const cleans: CleanSpec[] = [];
 
-  const rawValidation = isRecord(input.zoo) ? input.zoo.validation : undefined;
+  const rawValidation = isRecord(input.runtimeState.runtime)
+    ? input.runtimeState.runtime.validation
+    : undefined;
   let validation: Record<string, unknown> | undefined;
   if (isRecord(rawValidation)) {
     validation = rawValidation;
   } else if (rawValidation != null) {
     warnings.push(
-      `[zoo.validation] 配置无效（${JSON.stringify(rawValidation)}），跳过字数限制`,
+      `[runtime.validation] 配置无效（${JSON.stringify(rawValidation)}），跳过字数限制`,
     );
   }
   const limits = parseLimits({ validation }, (key, value) => {
     warnings.push(
-      `[zoo.validation].${key} 的值无效（${JSON.stringify(value)}），跳过字数限制`,
+      `[runtime.validation].${key} 的值无效（${JSON.stringify(value)}），跳过字数限制`,
     );
   });
   const bindings = capabilityBindings({ values: { limits } });
+  const profile = extractProfile(input.runtimeState);
   const selection = planSelection({
-    profile: scopeProfileToComponents(input.profile, components),
+    profile: scopeProfileToComponents(profile, components),
     units,
     available: bindings.keys,
-    agentModes: buildAgentModes(input.agents),
+    agentModes: buildAgentModes(input.runtimeState.agents),
   });
 
   for (const entry of selection.report.unknown) {
     warnings.push(
-      `[zoo.mode.${input.profile.name}] 中未知的 ${entry.category} 项: ${entry.name}，跳过`,
+      `[profiles.${profile.name}] 中未知的 ${entry.category} 项: ${entry.name}，跳过`,
     );
   }
 

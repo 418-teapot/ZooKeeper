@@ -71,29 +71,32 @@ function sandboxWithCachedBlock(sessionID: string): string {
   return dir;
 }
 
-const SETTLE_ZOO = {
-  mode: {
-    poly: {
-      agents: ["dolphin"],
-      skills: [],
-      hooks: ["todo-continuation"],
-      tools: [],
-      commands: [],
-    },
-  },
+const SETTLE_RUNTIME = {
   continuation: { max_wakes: 3 },
 };
 
-const SETTLE_RAW = { agent: { dolphin: { mode: "primary" } } };
+const SETTLE_RAW = {
+  mode: "poly",
+  profile: {
+    agents: ["dolphin"],
+    skills: [],
+    hooks: ["todo-continuation"],
+    tools: [],
+    commands: [],
+  },
+  agents: { dolphin: { mode: "primary" } },
+};
+
+const SETTLE_HOST = { agent: { dolphin: { mode: "primary" } } };
 
 function buildKernel(withSettle = false) {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope(
-      withSettle ? SETTLE_ZOO : {},
+      withSettle ? SETTLE_RUNTIME : {},
       withSettle ? SETTLE_RAW : {},
     ),
     client: withSettle
-      ? { config: { get: async () => ({ data: SETTLE_RAW }) } }
+      ? { config: { get: async () => ({ data: SETTLE_HOST }) } }
       : {},
     directory: "",
     process,

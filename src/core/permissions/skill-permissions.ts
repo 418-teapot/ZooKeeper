@@ -10,15 +10,15 @@ export type SkillPermissionRule = {
 /** Skill rules per agent name; an absent agent is unrestricted. */
 export type SkillPermissionMap = Record<string, SkillPermissionRule[]>;
 
-/** Parses one agent's `permission.skill`; invalid non-tables fail closed. */
+/** Parses one agent's `permissions.skills`; invalid non-tables fail closed. */
 export function parseAgentSkillRules(
-  permission: unknown,
+  permissions: unknown,
   onInvalid?: (key: string, value: unknown) => void,
 ): SkillPermissionRule[] | undefined {
-  if (!isRecord(permission) || permission.skill === undefined) {
+  if (!isRecord(permissions) || permissions.skills === undefined) {
     return undefined;
   }
-  const skill = permission.skill;
+  const skill = permissions.skills;
   if (typeof skill === "string") {
     return skill === "allow" ? [] : [{ pattern: "*", action: "deny" }];
   }
@@ -44,13 +44,13 @@ export function parseAgentSkillRules(
 
 /** Reads skill rules from raw config; an unknown string denies the skill. */
 export function parseSkillPermissions(rawConfig: any): SkillPermissionMap {
-  const agents = rawConfig?.agent;
+  const agents = rawConfig?.agents;
   if (!isRecord(agents)) return {};
 
   const permissions: SkillPermissionMap = {};
   for (const [name, entry] of Object.entries(agents)) {
     if (!isRecord(entry)) continue;
-    const rules = parseAgentSkillRules(entry.permission, (key, value) => {
+    const rules = parseAgentSkillRules(entry.permissions, (key, value) => {
       log.warn({
         hook: "config",
         event: "skill_permission_invalid",

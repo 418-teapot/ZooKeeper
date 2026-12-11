@@ -52,7 +52,7 @@ class _OkProc:
 
 def _write_minimal_toml(tmp_path) -> str:
     cfg = tmp_path / "config.toml"
-    cfg.write_text('[zoo.mode.poly]\nagents = ["dolphin"]\n', encoding="utf-8")
+    cfg.write_text('[profiles.poly]\nagents = ["dolphin"]\n', encoding="utf-8")
     return str(cfg)
 
 
@@ -132,15 +132,19 @@ def test_skipped_host_produces_no_backup_or_files(
     assert ok is True
     assert not (home / ".zoo" / "backups" / "demo").exists()
     assert existing.read_text(encoding="utf-8") == "old"
-    assert json.loads(
-        (home / ".zoo" / "mode.json").read_text(encoding="utf-8")
-    ) == {"mode": "poly"}
+    assert not (home / ".zoo" / "mode.json").exists()
+    runtime_state = json.loads(
+        (home / ".zoo" / "runtime.json").read_text(encoding="utf-8")
+    )
+    assert runtime_state["schemaVersion"] == 2
+    assert runtime_state["mode"] == "poly"
+    assert runtime_state["profile"]["agents"] == ["dolphin"]
 
 
-def test_validation_failure_aborts_before_mode_commit(
+def test_validation_failure_aborts_before_runtime_commit(
     tmp_path, capsys
 ) -> None:
-    """Failed post-apply check aborts before writing mode.json."""
+    """Failed post-apply check aborts before writing runtime.json."""
     home = tmp_path / "home"
     target = _StubTarget(
         "demo",
@@ -160,6 +164,7 @@ def test_validation_failure_aborts_before_mode_commit(
         targets=[target],
     )
     assert ok is False
+    assert not (home / ".zoo" / "runtime.json").exists()
     assert not (home / ".zoo" / "mode.json").exists()
     captured = capsys.readouterr()
     assert "安装完成" not in captured.out
@@ -191,6 +196,7 @@ def test_plan_error_aborts_before_any_writes(tmp_path, capsys) -> None:
     )
     assert ok is False
     assert not (home / "first.txt").exists()
+    assert not (home / ".zoo" / "runtime.json").exists()
     assert not (home / ".zoo" / "mode.json").exists()
     assert "bad env" in capsys.readouterr().err
 
@@ -198,9 +204,9 @@ def test_plan_error_aborts_before_any_writes(tmp_path, capsys) -> None:
 def test_missing_mode_profile_aborts_before_detecting_or_planning(
     tmp_path, capsys
 ) -> None:
-    """Invalid or missing [zoo.mode.*] aborts in stage 1."""
+    """Invalid or missing [profiles.*] aborts in stage 1."""
     bad_cfg = tmp_path / "config.toml"
-    bad_cfg.write_text("[defaults]\nmodel = 'P/m'\n", encoding="utf-8")
+    bad_cfg.write_text("[tiers]\nwhale = 'P/m'\n", encoding="utf-8")
     target = _StubTarget(
         "demo",
         outcome_fn=lambda _spec: Skip(host="demo", reason="never called"),
@@ -216,7 +222,7 @@ def test_missing_mode_profile_aborts_before_detecting_or_planning(
     )
     assert ok is False
     assert target.planned is False
-    assert "[zoo.mode.*]" in capsys.readouterr().err
+    assert "[profiles.*]" in capsys.readouterr().err
 
 
 def test_backups_rotated_and_applied_for_overwritten_files(

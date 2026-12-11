@@ -36,7 +36,7 @@ import {
 import type { Selection } from "../../src/core/selection.js";
 import { REGISTRY } from "../../src/registry.js";
 import { _resetForTesting } from "../../src/utils/logger.js";
-import { POLY_ZOO as BASE_POLY_ZOO } from "./config.js";
+import { POLY_RUNTIME as BASE_POLY_RUNTIME } from "./config.js";
 import { colorTag, makeTheme, stubTui } from "./theme.js";
 
 export const POLY_PROFILE = {
@@ -66,14 +66,15 @@ export const POLY_PROFILE = {
   commands: ["go", "switch"],
 };
 
-export const POLY_ZOO = {
-  ...BASE_POLY_ZOO,
+export const POLY_RUNTIME = {
+  ...BASE_POLY_RUNTIME,
   validation: { context_word_limit: 200, prompt_word_limit: 500 },
-  mode: { poly: POLY_PROFILE },
 };
 
 export const MODES_RAW = {
-  agent: {
+  mode: "poly",
+  profile: POLY_PROFILE,
+  agents: {
     dolphin: { mode: "primary" },
     mola: { mode: "primary" },
     beaver: { mode: "subagent" },
@@ -85,14 +86,16 @@ export const MODES_RAW = {
 };
 
 export const COLORS_RAW = {
-  agent: {
+  mode: "poly",
+  profile: POLY_PROFILE,
+  agents: {
     dolphin: { mode: "primary", color: "#66CCFF" },
     mola: { mode: "primary", color: "#FFA500" },
     beaver: { mode: "subagent", color: "#39C5BB" },
     lynx: { mode: "subagent", color: "#FFE211" },
     eagle: { mode: "subagent", color: "#961E32" },
-    spider: { mode: "subagent" },
-    kiwi: { mode: "subagent" },
+    spider: { mode: "subagent", color: null },
+    kiwi: { mode: "subagent", color: null },
   },
 };
 
@@ -109,11 +112,11 @@ export const PI_AGENT_MODELS: Record<string, string> = {
 };
 
 export function piScope(
-  zooConfig: any,
+  runtimeConfig: any,
   rawConfig: any = {},
   subagentModels: Record<string, string> = PI_AGENT_MODELS,
 ): PiProcessScope {
-  return createPiScope({ zooConfig, rawConfig, subagentModels });
+  return createPiScope({ runtimeConfig, rawConfig, subagentModels });
 }
 
 export interface PiComposition {
@@ -284,7 +287,7 @@ export function joinedText(
 export function resetPiTestState(): void {
   _resetForTesting();
   _resetPiProcessStateForTesting();
-  delete process.env.ZOO_MODE_FILE;
+  delete process.env.ZOO_RUNTIME_FILE;
 }
 
 export function fakePiToolHost(): ToolHost {

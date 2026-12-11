@@ -1,6 +1,7 @@
 import type { SwitchHost } from "../../core/ports/switch.js";
 import type { SessionAgentRegistry } from "../../core/session/agent.js";
 import type { PiCommandCtx } from "./handoff-target.js";
+import { mapDeniedToolsToPi } from "./tool-availability.js";
 
 /** Facts of a pi session start; only reason `new` claims pending work. */
 export interface PiSessionStartFacts {
@@ -124,7 +125,7 @@ function trimDeniedTools(
   if (baseline === undefined || baseline.length === 0) {
     return { nextTools: undefined, removed: [] };
   }
-  const denied = new Set(deniedTools);
+  const denied = new Set(mapDeniedToolsToPi(deniedTools));
   const removed: string[] = [];
   const nextTools = baseline.filter((tool) => {
     if (denied.has(tool)) {

@@ -27,12 +27,10 @@ afterEach(() => {
   resetPiTestState();
 });
 
-const RAW = {
-  agent: {
-    dolphin: { mode: "primary" },
-    mola: { mode: "primary" },
-    beaver: { mode: "subagent" },
-  },
+const AGENTS = {
+  dolphin: { mode: "primary" },
+  mola: { mode: "primary" },
+  beaver: { mode: "subagent" },
 };
 
 const PROFILE = {
@@ -43,11 +41,18 @@ const PROFILE = {
   commands: ["go"],
 };
 
-const ZOO = { mode: { poly: PROFILE }, continuation: { max_wakes: 3 } };
+const RUNTIME = { continuation: { max_wakes: 3 } };
 
-const INVALID_ZOO = {
-  mode: { poly: { ...PROFILE, agents: ["mola"] } },
-  continuation: { max_wakes: 3 },
+const RAW = {
+  mode: "poly",
+  profile: PROFILE,
+  agents: AGENTS,
+};
+
+const INVALID_RAW = {
+  mode: "poly",
+  profile: { ...PROFILE, agents: ["mola"] },
+  agents: AGENTS,
 };
 
 const CONTEXT_RUNTIME = createContextRuntime();
@@ -195,16 +200,16 @@ describe("host composition — service graph order", () => {
   });
 
   it("builds both loop engines from the composed settle strategies", async () => {
-    const pi = await piServices(ZOO, RAW);
-    const openCode = await openCodeServices(ZOO, RAW, ["dolphin", "mola"]);
+    const pi = await piServices(RUNTIME, RAW);
+    const openCode = await openCodeServices(RUNTIME, RAW, ["dolphin", "mola"]);
 
     assert.equal(pi.loop.engine === undefined, false);
     assert.equal(openCode.services.loop.engine === undefined, false);
   });
 
   it("builds no loop engine on either host for an empty profile", async () => {
-    const pi = await piServices({}, RAW);
-    const openCode = await openCodeServices({}, RAW);
+    const pi = await piServices({}, { agents: AGENTS });
+    const openCode = await openCodeServices({}, { agents: AGENTS });
 
     assert.equal(pi.loop.engine, undefined);
     assert.equal(openCode.services.loop.engine, undefined);
@@ -213,8 +218,8 @@ describe("host composition — service graph order", () => {
 
 describe("host composition — selection agreement", () => {
   it("composes the same selection on both hosts", async () => {
-    const pi = await piServices(ZOO, RAW);
-    const openCode = await openCodeServices(ZOO, RAW, ["dolphin", "mola"]);
+    const pi = await piServices(RUNTIME, RAW);
+    const openCode = await openCodeServices(RUNTIME, RAW, ["dolphin", "mola"]);
 
     assert.deepEqual(measured(pi.composition.selection), {
       status: "ready",
@@ -234,8 +239,8 @@ describe("host composition — selection agreement", () => {
   });
 
   it("closes both hosts on the same invalid orchestrator", async () => {
-    const pi = await piServices(INVALID_ZOO, RAW);
-    const openCode = await openCodeServices(INVALID_ZOO, RAW, ["mola"]);
+    const pi = await piServices(RUNTIME, INVALID_RAW);
+    const openCode = await openCodeServices(RUNTIME, INVALID_RAW, ["mola"]);
 
     const expected = {
       status: "invalid",
@@ -258,8 +263,8 @@ describe("host composition — selection agreement", () => {
   });
 
   it("selects nothing on both hosts for an empty profile", async () => {
-    const pi = await piServices({}, RAW);
-    const openCode = await openCodeServices({}, RAW);
+    const pi = await piServices({}, { agents: AGENTS });
+    const openCode = await openCodeServices({}, { agents: AGENTS });
 
     const expected = {
       status: "disabled",
@@ -278,20 +283,20 @@ describe("host composition — selection agreement", () => {
 
 describe("pi identity — main and sub instances", () => {
   it("resolves the orchestrator its composition adopted", async () => {
-    const main = await piServices(ZOO, RAW);
+    const main = await piServices(RUNTIME, RAW);
 
     assert.equal(main.capabilities.resolveAgent("sess-main"), "dolphin");
   });
 
   it("resolves a sub instance's fixed agent", async () => {
-    const sub = await piServices(ZOO, RAW, "beaver");
+    const sub = await piServices(RUNTIME, RAW, "beaver");
 
     assert.equal(sub.capabilities.resolveAgent("sess-child"), "beaver");
     assert.equal(sub.composition.selection.orchestrator, "dolphin");
   });
 
   it("fails closed when the profile cannot provide the orchestrator", async () => {
-    const invalid = await piServices(INVALID_ZOO, RAW);
+    const invalid = await piServices(RUNTIME, INVALID_RAW);
 
     assert.equal(invalid.capabilities.resolveAgent("sess-main"), undefined);
     assert.equal(piProcess.sessionAgents.resolve("sess-main"), undefined);

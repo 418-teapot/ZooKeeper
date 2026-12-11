@@ -20,7 +20,7 @@ import {
 import {
   MODES_RAW,
   mockApi,
-  POLY_ZOO,
+  POLY_RUNTIME,
   piScope,
   resetPiTestState,
 } from "../../../testkits/pi-wiring.js";
@@ -36,7 +36,7 @@ function start(
   overrides?: Parameters<typeof createPiRuntime>[0]["overrides"],
 ) {
   return startRuntime({
-    scope: piScope(POLY_ZOO, MODES_RAW),
+    scope: piScope(POLY_RUNTIME, MODES_RAW),
     origin,
     createRuntime: ({ scope, origin: runtimeOrigin }) =>
       createPiRuntime({
@@ -54,7 +54,7 @@ describe("createPiRuntime — prepare", () => {
     const api = mockApi();
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: MAIN_ORIGIN,
       pi: api as any,
     });
@@ -85,7 +85,7 @@ describe("createPiRuntime — prepare", () => {
     const api = mockApi();
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: MAIN_ORIGIN,
       pi: api as any,
       overrides: {
@@ -143,7 +143,7 @@ describe("createPiRuntime — publish", () => {
     };
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: MAIN_ORIGIN,
       pi: failing as any,
     });
@@ -162,7 +162,7 @@ describe("createPiRuntime — the runtime owner", () => {
     const api = mockApi();
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: MAIN_ORIGIN,
       pi: api as any,
     });
@@ -180,13 +180,13 @@ describe("createPiRuntime — the runtime owner", () => {
     const api = mockApi();
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: { kind: "subagent", agent: "beaver" },
       pi: api as any,
     });
 
     const handle = await startRuntime({
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: { kind: "subagent", agent: "beaver" },
       createRuntime: () => owner,
     });
@@ -200,7 +200,7 @@ describe("createPiRuntime — the runtime owner", () => {
     const api = mockApi();
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: MAIN_ORIGIN,
       pi: api as any,
       overrides: {
@@ -214,7 +214,7 @@ describe("createPiRuntime — the runtime owner", () => {
 
     await assert.rejects(
       startRuntime({
-        scope: piScope(POLY_ZOO, MODES_RAW),
+        scope: piScope(POLY_RUNTIME, MODES_RAW),
         origin: MAIN_ORIGIN,
         createRuntime: () => owner,
       }),
@@ -239,14 +239,14 @@ describe("createPiRuntime — the runtime owner", () => {
     };
     const owner = createPiRuntime({
       process: createPiProcessState(),
-      scope: piScope(POLY_ZOO, MODES_RAW),
+      scope: piScope(POLY_RUNTIME, MODES_RAW),
       origin: MAIN_ORIGIN,
       pi: failing as any,
     });
 
     await assert.rejects(
       startRuntime({
-        scope: piScope(POLY_ZOO, MODES_RAW),
+        scope: piScope(POLY_RUNTIME, MODES_RAW),
         origin: MAIN_ORIGIN,
         createRuntime: () => owner,
       }),

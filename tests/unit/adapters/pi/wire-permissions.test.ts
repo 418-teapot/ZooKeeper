@@ -16,7 +16,7 @@ import {
   MODES_RAW,
   mockApi,
   POLY_PROFILE,
-  POLY_ZOO,
+  POLY_RUNTIME,
   piScope,
   resetPiTestState,
   SESSION_CTX,
@@ -64,22 +64,29 @@ function recordingApi(initialTools: string[] = []) {
 }
 
 const PERM_DENY_RAW = {
-  agent: {
-    ...MODES_RAW.agent,
-    dolphin: { mode: "primary", permission: { websearch: "deny" } },
-    beaver: { mode: "primary", permission: { fetch: "deny" } },
+  ...MODES_RAW,
+  agents: {
+    ...MODES_RAW.agents,
+    dolphin: { mode: "primary", permissions: { deny: ["websearch"] } },
+    beaver: { mode: "primary", permissions: { deny: ["fetch"] } },
   },
 };
 
 const TARGET_DENY_RAW = {
-  agent: {
-    ...MODES_RAW.agent,
-    lynx: { mode: "subagent", permission: { bash: "deny" } },
+  ...MODES_RAW,
+  agents: {
+    ...MODES_RAW.agents,
+    lynx: { mode: "subagent", permissions: { deny: ["shell"] } },
+    spider: {
+      mode: "subagent",
+      permissions: { deny: ["edit", "shell", "subagent", "ask"] },
+    },
   },
 };
 
-const ASK_ZOO = {
-  mode: { poly: { ...POLY_PROFILE, tools: ["compress", "ask"] } },
+const ASK_RAW = {
+  ...MODES_RAW,
+  profile: { ...POLY_PROFILE, tools: ["compress", "ask"] },
 };
 
 const askCtx = (tui: boolean, sessionID = "sess-ask") =>
@@ -95,7 +102,7 @@ describe("startPi — switch replacement claim", () => {
     ]) {
       piProcess = createPiProcessState();
       const handlers = await startInstance(
-        piScope(POLY_ZOO, MODES_RAW),
+        piScope(POLY_RUNTIME, MODES_RAW),
         mockApi() as any,
       );
       piProcess.switchOps.begin("sess-old");
@@ -118,7 +125,7 @@ describe("startPi — switch replacement claim", () => {
   it("carries target into a second runtime, binds on claim, and keeps it across reload", async () => {
     const api = mockApi();
     const oldRuntime = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     const mola = oldRuntime.commands.find((c) => c.name === "mola");
@@ -138,7 +145,10 @@ describe("startPi — switch replacement claim", () => {
     });
     assert.equal(piProcess.sessionAgents.resolve("sess-new"), undefined);
 
-    const fresh = await startInstance(piScope(POLY_ZOO, MODES_RAW), api as any);
+    const fresh = await startInstance(
+      piScope(POLY_RUNTIME, MODES_RAW),
+      api as any,
+    );
     await fresh.sessionStart(
       { type: "session_start", reason: "new" },
       startCtx("sess-new", "sess-old"),
@@ -162,7 +172,7 @@ describe("startPi — switch replacement claim", () => {
   it("leaks nothing to the next session when a switch command fails", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     const mola = api.commands.find((c) => c.name === "mola");
@@ -198,7 +208,7 @@ describe("startPi — primary tool-deny trim", () => {
     const api = mockApi();
     api.activeTools.push(...ALL_TOOLS);
     const handlers = await startInstance(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       api as any,
     );
 
@@ -220,7 +230,7 @@ describe("startPi — primary tool-deny trim", () => {
     const subApi = mockApi();
     subApi.activeTools.push("fetch", "edit", "bash", "subagent");
     const { publication: subHandlers } = await startPiRuntime(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       subApi as any,
       undefined,
       piProcess,
@@ -241,7 +251,7 @@ describe("startPi — primary tool-deny trim", () => {
           const targetApi = mockApi();
           targetApi.activeTools.push(...targetTools);
           const { publication } = await startPiRuntime(
-            piScope(POLY_ZOO, TARGET_DENY_RAW),
+            piScope(POLY_RUNTIME, TARGET_DENY_RAW),
             targetApi as any,
             undefined,
             createPiProcessState(),
@@ -258,10 +268,11 @@ describe("startPi — primary tool-deny trim", () => {
       };
       const handlers = await startInstance(
         piScope(
+          {},
           {
-            mode: { poly: { ...POLY_PROFILE, tools: ["subagent"], hooks: [] } },
+            ...PERM_DENY_RAW,
+            profile: { ...POLY_PROFILE, tools: ["subagent"], hooks: [] },
           },
-          PERM_DENY_RAW,
         ),
         callerApi as any,
         { subagentDriver: driver },
@@ -299,6 +310,25 @@ describe("startPi — primary tool-deny trim", () => {
       ["edit", "bash", "subagent"],
     );
     assert.deepEqual(r2.target, ["edit", "subagent"]);
+
+    const spiderApi = mockApi();
+    spiderApi.activeTools.push(
+      "read",
+      "edit",
+      "bash",
+      "fetch",
+      "subagent",
+      "ask",
+    );
+    const { publication: spiderHandlers } = await startPiRuntime(
+      piScope(POLY_RUNTIME, TARGET_DENY_RAW),
+      spiderApi as any,
+      undefined,
+      createPiProcessState(),
+      { kind: "subagent", agent: "spider" },
+    );
+    await spiderHandlers.sessionStart(START, SESSION_CTX);
+    assert.deepEqual(spiderApi.activeTools, ["read", "fetch"]);
   });
 
   it("handles missing or stopped baseline on main and subagent runtimes", async () => {
@@ -306,7 +336,7 @@ describe("startPi — primary tool-deny trim", () => {
     mainApi.activeTools.push("fetch", "edit");
     (mainApi as { getActiveTools?: unknown }).getActiveTools = undefined;
     const mainHandlers = await startInstance(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       mainApi as any,
     );
     piProcess.sessionAgents.bind("sess-1", "beaver");
@@ -315,7 +345,7 @@ describe("startPi — primary tool-deny trim", () => {
 
     const emptyApi = mockApi();
     const emptyHandlers = await startInstance(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       emptyApi as any,
     );
     await emptyHandlers.sessionStart(START, SESSION_CTX);
@@ -324,7 +354,7 @@ describe("startPi — primary tool-deny trim", () => {
     const stopApi = mockApi();
     stopApi.activeTools.push(...ALL_TOOLS);
     const stopHandlers = await startInstance(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       stopApi as any,
     );
     await stopHandlers.sessionStart(START, SESSION_CTX);
@@ -338,7 +368,7 @@ describe("startPi — primary tool-deny trim", () => {
     const { api: subApi, writes } = recordingApi(["fetch", "edit", "bash"]);
     (subApi as { getActiveTools?: unknown }).getActiveTools = undefined;
     const { publication: subHandlers } = await startPiRuntime(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       subApi as any,
       undefined,
       piProcess,
@@ -374,7 +404,7 @@ describe("startPi — primary tool-deny trim", () => {
     };
     (api as { getActiveTools?: unknown }).getActiveTools = undefined;
     const { publication: subHandlers } = await startPiRuntime(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       api as any,
       undefined,
       piProcess,
@@ -393,7 +423,7 @@ describe("startPi — primary tool-deny trim", () => {
     const goApi = mockApi();
     goApi.activeTools.push(...ALL_TOOLS);
     const goHandlers = await startInstance(
-      piScope(POLY_ZOO, PERM_DENY_RAW),
+      piScope(POLY_RUNTIME, PERM_DENY_RAW),
       goApi as any,
     );
     piProcess.sessionAgents.bind("sess-go", "dolphin");
@@ -425,10 +455,7 @@ describe("startPi — primary tool-deny trim", () => {
 describe("startPi — ask tool visibility", () => {
   it("registers ask inactive and toggles it cleanly across events without redundant writes", async () => {
     const { api, writes } = recordingApi(["bash", "edit"]);
-    const handlers = await startInstance(
-      piScope(ASK_ZOO, MODES_RAW),
-      api as any,
-    );
+    const handlers = await startInstance(piScope({}, ASK_RAW), api as any);
     const ask = api.tools.find((t: any) => t.name === "ask") as any;
     const compress = api.tools.find((t: any) => t.name === "compress") as any;
     assert.equal(ask.defaultActive, false);
@@ -454,12 +481,16 @@ describe("startPi — ask tool visibility", () => {
   it("respects primary fetch/ask denies and injected question channel provider", async () => {
     const fetchDeny = recordingApi(["fetch", "bash", "ask"]);
     const fetchHandlers = await startInstance(
-      piScope(ASK_ZOO, {
-        agent: {
-          ...MODES_RAW.agent,
-          dolphin: { mode: "primary", permission: { fetch: "deny" } },
+      piScope(
+        {},
+        {
+          ...ASK_RAW,
+          agents: {
+            ...MODES_RAW.agents,
+            dolphin: { mode: "primary", permissions: { deny: ["fetch"] } },
+          },
         },
-      }),
+      ),
       fetchDeny.api as any,
     );
     await fetchHandlers.sessionStart(START, askCtx(true));
@@ -467,12 +498,16 @@ describe("startPi — ask tool visibility", () => {
 
     const askDeny = recordingApi(["bash", "edit", "ask"]);
     const askDenyHandlers = await startInstance(
-      piScope(ASK_ZOO, {
-        agent: {
-          ...MODES_RAW.agent,
-          dolphin: { mode: "primary", permission: { ask: "deny" } },
+      piScope(
+        {},
+        {
+          ...ASK_RAW,
+          agents: {
+            ...MODES_RAW.agents,
+            dolphin: { mode: "primary", permissions: { deny: ["ask"] } },
+          },
         },
-      }),
+      ),
       askDeny.api as any,
     );
     await askDenyHandlers.sessionStart(START, askCtx(true));
@@ -488,7 +523,7 @@ describe("startPi — ask tool visibility", () => {
       },
     };
     const injHandlers = await startInstance(
-      piScope(ASK_ZOO, MODES_RAW),
+      piScope({}, ASK_RAW),
       injected.api as any,
       {
         askQuestionChannel: (hostCtx) =>
@@ -516,7 +551,7 @@ describe("startPi — ask tool visibility", () => {
   it("handles missing baseline, unresolved primary, and missing getActiveTools", async () => {
     const noBaseline = recordingApi([]);
     const nbHandlers = await startInstance(
-      piScope(ASK_ZOO, MODES_RAW),
+      piScope({}, ASK_RAW),
       noBaseline.api as any,
     );
     await nbHandlers.sessionStart(START, askCtx(true));
@@ -528,7 +563,7 @@ describe("startPi — ask tool visibility", () => {
 
     const noPrimary = recordingApi(["bash", ASK_TOOL_NAME]);
     const npHandlers = await startInstance(
-      piScope(ASK_ZOO),
+      piScope({}, { mode: ASK_RAW.mode, profile: ASK_RAW.profile }),
       noPrimary.api as any,
     );
     await npHandlers.sessionStart(START, askCtx(true));
@@ -536,7 +571,7 @@ describe("startPi — ask tool visibility", () => {
 
     const noGetter = recordingApi(["bash", "edit"]);
     const ngHandlers = await startInstance(
-      piScope(ASK_ZOO, MODES_RAW),
+      piScope({}, ASK_RAW),
       noGetter.api as any,
     );
     await ngHandlers.sessionStart(START, askCtx(true));

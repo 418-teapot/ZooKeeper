@@ -11,6 +11,7 @@ const HOST_AGNOSTIC_DIRS = ["core", "tools", "hooks", "commands", "agents"];
 const HOST_PACKAGE_PREFIXES = [
   "@earendil-works/",
   "@opencode-ai/",
+  "@opencode/",
   "@opentui/",
 ];
 
@@ -86,4 +87,9 @@ test("import-equals require specifiers are matched", () => {
   );
   assert.deepEqual(specifiers, ["@earendil-works/x"]);
   assert.equal(isHostSpecifier("@earendil-works/x"), true);
+});
+
+test("opencode v2 packages are recognized as host specifiers", () => {
+  assert.equal(isHostSpecifier("@opencode/plugin"), true);
+  assert.equal(isHostSpecifier("@opencode/sdk"), true);
 });

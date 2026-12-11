@@ -19,7 +19,7 @@ import {
   MODES_RAW,
   mockApi,
   POLY_PROFILE,
-  POLY_ZOO,
+  POLY_RUNTIME,
   piScope,
   renderZooWidget,
   resetPiTestState,
@@ -105,7 +105,7 @@ const focusedEditorTui = (): unknown => ({
 describe("startPi — widget seeding & run-history rebuild", () => {
   it("registers the zoo widget idempotently, seeds todo one-shot, and re-registers after dispose", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
     );
 
@@ -146,7 +146,7 @@ describe("startPi — widget seeding & run-history rebuild", () => {
 
   it("stays silent without ui, without orchestrator, or without piApi", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
     );
     await assert.doesNotReject(() =>
@@ -156,13 +156,16 @@ describe("startPi — widget seeding & run-history rebuild", () => {
     );
 
     const noOrch = await startInstance(
-      piScope(
-        { mode: { poly: { ...POLY_PROFILE, agents: ["beaver"] } } },
-        MODES_RAW,
-      ),
+      piScope(POLY_RUNTIME, {
+        ...MODES_RAW,
+        profile: { ...POLY_PROFILE, agents: ["beaver"] },
+      }),
       mockApi() as any,
     );
-    const noHost = await startInstance(piScope(POLY_ZOO, MODES_RAW), undefined);
+    const noHost = await startInstance(
+      piScope(POLY_RUNTIME, MODES_RAW),
+      undefined,
+    );
     for (const h of [noOrch, noHost]) {
       let widgetCalls = 0;
       const ctx = {
@@ -182,7 +185,7 @@ describe("startPi — widget seeding & run-history rebuild", () => {
 
   it("rebuilds run registry from message history idempotently and binds `this`", async () => {
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
     );
 
@@ -261,7 +264,7 @@ describe("startPi — fleet widget enter-inspect wiring", () => {
   async function startOverlayHarness(withCustom = true) {
     piProcess = createPiProcessState();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
     );
     let opened = 0;
@@ -407,7 +410,7 @@ describe("startPi — fleet widget enter-inspect hydration", () => {
   ) {
     piProcess = createPiProcessState();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
     );
     let opened = 0;
@@ -542,7 +545,7 @@ describe("startPi — overlay, widget, and switch colorization", () => {
   ): Promise<string[]> {
     piProcess = createPiProcessState();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, raw as any),
+      piScope(POLY_RUNTIME, raw as any),
       mockApi() as any,
     );
     let factory: unknown;
@@ -623,8 +626,8 @@ describe("startPi — overlay, widget, and switch colorization", () => {
       {
         raw: {
           ...MODES_RAW,
-          agent: {
-            ...MODES_RAW.agent,
+          agents: {
+            ...MODES_RAW.agents,
             dolphin: { mode: "primary", color: "red" },
           },
         },
@@ -634,7 +637,7 @@ describe("startPi — overlay, widget, and switch colorization", () => {
     ]) {
       piProcess = createPiProcessState();
       const handlers = await startInstance(
-        piScope(POLY_ZOO, c.raw),
+        piScope(POLY_RUNTIME, c.raw),
         mockApi() as any,
       );
       const { calls, ctx } = widgetCtx();
@@ -650,8 +653,9 @@ describe("startPi — overlay, widget, and switch colorization", () => {
     for (const target of [
       {
         raw: {
-          agent: {
-            ...COLORS_RAW.agent,
+          ...COLORS_RAW,
+          agents: {
+            ...COLORS_RAW.agents,
             mola: { mode: "primary", color: "#FFA500" },
           },
         },
@@ -664,7 +668,7 @@ describe("startPi — overlay, widget, and switch colorization", () => {
       piProcess = createPiProcessState();
       const api = mockApi();
       const handlers = await startInstance(
-        piScope(POLY_ZOO, target.raw),
+        piScope(POLY_RUNTIME, target.raw),
         api as any,
       );
       const cmd = api.commands.find((c) => c.name === target.cmd);

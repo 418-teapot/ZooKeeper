@@ -13,9 +13,9 @@ from installer.backup import (
     converge_paths,
     prune_snapshots,
 )
-from installer.mode import mode_state_path, write_mode_state
 from installer.output import bold, error, header, info, warn
 from installer.plan import HostTarget, InstallPlan, PlanError, Skip
+from installer.runtime_state import runtime_state_path, write_runtime_state
 from installer.spec import load_spec
 
 
@@ -153,7 +153,7 @@ def run_install(
         2. Plan each detected host purely (no disk writes, no backups).
         3. Back up affected files and apply every ``InstallPlan``.
         4. Run every ``InstallPlan``'s post-apply validation checks.
-        5. Persist ``~/.zoo/mode.json``, install shared assets, and report.
+        5. Persist ``~/.zoo/runtime.json``, install shared assets, and report.
 
     Args:
         toml_path: Absolute path to ``config.toml``.
@@ -240,14 +240,14 @@ def run_install(
     if not _validate_plans(plans):
         return False
 
-    # ── Stage 5: Commit shared mode state & install shared assets ────
-    state_path = mode_state_path(home_dir)
-    if not write_mode_state(spec.profile.name, path=state_path):
-        error("模式状态保存失败，安装中止")
+    # ── Stage 5: Commit shared runtime state & install shared assets ─
+    state_path = runtime_state_path(home_dir)
+    if not write_runtime_state(spec, path=state_path):
+        error("运行态文件保存失败，安装中止")
         return False
 
     header("安装完成")
-    info(f"✓ 模式状态已保存: {state_path} → {spec.profile.name}")
+    info(f"✓ 运行态已保存: {state_path} → {spec.profile.name}")
     for plan in plans:
         if plan.written_summary:
             for line in plan.written_summary:

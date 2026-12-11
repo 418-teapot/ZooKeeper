@@ -107,27 +107,33 @@ const ACTIVE_BRANCH = [
   },
 ];
 
-const RAW_AGENTS = { agent: { dolphin: { mode: "primary" } } };
+const PROFILE = {
+  agents: ["dolphin"],
+  skills: [],
+  hooks: ["todo-continuation"],
+  tools: [],
+  commands: [],
+};
 
-const ZOO = {
-  mode: {
-    poly: {
-      agents: ["dolphin"],
-      skills: [],
-      hooks: ["todo-continuation"],
-      tools: [],
-      commands: [],
-    },
-  },
+const RAW_AGENTS = {
+  mode: "poly",
+  profile: PROFILE,
+  agents: { dolphin: { mode: "primary" } },
+};
+
+const RUNTIME = {
   continuation: { max_wakes: 3 },
 };
 
-const ZOO_LIMIT_1 = { ...ZOO, continuation: { max_wakes: 1 } };
-const ZOO_LIMIT_2 = { ...ZOO, continuation: { max_wakes: 2 } };
+const RUNTIME_LIMIT_1 = { continuation: { max_wakes: 1 } };
+const RUNTIME_LIMIT_2 = { continuation: { max_wakes: 2 } };
 
 describe("startPi — host settle wiring and interlocks", () => {
   it("returns wake boundary entry with continue=true and preserves prior entries", async () => {
-    const handlers = await startPi(piScope(ZOO, RAW_AGENTS), mockApi() as any);
+    const handlers = await startPi(
+      piScope(RUNTIME, RAW_AGENTS),
+      mockApi() as any,
+    );
     assert.equal(handlers.hasSettledHandlers, true);
 
     const ctx = settleCtx("sess-1", ACTIVE_BRANCH);
@@ -155,7 +161,7 @@ describe("startPi — host settle wiring and interlocks", () => {
   ] as const) {
     it(`stays silent on ${label} outcome`, async () => {
       const handlers = await startPi(
-        piScope(ZOO, RAW_AGENTS),
+        piScope(RUNTIME, RAW_AGENTS),
         mockApi() as any,
       );
       const result = await settle(
@@ -169,7 +175,10 @@ describe("startPi — host settle wiring and interlocks", () => {
   }
 
   it("stays silent for unidentifiable session or stale ctx without logging settle_failed", async () => {
-    const handlers = await startPi(piScope(ZOO, RAW_AGENTS), mockApi() as any);
+    const handlers = await startPi(
+      piScope(RUNTIME, RAW_AGENTS),
+      mockApi() as any,
+    );
     const emptyId = await settle(
       handlers,
       RUN_ENDED,
@@ -191,7 +200,7 @@ describe("startPi — host settle wiring and interlocks", () => {
 
   it("tracks uiPromptStart per session and resets stale depth on sessionStart without resetting budget", async () => {
     const handlers = await startPi(
-      piScope(ZOO_LIMIT_1, RAW_AGENTS),
+      piScope(RUNTIME_LIMIT_1, RAW_AGENTS),
       mockApi() as any,
     );
     const prompting = settleCtx("sess-a", ACTIVE_BRANCH);
@@ -229,7 +238,7 @@ describe("startPi — host settle wiring and interlocks", () => {
 
   it("resets budget and lock on user messageType, but keeps budget spent on custom", async () => {
     const handlers = await startPi(
-      piScope(ZOO_LIMIT_1, RAW_AGENTS),
+      piScope(RUNTIME_LIMIT_1, RAW_AGENTS),
       mockApi() as any,
     );
     const c = settleCtx("sess-turn", ACTIVE_BRANCH);
@@ -252,7 +261,7 @@ describe("startPi — host settle wiring and interlocks", () => {
 
   it("scopes activity after last user boundary and drives awaiting-progress lock", async () => {
     const handlers = await startPi(
-      piScope(ZOO_LIMIT_2, RAW_AGENTS),
+      piScope(RUNTIME_LIMIT_2, RAW_AGENTS),
       mockApi() as any,
     );
     const c = settleCtx("sess-activity", ACTIVE_BRANCH);
@@ -281,15 +290,16 @@ describe("startPi — host settle wiring and interlocks", () => {
     assert.equal(wakes(await settle(handlers, readTurn, c)).length, 1);
   });
 
-  for (const [label, zoo] of [
-    ["no settled hooks", { mode: { poly: { ...ZOO.mode.poly, hooks: [] } } }],
-    ["missing continuation config", { mode: { poly: { ...ZOO.mode.poly } } }],
+  for (const [label, runtime, raw] of [
+    [
+      "no settled hooks",
+      RUNTIME,
+      { ...RAW_AGENTS, profile: { ...PROFILE, hooks: [] } },
+    ],
+    ["missing continuation config", {}, RAW_AGENTS],
   ] as const) {
     it(`is inert when ${label}`, async () => {
-      const handlers = await startPi(
-        piScope(zoo, RAW_AGENTS),
-        mockApi() as any,
-      );
+      const handlers = await startPi(piScope(runtime, raw), mockApi() as any);
       assert.equal(handlers.hasSettledHandlers, false);
       const c = settleCtx("sess-off", ACTIVE_BRANCH);
       await handlers.beforeAgentStart(
@@ -302,7 +312,7 @@ describe("startPi — host settle wiring and interlocks", () => {
   }
 
   it("releases scope on sessionShutdown and skips judge in subagent runtime", async () => {
-    const main = await startPi(piScope(ZOO, RAW_AGENTS), mockApi() as any);
+    const main = await startPi(piScope(RUNTIME, RAW_AGENTS), mockApi() as any);
     const c = settleCtx("sess-shutdown", ACTIVE_BRANCH);
     assert.equal(wakes(await settle(main, RUN_ENDED, c)).length, 1);
     await main.sessionShutdown({ type: "session_shutdown", reason: "quit" });
@@ -310,7 +320,7 @@ describe("startPi — host settle wiring and interlocks", () => {
 
     const child = (
       await startPiRuntime(
-        piScope(ZOO, RAW_AGENTS),
+        piScope(RUNTIME, RAW_AGENTS),
         mockApi() as any,
         undefined,
         createPiProcessState(),
@@ -325,18 +335,23 @@ describe("startPi — host settle wiring and interlocks", () => {
   });
 });
 
-function autoDebugZoo(maxWakes = 3) {
+function autoDebugRuntime(maxWakes = 3) {
   return {
-    mode: {
-      poly: {
-        agents: ["dolphin"],
-        skills: [],
-        hooks: ["auto-debug"],
-        tools: [],
-        commands: [],
-      },
-    },
     autodebug: { max_wakes: maxWakes },
+  };
+}
+
+function autoDebugRaw() {
+  return {
+    mode: "poly",
+    profile: {
+      agents: ["dolphin"],
+      skills: [],
+      hooks: ["auto-debug"],
+      tools: [],
+      commands: [],
+    },
+    agents: RAW_AGENTS.agents,
   };
 }
 
@@ -355,7 +370,7 @@ describe("startPi — auto-debug end to end", () => {
 
   async function handlersFor(fixture: CaseFixture, maxWakes = 3) {
     return startPi(
-      piScope(autoDebugZoo(maxWakes), RAW_AGENTS),
+      piScope(autoDebugRuntime(maxWakes), autoDebugRaw()),
       mockApi() as any,
       { directory: fixture.workspace },
     );
@@ -470,7 +485,7 @@ const timer = setInterval(() => {
 `,
         async (binDir) => {
           const handlers = await startPi(
-            piScope(autoDebugZoo(), RAW_AGENTS),
+            piScope(autoDebugRuntime(), autoDebugRaw()),
             mockApi() as any,
             { directory: workspace },
           );
@@ -520,7 +535,7 @@ process.stdout.write(JSON.stringify(out));
 `,
         async () => {
           const handlers = await startPi(
-            piScope(autoDebugZoo(), RAW_AGENTS),
+            piScope(autoDebugRuntime(), autoDebugRaw()),
             mockApi() as any,
             { directory: workspace },
           );

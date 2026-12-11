@@ -17,6 +17,7 @@ from installer.plan import (
     PlanOutcome,
     Skip,
 )
+from installer.runtime_state import build_runtime_state
 from installer.spec import InstallSpec
 
 PLUGIN_NAME = "zookeeper"
@@ -240,34 +241,11 @@ def _build_compile_payload(
     spec: InstallSpec,
     version: str | None,
 ) -> dict[str, Any]:
+    tier_map = spec.hosts.antigravity.tier_map
     return {
         "projectDir": spec.project_dir,
-        "profile": {
-            "name": spec.profile.name,
-            "agents": list(spec.profile.agents),
-            "skills": list(spec.profile.skills),
-            "hooks": list(spec.profile.hooks),
-            "tools": list(spec.profile.tools),
-            "commands": list(spec.profile.commands),
-        },
-        "agents": {
-            name: {
-                "mode": agent.mode,
-                "disable": agent.disable,
-                "modelRaw": agent.model_raw,
-                "modelEnvVar": agent.model_env_var,
-                "permission": agent.permission,
-            }
-            for name, agent in spec.agents.items()
-        },
-        "modelTiers": (
-            spec.antigravity_model_tiers
-            if isinstance(spec.antigravity_model_tiers, dict)
-            else None
-        ),
-        "zoo": (
-            spec.zoo_section if isinstance(spec.zoo_section, dict) else None
-        ),
+        "runtimeState": build_runtime_state(spec),
+        "tierMap": dict(tier_map) if isinstance(tier_map, dict) else None,
         "version": version,
     }
 

@@ -35,7 +35,7 @@ import {
   applyToolConfigHook,
   composeToolHooks,
   makePlugin,
-  POLY_ZOO,
+  POLY_RUNTIME,
   polyHostConfig,
 } from "../../testkits/config.js";
 import { projectMessages } from "../../testkits/context.js";
@@ -111,7 +111,7 @@ function fakeHost(messages: HostMessage[]): {
   return { host, fetchHistory, notifyCalls };
 }
 
-const PARSED_CONFIG = parseContextConfig(POLY_ZOO);
+const PARSED_CONFIG = parseContextConfig(POLY_RUNTIME);
 
 function mockClient(messages: any[]): {
   client: any;
@@ -544,7 +544,7 @@ describe("decompress tool execute — config guidance error", () => {
       () => tool.execute({ blockId: "b1" }, call()),
       (err: unknown) =>
         err instanceof Error &&
-        err.message.includes("[zoo.context.decompress]") &&
+        err.message.includes("[runtime.context.decompress]") &&
         /max_fill_percent/.test(err.message),
     );
 

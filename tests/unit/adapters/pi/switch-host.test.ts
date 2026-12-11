@@ -175,6 +175,25 @@ describe("createPiSwitchHost — session replacement", () => {
     assert.deepEqual(fresh.drainPendingOps("sess-new"), undefined);
   });
 
+  it("maps canonical shell deny verb to pi bash tool when trimming baseline", async () => {
+    const replacement = replacingCtx();
+    const oldHost = makeDeps({
+      getBaselineTools: () => ["read", "edit", "bash"],
+      getCommandCtx: () => replacement.cmdCtx,
+    });
+    const { host } = createPiSwitchHost(oldHost.deps, state);
+
+    const result = await host.switchPrimary("sess-old", "mola", ["shell"]);
+
+    assert.deepEqual(result, { removed: ["bash"] });
+    const fresh = createPiSwitchHost(makeDeps().deps, state);
+    fresh.claimPending("sess-new", {
+      reason: "new",
+      parentSession: "sess-old",
+    });
+    assert.deepEqual(fresh.drainPendingOps("sess-new"), ["read", "edit"]);
+  });
+
   it("keeps the full baseline when deniedTools is empty", async () => {
     const replacement = replacingCtx();
     const h = makeDeps({

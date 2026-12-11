@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   createPiProcessState,
@@ -25,7 +23,7 @@ import {
   MODES_RAW,
   mockApi,
   POLY_PROFILE,
-  POLY_ZOO,
+  POLY_RUNTIME,
   piScope,
   resetPiTestState,
   SESSION_CTX,
@@ -51,7 +49,7 @@ function compose(
 describe("composePi — profile-driven selection", () => {
   it("poly full profile composes 7 agents, 11 skills, hooks, and commands", async () => {
     const { composed, profile } = await compose(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     assert.equal(profile?.name, "poly");
@@ -78,14 +76,10 @@ describe("composePi — profile-driven selection", () => {
     assert.deepEqual(Object.keys(composed.commands).sort(), ["go"]);
   });
 
-  it("handles subset, invalid, empty, absent, and ambiguous mode profiles", async () => {
-    process.env.ZOO_MODE_FILE = join(
-      tmpdir(),
-      "zoo-mode-test-nonexistent.json",
-    );
+  it("handles subset, invalid, empty, absent, and missing-mode profiles", async () => {
     const cases: Array<{
       name: string;
-      zoo: Record<string, unknown>;
+      runtime: Record<string, unknown>;
       raw?: Record<string, unknown>;
       profileName: string | null;
       agents: string[];
@@ -94,22 +88,22 @@ describe("composePi — profile-driven selection", () => {
     }> = [
       {
         name: "agents=[dolphin]",
-        zoo: {
-          ...POLY_ZOO,
-          mode: { poly: { ...POLY_PROFILE, agents: ["dolphin"], skills: [] } },
+        runtime: POLY_RUNTIME,
+        raw: {
+          ...MODES_RAW,
+          profile: { ...POLY_PROFILE, agents: ["dolphin"], skills: [] },
         },
-        raw: MODES_RAW,
         profileName: "poly",
         agents: ["dolphin"],
         skills: 0,
       },
       {
         name: "agents=[mola] without orchestrator",
-        zoo: {
-          ...POLY_ZOO,
-          mode: { poly: { ...POLY_PROFILE, agents: ["mola"] } },
+        runtime: POLY_RUNTIME,
+        raw: {
+          ...MODES_RAW,
+          profile: { ...POLY_PROFILE, agents: ["mola"] },
         },
-        raw: MODES_RAW,
         profileName: "poly",
         agents: [],
         skills: 0,
@@ -121,23 +115,29 @@ describe("composePi — profile-driven selection", () => {
       },
       {
         name: "empty agents/skills",
-        zoo: { mode: { poly: { ...POLY_PROFILE, agents: [], skills: [] } } },
-        raw: MODES_RAW,
+        runtime: {},
+        raw: {
+          ...MODES_RAW,
+          profile: { ...POLY_PROFILE, agents: [], skills: [] },
+        },
         profileName: "poly",
         agents: [],
         skills: 0,
       },
       {
-        name: "absent zoo.mode",
-        zoo: {},
+        name: "absent profile",
+        runtime: {},
         profileName: null,
         agents: [],
         skills: 0,
       },
       {
-        name: "ambiguous zoo.mode",
-        zoo: { mode: { poly: POLY_PROFILE, slim: { agents: [], skills: [] } } },
-        raw: MODES_RAW,
+        name: "missing mode",
+        runtime: {},
+        raw: {
+          agents: MODES_RAW.agents,
+          profile: POLY_PROFILE,
+        },
         profileName: null,
         agents: [],
         skills: 0,
@@ -146,7 +146,7 @@ describe("composePi — profile-driven selection", () => {
 
     for (const c of cases) {
       const { composed, profile } = await compose(
-        piScope(c.zoo, c.raw),
+        piScope(c.runtime, c.raw),
         undefined,
       );
       assert.equal(profile?.name ?? null, c.profileName, c.name);
@@ -170,13 +170,13 @@ describe("composePi — profile-driven selection", () => {
     const { composed } = await compose(
       piScope(
         {
-          ...POLY_ZOO,
+          ...POLY_RUNTIME,
           autodebug: { max_wakes: 3 },
-          mode: {
-            poly: { ...POLY_PROFILE, commands: ["go", "switch", "debug"] },
-          },
         },
-        MODES_RAW,
+        {
+          ...MODES_RAW,
+          profile: { ...POLY_PROFILE, commands: ["go", "switch", "debug"] },
+        },
       ),
       { switchHost },
     );
@@ -196,14 +196,12 @@ describe("composePi — profile-driven selection", () => {
   });
 
   it("wires the todo tool from todoStore and skips it without todoStore", async () => {
-    const todoZoo = {
-      ...POLY_ZOO,
-      mode: {
-        poly: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
-      },
+    const todoRaw = {
+      ...MODES_RAW,
+      profile: { ...POLY_PROFILE, tools: [...POLY_PROFILE.tools, "todo"] },
     };
     const store = createTodoStore(async () => []);
-    const full = await compose(piScope(todoZoo, MODES_RAW), {
+    const full = await compose(piScope(POLY_RUNTIME, todoRaw), {
       toolHost: fakePiToolHost(),
       todoStore: store,
     });
@@ -219,17 +217,17 @@ describe("composePi — profile-driven selection", () => {
     const phases = await store.get("sess-compose");
     assert.equal(phases[0]?.tasks[0]?.content, "Injected");
 
-    const storeOnly = await compose(piScope(todoZoo, MODES_RAW), {
+    const storeOnly = await compose(piScope(POLY_RUNTIME, todoRaw), {
       todoStore: createTodoStore(async () => []),
     });
     assert.deepEqual(Object.keys(storeOnly.composed.tools), ["todo"]);
 
-    const hostOnly = await compose(piScope(todoZoo, MODES_RAW), {
+    const hostOnly = await compose(piScope(POLY_RUNTIME, todoRaw), {
       toolHost: fakePiToolHost(),
     });
     assert.equal(hostOnly.composed.tools.todo, undefined);
 
-    const noPorts = await compose(piScope(todoZoo, MODES_RAW), undefined);
+    const noPorts = await compose(piScope(POLY_RUNTIME, todoRaw), undefined);
     assert.deepEqual(Object.keys(noPorts.composed.tools), []);
   });
 });
@@ -346,9 +344,9 @@ describe("buildPiResolveAgent — session identity resolution", () => {
 });
 
 describe("composePi — fetch converter & session agent resolution", () => {
-  const FETCH_ZOO = {
-    ...POLY_ZOO,
-    mode: { poly: { ...POLY_PROFILE, tools: ["fetch"] } },
+  const FETCH_RAW = {
+    ...MODES_RAW,
+    profile: { ...POLY_PROFILE, tools: ["fetch"] },
   };
   const converter = (html: string) => html;
   const truncate = (content: string) => ({
@@ -367,14 +365,14 @@ describe("composePi — fetch converter & session agent resolution", () => {
       .map((e) => e.level);
 
   it("selects or skips fetch based on converter loader and profile presence", async () => {
-    const ok = await compose(piScope(FETCH_ZOO, MODES_RAW), {
+    const ok = await compose(piScope(POLY_RUNTIME, FETCH_RAW), {
       loadHtmlConverter: () => converter,
       truncateHead: truncate,
     });
     assert.deepEqual(Object.keys(ok.composed.tools), ["fetch"]);
     assert.ok(ok.composed.report.selected.includes("fetch"));
 
-    const missing = await compose(piScope(FETCH_ZOO, MODES_RAW), {
+    const missing = await compose(piScope(POLY_RUNTIME, FETCH_RAW), {
       loadHtmlConverter: () => null,
       truncateHead: truncate,
     });
@@ -384,7 +382,7 @@ describe("composePi — fetch converter & session agent resolution", () => {
       [{ name: "fetch", missing: ["htmlConverter"] }],
     );
 
-    const noLoader = await compose(piScope(FETCH_ZOO, MODES_RAW), {
+    const noLoader = await compose(piScope(POLY_RUNTIME, FETCH_RAW), {
       truncateHead: truncate,
     });
     assert.deepEqual(noLoader.composed.tools, {});
@@ -392,10 +390,10 @@ describe("composePi — fetch converter & session agent resolution", () => {
     const noFetchConfig = await compose(
       piScope(
         {
-          ...FETCH_ZOO,
+          ...POLY_RUNTIME,
           fetch: undefined,
         },
-        MODES_RAW,
+        FETCH_RAW,
       ),
       {
         loadHtmlConverter: () => converter,
@@ -409,7 +407,7 @@ describe("composePi — fetch converter & session agent resolution", () => {
     );
 
     let probes = 0;
-    const noProfile = await compose(piScope({}, MODES_RAW), {
+    const noProfile = await compose(piScope({}, { agents: MODES_RAW.agents }), {
       loadHtmlConverter: () => {
         probes += 1;
         return converter;
@@ -431,7 +429,7 @@ describe("composePi — fetch converter & session agent resolution", () => {
     assert.equal(probe(), null);
     assert.deepEqual(converterWarnings(), ["warn"]);
 
-    const { composed } = await compose(piScope(FETCH_ZOO, MODES_RAW), {
+    const { composed } = await compose(piScope(POLY_RUNTIME, FETCH_RAW), {
       loadHtmlConverter: probe,
       truncateHead: truncate,
     });
@@ -441,7 +439,7 @@ describe("composePi — fetch converter & session agent resolution", () => {
 
   it("resolves orchestrator, post-composition bindings, missing orchestrator, and fixedAgent", async () => {
     const { resolveAgent } = await compose(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       undefined,
     );
     assert.equal(resolveAgent("sess-main"), "dolphin");
@@ -449,31 +447,25 @@ describe("composePi — fetch converter & session agent resolution", () => {
     assert.equal(resolveAgent("sess-main"), "mola");
 
     const reordered = await compose(
-      piScope(
-        {
-          ...POLY_ZOO,
-          mode: { poly: { ...POLY_PROFILE, agents: ["mola", "dolphin"] } },
-        },
-        MODES_RAW,
-      ),
+      piScope(POLY_RUNTIME, {
+        ...MODES_RAW,
+        profile: { ...POLY_PROFILE, agents: ["mola", "dolphin"] },
+      }),
       undefined,
     );
     assert.equal(reordered.resolveAgent("sess-ordered"), "dolphin");
 
     const invalid = await compose(
-      piScope(
-        {
-          ...POLY_ZOO,
-          mode: { poly: { ...POLY_PROFILE, agents: ["beaver", "lynx"] } },
-        },
-        MODES_RAW,
-      ),
+      piScope(POLY_RUNTIME, {
+        ...MODES_RAW,
+        profile: { ...POLY_PROFILE, agents: ["beaver", "lynx"] },
+      }),
       undefined,
     );
     assert.equal(invalid.resolveAgent("sess-missing"), undefined);
     assert.equal(piProcess.sessionAgents.resolve("sess-missing"), undefined);
 
-    const sub = await compose(piScope(POLY_ZOO, MODES_RAW), {
+    const sub = await compose(piScope(POLY_RUNTIME, MODES_RAW), {
       fixedAgent: "beaver",
     });
     assert.equal(sub.resolveAgent("sess-child"), "beaver");
@@ -483,7 +475,7 @@ describe("composePi — fetch converter & session agent resolution", () => {
 describe("buildPiSubagentExtension & process scope", () => {
   it("writes child identity into parent process state and exposes idempotent stop", async () => {
     const api = mockApi();
-    await buildPiSubagentExtension(piScope(POLY_ZOO, MODES_RAW), {
+    await buildPiSubagentExtension(piScope(POLY_RUNTIME, MODES_RAW), {
       agent: "beaver",
       process: piProcess,
     })(api as any);
@@ -495,7 +487,7 @@ describe("buildPiSubagentExtension & process scope", () => {
     assert.equal(piProcess.sessionAgents.resolve("sess-inherited"), "beaver");
 
     const handle = await startPiRuntime(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
       { entryPath: "/zoo/src/pi.ts" },
       piProcess,
@@ -514,7 +506,7 @@ describe("buildPiSubagentExtension & process scope", () => {
     };
     const rejectedCloses: Array<() => Promise<CleanupReport>> = [];
     await assert.rejects(
-      buildPiSubagentExtension(piScope(POLY_ZOO, MODES_RAW), {
+      buildPiSubagentExtension(piScope(POLY_RUNTIME, MODES_RAW), {
         agent: "beaver",
         process: piProcess,
         onClose: (close) => rejectedCloses.push(close),
@@ -523,13 +515,13 @@ describe("buildPiSubagentExtension & process scope", () => {
     );
     assert.deepEqual(rejectedCloses, []);
 
-    const zoo = {
-      ...POLY_ZOO,
-      mode: { poly: { ...POLY_PROFILE, tools: ["subagent"] } },
+    const raw = {
+      ...MODES_RAW,
+      profile: { ...POLY_PROFILE, tools: ["subagent"] },
     };
     const api = mockApi();
     const closes: Array<() => Promise<CleanupReport>> = [];
-    await buildPiSubagentExtension(piScope(zoo, MODES_RAW), {
+    await buildPiSubagentExtension(piScope(POLY_RUNTIME, raw), {
       agent: "beaver",
       process: piProcess,
       entryPath: "/zoo/src/pi.ts",
@@ -549,7 +541,7 @@ describe("buildPiSubagentExtension & process scope", () => {
 
   it("parses config once per scope and passes frozen skills and models to sub-sessions", async () => {
     const invalidScope = piScope(
-      { ...POLY_ZOO, ask: "not-a-table" },
+      { ...POLY_RUNTIME, ask: "not-a-table" },
       MODES_RAW,
     );
     const askWarnings = () =>
@@ -565,18 +557,20 @@ describe("buildPiSubagentExtension & process scope", () => {
     assert.equal(askWarnings(), 1);
 
     const skillRaw = {
-      agent: {
+      mode: "poly",
+      profile: POLY_PROFILE,
+      agents: {
         dolphin: {
           mode: "primary",
-          permission: { skill: { "*": "deny", grill: "allow" } },
+          permissions: { skills: { "*": "deny", grill: "allow" } },
         },
         lynx: {
           mode: "subagent",
-          permission: { skill: { "*": "deny", "wiki-query": "allow" } },
+          permissions: { skills: { "*": "deny", "wiki-query": "allow" } },
         },
       },
     };
-    const skillScope = piScope(POLY_ZOO, skillRaw);
+    const skillScope = piScope(POLY_RUNTIME, skillRaw);
     assert.equal(Object.isFrozen(skillScope.snapshot.skillPermissions), true);
 
     const parent = await startPi(
@@ -608,8 +602,9 @@ describe("buildPiSubagentExtension & process scope", () => {
     )(undefined, SESSION_CTX)) as { skillPaths: string[] } | undefined;
     assert.deepEqual(skillNames(childResources), ["wiki-query"]);
 
-    const subZoo = {
-      mode: { poly: { ...POLY_PROFILE, tools: ["subagent"], hooks: [] } },
+    const subRaw = {
+      ...MODES_RAW,
+      profile: { ...POLY_PROFILE, tools: ["subagent"], hooks: [] },
     };
     const resolved: string[] = [];
     const driver: SubagentDriver = {
@@ -622,7 +617,7 @@ describe("buildPiSubagentExtension & process scope", () => {
 
     const configuredApi = mockApi();
     await startPi(
-      piScope(subZoo, MODES_RAW, { beaver: "Dummy/dummy-small" }),
+      piScope({}, subRaw, { beaver: "Dummy/dummy-small" }),
       configuredApi as any,
       { subagentDriver: driver },
       piProcess,
@@ -639,7 +634,7 @@ describe("buildPiSubagentExtension & process scope", () => {
     );
     assert.deepEqual(resolved, ["Dummy/dummy-small"]);
 
-    const emptyScope = piScope(subZoo, MODES_RAW, {});
+    const emptyScope = piScope({}, subRaw, {});
     const closedApi = mockApi();
     await startPi(
       emptyScope,

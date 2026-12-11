@@ -20,33 +20,40 @@ function warnsOf(event: string): Array<Record<string, unknown>> {
 }
 
 describe("parseSkillPermissions", () => {
-  it("returns an empty map for an absent or non-object agent table", () => {
+  it("returns an empty map for a null, absent, or non-object agents table", () => {
+    assert.deepEqual(parseSkillPermissions(null), {});
     assert.deepEqual(parseSkillPermissions(undefined), {});
     assert.deepEqual(parseSkillPermissions({}), {});
-    assert.deepEqual(parseSkillPermissions({ agent: "nope" }), {});
-    assert.deepEqual(parseSkillPermissions({ agent: [] }), {});
+    assert.deepEqual(parseSkillPermissions({ agents: "nope" }), {});
+    assert.deepEqual(parseSkillPermissions({ agents: [] }), {});
   });
 
   it("omits an agent whose entry is not an object", () => {
-    const result = parseSkillPermissions({ agent: { mola: "primary" } });
+    const result = parseSkillPermissions({ agents: { mola: "primary" } });
     assert.deepEqual(result, {});
     assert.deepEqual(warnsOf("skill_permission_invalid"), []);
   });
 
-  it("omits an agent without a permission.skill sub-table (no filtering)", () => {
+  it("omits an agent without a permissions.skills table (no filtering)", () => {
     const result = parseSkillPermissions({
-      agent: { dolphin: { permission: { bash: { "rm *": "deny" } } } },
+      agents: {
+        dolphin: {
+          permissions: {
+            rules: [{ action: "shell", resource: "rm *", effect: "deny" }],
+          },
+        },
+      },
     });
     assert.deepEqual(result, {});
     assert.deepEqual(warnsOf("skill_permission_invalid"), []);
   });
 
-  it("preserves declared key order of the skill sub-table", () => {
+  it("preserves declared key order of the skills table", () => {
     const result = parseSkillPermissions({
-      agent: {
+      agents: {
         mola: {
-          permission: {
-            skill: {
+          permissions: {
+            skills: {
               "*": "deny",
               "first-principles": "allow",
               "wiki-query": "allow",
@@ -65,9 +72,11 @@ describe("parseSkillPermissions", () => {
 
   it("keeps multiple agents in the map independently", () => {
     const result = parseSkillPermissions({
-      agent: {
-        dolphin: { permission: { skill: { "beaver-*": "deny" } } },
-        mola: { permission: { skill: { "*": "deny", "wiki-query": "allow" } } },
+      agents: {
+        dolphin: { permissions: { skills: { "beaver-*": "deny" } } },
+        mola: {
+          permissions: { skills: { "*": "deny", "wiki-query": "allow" } },
+        },
       },
     });
     assert.deepEqual(result.dolphin, [{ pattern: "beaver-*", action: "deny" }]);
@@ -79,8 +88,8 @@ describe("parseSkillPermissions", () => {
 
   it("treats ask and other non-allow/deny actions as deny", () => {
     const result = parseSkillPermissions({
-      agent: {
-        dolphin: { permission: { skill: { "rm-*": "ask" } } },
+      agents: {
+        dolphin: { permissions: { skills: { "rm-*": "ask" } } },
       },
     });
     assert.deepEqual(result.dolphin, [{ pattern: "rm-*", action: "deny" }]);
@@ -88,10 +97,10 @@ describe("parseSkillPermissions", () => {
 
   it("skips + warns malformed (non-string) values", () => {
     const result = parseSkillPermissions({
-      agent: {
+      agents: {
         mola: {
-          permission: {
-            skill: {
+          permissions: {
+            skills: {
               "*": "deny",
               "wiki-query": "allow",
               "broken-1": 42,
@@ -122,19 +131,19 @@ describe("parseSkillPermissions", () => {
     );
   });
 
-  it("records an empty rule list for an empty skill sub-table", () => {
+  it("records an empty rule list for an empty skills table", () => {
     const result = parseSkillPermissions({
-      agent: { mola: { permission: { skill: {} } } },
+      agents: { mola: { permissions: { skills: {} } } },
     });
     assert.deepEqual(result.mola, []);
   });
 
-  it("handles scalar skill strings and fails closed on non-record values", () => {
+  it("handles scalar skills strings and fails closed on non-record values", () => {
     const result = parseSkillPermissions({
-      agent: {
-        a: { permission: { skill: "deny" } },
-        b: { permission: { skill: "allow" } },
-        c: { permission: { skill: 123 } },
+      agents: {
+        a: { permissions: { skills: "deny" } },
+        b: { permissions: { skills: "allow" } },
+        c: { permissions: { skills: 123 } },
       },
     });
     assert.deepEqual(result.a, [{ pattern: "*", action: "deny" }]);

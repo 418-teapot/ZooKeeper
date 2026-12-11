@@ -274,7 +274,7 @@ describe("subagent tool execute — successful delegation", () => {
     assert.equal(observedSignal?.aborted, true);
   });
 
-  it("uses the agents.json configured model (the sole source in strict mode)", async () => {
+  it("uses the runtime.json configured model (the sole source in strict mode)", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
     const t = tool(
@@ -308,7 +308,7 @@ describe("subagent tool execute — successful delegation", () => {
     assert.equal(calls[0].request.model, "Dummy/dummy/prefixed-id");
   });
 
-  it("reports an actionable error when agents.json has no entry for the target", async () => {
+  it("reports an actionable error when subagentModels has no entry for the target", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
     const t = tool(
@@ -370,7 +370,7 @@ describe("subagent tool execute — successful delegation", () => {
     );
   });
 
-  it("never inherits the parent model when agents.json has no entry for the target", async () => {
+  it("never inherits the parent model when subagentModels has no entry for the target", async () => {
     const { driver, calls } = fakeDriver({ kind: "ok", text: "done" });
 
     const t = tool(

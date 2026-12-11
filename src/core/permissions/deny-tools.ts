@@ -1,21 +1,19 @@
-/** Denied tool names per agent, as read from host config. */
+import { isRecord } from "../records.js";
+
+/** Denied canonical tool verbs per agent, as read from config. */
 export type AgentPermissionMap = Record<string, string[]>;
 
-/** Collects tool names marked deny, sorted; other values are ignored. */
-export function extractDeniedTools(permission: unknown): string[] {
-  if (
-    permission === null ||
-    typeof permission !== "object" ||
-    Array.isArray(permission)
-  ) {
+/** Collects unique denied verbs from `permissions.deny`, sorted. */
+export function extractDeniedTools(permissions: unknown): string[] {
+  if (!isRecord(permissions) || !Array.isArray(permissions.deny)) {
     return [];
   }
 
-  const denied: string[] = [];
-  for (const [key, value] of Object.entries(
-    permission as Record<string, unknown>,
-  )) {
-    if (value === "deny") denied.push(key);
+  const denied = new Set<string>();
+  for (const item of permissions.deny) {
+    if (typeof item === "string" && item.length > 0) {
+      denied.add(item);
+    }
   }
-  return denied.sort();
+  return [...denied].sort();
 }

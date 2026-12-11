@@ -19,10 +19,14 @@ import {
 } from "../../src/utils/logger.js";
 import {
   applyToolConfigHook,
-  POLY_ZOO as BASE_POLY_ZOO,
+  POLY_RUNTIME as BASE_POLY_RUNTIME,
   composeToolHooks,
 } from "../testkits/config.js";
-import { withModeFile } from "../testkits/mode-file.js";
+import {
+  buildRuntimeStateFromToml,
+  withMissingRuntimeFile,
+  withRuntimeFile,
+} from "../testkits/runtime-file.js";
 
 const POLY_PROFILE = {
   agents: ["dolphin", "mola", "beaver", "lynx", "spider", "eagle", "kiwi"],
@@ -51,11 +55,11 @@ const POLY_PROFILE = {
   commands: ["go"],
 };
 
-const POLY_ZOO: Record<string, unknown> = {
-  ...BASE_POLY_ZOO,
+const POLY_RUNTIME: Record<string, unknown> = {
+  ...BASE_POLY_RUNTIME,
   validation: { context_word_limit: 200, prompt_word_limit: 500 },
   context: {
-    ...(BASE_POLY_ZOO.context as Record<string, unknown>),
+    ...(BASE_POLY_RUNTIME.context as Record<string, unknown>),
     nudge: {
       min_context: "60%",
       min_context_cap: 200000,
@@ -65,11 +69,12 @@ const POLY_ZOO: Record<string, unknown> = {
       growth_context_cap: 10000,
     },
   },
-  mode: { poly: POLY_PROFILE },
 };
 
 const POLY_RAW: Record<string, unknown> = {
-  agent: {
+  mode: "poly",
+  profile: POLY_PROFILE,
+  agents: {
     dolphin: { mode: "primary" },
     mola: { mode: "primary" },
     beaver: { mode: "subagent" },
@@ -83,7 +88,7 @@ const POLY_RAW: Record<string, unknown> = {
 function hostConfig(
   names: readonly string[] = POLY_PROFILE.agents,
 ): Record<string, any> {
-  const modes = POLY_RAW.agent as Record<string, { mode: string }>;
+  const modes = POLY_RAW.agents as Record<string, { mode: string }>;
   const agent: Record<string, any> = {};
   for (const name of names) agent[name] = { mode: modes[name].mode };
   return { agent };
@@ -98,10 +103,11 @@ function hostClient(extra: Record<string, unknown> = {}): Record<string, any> {
 }
 
 function makePlugin(
-  zooConfig: Record<string, unknown> = POLY_ZOO,
+  runtimeConfig: Record<string, unknown> = POLY_RUNTIME,
+  rawConfig: Record<string, unknown> = POLY_RAW,
   input: Record<string, unknown> = { client: hostClient() },
 ): Promise<Record<string, any>> {
-  return buildPlugin(input, zooConfig, POLY_RAW) as Promise<
+  return buildPlugin(input, runtimeConfig, rawConfig) as Promise<
     Record<string, any>
   >;
 }
@@ -131,7 +137,7 @@ function transformMessages(): Array<Record<string, any>> {
 afterEach(() => {
   _resetForTesting();
   _resetOpenCodeProcessStateForTesting();
-  delete process.env.ZOO_MODE_FILE;
+  delete process.env.ZOO_RUNTIME_FILE;
 });
 
 function logEvents(): Array<Record<string, unknown>> {
@@ -205,7 +211,7 @@ describe("poly full profile — registration parity and mode switching", () => {
       /Subagent prompt format error/,
     );
 
-    const noCaller = await makePlugin(POLY_ZOO, {
+    const noCaller = await makePlugin(POLY_RUNTIME, POLY_RAW, {
       client: hostClient({ session: { get: async () => ({}) } }),
     });
     await assert.rejects(
@@ -250,8 +256,8 @@ describe("poly full profile — registration parity and mode switching", () => {
           config: { get: async () => ({ data: hostConfig(agents) }) },
         }),
       },
-      { ...POLY_ZOO, mode: { poly: { ...POLY_PROFILE, agents } } },
-      POLY_RAW,
+      POLY_RUNTIME,
+      { ...POLY_RAW, profile: { ...POLY_PROFILE, agents } },
     );
     await assert.rejects(
       (reduced as Record<string, any>)["tool.execute.before"](
@@ -332,9 +338,10 @@ describe("poly full profile — registration parity and mode switching", () => {
       ),
     );
 
-    const monoPlugin = await makePlugin({
-      ...POLY_ZOO,
-      mode: { mono: { ...POLY_PROFILE, agents: ["dolphin", "mola"] } },
+    const monoPlugin = await makePlugin(POLY_RUNTIME, {
+      ...POLY_RAW,
+      mode: "mono",
+      profile: { ...POLY_PROFILE, agents: ["dolphin", "mola"] },
     });
     const monoConfig = hostConfig(["dolphin", "mola"]);
     await monoPlugin.config(monoConfig);
@@ -343,8 +350,9 @@ describe("poly full profile — registration parity and mode switching", () => {
     assert.equal(monoConfig.agent.dolphin.prompt.includes("task("), false);
   });
 
-  it("zookeeper with real config.toml registers the full poly profile", async () => {
-    await withModeFile(JSON.stringify({ mode: "poly" }), async () => {
+  it("zookeeper with runtime.json registers the full poly profile and fails closed when missing", async () => {
+    const polyState = buildRuntimeStateFromToml("poly");
+    await withRuntimeFile(polyState, async () => {
       const plugin = (await zookeeper({ client: hostClient() })) as Record<
         string,
         any
@@ -361,15 +369,63 @@ describe("poly full profile — registration parity and mode switching", () => {
       }
       assert.ok(plugin.tool.compress);
       assert.ok(plugin.tool.decompress);
+      const cfg = hostConfig();
+      await plugin.config(cfg);
+      assert.ok(cfg.command?.debug, "runtime.autodebug enables /debug");
     });
+
+    await withMissingRuntimeFile(async () => {
+      const plugin = (await zookeeper({ client: hostClient() })) as Record<
+        string,
+        any
+      >;
+      assert.equal(plugin.tool, undefined);
+      assert.equal(plugin["tool.execute.before"], undefined);
+      assert.equal(typeof plugin.config, "function");
+    });
+  });
+
+  it("initializes opencode logger before loadRuntimeFile when runtime.json is missing or invalid", async () => {
+    const stderrChunks: string[] = [];
+    const origWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+
+    try {
+      await withMissingRuntimeFile(async () => {
+        await zookeeper({ client: hostClient() });
+      });
+      await withRuntimeFile("{not-json", async () => {
+        await zookeeper({ client: hostClient() });
+      });
+    } finally {
+      process.stderr.write = origWrite;
+    }
+
+    assert.equal(
+      stderrChunks.some((line) =>
+        line.includes("logger used before initLogger"),
+      ),
+      false,
+      `unexpected stderr warning: ${stderrChunks.join("")}`,
+    );
+    const invalidEvents = logEvents().filter(
+      (entry) => entry.event === "runtime_file_invalid",
+    );
+    assert.equal(invalidEvents.length, 2);
+    for (const entry of invalidEvents) {
+      assert.equal(entry.host, "opencode");
+    }
   });
 });
 
 describe("profile-gated hooks, commands, tools, agents, and skills", () => {
   it("empty hook set omits shared contribution keys while preserving tools", async () => {
-    const plugin = await makePlugin({
-      ...POLY_ZOO,
-      mode: { poly: { ...POLY_PROFILE, hooks: [] } },
+    const plugin = await makePlugin(POLY_RUNTIME, {
+      ...POLY_RAW,
+      profile: { ...POLY_PROFILE, hooks: [] },
     });
     for (const key of [
       "tool.definition",
@@ -484,9 +540,9 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
     ],
   ] as const) {
     it(`single hook "${hook}" enables only its behavior`, async () => {
-      const plugin = await makePlugin({
-        ...POLY_ZOO,
-        mode: { poly: { ...POLY_PROFILE, hooks: [hook] } },
+      const plugin = await makePlugin(POLY_RUNTIME, {
+        ...POLY_RAW,
+        profile: { ...POLY_PROFILE, hooks: [hook] },
       });
       await verify(plugin);
     });
@@ -499,11 +555,16 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
     [["view"], undefined, undefined],
   ] as const) {
     it(`commands=${JSON.stringify(commands)} registration`, async () => {
-      const plugin = await makePlugin({
-        ...POLY_ZOO,
-        autodebug: { max_wakes: 3 },
-        mode: { poly: { ...POLY_PROFILE, commands: [...commands] } },
-      });
+      const plugin = await makePlugin(
+        {
+          ...POLY_RUNTIME,
+          autodebug: { max_wakes: 3 },
+        },
+        {
+          ...POLY_RAW,
+          profile: { ...POLY_PROFILE, commands: [...commands] },
+        },
+      );
       const config = hostConfig();
       await plugin.config(config);
       assert.deepEqual(
@@ -531,9 +592,9 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
     [["future-tool", "compress"], ["compress"]],
   ] as const) {
     it(`tools=${JSON.stringify(tools)} gating`, async () => {
-      const plugin = await makePlugin({
-        ...POLY_ZOO,
-        mode: { poly: { ...POLY_PROFILE, tools: [...tools] } },
+      const plugin = await makePlugin(POLY_RUNTIME, {
+        ...POLY_RAW,
+        profile: { ...POLY_PROFILE, tools: [...tools] },
       });
       assert.deepEqual(
         plugin.tool ? Object.keys(plugin.tool) : undefined,
@@ -543,9 +604,9 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
   }
 
   it("admits a registered tool through its session and refuses it after dispose", async () => {
-    const plugin = await makePlugin({
-      ...POLY_ZOO,
-      mode: { poly: { ...POLY_PROFILE, tools: ["decompress"] } },
+    const plugin = await makePlugin(POLY_RUNTIME, {
+      ...POLY_RAW,
+      profile: { ...POLY_PROFILE, tools: ["decompress"] },
     });
     const toolCtx = { sessionID: "s1", abort: new AbortController().signal };
     await assert.rejects(
@@ -557,13 +618,12 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
   });
 
   it("gates agents and skills by profile lists", async () => {
-    const subPlugin = await makePlugin({
-      mode: {
-        poly: {
-          ...POLY_PROFILE,
-          agents: ["dolphin"],
-          skills: ["git-commit"],
-        },
+    const subPlugin = await makePlugin(POLY_RUNTIME, {
+      ...POLY_RAW,
+      profile: {
+        ...POLY_PROFILE,
+        agents: ["dolphin"],
+        skills: ["git-commit"],
       },
     });
     const subConfig = hostConfig(["dolphin", "kiwi"]);
@@ -573,8 +633,9 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
     assert.equal(subConfig.skills.paths.length, 1);
     assert.ok(subConfig.skills.paths[0].endsWith("git-commit"));
 
-    const emptyAgents = await makePlugin({
-      mode: { poly: { ...POLY_PROFILE, agents: [], skills: [] } },
+    const emptyAgents = await makePlugin(POLY_RUNTIME, {
+      ...POLY_RAW,
+      profile: { ...POLY_PROFILE, agents: [], skills: [] },
     });
     assert.equal(emptyAgents.tool, undefined);
     const emptyConfig: Record<string, any> = {
@@ -594,9 +655,10 @@ describe("buildPlugin — host config pre-read, atomic config, and null profile"
     tools: [],
     commands: [],
   };
-  const PROBE_ZOO: Record<string, unknown> = { mode: { poly: PROBE_PROFILE } };
   const PROBE_RAW: Record<string, unknown> = {
-    agent: { dolphin: { mode: "primary" }, probe: { mode: "subagent" } },
+    mode: "poly",
+    profile: PROBE_PROFILE,
+    agents: { dolphin: { mode: "primary" }, probe: { mode: "subagent" } },
   };
   const READY_HOST = {
     agent: { dolphin: { mode: "primary" }, probe: { mode: "subagent" } },
@@ -673,11 +735,10 @@ describe("buildPlugin — host config pre-read, atomic config, and null profile"
   ] as const) {
     it(`closes configuration before running factories when ${label}`, async () => {
       await withProbeFactory(async (runs) => {
-        const plugin = (await buildPlugin(
-          { client },
-          PROBE_ZOO,
-          PROBE_RAW,
-        )) as Record<string, any>;
+        const plugin = (await buildPlugin({ client }, {}, PROBE_RAW)) as Record<
+          string,
+          any
+        >;
         assert.equal(runs(), 0);
         assert.equal(plugin.tool, undefined);
         const invalid = logEvents().find(
@@ -702,7 +763,7 @@ describe("buildPlugin — host config pre-read, atomic config, and null profile"
     await withProbeFactory(async (runs) => {
       const plugin = (await buildPlugin(
         { client: { config: { get: async () => ({ data: READY_HOST }) } } },
-        PROBE_ZOO,
+        {},
         PROBE_RAW,
       )) as Record<string, any>;
       assert.equal(runs(), 1);
@@ -727,7 +788,7 @@ describe("buildPlugin — host config pre-read, atomic config, and null profile"
         },
       },
       {},
-      PROBE_RAW,
+      { agents: PROBE_RAW.agents },
     )) as Record<string, any>;
     assert.equal(probed, 0);
     assert.deepEqual(
@@ -742,19 +803,15 @@ describe("buildPlugin — host config pre-read, atomic config, and null profile"
   });
 
   it("sets default_agent, preserves user agents, and rejects invalid host config atomically", async () => {
-    const plugin = await makePlugin({
-      ...POLY_ZOO,
-      mode: {
-        poly: {
-          ...POLY_PROFILE,
-          agents: [
-            "mola",
-            "dolphin",
-            ...POLY_PROFILE.agents.filter(
-              (n) => n !== "mola" && n !== "dolphin",
-            ),
-          ],
-        },
+    const plugin = await makePlugin(POLY_RUNTIME, {
+      ...POLY_RAW,
+      profile: {
+        ...POLY_PROFILE,
+        agents: [
+          "mola",
+          "dolphin",
+          ...POLY_PROFILE.agents.filter((n) => n !== "mola" && n !== "dolphin"),
+        ],
       },
     });
     const config: Record<string, any> = {
@@ -779,7 +836,7 @@ describe("buildPlugin — host config pre-read, atomic config, and null profile"
   });
 
   it("keeps infrastructure hooks working under null profile and keeps system prompt stable", async () => {
-    const nullPlugin = await makePlugin({});
+    const nullPlugin = await makePlugin({}, {});
     await nullPlugin.event({
       event: {
         type: "message.updated",

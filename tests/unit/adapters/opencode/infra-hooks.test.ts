@@ -34,22 +34,25 @@ afterEach(() => {
   } catch {}
 });
 
-const ZOO = {
-  mode: {
-    poly: {
-      agents: ["dolphin", "mola"],
-      skills: [],
-      hooks: ["todo-continuation"],
-      tools: [],
-      commands: [],
-    },
-  },
+const RUNTIME = {
   continuation: { max_wakes: 3 },
 };
 
 const AGENTS: Record<string, unknown> = {
   dolphin: { mode: "primary" },
   mola: { mode: "primary" },
+};
+
+const RAW = {
+  mode: "poly",
+  profile: {
+    agents: ["dolphin", "mola"],
+    skills: [],
+    hooks: ["todo-continuation"],
+    tools: [],
+    commands: [],
+  },
+  agents: AGENTS,
 };
 
 const HOST_CONFIG = {
@@ -93,7 +96,7 @@ async function makeHooks(
     },
   };
   const declarations = createOpenCodeHostServices({
-    scope: createConfigScope(ready ? ZOO : {}, ready ? { agent: AGENTS } : {}),
+    scope: createConfigScope(ready ? RUNTIME : {}, ready ? RAW : {}),
     client,
     directory: "",
     process,

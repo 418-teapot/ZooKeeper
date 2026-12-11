@@ -6654,7 +6654,7 @@
         }
       ],
       "toolResult": null,
-      "toolError": "[zoo.context.compress] 段缺失或非法：请在 config.toml 配置 threshold_tokens（非负整数）与 max_ranges（正整数），并重新安装生效。配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
+      "toolError": "[runtime.context.compress] 段缺失或非法：请在 config.toml 配置 threshold_tokens（非负整数）与 max_ranges（正整数），并重新安装生效。配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
       "notifications": []
     },
     {
@@ -7349,7 +7349,7 @@
         }
       ],
       "toolResult": null,
-      "toolError": "[zoo.context.decompress] 段缺失或非法：请在 config.toml 配置 max_fill_percent（1-100 的整数），并重新安装生效。配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
+      "toolError": "[runtime.context.decompress] 段缺失或非法：请在 config.toml 配置 max_fill_percent（1-100 的整数），并重新安装生效。配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
       "notifications": []
     }
   ]

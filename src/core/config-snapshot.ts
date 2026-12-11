@@ -26,10 +26,10 @@ export function createProcessScope<S>(snapshot: S): ProcessScope<S> {
 
 /** Parses host config once and exposes it as a frozen process scope. */
 export function createConfigScope(
-  zooConfig: any,
+  runtimeConfig: any,
   rawConfig: any,
 ): ProcessScope<ConfigSnapshot> {
-  return createProcessScope(parseCommonConfig(zooConfig, rawConfig));
+  return createProcessScope(parseCommonConfig(runtimeConfig, rawConfig));
 }
 
 /** Projects config sections into the capability values of a composition. */

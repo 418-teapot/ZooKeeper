@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { extractDeniedTools } from "../../../../src/core/permissions/deny-tools.js";
 
 describe("extractDeniedTools", () => {
-  it("returns an empty list for a missing or undefined table", () => {
+  it("returns an empty list for a missing or undefined permissions table", () => {
     assert.deepEqual(extractDeniedTools(undefined), []);
   });
 
@@ -11,65 +11,65 @@ describe("extractDeniedTools", () => {
     assert.deepEqual(extractDeniedTools(null), []);
     assert.deepEqual(extractDeniedTools("deny"), []);
     assert.deepEqual(extractDeniedTools(42), []);
-    assert.deepEqual(extractDeniedTools(["webfetch"]), []);
+    assert.deepEqual(extractDeniedTools(["fetch"]), []);
   });
 
-  it("collects top-level keys whose value is exactly 'deny'", () => {
-    assert.deepEqual(
-      extractDeniedTools({ webfetch: "deny", websearch: "deny" }),
-      ["webfetch", "websearch"],
-    );
-  });
-
-  it("sorts the collected deny keys deterministically", () => {
-    assert.deepEqual(
-      extractDeniedTools({ websearch: "deny", webfetch: "deny", bash: "deny" }),
-      ["bash", "webfetch", "websearch"],
-    );
-  });
-
-  it("ignores non-deny scalar values ('ask' / 'allow' / others)", () => {
-    assert.deepEqual(
-      extractDeniedTools({
-        webfetch: "deny",
-        edit: "ask",
-        task: "allow",
-        read: "something-else",
-      }),
-      ["webfetch"],
-    );
-  });
-
-  it("does NOT treat sub-tables as tool-level denies", () => {
-    assert.deepEqual(
-      extractDeniedTools({
-        webfetch: "deny",
-        bash: { "git checkout *": "ask", "rm *": "deny" },
-        edit: { "*": "deny", "**/*.md": "allow" },
-        skill: { "*": "deny" },
-      }),
-      ["webfetch"],
-    );
-  });
-
-  it("returns an empty list for an empty table", () => {
+  it("returns an empty list when permissions.deny is missing or not an array", () => {
     assert.deepEqual(extractDeniedTools({}), []);
+    assert.deepEqual(extractDeniedTools({ deny: "fetch" }), []);
+    assert.deepEqual(extractDeniedTools({ deny: { fetch: "deny" } }), []);
+    assert.deepEqual(extractDeniedTools({ deny: null }), []);
   });
 
-  it("returns an empty list when every value is a sub-table", () => {
+  it("collects canonical verbs from permissions.deny, sorted and deduplicated", () => {
+    assert.deepEqual(
+      extractDeniedTools({ deny: ["websearch", "fetch", "shell", "fetch"] }),
+      ["fetch", "shell", "websearch"],
+    );
+  });
+
+  it("ignores non-string and empty entries inside permissions.deny", () => {
+    assert.deepEqual(
+      extractDeniedTools({ deny: ["edit", 42, "", null, "ask", true] }),
+      ["ask", "edit"],
+    );
+  });
+
+  it("ignores skills and rules layers when collecting denied verbs", () => {
     assert.deepEqual(
       extractDeniedTools({
-        bash: { "git commit *": "deny", "rm *": "deny" },
-        edit: { "*": "deny", "**/*.md": "allow" },
-        skill: { "*": "deny" },
+        deny: ["fetch"],
+        skills: { "*": "deny", "wiki-query": "allow" },
+        rules: [{ action: "shell", resource: "rm *", effect: "deny" }],
+      }),
+      ["fetch"],
+    );
+  });
+
+  it("returns an empty list when only skills and rules are configured", () => {
+    assert.deepEqual(
+      extractDeniedTools({
+        skills: { "*": "deny" },
+        rules: [
+          { action: "shell", resource: "git commit *", effect: "deny" },
+          { action: "edit", resource: "*", effect: "deny" },
+        ],
       }),
       [],
     );
   });
 
-  it("does not mutate the input table", () => {
-    const table = { webfetch: "deny", bash: { "rm *": "deny" } };
+  it("does not mutate the input permissions table or deny array", () => {
+    const deny = ["websearch", "edit"];
+    const table = {
+      deny,
+      rules: [{ action: "shell", resource: "rm *", effect: "deny" }],
+    };
     extractDeniedTools(table);
-    assert.deepEqual(table, { webfetch: "deny", bash: { "rm *": "deny" } });
+    assert.deepEqual(deny, ["websearch", "edit"]);
+    assert.deepEqual(table, {
+      deny: ["websearch", "edit"],
+      rules: [{ action: "shell", resource: "rm *", effect: "deny" }],
+    });
   });
 });

@@ -32,7 +32,7 @@ import {
   applyToolConfigHook,
   composeToolHooks,
   makePlugin,
-  POLY_ZOO,
+  POLY_RUNTIME,
   polyHostConfig,
 } from "../../testkits/config.js";
 import { callFor, permitFor } from "../../testkits/context-runtime.js";
@@ -84,7 +84,7 @@ function refFor(index: number): string {
 
 const LONG_OUTPUT = "x".repeat(8000);
 
-const PARSED_CONFIG = parseContextConfig(POLY_ZOO);
+const PARSED_CONFIG = parseContextConfig(POLY_RUNTIME);
 
 function makeUserLensMsg(text: string): HostMessage {
   return {

@@ -6,7 +6,7 @@ import {
   createProcessScope,
 } from "../../../src/core/config-snapshot.js";
 
-const ZOO = {
+const RUNTIME = {
   validation: { context_word_limit: 200, prompt_word_limit: 500 },
   continuation: { max_wakes: 3 },
   fetch: {
@@ -21,27 +21,26 @@ const ZOO = {
     released_percent: 10,
     dedup: { min_messages: 5, protected_tools: ["todo"] },
   },
-  mode: {
-    poly: {
-      agents: ["dolphin"],
-      skills: ["beaver-tdd"],
-      hooks: [],
-      tools: [],
-      commands: [],
-    },
-  },
 };
 
 const RAW = {
-  agent: {
+  mode: "poly",
+  profile: {
+    agents: ["dolphin"],
+    skills: ["beaver-tdd"],
+    hooks: [],
+    tools: [],
+    commands: [],
+  },
+  agents: {
     dolphin: { mode: "primary" },
-    beaver: { mode: "subagent", permission: { fetch: "deny" } },
+    beaver: { mode: "subagent", permissions: { deny: ["fetch"] } },
   },
 };
 
 describe("createConfigScope — one parsed configuration generation", () => {
   it("carries the parsed CommonConfig fields", () => {
-    const { snapshot } = createConfigScope(ZOO, RAW);
+    const { snapshot } = createConfigScope(RUNTIME, RAW);
     assert.deepEqual(snapshot.limits, {
       contextWordLimit: 200,
       promptWordLimit: 500,
@@ -71,15 +70,15 @@ describe("createConfigScope — one parsed configuration generation", () => {
   });
 
   it("parses a new generation per call", () => {
-    const first = createConfigScope(ZOO, RAW);
-    const second = createConfigScope(ZOO, RAW);
+    const first = createConfigScope(RUNTIME, RAW);
+    const second = createConfigScope(RUNTIME, RAW);
     assert.notEqual(first.snapshot, second.snapshot);
     assert.notEqual(first.snapshot.agentModes, second.snapshot.agentModes);
     assert.deepEqual(first.snapshot.limits, second.snapshot.limits);
   });
 
   it("feeds configCapabilities directly", () => {
-    const { snapshot } = createConfigScope(ZOO, RAW);
+    const { snapshot } = createConfigScope(RUNTIME, RAW);
     const capabilities = configCapabilities(snapshot);
     assert.equal(capabilities.limits, snapshot.limits);
     assert.equal(capabilities.contextConfig, snapshot.contextConfig);
@@ -91,7 +90,7 @@ describe("createConfigScope — one parsed configuration generation", () => {
 
 describe("createProcessScope — immutable snapshot boundary", () => {
   it("freezes the scope and every nested value", () => {
-    const scope = createConfigScope(ZOO, RAW);
+    const scope = createConfigScope(RUNTIME, RAW);
     const { snapshot } = scope;
     assert.equal(Object.isFrozen(scope), true);
     assert.equal(Object.isFrozen(snapshot), true);
@@ -110,7 +109,7 @@ describe("createProcessScope — immutable snapshot boundary", () => {
   });
 
   it("rejects a nested mutation", () => {
-    const { snapshot } = createConfigScope(ZOO, RAW);
+    const { snapshot } = createConfigScope(RUNTIME, RAW);
     assert.throws(() => {
       (snapshot.modeProfile?.agents as string[]).push("mola");
     }, TypeError);

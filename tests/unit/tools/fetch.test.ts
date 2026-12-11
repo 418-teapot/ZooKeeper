@@ -112,7 +112,7 @@ describe("fetch unit registration gate", () => {
     ]);
   });
 
-  it("skips the unit and reports fetchConfig when [zoo.fetch] is missing", () => {
+  it("skips the unit and reports fetchConfig when [runtime.fetch] is missing", () => {
     const result = composeForTest(
       FETCH_TOOL_PROFILE,
       [fetchUnit],

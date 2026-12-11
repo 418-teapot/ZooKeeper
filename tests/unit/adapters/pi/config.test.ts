@@ -1,34 +1,41 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { createPiScope } from "../../../../src/adapters/pi/config.js";
+import {
+  createPiScope,
+  loadConfig,
+} from "../../../../src/adapters/pi/config.js";
 import {
   _getBufferForTesting,
   _resetForTesting,
 } from "../../../../src/utils/logger.js";
+import {
+  buildTestRuntimeState,
+  withMissingRuntimeFile,
+  withRuntimeFile,
+} from "../../../testkits/runtime-file.js";
 
 afterEach(_resetForTesting);
 
-const ZOO = {
+const RUNTIME = {
   ask: { timeout: 1200 },
   subagent: { timeout: 1800 },
   validation: { context_word_limit: 200, prompt_word_limit: 500 },
-  mode: {
-    poly: {
-      agents: ["dolphin"],
-      skills: ["beaver-tdd"],
-      hooks: [],
-      tools: [],
-      commands: [],
-    },
-  },
 };
 
 const RAW = {
-  agent: {
+  mode: "poly",
+  profile: {
+    agents: ["dolphin"],
+    skills: ["beaver-tdd"],
+    hooks: [],
+    tools: [],
+    commands: [],
+  },
+  agents: {
     dolphin: {
       mode: "primary",
       color: "#66ccff",
-      permission: { skill: { "wiki-*": "deny" } },
+      permissions: { skills: { "wiki-*": "deny" } },
     },
     beaver: { mode: "subagent", color: "#39C5BB" },
   },
@@ -36,10 +43,31 @@ const RAW = {
 
 const MODELS = { beaver: "OpenCodeGo/deepseek-v4.1-flash" };
 
+describe("loadConfig — runtime.json loader", () => {
+  it("loads schema-v2 runtime.json via ZOO_RUNTIME_FILE", async () => {
+    const state = buildTestRuntimeState({
+      mode: "mono",
+      runtime: { ask: { timeout: 60 } },
+    });
+    await withRuntimeFile(state, () => {
+      assert.deepEqual(loadConfig(), state);
+    });
+  });
+
+  it("returns an empty object when runtime.json is missing or invalid", async () => {
+    await withMissingRuntimeFile(() => {
+      assert.deepEqual(loadConfig(), {});
+    });
+    await withRuntimeFile(JSON.stringify({ schemaVersion: 1 }), () => {
+      assert.deepEqual(loadConfig(), {});
+    });
+  });
+});
+
 describe("createPiScope — pi configuration generation", () => {
   it("carries the host-independent snapshot", () => {
     const { snapshot } = createPiScope({
-      zooConfig: ZOO,
+      runtimeConfig: RUNTIME,
       rawConfig: RAW,
       subagentModels: MODELS,
     });
@@ -56,7 +84,7 @@ describe("createPiScope — pi configuration generation", () => {
 
   it("carries the pi-only parse results", () => {
     const { snapshot } = createPiScope({
-      zooConfig: ZOO,
+      runtimeConfig: RUNTIME,
       rawConfig: RAW,
       subagentModels: MODELS,
     });
@@ -74,7 +102,7 @@ describe("createPiScope — pi configuration generation", () => {
 
   it("fails closed on an absent config and an absent model map", () => {
     const { snapshot } = createPiScope({
-      zooConfig: {},
+      runtimeConfig: {},
       rawConfig: {},
       subagentModels: {},
     });
@@ -88,7 +116,7 @@ describe("createPiScope — pi configuration generation", () => {
 
   it("freezes the snapshot including the model map", () => {
     const { snapshot } = createPiScope({
-      zooConfig: ZOO,
+      runtimeConfig: RUNTIME,
       rawConfig: RAW,
       subagentModels: MODELS,
     });
@@ -104,9 +132,9 @@ describe("createPiScope — pi configuration generation", () => {
   });
 
   it("parses once per generation", () => {
-    const invalid = { ...ZOO, ask: "not-a-table" };
+    const invalid = { ...RUNTIME, ask: "not-a-table" };
     const first = createPiScope({
-      zooConfig: invalid,
+      runtimeConfig: invalid,
       rawConfig: RAW,
       subagentModels: MODELS,
     });
@@ -117,7 +145,7 @@ describe("createPiScope — pi configuration generation", () => {
     assert.equal(first.snapshot.askConfig, undefined);
 
     const second = createPiScope({
-      zooConfig: invalid,
+      runtimeConfig: invalid,
       rawConfig: RAW,
       subagentModels: MODELS,
     });

@@ -25,9 +25,11 @@ const PROFILE = {
   commands: ["go"],
 };
 
-const ZOO: Record<string, unknown> = { mode: { poly: PROFILE } };
-
-const RAW: Record<string, unknown> = { agent: { mola: { mode: "primary" } } };
+const RAW: Record<string, unknown> = {
+  mode: "poly",
+  profile: PROFILE,
+  agents: { mola: { mode: "primary" } },
+};
 
 interface Reason {
   readonly orchestrator: unknown;
@@ -81,14 +83,14 @@ const OPENCODE_RESIDENT_KEYS = [
 ] as const;
 
 function observeOpenCode(
-  zoo: Record<string, unknown>,
+  raw: Record<string, unknown>,
   agentTable: Record<string, unknown>,
 ): Promise<Observed> {
   return observe(async () => {
     const client = {
       config: { get: async () => ({ data: { agent: agentTable } }) },
     };
-    const plugin = (await buildPlugin({ client }, zoo, RAW)) as Record<
+    const plugin = (await buildPlugin({ client }, {}, raw)) as Record<
       string,
       any
     >;
@@ -103,11 +105,11 @@ function observeOpenCode(
   });
 }
 
-function observePi(zoo: Record<string, unknown>): Promise<Observed> {
+function observePi(raw: Record<string, unknown>): Promise<Observed> {
   return observe(async () => {
-    initPluginLogger(zoo, "pi");
+    initPluginLogger({}, "pi");
     const api = mockApi();
-    await startPi(piScope(zoo, RAW), api as any);
+    await startPi(piScope({}, raw), api as any);
     return {
       capabilities: [
         ...api.tools.map((tool) => (tool as { name: string }).name),
@@ -144,10 +146,10 @@ describe("host contract — disabled selection", () => {
 
 describe("host contract — invalid selection (orchestrator not enabled)", () => {
   it("closes every profile-driven capability on both hosts", async () => {
-    const openCode = await observeOpenCode(ZOO, {
+    const openCode = await observeOpenCode(RAW, {
       mola: { mode: "primary" },
     });
-    const pi = await observePi(ZOO);
+    const pi = await observePi(RAW);
 
     assert.deepEqual(openCode.capabilities, []);
     assert.deepEqual(pi.capabilities, []);
@@ -157,10 +159,10 @@ describe("host contract — invalid selection (orchestrator not enabled)", () =>
   });
 
   it("records the same structured reason on both hosts", async () => {
-    const openCode = await observeOpenCode(ZOO, {
+    const openCode = await observeOpenCode(RAW, {
       mola: { mode: "primary" },
     });
-    const pi = await observePi(ZOO);
+    const pi = await observePi(RAW);
 
     const expected: Reason = {
       orchestrator: "dolphin",

@@ -86,7 +86,7 @@ export function createDecompressTool(
       const decompressCfg = contextConfig.decompress;
       if (!decompressCfg || decompressCfg.maxFillPercent === undefined) {
         throw new Error(
-          "[zoo.context.decompress] 段缺失或非法：请在 config.toml 配置 " +
+          "[runtime.context.decompress] 段缺失或非法：请在 config.toml 配置 " +
             "max_fill_percent（1-100 的整数），并重新安装生效。" +
             "配置错误不会因重试本工具而消失：请停止重试并告知用户修正配置。",
         );

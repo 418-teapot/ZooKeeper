@@ -494,7 +494,7 @@ export function createPiSubagentDriver(
 
         const resolved = await resolveModel(request.model);
         if (resolved === undefined) {
-          const errorMessage = `子 agent 模型解析失败：配置的模型 "${request.model}" 无法在 pi 模型注册表中解析（provider 或 id 不存在）。请检查 ~/.pi/agent/agents.json 中 "${request.agent}" 的 provider/model 配置后重试。`;
+          const errorMessage = `子 agent 模型解析失败：配置的模型 "${request.model}" 无法在 pi 模型注册表中解析（provider 或 id 不存在）。请检查 ~/.zoo/runtime.json 中 "${request.agent}" 的模型配置后重试。`;
           log.warn({
             hook: "subagent-driver",
             event: "model_resolution_failed",

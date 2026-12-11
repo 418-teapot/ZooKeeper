@@ -22,7 +22,7 @@ import {
   MODES_RAW,
   mockApi,
   POLY_PROFILE,
-  POLY_ZOO,
+  POLY_RUNTIME,
   piScope,
   renderZooWidget,
   resetPiTestState,
@@ -49,15 +49,18 @@ const startInstance = (
 const polyScope = (
   profile: Partial<typeof POLY_PROFILE>,
   raw: Record<string, unknown> = MODES_RAW,
-  extraZoo: Record<string, unknown> = {},
+  extraRuntime: Record<string, unknown> = {},
 ) =>
   piScope(
     {
-      ...POLY_ZOO,
-      ...extraZoo,
-      mode: { poly: { ...POLY_PROFILE, ...profile } },
+      ...POLY_RUNTIME,
+      ...extraRuntime,
     },
-    raw,
+    {
+      ...raw,
+      mode: "poly",
+      profile: { ...POLY_PROFILE, ...profile },
+    },
   );
 
 const sidCtx = (id: string) => ({ sessionManager: { getSessionId: () => id } });
@@ -107,7 +110,7 @@ const askCtx = (tui: boolean, id = "sess-ask") =>
 describe("startPi — registerTool wiring", () => {
   it("registers tools with object schemas, appends nothing, and binds subagent card renderers", async () => {
     const api = mockApi();
-    await startInstance(piScope(POLY_ZOO, MODES_RAW), api as any);
+    await startInstance(piScope(POLY_RUNTIME, MODES_RAW), api as any);
     assert.deepEqual(api.tools.map((t: any) => t.name).sort(), [
       "compress",
       "decompress",
@@ -207,7 +210,7 @@ describe("startPi — registerTool wiring", () => {
 describe("startPi — registerCommand wiring", () => {
   it("registers composed commands with description/handler, and none when empty or null", async () => {
     const full = mockApi();
-    await startInstance(piScope(POLY_ZOO, MODES_RAW), full as any);
+    await startInstance(piScope(POLY_RUNTIME, MODES_RAW), full as any);
     assert.deepEqual(full.commands.map((c) => c.name).sort(), [
       "dolphin",
       "go",
@@ -241,7 +244,7 @@ describe("startPi — registerCommand wiring", () => {
     assert.ok(String((notice?.data as any)?.content).includes("用法"));
 
     const errApi = mockApi();
-    await startInstance(piScope(POLY_ZOO, MODES_RAW), errApi as any, {
+    await startInstance(piScope(POLY_RUNTIME, MODES_RAW), errApi as any, {
       directory: makeTmpDir("zoo-pi-go-failure"),
     });
     await invokeCmd(errApi, "go", sidCtx("sess-go-failure"));
@@ -268,7 +271,7 @@ describe("startPi — registerCommand wiring", () => {
     let settledDuringReplace = false;
     try {
       const handlers = await startInstance(
-        piScope(POLY_ZOO, MODES_RAW),
+        piScope(POLY_RUNTIME, MODES_RAW),
         api as any,
         { directory: dir },
       );
@@ -335,7 +338,7 @@ describe("startPi — registerCommand wiring", () => {
 
   it("always registers zoo-notice and zoo-view entry renderers across profiles", async () => {
     for (const scope of [
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       polyScope({ commands: [] }),
       polyScope({ commands: ["go"] }),
       piScope({}),
@@ -353,17 +356,17 @@ describe("startPi — registerCommand wiring", () => {
 describe("startPi — primary-switch command wiring", () => {
   it("registers /<agent> per primary, trims tools, nudges widget, and filters skills", async () => {
     const api = mockApi();
-    api.activeTools.push("webfetch", "edit", "bash");
+    api.activeTools.push("fetch", "edit", "bash");
     const handlers = await startInstance(
-      piScope(POLY_ZOO, {
-        agent: {
+      piScope(POLY_RUNTIME, {
+        ...MODES_RAW,
+        agents: {
           dolphin: {
             mode: "primary",
-            permission: {
-              webfetch: "deny",
-              websearch: "deny",
-              bash: {},
-              skill: { "*": "deny", "git-commit": "allow" },
+            permissions: {
+              deny: ["fetch", "websearch"],
+              skills: { "*": "deny", "git-commit": "allow" },
+              rules: [{ action: "shell", resource: "rm *", effect: "ask" }],
             },
           },
           mola: { mode: "primary" },
@@ -413,7 +416,13 @@ describe("startPi — primary-switch command wiring", () => {
     );
 
     const noRoles = mockApi();
-    await startInstance(piScope(POLY_ZOO), noRoles as any);
+    await startInstance(
+      piScope(POLY_RUNTIME, {
+        mode: MODES_RAW.mode,
+        profile: MODES_RAW.profile,
+      }),
+      noRoles as any,
+    );
     assert.deepEqual(noRoles.commands, []);
   });
 
@@ -441,9 +450,13 @@ describe("startPi — primary-switch command wiring", () => {
           { tools: ["compress", "ask"] },
           denyAsk
             ? {
-                agent: {
-                  ...MODES_RAW.agent,
-                  dolphin: { mode: "primary", permission: { ask: "deny" } },
+                ...MODES_RAW,
+                agents: {
+                  ...MODES_RAW.agents,
+                  dolphin: {
+                    mode: "primary",
+                    permissions: { deny: ["ask"] },
+                  },
                 },
               }
             : MODES_RAW,
@@ -682,7 +695,7 @@ describe("startPi — tool and command admission", () => {
   it("uses runControl for replacing commands (/mola) and runSession for ordinary commands (/debug)", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
     );
     await invokeCmd(api, "mola", {
@@ -766,7 +779,7 @@ const timer = setInterval(() => {
   it("refuses commands after session stopped or without session id", async () => {
     const api = mockApi();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       api as any,
       { directory: makeTmpDir("zoo-pi-command-admission") },
     );
@@ -833,7 +846,7 @@ describe("startPi — null profile & resume boundaries", () => {
 
     const runtime = createContextRuntime();
     const handlers = await startInstance(
-      piScope(POLY_ZOO, MODES_RAW),
+      piScope(POLY_RUNTIME, MODES_RAW),
       mockApi() as any,
       { contextRuntime: runtime },
     );

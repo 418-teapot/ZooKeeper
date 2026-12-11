@@ -1,775 +1,567 @@
 # ZooKeeper 配置
 # {env:VAR} 引用会在 install.py 运行时解析为 .env 中的实际值
 
-"$schema" = "https://opencode.ai/config.json"
+# ── Providers ─────────────────────────────────────────────────────────────────
 
 # ── Aliyun ────────────────────────────────────────────────────────────────────
 
-[provider.Aliyun]
-npm = "@ai-sdk/anthropic"
+[providers.Aliyun]
+protocol = "anthropic"
+base_url = "{env:CAMBRICON_BASE_URL}"
+api_key  = "{env:CAMBRICON_API_KEY}"
+headers  = { x-project = "personal" }
 
-[provider.Aliyun.options]
-baseURL = "{env:CAMBRICON_BASE_URL}"
-apiKey  = "{env:CAMBRICON_API_KEY}"
-
-[provider.Aliyun.options.headers]
-x-project = "personal"
-
-[provider.Aliyun.models."deepseek-v4-flash"]
-name = "aliyun/deepseek-v4-flash"
-id   = "aliyun/deepseek-v4-flash"
+[providers.Aliyun.models."deepseek-v4-flash"]
+name      = "aliyun/deepseek-v4-flash"
+id        = "aliyun/deepseek-v4-flash"
 reasoning = true
 
-[provider.Aliyun.models."deepseek-v4-flash".cost]
+[providers.Aliyun.models."deepseek-v4-flash".cost]
 input       = 2.25
 output      = 6.75
 cache_read  = 0.225
 cache_write = 0
 
-[provider.Aliyun.models."deepseek-v4-flash".limit]
+[providers.Aliyun.models."deepseek-v4-flash".limit]
 context = 1000000
 output  = 384000
 
-[provider.Aliyun.models."glm-5.2"]
+[providers.Aliyun.models."glm-5.2"]
 name      = "aliyun/glm-5.2"
 id        = "aliyun/glm-5.2"
 reasoning = true
 
-[provider.Aliyun.models."glm-5.2".cost]
+[providers.Aliyun.models."glm-5.2".cost]
 input       = 6
 output      = 21
 cache_read  = 1.5
 cache_write = 0
 
-[provider.Aliyun.models."glm-5.2".limit]
+[providers.Aliyun.models."glm-5.2".limit]
 context = 1000000
 output  = 256000
 
-[provider.Aliyun.models."kimi-k3.1-pro"]
+[providers.Aliyun.models."kimi-k3.1-pro"]
 name      = "aliyun/kimi-k3.1-pro"
 id        = "aliyun/kimi-k3.1-pro"
 reasoning = true
 
-[provider.Aliyun.models."kimi-k3.1-pro".cost]
+[providers.Aliyun.models."kimi-k3.1-pro".cost]
 input       = 12.35
 output      = 64.6
 cache_read  = 1.235
 cache_write = 0
 
-[provider.Aliyun.models."kimi-k3.1-pro".limit]
+[providers.Aliyun.models."kimi-k3.1-pro".limit]
 context = 1000000
 output  = 256000
 
-[provider.Aliyun.models."qwen3.7-max"]
+[providers.Aliyun.models."qwen3.7-max"]
 name      = "aliyun/qwen3.7-max"
 id        = "aliyun/qwen3.7-max"
 reasoning = true
 
-[provider.Aliyun.models."qwen3.7-max".cost]
+[providers.Aliyun.models."qwen3.7-max".cost]
 input       = 6
 output      = 18
 cache_read  = 2.4
 cache_write = 7.5
 
-[provider.Aliyun.models."qwen3.7-max".limit]
+[providers.Aliyun.models."qwen3.7-max".limit]
 context = 1000000
 output  = 128000
 
-[provider.Aliyun.models."qwen3.7-plus"]
+[providers.Aliyun.models."qwen3.7-plus"]
 name      = "aliyun/qwen3.7-plus"
 id        = "aliyun/qwen3.7-plus"
 reasoning = true
 
-[provider.Aliyun.models."qwen3.7-plus".cost]
+[providers.Aliyun.models."qwen3.7-plus".cost]
 input       = 1.3
 output      = 5.2
 cache_read  = 0.26
 cache_write = 1.63
 
-[provider.Aliyun.models."qwen3.7-plus".limit]
+[providers.Aliyun.models."qwen3.7-plus".limit]
 context = 1000000
 output  = 128000
 
-[provider.Aliyun.models."qwen3.8-max"]
+[providers.Aliyun.models."qwen3.8-max"]
 name      = "aliyun/qwen3.8-max"
 id        = "aliyun/qwen3.8-max"
 reasoning = true
 
-[provider.Aliyun.models."qwen3.8-max".cost]
+[providers.Aliyun.models."qwen3.8-max".cost]
 input       = 10.2
 output      = 30.6
 cache_read  = 1.27
 cache_write = 12.75
 
-[provider.Aliyun.models."qwen3.8-max".limit]
+[providers.Aliyun.models."qwen3.8-max".limit]
 context = 1000000
 output  = 128000
 
-[provider.Aliyun.models."qwen3.8-flash"]
+[providers.Aliyun.models."qwen3.8-flash"]
 name      = "aliyun/qwen3.8-flash"
 id        = "aliyun/qwen3.8-flash"
 reasoning = true
 
-[provider.Aliyun.models."qwen3.8-flash".cost]
+[providers.Aliyun.models."qwen3.8-flash".cost]
 input       = 0.68
 output      = 2.29
 cache_read  = 0.085
 cache_write = 1.06
 
-[provider.Aliyun.models."qwen3.8-flash".limit]
+[providers.Aliyun.models."qwen3.8-flash".limit]
 context = 1000000
 output  = 128000
 
-[provider.Aliyun.models."qwen4-max"]
+[providers.Aliyun.models."qwen4-max"]
 name      = "aliyun/qwen4-max"
 id        = "aliyun/qwen4-max"
 reasoning = true
 
-[provider.Aliyun.models."qwen4-max".cost]
+[providers.Aliyun.models."qwen4-max".cost]
 input       = 8
 output      = 24
 cache_read  = 0.4
 cache_write = 16
 
-[provider.Aliyun.models."qwen4-max".limit]
+[providers.Aliyun.models."qwen4-max".limit]
 context = 1000000
 output  = 128000
 
 # ── Volces ────────────────────────────────────────────────────────────────────
 
-[provider.Volces]
-npm = "@ai-sdk/anthropic"
+[providers.Volces]
+protocol = "anthropic"
+base_url = "{env:CAMBRICON_BASE_URL}"
+api_key  = "{env:CAMBRICON_API_KEY}"
+headers  = { x-project = "personal" }
 
-[provider.Volces.options]
-baseURL = "{env:CAMBRICON_BASE_URL}"
-apiKey  = "{env:CAMBRICON_API_KEY}"
-
-[provider.Volces.options.headers]
-x-project = "personal"
-
-[provider.Volces.models."deepseek-v4-pro"]
+[providers.Volces.models."deepseek-v4-pro"]
 name      = "volces/deepseek-v4-pro"
 id        = "volces/deepseek-v4-pro"
 reasoning = true
 
-[provider.Volces.models."deepseek-v4-pro".cost]
+[providers.Volces.models."deepseek-v4-pro".cost]
 input       = 6.3
 output      = 18.9
 cache_read  = 0.21
 cache_write = 0.017
 
-[provider.Volces.models."deepseek-v4-pro".limit]
+[providers.Volces.models."deepseek-v4-pro".limit]
 context = 1000000
 output  = 384000
 
-[provider.Volces.models."deepseek-v4-flash"]
+[providers.Volces.models."deepseek-v4-flash"]
 name      = "volces/deepseek-v4-flash"
 id        = "volces/deepseek-v4-flash"
 reasoning = true
 
-[provider.Volces.models."deepseek-v4-flash".cost]
+[providers.Volces.models."deepseek-v4-flash".cost]
 input       = 2.1
 output      = 6.3
 cache_read  = 0.07
 cache_write = 0.017
 
-[provider.Volces.models."deepseek-v4-flash".limit]
+[providers.Volces.models."deepseek-v4-flash".limit]
 context = 1000000
 output  = 384000
 
-[provider.Volces.models."deepseek-v4.1-flash"]
+[providers.Volces.models."deepseek-v4.1-flash"]
 name      = "volces/deepseek-v4.1-flash"
 id        = "volces/deepseek-v4.1-flash"
 reasoning = true
 
-[provider.Volces.models."deepseek-v4.1-flash".cost]
+[providers.Volces.models."deepseek-v4.1-flash".cost]
 input       = 1.4
 output      = 5.6
 cache_read  = 0.028
 cache_write = 0.017
 
-[provider.Volces.models."deepseek-v4.1-flash".limit]
+[providers.Volces.models."deepseek-v4.1-flash".limit]
 context = 1000000
 output  = 384000
 
-[provider.Volces.models."glm-5.3"]
+[providers.Volces.models."glm-5.3"]
 name      = "volces/glm-5.3"
 id        = "volces/glm-5.3"
 reasoning = true
 
-[provider.Volces.models."glm-5.3".cost]
+[providers.Volces.models."glm-5.3".cost]
 input       = 6.4
 output      = 22.4
 cache_read  = 1.6
 cache_write = 0.017
 
-[provider.Volces.models."glm-5.3".limit]
+[providers.Volces.models."glm-5.3".limit]
 context = 1000000
 output  = 256000
 
-[provider.Volces.models."glm-5.3-flash"]
+[providers.Volces.models."glm-5.3-flash"]
 name      = "volces/glm-5.3-flash"
 id        = "volces/glm-5.3-flash"
 reasoning = true
 
-[provider.Volces.models."glm-5.3-flash".cost]
+[providers.Volces.models."glm-5.3-flash".cost]
 input       = 0.68
 output      = 2.38
 cache_read  = 0.23
 cache_write = 0.017
 
-[provider.Volces.models."glm-5.3-flash".limit]
+[providers.Volces.models."glm-5.3-flash".limit]
 context = 1000000
 output  = 256000
 
-[provider.Volces.models."kimi-k3.1-pro"]
+[providers.Volces.models."kimi-k3.1-pro"]
 name      = "volces/kimi-k3.1-pro"
 id        = "volces/kimi-k3.1-pro"
 reasoning = true
 
-[provider.Volces.models."kimi-k3.1-pro".cost]
+[providers.Volces.models."kimi-k3.1-pro".cost]
 input       = 12.35
 output      = 64.6
 cache_read  = 1.235
 cache_write = 0.017
 
-[provider.Volces.models."kimi-k3.1-pro".limit]
+[providers.Volces.models."kimi-k3.1-pro".limit]
 context = 1000000
 output  = 256000
 
-[provider.Volces.models."doubao-seed-2.0-code"]
+[providers.Volces.models."doubao-seed-2.0-code"]
 name      = "volces/doubao-seed-2.0-code"
 id        = "volces/doubao-seed-2.0-code"
 reasoning = true
 
-[provider.Volces.models."doubao-seed-2.0-code".cost]
+[providers.Volces.models."doubao-seed-2.0-code".cost]
 input       = 3.6
 output      = 18
 cache_read  = 0.96
 cache_write = 0.017
 
-[provider.Volces.models."doubao-seed-2.0-code".limit]
+[providers.Volces.models."doubao-seed-2.0-code".limit]
 context = 256000
 output  = 128000
 
-[provider.Volces.models."doubao-seed-2.1-pro"]
+[providers.Volces.models."doubao-seed-2.1-pro"]
 name      = "volces/doubao-seed-2.1-pro"
 id        = "volces/doubao-seed-2.1-pro"
 reasoning = true
 
-[provider.Volces.models."doubao-seed-2.1-pro".cost]
+[providers.Volces.models."doubao-seed-2.1-pro".cost]
 input       = 4.8
 output      = 24
 cache_read  = 1.2
 cache_write = 0.017
 
-[provider.Volces.models."doubao-seed-2.1-pro".limit]
+[providers.Volces.models."doubao-seed-2.1-pro".limit]
 context = 256000
 output  = 256000
 
-[provider.Volces.models."doubao-seed-evolving"]
+[providers.Volces.models."doubao-seed-evolving"]
 name      = "volces/doubao-seed-evolving"
 id        = "volces/doubao-seed-evolving"
 reasoning = true
 
-[provider.Volces.models."doubao-seed-evolving".cost]
+[providers.Volces.models."doubao-seed-evolving".cost]
 input       = 4.5
 output      = 22.5
 cache_read  = 1.2
 cache_write = 0.017
 
-[provider.Volces.models."doubao-seed-evolving".limit]
+[providers.Volces.models."doubao-seed-evolving".limit]
 context = 1000000
 output  = 256000
 
 # ── Cambricon ─────────────────────────────────────────────────────────────────
 
-[provider.Cambricon]
-npm = "@ai-sdk/anthropic"
+[providers.Cambricon]
+protocol = "anthropic"
+base_url = "{env:CAMBRICON_BASE_URL}"
+api_key  = "{env:CAMBRICON_API_KEY}"
+headers  = { x-project = "personal" }
 
-[provider.Cambricon.options]
-baseURL = "{env:CAMBRICON_BASE_URL}"
-apiKey  = "{env:CAMBRICON_API_KEY}"
-
-[provider.Cambricon.options.headers]
-x-project = "personal"
-
-[provider.Cambricon.models."glm-5.3"]
+[providers.Cambricon.models."glm-5.3"]
 name      = "glm-5.3"
 id        = "glm-5.3"
 reasoning = true
 
-[provider.Cambricon.models."glm-5.3".limit]
+[providers.Cambricon.models."glm-5.3".limit]
 context = 300000
 output  = 128000
 
-[provider.Cambricon.models."deepseek-v4-flash"]
+[providers.Cambricon.models."deepseek-v4-flash"]
 name      = "deepseek-v4-flash"
 id        = "deepseek-v4-flash"
 reasoning = true
 # 网关要求显式声明才开启思考：OpenCode 侧翻译为模型 options.effort,
 # pi 侧为 compat.forceAdaptiveThinking，由 install.py 按宿主翻译。
-# 可选 "high" / "max" / "none"（缺省 none）。
+# 可选 "none" / "low" / "medium" / "high" / "max"（缺省 none）。
 thinking  = "high"
 
-[provider.Cambricon.models."deepseek-v4-flash".limit]
+[providers.Cambricon.models."deepseek-v4-flash".limit]
 context = 1000000
 output  = 384000
 
 # ── DeepSeek ──────────────────────────────────────────────────────────────────
 
-[provider.DeepSeek]
-npm = "@ai-sdk/anthropic"
+[providers.DeepSeek]
+protocol = "anthropic"
+base_url = "{env:DEEPSEEK_BASE_URL}"
+api_key  = "{env:DEEPSEEK_API_KEY}"
 
-[provider.DeepSeek.options]
-baseURL = "{env:DEEPSEEK_BASE_URL}"
-apiKey  = "{env:DEEPSEEK_API_KEY}"
-
-[provider.DeepSeek.models.deepseek-v4-pro]
+[providers.DeepSeek.models.deepseek-v4-pro]
 name      = "deepseek-v4-pro"
 id        = "deepseek-v4-pro"
 reasoning = true
 
-[provider.DeepSeek.models.deepseek-v4-pro.cost]
+[providers.DeepSeek.models.deepseek-v4-pro.cost]
 input       = 4.5
 output      = 13.5
 cache_read  = 0.15
 cache_write = 0
 
-[provider.DeepSeek.models.deepseek-v4-pro.limit]
+[providers.DeepSeek.models.deepseek-v4-pro.limit]
 context = 1000000
 output  = 384000
 
-[provider.DeepSeek.models.deepseek-v4-flash]
+[providers.DeepSeek.models.deepseek-v4-flash]
 name      = "deepseek-v4-flash"
 id        = "deepseek-v4-flash"
 reasoning = true
 
-[provider.DeepSeek.models.deepseek-v4-flash.cost]
+[providers.DeepSeek.models.deepseek-v4-flash.cost]
 input       = 1
 output      = 4
 cache_read  = 0.02
 cache_write = 0
 
-[provider.DeepSeek.models.deepseek-v4-flash.limit]
+[providers.DeepSeek.models.deepseek-v4-flash.limit]
 context = 1000000
 output  = 384000
 
 # ── MoonShot ──────────────────────────────────────────────────────────────────
 
-[provider.MoonShot]
-npm = "@ai-sdk/anthropic"
+[providers.MoonShot]
+protocol = "anthropic"
+base_url = "{env:MOONSHOT_BASE_URL}"
+api_key  = "{env:MOONSHOT_API_KEY}"
 
-[provider.MoonShot.options]
-baseURL = "{env:MOONSHOT_BASE_URL}"
-apiKey  = "{env:MOONSHOT_API_KEY}"
-
-[provider.MoonShot.models."k3.1-pro"]
+[providers.MoonShot.models."k3.1-pro"]
 name      = "k3.1-pro"
 id        = "k3.1-pro"
 reasoning = true
 
-[provider.MoonShot.models."k3.1-pro".limit]
+[providers.MoonShot.models."k3.1-pro".limit]
 context = 1000000
 output  = 128000
 
-[provider.MoonShot.models.k3]
+[providers.MoonShot.models.k3]
 name      = "k3"
 id        = "k3"
 reasoning = true
 
-[provider.MoonShot.models.k3.limit]
+[providers.MoonShot.models.k3.limit]
 context = 1000000
 output  = 128000
 
-[provider.MoonShot.models.k3-256k]
+[providers.MoonShot.models.k3-256k]
 name      = "k3-256k"
 id        = "k3-256k"
 reasoning = true
 
-[provider.MoonShot.models.k3-256k.limit]
+[providers.MoonShot.models.k3-256k.limit]
 context = 256000
 output  = 128000
 
-[provider.MoonShot.models."kimi-for-coding"]
+[providers.MoonShot.models."kimi-for-coding"]
 name      = "kimi-for-coding"
 id        = "kimi-for-coding"
 reasoning = true
 
-[provider.MoonShot.models."kimi-for-coding".limit]
+[providers.MoonShot.models."kimi-for-coding".limit]
 context = 1000000
 output  = 128000
 
 # ── OpenAI ────────────────────────────────────────────────────────────────────
 
 # Auth comes from host login state instead of an API key.
-[provider.OpenAI]
-builtin     = true
-pi_id       = "openai-codex"
-opencode_id = "openai"
+[providers.OpenAI]
+kind = "builtin"
 
-[provider.OpenAI.models."gpt-6-astra"]
-[provider.OpenAI.models."gpt-6.1-sol"]
-[provider.OpenAI.models."gpt-6-luna"]
-[provider.OpenAI.models."gpt-5.6-sol"]
-[provider.OpenAI.models."gpt-5.6-terra"]
-[provider.OpenAI.models."gpt-5.6-luna"]
-[provider.OpenAI.models."gpt-5.5"]
+[providers.OpenAI.models."gpt-6-astra"]
+[providers.OpenAI.models."gpt-6.1-sol"]
+[providers.OpenAI.models."gpt-6-luna"]
+[providers.OpenAI.models."gpt-5.6-sol"]
+[providers.OpenAI.models."gpt-5.6-terra"]
+[providers.OpenAI.models."gpt-5.6-luna"]
+[providers.OpenAI.models."gpt-5.5"]
 
 # ── OpenCodeGo ────────────────────────────────────────────────────────────────
 
-[provider.OpenCodeGo]
-npm = "@ai-sdk/openai-compatible"
+[providers.OpenCodeGo]
+protocol = "openai-compatible"
+base_url = "{env:OPENCODEGO_BASE_URL}"
+api_key  = "{env:OPENCODEGO_API_KEY}"
 
-[provider.OpenCodeGo.options]
-baseURL = "{env:OPENCODEGO_BASE_URL}"
-apiKey  = "{env:OPENCODEGO_API_KEY}"
-
-[provider.OpenCodeGo.models."deepseek-v4-flash"]
+[providers.OpenCodeGo.models."deepseek-v4-flash"]
 name      = "deepseek-v4-flash"
 id        = "deepseek-v4-flash"
 reasoning = true
 
-[provider.OpenCodeGo.models."deepseek-v4-flash".limit]
+[providers.OpenCodeGo.models."deepseek-v4-flash".limit]
 context = 1000000
 output  = 384000
 
-[provider.OpenCodeGo.models."deepseek-v4.1-flash"]
+[providers.OpenCodeGo.models."deepseek-v4.1-flash"]
 name      = "deepseek-v4.1-flash"
 id        = "deepseek-v4.1-flash"
 reasoning = true
 
-[provider.OpenCodeGo.models."deepseek-v4.1-flash".limit]
+[providers.OpenCodeGo.models."deepseek-v4.1-flash".limit]
 context = 1000000
 output  = 384000
 
-[provider.OpenCodeGo.models."qwen3.8-flash"]
+[providers.OpenCodeGo.models."qwen3.8-flash"]
 name      = "qwen3.8-flash"
 id        = "qwen3.8-flash"
 reasoning = true
 
-[provider.OpenCodeGo.models."qwen3.8-flash".limit]
+[providers.OpenCodeGo.models."qwen3.8-flash".limit]
 context = 1000000
 output  = 128000
 
-[provider.OpenCodeGo.models."glm-5.3-flash"]
+[providers.OpenCodeGo.models."glm-5.3-flash"]
 name      = "glm-5.3-flash"
 id        = "glm-5.3-flash"
 reasoning = true
 
-[provider.OpenCodeGo.models."glm-5.3-flash".limit]
+[providers.OpenCodeGo.models."glm-5.3-flash".limit]
 context = 500000
 output  = 128000
 
+# ── Tiers ─────────────────────────────────────────────────────────────────────
+
+[tiers]
+whale = "{env:ZOO_WHALE_MODEL}"
+hippo = "{env:ZOO_HIPPO_MODEL}"
+ant   = "{env:ZOO_ANT_MODEL}"
+
 # ── Agents ────────────────────────────────────────────────────────────────────
 
-[agent.dolphin]
+[agents.dolphin]
 mode  = "primary"
-model = "{env:ZOO_WHALE_MODEL}"
+tier  = "whale"
 color = "#66CCFF"
-[agent.dolphin.permission]
-websearch = "deny"
-[agent.dolphin.permission.bash]
-"git checkout *" = "ask"
-"git clean *"    = "ask"
-"git commit *"   = "ask"
-"git reset *"    = "ask"
-"git restore *"  = "ask"
-"git stash"      = "ask"
-"rm *"           = "ask"
-[agent.dolphin.permission.skill]
-"beaver-*" = "deny"
-"kiwi-*"   = "deny"
-"mola-*"   = "deny"
+[agents.dolphin.permissions]
+deny = ["websearch"]
+skills = { "beaver-*" = "deny", "kiwi-*" = "deny", "mola-*" = "deny" }
+rules = [
+  { action = "shell", resource = "git checkout *", effect = "ask" },
+  { action = "shell", resource = "git clean *",    effect = "ask" },
+  { action = "shell", resource = "git commit *",   effect = "ask" },
+  { action = "shell", resource = "git reset *",    effect = "ask" },
+  { action = "shell", resource = "git restore *",  effect = "ask" },
+  { action = "shell", resource = "git stash",      effect = "ask" },
+  { action = "shell", resource = "rm *",           effect = "ask" },
+]
 
-[agent.mola]
+[agents.mola]
 mode  = "primary"
-model = "{env:ZOO_WHALE_MODEL}"
+tier  = "whale"
 color = "#FFA500"
-[agent.mola.permission]
-[agent.mola.permission.bash]
-"git checkout *" = "ask"
-"git clean *"    = "deny"
-"git commit *"   = "deny"
-"git reset *"    = "deny"
-"git restore *"  = "deny"
-"git stash"      = "ask"
-"rm *"           = "deny"
-[agent.mola.permission.edit]
-"*"       = "deny"
-"**/*.md" = "allow"
-[agent.mola.permission.skill]
-"*"                = "deny"
-"explain"          = "allow"
-"first-principles" = "allow"
-"grill"            = "allow"
-"mola-plan"        = "allow"
-"wiki-query"       = "allow"
+[agents.mola.permissions]
+skills = { "*" = "deny", "explain" = "allow", "first-principles" = "allow", "grill" = "allow", "mola-plan" = "allow", "wiki-query" = "allow" }
+rules = [
+  { action = "shell", resource = "git checkout *", effect = "ask" },
+  { action = "shell", resource = "git clean *",    effect = "deny" },
+  { action = "shell", resource = "git commit *",   effect = "deny" },
+  { action = "shell", resource = "git reset *",    effect = "deny" },
+  { action = "shell", resource = "git restore *",  effect = "deny" },
+  { action = "shell", resource = "git stash",      effect = "ask" },
+  { action = "shell", resource = "rm *",           effect = "deny" },
+  { action = "edit",  resource = "*",              effect = "deny" },
+  { action = "edit",  resource = "**/*.md",        effect = "allow" },
+]
 
-[agent.lynx]
+[agents.lynx]
 mode  = "subagent"
-model = "{env:ZOO_ANT_MODEL}"
+tier  = "ant"
 color = "#FFE211"
-[agent.lynx.permission]
-edit = "deny"
-subagent = "deny"
-ask = "deny"
-[agent.lynx.permission.bash]
-"git checkout *" = "ask"
-"git clean *"    = "deny"
-"git commit *"   = "deny"
-"git reset *"    = "deny"
-"git restore *"  = "deny"
-"git stash"      = "ask"
-"rm *"           = "deny"
-[agent.lynx.permission.skill]
-"*" = "deny"
-"wiki-query" = "allow"
+[agents.lynx.permissions]
+deny = ["edit", "subagent", "ask"]
+skills = { "*" = "deny", "wiki-query" = "allow" }
+rules = [
+  { action = "shell", resource = "git checkout *", effect = "ask" },
+  { action = "shell", resource = "git clean *",    effect = "deny" },
+  { action = "shell", resource = "git commit *",   effect = "deny" },
+  { action = "shell", resource = "git reset *",    effect = "deny" },
+  { action = "shell", resource = "git restore *",  effect = "deny" },
+  { action = "shell", resource = "git stash",      effect = "ask" },
+  { action = "shell", resource = "rm *",           effect = "deny" },
+]
 
-[agent.beaver]
+[agents.beaver]
 mode  = "subagent"
-model = "{env:ZOO_ANT_MODEL}"
+tier  = "ant"
 color = "#39C5BB"
-[agent.beaver.permission]
-fetch = "deny"
-websearch = "deny"
-ask = "deny"
-[agent.beaver.permission.bash]
-"git checkout *" = "ask"
-"git clean *"    = "ask"
-"git commit *"   = "ask"
-"git reset *"    = "ask"
-"git restore *"  = "ask"
-"git stash"      = "ask"
-"rm *"           = "ask"
-[agent.beaver.permission.skill]
-"*" = "deny"
-"git-commit" = "allow"
-"wiki-query" = "allow"
-"beaver-tdd" = "allow"
+[agents.beaver.permissions]
+deny = ["fetch", "websearch", "ask"]
+skills = { "*" = "deny", "git-commit" = "allow", "wiki-query" = "allow", "beaver-tdd" = "allow" }
+rules = [
+  { action = "shell", resource = "git checkout *", effect = "ask" },
+  { action = "shell", resource = "git clean *",    effect = "ask" },
+  { action = "shell", resource = "git commit *",   effect = "ask" },
+  { action = "shell", resource = "git reset *",    effect = "ask" },
+  { action = "shell", resource = "git restore *",  effect = "ask" },
+  { action = "shell", resource = "git stash",      effect = "ask" },
+  { action = "shell", resource = "rm *",           effect = "ask" },
+]
 
-[agent.spider]
-mode  = "subagent"
-model = "{env:ZOO_ANT_MODEL}"
-[agent.spider.permission]
-edit = "deny"
-bash = "deny"
-subagent = "deny"
-ask = "deny"
-[agent.spider.permission.skill]
-"*" = "deny"
-"wiki-query" = "allow"
+[agents.spider]
+mode = "subagent"
+tier = "ant"
+[agents.spider.permissions]
+deny = ["edit", "shell", "subagent", "ask"]
+skills = { "*" = "deny", "wiki-query" = "allow" }
 
-[agent.eagle]
+[agents.eagle]
 mode  = "subagent"
-model = "{env:ZOO_HIPPO_MODEL}"
+tier  = "hippo"
 color = "#961E32"
-[agent.eagle.permission]
-edit = "deny"
-subagent = "deny"
-fetch = "deny"
-websearch = "deny"
-ask = "deny"
-[agent.eagle.permission.bash]
-"git checkout *" = "ask"
-"git clean *"    = "deny"
-"git commit *"   = "deny"
-"git reset *"    = "deny"
-"git restore *"  = "deny"
-"git stash"      = "ask"
-"rm *"           = "deny"
-[agent.eagle.permission.skill]
-"*" = "deny"
-"wiki-query" = "allow"
+[agents.eagle.permissions]
+deny = ["edit", "subagent", "fetch", "websearch", "ask"]
+skills = { "*" = "deny", "wiki-query" = "allow" }
+rules = [
+  { action = "shell", resource = "git checkout *", effect = "ask" },
+  { action = "shell", resource = "git clean *",    effect = "deny" },
+  { action = "shell", resource = "git commit *",   effect = "deny" },
+  { action = "shell", resource = "git reset *",    effect = "deny" },
+  { action = "shell", resource = "git restore *",  effect = "deny" },
+  { action = "shell", resource = "git stash",      effect = "ask" },
+  { action = "shell", resource = "rm *",           effect = "deny" },
+]
 
-[agent.kiwi]
-mode  = "subagent"
-model = "{env:ZOO_WHALE_MODEL}"
-[agent.kiwi.permission]
-subagent = "deny"
-edit = "deny"
-ask = "deny"
-[agent.kiwi.permission.bash]
-"git checkout *" = "deny"
-"git clean *"    = "deny"
-"git commit *"   = "deny"
-"git reset *"    = "deny"
-"git restore *"  = "deny"
-"git stash"      = "deny"
-"rm *"           = "deny"
-[agent.kiwi.permission.skill]
-"*" = "deny"
-"explain" = "allow"
-"kiwi-*" = "allow"
+[agents.kiwi]
+mode = "subagent"
+tier = "whale"
+[agents.kiwi.permissions]
+deny = ["edit", "subagent", "ask"]
+skills = { "*" = "deny", "explain" = "allow", "kiwi-*" = "allow" }
+rules = [
+  { action = "shell", resource = "git checkout *", effect = "deny" },
+  { action = "shell", resource = "git clean *",    effect = "deny" },
+  { action = "shell", resource = "git commit *",   effect = "deny" },
+  { action = "shell", resource = "git reset *",    effect = "deny" },
+  { action = "shell", resource = "git restore *",  effect = "deny" },
+  { action = "shell", resource = "git stash",      effect = "deny" },
+  { action = "shell", resource = "rm *",           effect = "deny" },
+]
 
-# 禁用内置 agent
-[agent.plan]
-disable = true
+# ── Profiles ──────────────────────────────────────────────────────────────────
 
-[agent.build]
-disable = true
-
-[agent.general]
-disable = true
-
-[agent.explore]
-disable = true
-
-# ── Defaults ──────────────────────────────────────────────────────────────────
-
-[defaults]
-model       = "{env:ZOO_WHALE_MODEL}"
-small_model = "{env:ZOO_ANT_MODEL}"
-
-# ── Pi ────────────────────────────────────────────────────────────────────────
-
-[pi]
-defaultThinkingLevel = "high"
-
-[pi.retry]
-maxRetries = 10
-
-# ── Antigravity ───────────────────────────────────────────────────────────────
-
-[antigravity.model_tiers]
-ZOO_WHALE_MODEL = "pro"
-ZOO_HIPPO_MODEL = "pro"
-ZOO_ANT_MODEL   = "flash"
-
-# ── MCP ───────────────────────────────────────────────────────────────────────
-[mcp.gitlab]
-type = "remote"
-url  = "{env:GITLAB_MCP_URL}"
-[mcp.gitlab.headers]
-Private-Token = "{env:GITLAB_ACCESS_TOKEN}"
-
-[mcp.jira]
-type = "remote"
-url  = "{env:JIRA_MCP_URL}"
-[mcp.jira.headers]
-Authorization = "Token {env:JIRA_ACCESS_TOKEN}"
-
-[mcp.wiki]
-type = "remote"
-url  = "{env:WIKI_MCP_URL}"
-[mcp.wiki.headers]
-Authorization = "Basic {env:WIKI_BASIC_AUTH}"
-
-[mcp.jsd]
-type = "remote"
-url  = "{env:JSD_MCP_URL}"
-[mcp.jsd.headers]
-Authorization = "Basic {env:JSD_BASIC_AUTH}"
-
-# ── Validation ────────────────────────────────────────────────────────────────
-
-[zoo.validation]
-context_word_limit = 200
-prompt_word_limit = 500
-
-# ── Ask 工具 ──────────────────────────────────────────────────────────────────
-
-[zoo.ask]
-# 提问超时（秒）
-timeout = 1200
-
-# ── 子 agent ──────────────────────────────────────────────────────────────────
-
-[zoo.subagent]
-# 子 agent 运行超时（秒）
-timeout = 7200
-
-# ── Fetch 工具 ────────────────────────────────────────────────────────────────
-
-[zoo.fetch]
-# 默认请求超时（秒）
-timeout = 30
-# 单次调用允许的最大超时（秒）
-max_timeout = 300
-# 响应体大小上限（MB）
-max_response_mb = 5
-# 最大重定向次数
-max_redirects = 10
-
-# ── 自动续跑 ──────────────────────────────────────────────────────────────────
-
-[zoo.continuation]
-# 单个会话允许的最大续跑提醒次数
-max_wakes = 3
-
-# ── 自动调试 ──────────────────────────────────────────────────────────────────
-
-[zoo.autodebug]
-# 单个会话允许的最大调试续跑次数
-max_wakes = 3
-
-# ── Variants ──────────────────────────────────────────────────────────────────
-
-[zoo.variants]
-"Cambricon/glm-5.3"            = "high"
-"OpenCodeGo/deepseek-v4-flash" = "max"
-"OpenAI/gpt-5.5"               = "high"
-
-[zoo.variants.beaver]
-"OpenAI/gpt-5.5" = "low"
-
-# ── Context ───────────────────────────────────────────────────────────────────
-
-[zoo.context]
-# 共享活跃区（消息条数）：从末尾倒数 N 条非 ignored 消息计入
-active_messages = 20
-# 共享活跃区（tokens）：末尾累计达到此值后不压缩
-active_tokens = 20000
-# 批量释放阈值（百分比）：pending 标记合计达到上下文长度该百分比时统一批量释放
-released_percent = 10
-
-[zoo.context.dedup]
-# 触发下限（消息条数）：非 ignored 消息条数不超过该值时跳过去重
-min_messages = 20
-threshold_context = 100000
-protected_tools = []
-
-[zoo.context.purge_errors]
-# 触发下限（消息条数）：非 ignored 消息条数不超过该值时跳过错误清理
-min_messages = 20
-threshold_context = 100000
-protected_tools = []
-
-[zoo.context.compress]
-# 压缩阈值（tokens）：小于此值的段跳过压缩（幻影门禁）
-threshold_tokens = 2000
-# 单次批量压缩调用允许的最大范围数：超限报错引导分批提交
-max_ranges = 8
-
-[zoo.context.decompress]
-# 解压回填上界阈值（百分比）
-max_fill_percent = 90
-
-[zoo.context.nudge]
-# 温和提醒阈值
-min_context = "60%"
-min_context_cap = 200000
-# 紧急提醒阈值：达到后提醒升级为紧急级（完成当前原子步骤后立即 compress）
-max_context = "80%"
-max_context_cap = 300000
-# 提醒节奏阈值
-growth_context = "5%"
-growth_context_cap = 10000
-
-# 示例：[zoo.context.nudge.models."<modelID>"] 下的键会覆盖上方同名阈值
-
-# ── Logging ───────────────────────────────────────────────────────────────────
-
-[zoo.logging]
-# 单文件上限 (MB)
-max_file_size_mb = 5
-# 保留的轮转备份数
-max_backups = 2
-# 自动清理多少天前的日志
-retention_days = 7
-
-# ── Mode 模式 ─────────────────────────────────────────────────────────────────
-[zoo.mode.poly]
+[profiles.poly]
 agents = [
   "dolphin",
   "mola",
@@ -821,7 +613,7 @@ commands = [
   "view",
 ]
 
-[zoo.mode.mono]
+[profiles.mono]
 agents = [
   "dolphin",
   "mola",
@@ -856,3 +648,148 @@ commands = [
   "debug",
   "view",
 ]
+
+# ── MCP ───────────────────────────────────────────────────────────────────────
+
+[mcp.gitlab]
+transport = "remote"
+url       = "{env:GITLAB_MCP_URL}"
+[mcp.gitlab.headers]
+Private-Token = "{env:GITLAB_ACCESS_TOKEN}"
+
+[mcp.jira]
+transport = "remote"
+url       = "{env:JIRA_MCP_URL}"
+[mcp.jira.headers]
+Authorization = "Token {env:JIRA_ACCESS_TOKEN}"
+
+[mcp.wiki]
+transport = "remote"
+url       = "{env:WIKI_MCP_URL}"
+[mcp.wiki.headers]
+Authorization = "Basic {env:WIKI_BASIC_AUTH}"
+
+[mcp.jsd]
+transport = "remote"
+url       = "{env:JSD_MCP_URL}"
+[mcp.jsd.headers]
+Authorization = "Basic {env:JSD_BASIC_AUTH}"
+
+# ── Runtime ───────────────────────────────────────────────────────────────────
+
+# ── Validation ────────────────────────────────────────────────────────────────
+
+[runtime.validation]
+context_word_limit = 200
+prompt_word_limit  = 500
+
+# ── Ask 工具 ──────────────────────────────────────────────────────────────────
+
+[runtime.ask]
+# 提问超时（秒）
+timeout = 1200
+
+# ── 子 agent ──────────────────────────────────────────────────────────────────
+
+[runtime.subagent]
+# 子 agent 运行超时（秒）
+timeout = 7200
+
+# ── Fetch 工具 ────────────────────────────────────────────────────────────────
+
+[runtime.fetch]
+# 默认请求超时（秒）
+timeout = 30
+# 单次调用允许的最大超时（秒）
+max_timeout = 300
+# 响应体大小上限（MB）
+max_response_mb = 5
+# 最大重定向次数
+max_redirects = 10
+
+# ── 自动续跑 ──────────────────────────────────────────────────────────────────
+
+[runtime.continuation]
+# 单个会话允许的最大续跑提醒次数
+max_wakes = 3
+
+# ── 自动调试 ──────────────────────────────────────────────────────────────────
+
+[runtime.autodebug]
+# 单个会话允许的最大调试续跑次数
+max_wakes = 3
+
+# ── Context ───────────────────────────────────────────────────────────────────
+
+[runtime.context]
+# 共享活跃区（消息条数）：从末尾倒数 N 条非 ignored 消息计入
+active_messages = 20
+# 共享活跃区（tokens）：末尾累计达到此值后不压缩
+active_tokens = 20000
+# 批量释放阈值（百分比）：pending 标记合计达到上下文长度该百分比时统一批量释放
+released_percent = 10
+
+[runtime.context.dedup]
+# 触发下限（消息条数）：非 ignored 消息条数不超过该值时跳过去重
+min_messages      = 20
+threshold_context = 100000
+protected_tools   = []
+
+[runtime.context.purge_errors]
+# 触发下限（消息条数）：非 ignored 消息条数不超过该值时跳过错误清理
+min_messages      = 20
+threshold_context = 100000
+protected_tools   = []
+
+[runtime.context.compress]
+# 压缩阈值（tokens）：小于此值的段跳过压缩（幻影门禁）
+threshold_tokens = 2000
+# 单次批量压缩调用允许的最大范围数：超限报错引导分批提交
+max_ranges = 8
+
+[runtime.context.decompress]
+# 解压回填上界阈值（百分比）
+max_fill_percent = 90
+
+[runtime.context.nudge]
+# 温和提醒阈值
+min_context     = "60%"
+min_context_cap = 200000
+# 紧急提醒阈值：达到后提醒升级为紧急级（完成当前原子步骤后立即 compress）
+max_context     = "80%"
+max_context_cap = 300000
+# 提醒节奏阈值
+growth_context     = "5%"
+growth_context_cap = 10000
+
+# ── Logging ───────────────────────────────────────────────────────────────────
+
+[runtime.logging]
+# 单文件上限 (MB)
+max_file_size_mb = 5
+# 保留的轮转备份数
+max_backups = 2
+# 自动清理多少天前的日志
+retention_days = 7
+
+# ── Hosts ─────────────────────────────────────────────────────────────────────
+
+[hosts.opencode]
+schema                 = "https://opencode.ai/config.json"
+title_tier             = "ant"
+disable_builtin_agents = ["plan", "build", "general", "explore"]
+
+[hosts.opencode.provider_aliases]
+OpenAI = "openai"
+
+[hosts.pi]
+default_thinking_level = "high"
+retry                  = { max_retries = 10 }
+
+[hosts.pi.provider_aliases]
+OpenAI = "openai-codex"
+
+[hosts.antigravity.tier_map]
+whale = "pro"
+hippo = "pro"
+ant   = "flash"

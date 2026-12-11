@@ -57,7 +57,7 @@ import { createPiHostServices, type PiCapabilities } from "./services.js";
 import { createPiSubagentDriver } from "./subagent.js";
 import { createPiHandoffIdentity } from "./switch-host.js";
 import { mergeTerminalToolDetails, truecolorWrap } from "./terminal-details.js";
-import { withAskVisibility } from "./tool-availability.js";
+import { mapDeniedToolsToPi, withAskVisibility } from "./tool-availability.js";
 import {
   buildSubagentCardRenderer,
   buildTodoCardRenderer,
@@ -500,7 +500,9 @@ export async function preparePiStart(
   const askDeniedByPrimary = (sessionID: string): boolean => {
     const primary = resolveAgent(sessionID);
     if (primary === undefined) return true;
-    return (snapshot.agentPermissions[primary] ?? []).includes(ASK_TOOL_NAME);
+    return mapDeniedToolsToPi(
+      snapshot.agentPermissions[primary] ?? [],
+    ).includes(ASK_TOOL_NAME);
   };
 
   const applyToolSet = (
@@ -557,7 +559,9 @@ export async function preparePiStart(
     }
     degraded = false;
     const denied =
-      primary === undefined ? [] : (snapshot.agentPermissions[primary] ?? []);
+      primary === undefined
+        ? []
+        : mapDeniedToolsToPi(snapshot.agentPermissions[primary] ?? []);
     const deniedSet = new Set(denied);
     applyToolSet(
       sessionID,

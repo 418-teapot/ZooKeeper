@@ -12,7 +12,7 @@ import { buildPlugin } from "../../../../src/opencode.js";
 import { _resetForTesting } from "../../../../src/utils/logger.js";
 import { permitFor } from "../../../testkits/context-runtime.js";
 
-const RAW_AGENTS = { agent: { dolphin: { mode: "primary" } } };
+const HOST_AGENTS = { agent: { dolphin: { mode: "primary" } } };
 
 const PROFILE = {
   agents: ["dolphin"],
@@ -20,6 +20,12 @@ const PROFILE = {
   hooks: ["todo-continuation"],
   tools: [],
   commands: [],
+};
+
+const RAW_AGENTS = {
+  mode: "poly",
+  profile: PROFILE,
+  agents: { dolphin: { mode: "primary" } },
 };
 
 const ACTIVE_TODOS = [
@@ -53,7 +59,7 @@ async function buildTestPlugin(maxWakes = 3): Promise<{
   const calls: PromptCall[] = [];
   const runtime = createContextRuntime();
   const client = {
-    config: { get: async () => ({ data: RAW_AGENTS }) },
+    config: { get: async () => ({ data: HOST_AGENTS }) },
     session: {
       todo: async () => ({ data: ACTIVE_TODOS }),
       messages: async () => ({ data: WORKED_TURN }),
@@ -66,7 +72,6 @@ async function buildTestPlugin(maxWakes = 3): Promise<{
   const plugin = (await buildPlugin(
     { client },
     {
-      mode: { poly: PROFILE },
       continuation: { max_wakes: maxWakes },
     },
     RAW_AGENTS,
