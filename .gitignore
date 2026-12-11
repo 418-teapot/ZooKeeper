@@ -25,7 +25,7 @@ tools/bin/
 tools/zweb/*.node
 
 # ——— Release ———
-release/
+/release/
 
 # ——— OS & editors ———
 .DS_Store

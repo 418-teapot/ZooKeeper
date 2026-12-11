@@ -19,7 +19,7 @@ export function requireZdebugBinary(): string {
   if (!existsSync(ZDEBUG_BINARY)) {
     throw new Error(
       `zdebug release binary not found at ${ZDEBUG_BINARY}; ` +
-        "run ./build.sh before the auto-debug e2e tests",
+        "run make build before the auto-debug e2e tests",
     );
   }
   return ZDEBUG_BINARY;

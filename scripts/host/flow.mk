@@ -1,0 +1,4 @@
+.PHONY: host-test
+
+host-test: $(TS_STAMP)
+	bun tests/host/pi/run.ts

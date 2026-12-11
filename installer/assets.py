@@ -29,7 +29,7 @@ def install_wiki_bundle(project_dir: str, home_dir: str) -> None:
     if not os.path.isfile(zwiki_bin):
         warn(
             "zwiki 未编译，跳过 bundle 安装"
-            "（运行 ./build.sh 后重新执行 install.py）"
+            "（运行 make build 后重新执行 install.py）"
         )
         return
 

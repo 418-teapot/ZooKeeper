@@ -331,7 +331,7 @@ auto-debug 是被动状态机，缺的两样恰好都是 loop 引擎的本职：
 | 策略测试（TS） | fixture Case + 真实二进制：判定各分支、wake 文案、配置 fail-closed |
 | 双宿主端到端 | `/debug` 命令、settle → 重验证 → wake/沉默、额度、abort 联锁 |
 
-验证命令：`./check.sh`、`./test.sh`、`./build.sh`。
+验证命令：`make check`、`make test`、`make build`。
 
 ## 12. 暂缓项与未来决策点
 

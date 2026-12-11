@@ -50,9 +50,12 @@
 uv run python install.py  # 读取 config.toml 和 .env，生成宿主配置
 
 # 这些命令的输出会很长，需要精简终端输出，可以保存日志到文件中
-./check.sh                # 自动格式化并执行 Python/TypeScript/Rust 严格检查
-./test.sh                 # 执行 Python、Rust、TypeScript 测试和覆盖率检查
-./build.sh                # Rust 工具和 zweb addon 的 release 构建
+make check                # 执行 Python/TypeScript/Rust 只读格式与严格 lint 检查
+make test                 # 执行 Python、Rust（含覆盖率）、TypeScript（含覆盖率）和 pi 宿主测试
+make build                # Rust 工具和 zweb addon 的 release 构建
+make format               # 自动格式化 Python/TypeScript/Rust 代码
 ```
 
-如果修改 Rust 工具，至少运行 `./build.sh`；如果只修改文档或配置说明，仍需检查文档差异，并在配置或脚本语义受影响时运行相应验证。
+也支持按语言单独运行：`make py-check`、`make ts-check`、`make rust-check`、`make py-test`、`make ts-test`、`make rust-test`、`make host-test`。
+
+如果修改 Rust 工具，至少运行 `make build`；如果只修改文档或配置说明，仍需检查文档差异，并在配置或脚本语义受影响时运行相应验证。
