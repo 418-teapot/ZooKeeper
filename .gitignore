@@ -3,11 +3,9 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 .venv/
-.coverage
 
 # ——— Node / Bun ———
 node_modules/
-dist/
 
 # ——— OpenCode ———
 opencode.json
@@ -19,13 +17,8 @@ tests/results/
 # ——— Environment ———
 .env
 
-# ——— Rust ———
-tools/target/
-tools/bin/
-tools/zweb/*.node
-
-# ——— Release ———
-/release/
+# ——— Build ———
+/build/
 
 # ——— OS & editors ———
 .DS_Store

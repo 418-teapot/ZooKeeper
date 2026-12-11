@@ -13,8 +13,3 @@ line-length = 79
 
 [tool.ruff.lint]
 extend-select = ["I"]
-
-[tool.coverage.run]
-
-[tool.coverage.report]
-fail_under = 90

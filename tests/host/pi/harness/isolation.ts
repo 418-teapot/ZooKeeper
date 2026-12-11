@@ -152,7 +152,7 @@ const SHARED_INPUTS = [
   "node_modules",
   "vendor",
   "skills",
-  "release",
+  "build",
   "tools",
 ] as const;
 

@@ -320,7 +320,7 @@ pub fn seed_common_sessions(conn: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ztest::TestResult;
+    use crate::test_support::TestResult;
 
     /// Open an in-memory DB with the `session`/`message` tables ready.
     fn memory_db() -> Result<Connection, rusqlite::Error> {

@@ -105,3 +105,4 @@ uv run python install.py --mono  # 单智能体模式
 - `zfind` — 会话搜索
 - `zinspect` — 事件统计
 - `ztrace` — 编排追踪
+- `zdebug` — 自主调试状态管理

@@ -19,8 +19,5 @@ shlex = { version = "2", optional = true }
 db-helpers = ["rusqlite", "shlex"]
 file-lock = ["fs2"]
 
-[dev-dependencies]
-ztest = { path = "../ztest" }
-
 [lints]
 workspace = true

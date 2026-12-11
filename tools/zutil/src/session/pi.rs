@@ -729,11 +729,11 @@ impl Default for PiSessionProvider {
 mod tests {
     use super::*;
     use crate::session::model::{DetectedHost, Host, detect_host};
-    use ztest::TestResult;
+    use crate::test_support::{self, TestResult};
 
     /// Create a fresh temp root with a `sessions` subdirectory.
     fn fixture_root(tag: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let dir = ztest::temp_dir(&format!("zutil-pi-{tag}"))?;
+        let dir = test_support::temp_dir(&format!("zutil-pi-{tag}"))?;
         let sessions = dir.join("sessions");
         std::fs::create_dir_all(&sessions)?;
         Ok(dir)
@@ -1091,7 +1091,7 @@ mod tests {
 
     #[test]
     fn test_list_missing_sessions_dir() -> TestResult {
-        let dir = ztest::temp_dir("zutil-pi-missing")?;
+        let dir = test_support::temp_dir("zutil-pi-missing")?;
         // No `sessions` subdirectory at all.
         let provider = PiSessionProvider::with_data_dir(dir.to_string_lossy());
         let metas = provider.list()?;

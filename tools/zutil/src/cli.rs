@@ -1344,7 +1344,7 @@ impl Matches {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ztest::TestResult;
+    use crate::test_support::TestResult;
 
     #[test]
     fn slice1_parses_flags_and_single_options_with_equals_and_short()

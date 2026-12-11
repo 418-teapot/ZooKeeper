@@ -410,14 +410,15 @@ pub const SESSION_COLS: &str = "*";
 mod tests {
     use super::*;
     use crate::test_db;
+    use crate::test_support::{self, TestResult};
     use std::fs;
-    use ztest::TestResult;
 
     /// Helper: create a `SQLite` database with session fixtures inside a
     /// fresh temp directory. Returns the file path. Caller should delete
     /// it after the test.
     fn create_test_db() -> Result<String, Box<dyn std::error::Error>> {
-        let path = ztest::temp_dir("zutil-resolve-session")?.join("session.db");
+        let path =
+            test_support::temp_dir("zutil-resolve-session")?.join("session.db");
 
         let conn = Connection::open(&path)?;
         conn.execute_batch(
@@ -465,7 +466,7 @@ mod tests {
         db1_ids: &[&str],
         db2_ids: &[&str],
     ) -> Result<String, Box<dyn std::error::Error>> {
-        let dir = ztest::temp_dir("zutil-two-db")?;
+        let dir = test_support::temp_dir("zutil-two-db")?;
         test_db::create_two_db_dir(&dir, db1_ids, db2_ids)?;
         Ok(dir.to_string_lossy().to_string())
     }
@@ -716,7 +717,7 @@ mod tests {
 
     #[test]
     fn test_aggregate_merges_by_column_name_across_orders() -> TestResult {
-        let dir = ztest::temp_dir("zutil-order")?;
+        let dir = test_support::temp_dir("zutil-order")?;
 
         // Main DB: modern order (title early, agent/directory near front).
         create_reordered_session_db(
@@ -796,7 +797,7 @@ mod tests {
 
     #[test]
     fn test_aggregate_merge_view_nulls_missing_aux_column() -> TestResult {
-        let dir = ztest::temp_dir("zutil-nullfill")?;
+        let dir = test_support::temp_dir("zutil-nullfill")?;
 
         // Main DB has the full session column set.
         create_reordered_session_db(
@@ -872,7 +873,7 @@ mod tests {
 
     #[test]
     fn test_aggregate_empty_dir_like_missing_db() -> TestResult {
-        let dir = ztest::temp_dir("zutil-empty-dir")?;
+        let dir = test_support::temp_dir("zutil-empty-dir")?;
         let target = DbTarget::Aggregate(dir.to_string_lossy().to_string());
 
         // Zero DBs found behaves like a missing database.
@@ -900,7 +901,7 @@ mod tests {
 
     #[test]
     fn test_discover_databases_sorted_and_filtered() -> TestResult {
-        let dir = ztest::temp_dir("zutil-discover")?;
+        let dir = test_support::temp_dir("zutil-discover")?;
         for name in [
             "opencode.db",
             "opencode-stable.db",
@@ -939,7 +940,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn test_discover_databases_follows_symlinks() -> TestResult {
-        let dir = ztest::temp_dir("zutil-discover-symlink")?;
+        let dir = test_support::temp_dir("zutil-discover-symlink")?;
         fs::write(dir.join("opencode.db"), b"x")?;
         // A symlinked opencode*.db must be discovered too (DirEntry
         // file_type does not follow symlinks; path-based is_file does).

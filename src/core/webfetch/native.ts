@@ -25,7 +25,7 @@ export function htmlConverterCandidatePaths(
   options: ConverterPathOptions = {},
 ): string[] {
   const root = options.root ?? repositoryRoot();
-  return [resolve(root, "tools/zweb/zweb.node")];
+  return [resolve(root, "build/zweb/zweb.node")];
 }
 
 let _require: ReturnType<typeof createRequire> | undefined;

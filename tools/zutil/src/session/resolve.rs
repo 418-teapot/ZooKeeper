@@ -282,8 +282,8 @@ fn collect_metas_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{self, TestResult};
     use std::path::{Path, PathBuf};
-    use ztest::TestResult;
 
     #[cfg(feature = "db-helpers")]
     use rusqlite::Connection;
@@ -344,7 +344,7 @@ mod tests {
         tag: &str,
         sessions: &[(&str, i64, Option<&str>)],
     ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let dir = ztest::temp_dir(&format!("zutil-resolve-pi-{tag}"))?;
+        let dir = test_support::temp_dir(&format!("zutil-resolve-pi-{tag}"))?;
         let root = dir.join("sessions");
         std::fs::create_dir_all(&root)?;
         for (i, (id, started_at, text)) in sessions.iter().enumerate() {
@@ -373,7 +373,7 @@ mod tests {
         tag: &str,
         sessions: &[(&str, i64, Option<&str>)],
     ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let dir = ztest::temp_dir(&format!("zutil-resolve-oc-{tag}"))?;
+        let dir = test_support::temp_dir(&format!("zutil-resolve-oc-{tag}"))?;
         let conn = Connection::open(dir.join("opencode.db"))?;
         create_common_tables(&conn)?;
         create_part_table(&conn)?;
@@ -771,7 +771,7 @@ mod tests {
     fn oc_message_fixture(
         tag: &str,
     ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-        let dir = ztest::temp_dir(&format!("zutil-resolve-find-{tag}"))?;
+        let dir = test_support::temp_dir(&format!("zutil-resolve-find-{tag}"))?;
         let conn = Connection::open(dir.join("opencode.db"))?;
         create_common_tables(&conn)?;
         create_part_table(&conn)?;

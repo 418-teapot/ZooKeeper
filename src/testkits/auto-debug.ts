@@ -7,13 +7,7 @@ import type { ZdebugExec, ZdebugExecResult } from "../core/ports/autodebug.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
-export const ZDEBUG_BINARY = join(
-  REPO_ROOT,
-  "tools",
-  "target",
-  "release",
-  "zdebug",
-);
+export const ZDEBUG_BINARY = join(REPO_ROOT, "build", "bin", "zdebug");
 
 export function requireZdebugBinary(): string {
   if (!existsSync(ZDEBUG_BINARY)) {

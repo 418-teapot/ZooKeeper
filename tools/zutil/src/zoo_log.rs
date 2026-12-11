@@ -64,8 +64,8 @@ pub fn parse_zoo_log(path: &str) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{self, TestResult};
     use serde_json::json;
-    use ztest::TestResult;
 
     #[test]
     fn test_strip_vs16_removes_variation_selector() {
@@ -108,7 +108,8 @@ mod tests {
 
     #[test]
     fn test_parse_zoo_log_from_temp_file() -> TestResult {
-        let tmp = ztest::temp_dir("zutil-parse-zoo-log")?.join("log.jsonl");
+        let tmp =
+            test_support::temp_dir("zutil-parse-zoo-log")?.join("log.jsonl");
         let content = r#"{"a":1,"b":"two"}
 {"x":true}
 not valid json
@@ -140,7 +141,7 @@ not valid json
         let line = format!(
             r#"{{"hook": "subagent-prompt", "event": "validate", "msg": "hello{vs16}world"}}"#
         );
-        let tmp = ztest::temp_dir("zutil-parse-vs16")?.join("log.jsonl");
+        let tmp = test_support::temp_dir("zutil-parse-vs16")?.join("log.jsonl");
         std::fs::write(&tmp, line)?;
 
         let result = parse_zoo_log(tmp.to_str().ok_or("non-utf8 path")?);

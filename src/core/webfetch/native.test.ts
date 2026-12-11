@@ -22,12 +22,12 @@ const NOT_A_MODULE = resolve(REPO_ROOT, "src/core/webfetch/native.ts");
 describe("htmlConverterCandidatePaths", () => {
   it("returns the single flat addon path", () => {
     const paths = htmlConverterCandidatePaths({ root: FAKE_ROOT });
-    assert.deepEqual(paths, ["/repo/tools/zweb/zweb.node"]);
+    assert.deepEqual(paths, ["/repo/build/zweb/zweb.node"]);
   });
 
   it("defaults to this repository root", () => {
     const paths = htmlConverterCandidatePaths();
-    assert.deepEqual(paths, [`${REPO_ROOT}/tools/zweb/zweb.node`]);
+    assert.deepEqual(paths, [`${REPO_ROOT}/build/zweb/zweb.node`]);
   });
 });
 

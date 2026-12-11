@@ -2817,7 +2817,6 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "shlex",
- "ztest",
 ]
 
 [[package]]
@@ -2837,7 +2836,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "flate2",
- "fs2",
  "glob",
  "regex",
  "reqwest",

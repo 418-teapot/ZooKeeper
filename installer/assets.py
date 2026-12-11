@@ -21,7 +21,7 @@ def install_wiki_bundle(project_dir: str, home_dir: str) -> None:
     os.makedirs(wiki_root, exist_ok=True)
 
     source_wiki = os.path.join(project_dir, "wiki")
-    zwiki_bin = os.path.join(project_dir, "tools", "bin", "zwiki")
+    zwiki_bin = os.path.join(project_dir, "build", "bin", "zwiki")
 
     if not os.path.isdir(source_wiki):
         warn(f"Wiki 源目录不存在，跳过: {source_wiki}")
@@ -46,19 +46,19 @@ def install_wiki_bundle(project_dir: str, home_dir: str) -> None:
 
 
 def install_tools_symlink(project_dir: str, home_dir: str) -> None:
-    """Link ``<home>/.zoo/tools/bin`` to ``<project>/tools/bin``.
+    """Link ``<home>/.zoo/tools/bin`` to ``<project>/build/bin``.
 
     Args:
         project_dir: ZooKeeper repository root directory.
         home_dir: User home directory.
     """
     header("Tools 软链接")
-    source_tools_bin = os.path.join(project_dir, "tools", "bin")
+    source_tools_bin = os.path.join(project_dir, "build", "bin")
     zoo_tools_dir = os.path.join(home_dir, ".zoo", "tools")
     target_tools_link = os.path.join(zoo_tools_dir, "bin")
 
     if not os.path.isdir(source_tools_bin):
-        warn(f"tools/bin 目录不存在，跳过软链接: {source_tools_bin}")
+        warn(f"build/bin 目录不存在，跳过软链接: {source_tools_bin}")
         return
 
     os.makedirs(zoo_tools_dir, exist_ok=True)

@@ -4,8 +4,6 @@ use std::fs;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use fs2::FileExt;
-
 /// Normalize a wiki path: strip the `wiki/` prefix if present.
 fn normalize_path(path: &str) -> String {
     path.strip_prefix("wiki/")
@@ -144,21 +142,9 @@ pub fn add_entry_at(
             .map_err(|e| format!("无法创建日志目录: {e}"))?;
     }
 
-    // Ensure file exists (touch)
-    if !log_path.exists() {
-        fs::write(&log_path, "")
-            .map_err(|e| format!("无法创建日志文件: {e}"))?;
-    }
-
-    // Open for read+write
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&log_path)
-        .map_err(|e| format!("无法打开日志文件: {e}"))?;
-
-    // Exclusive file lock
-    file.lock_exclusive().map_err(|e| format!("无法获取文件锁: {e}"))?;
+    // Open (or create) and acquire exclusive file lock
+    let mut file = zutil::fileio::acquire_file_lock(&log_path)
+        .map_err(|e| format!("无法获取文件锁: {e}"))?;
 
     // Read existing content
     let mut content = String::new();
@@ -180,8 +166,8 @@ pub fn add_entry_at(
     file.set_len(new_content.len() as u64)
         .map_err(|e| format!("无法截断文件: {e}"))?;
 
-    // Unlock
-    let _ = file.unlock();
+    // Release exclusive file lock on drop
+    drop(file);
 
     Ok(())
 }
@@ -589,6 +575,51 @@ mod tests {
         assert!(
             lines[date_idx + 3].contains("second.md"),
             "second entry should be second in group: {lines:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_add_entry_concurrent_writes_preserve_all_entries()
+    -> ztest::TestResult {
+        use std::sync::{Arc, Barrier};
+
+        let wiki = temp_dir("concurrent_log")?;
+        let count = 8;
+        let barrier = Arc::new(Barrier::new(count));
+        let mut handles = Vec::with_capacity(count);
+
+        for i in 0..count {
+            let root = wiki.clone();
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                add_entry_at(
+                    &root,
+                    &format!("concepts/p-{i}.md"),
+                    "create",
+                    Some(&format!("note-{i}")),
+                )
+            }));
+        }
+
+        for handle in handles {
+            let res = handle.join().map_err(|_| "worker thread panicked")?;
+            res?;
+        }
+
+        let content = fs::read_to_string(monthly_log_path(&wiki))?;
+        for i in 0..count {
+            let expected = format!("* **创建**: concepts/p-{i}.md — note-{i}");
+            assert!(
+                content.contains(&expected),
+                "missing entry {expected} in:\n{content}"
+            );
+        }
+        assert_eq!(
+            content.lines().filter(|l| l.starts_with("## ")).count(),
+            1,
+            "all concurrent entries should share one date section: {content}"
         );
         Ok(())
     }

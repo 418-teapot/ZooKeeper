@@ -165,11 +165,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ztest::TestResult;
+    use crate::test_support::{self, TestResult};
 
     #[test]
     fn test_write_atomic_roundtrip() -> TestResult {
-        let dir = ztest::temp_dir("zutil-write-atomic")?;
+        let dir = test_support::temp_dir("zutil-write-atomic")?;
 
         let path = dir.join("test.txt");
         let content = "hello atomic world";
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn test_write_atomic_no_extension() -> TestResult {
-        let dir = ztest::temp_dir("zutil-write-atomic-noext")?;
+        let dir = test_support::temp_dir("zutil-write-atomic-noext")?;
 
         let path = dir.join("noextfile");
         write_atomic(&path, "content")?;
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn test_write_atomic_bytes_roundtrip() -> TestResult {
-        let dir = ztest::temp_dir("zutil-write-atomic-bytes")?;
+        let dir = test_support::temp_dir("zutil-write-atomic-bytes")?;
 
         let path = dir.join("data.bin");
         let content = b"\x00\x01\x02\xff\xfe";
@@ -232,7 +232,7 @@ mod tests {
     #[cfg(feature = "file-lock")]
     #[test]
     fn test_acquire_file_lock_creates_file() -> TestResult {
-        let dir = ztest::temp_dir("zutil-file-lock")?;
+        let dir = test_support::temp_dir("zutil-file-lock")?;
 
         let lock_path = dir.join(".test.flock");
 
@@ -254,7 +254,7 @@ mod tests {
     #[cfg(feature = "file-lock")]
     #[test]
     fn test_try_acquire_file_lock_conflict() -> TestResult {
-        let dir = ztest::temp_dir("zutil-try-lock")?;
+        let dir = test_support::temp_dir("zutil-try-lock")?;
 
         let lock_path = dir.join(".test-try.flock");
 
@@ -280,7 +280,7 @@ mod tests {
     #[cfg(feature = "file-lock")]
     #[test]
     fn test_with_file_lock_runs_closure() -> TestResult {
-        let dir = ztest::temp_dir("zutil-with-file-lock")?;
+        let dir = test_support::temp_dir("zutil-with-file-lock")?;
 
         let lock_path = dir.join(".test2.flock");
         let mut flag = false;

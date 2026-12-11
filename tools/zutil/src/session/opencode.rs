@@ -1169,15 +1169,15 @@ fn host_event_from_classified(
 mod tests {
     use super::*;
     use crate::test_db::{create_common_tables, create_part_table};
+    use crate::test_support::{self, TestResult};
     use std::fs;
-    use ztest::TestResult;
 
     /// Create a temporary directory holding an `opencode.db` with
     /// session/message/part fixtures for `ses-001` and its child
     /// `ses-002`. Returns the dir path; the caller removes it after the
     /// test.
     fn create_test_db() -> Result<String, Box<dyn std::error::Error>> {
-        let dir = ztest::temp_dir("zutil-opencode-test")?;
+        let dir = test_support::temp_dir("zutil-opencode-test")?;
 
         let conn = Connection::open(dir.join("opencode.db"))?;
         create_common_tables(&conn)?;
@@ -1546,7 +1546,7 @@ mod tests {
 
     #[test]
     fn test_list_missing_db_is_empty() -> TestResult {
-        let dir = ztest::temp_dir("zutil-opencode-empty")?;
+        let dir = test_support::temp_dir("zutil-opencode-empty")?;
 
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
@@ -1574,7 +1574,7 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
 
     #[test]
     fn test_host_events_parses_and_filters_by_session() -> TestResult {
-        let dir = ztest::temp_dir("zutil-opencode-log")?;
+        let dir = test_support::temp_dir("zutil-opencode-log")?;
         write_log_fixture(&dir)?;
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
@@ -1621,7 +1621,7 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
 
     #[test]
     fn test_host_events_missing_log_is_none() -> TestResult {
-        let dir = ztest::temp_dir("zutil-opencode-nolog")?;
+        let dir = test_support::temp_dir("zutil-opencode-nolog")?;
 
         let provider =
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
@@ -1647,7 +1647,7 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
     fn test_with_db_path_binds_explicit_file_only() -> TestResult {
         // Two databases with different session ids; an explicit-path
         // provider must see only its own file, never the sibling.
-        let dir = ztest::temp_dir("zutil-opencode-dbpath")?;
+        let dir = test_support::temp_dir("zutil-opencode-dbpath")?;
         let first = dir.join("first.db");
         let second = dir.join("second.db");
         for (path, id) in [(&first, "ses-first"), (&second, "ses-second")] {
@@ -1814,7 +1814,8 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
         // The trait default still returns `None`; this just pins the
         // `Option<Vec<HostEvent>>` signature compiles for both hosts.
         let provider = crate::session::PiSessionProvider::with_data_dir(
-            ztest::temp_dir("zutil-pi-default-events")?.to_string_lossy(),
+            test_support::temp_dir("zutil-pi-default-events")?
+                .to_string_lossy(),
         );
         assert!(provider.host_events("ses-001").is_none());
         Ok(())

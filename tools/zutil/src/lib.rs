@@ -427,9 +427,37 @@ pub fn get_terminal_width() -> usize {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    //! Minimal test helpers shared by `zutil` unit tests.
+
+    use std::io;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Standard result type returned by test functions.
+    pub type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// Create a unique temporary directory for a test.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the temporary directory cannot be created.
+    pub fn temp_dir(name: &str) -> io::Result<PathBuf> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir()
+            .join(format!("zoo-zutil-test-{}-{id}", std::process::id()))
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use ztest::TestResult;
+    use crate::test_support::{self, TestResult};
 
     #[test]
     fn test_format_number() {
@@ -674,7 +702,7 @@ mod tests {
     fn session_resolve_dir(
         tag: &str,
     ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-        Ok(ztest::temp_dir(&format!("zutil-resolve-{tag}"))?)
+        Ok(test_support::temp_dir(&format!("zutil-resolve-{tag}"))?)
     }
 
     #[test]

@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildChildEnv, createIsolatedRoot } from "./isolation.js";
@@ -77,6 +86,40 @@ describe("createIsolatedRoot", () => {
       );
     } finally {
       rmSync(isolated.root, { recursive: true, force: true });
+    }
+  });
+
+  test("symlinks build instead of release into the copied ZooKeeper root", () => {
+    const fakeRepo = mkdtempSync(join(tmpdir(), "zoo-fake-repo-"));
+    try {
+      mkdirSync(join(fakeRepo, "src"), { recursive: true });
+      writeFileSync(join(fakeRepo, "src", "pi.ts"), "// entry\n");
+      writeFileSync(join(fakeRepo, "package.json"), "{}\n");
+      writeFileSync(
+        join(fakeRepo, "config.toml"),
+        "[zoo.subagent]\ntimeout = 60\n",
+      );
+      mkdirSync(join(fakeRepo, "build", "zweb"), { recursive: true });
+      writeFileSync(join(fakeRepo, "build", "zweb", "zweb.node"), "");
+      mkdirSync(join(fakeRepo, "release"), { recursive: true });
+
+      const isolated = createIsolatedRoot({
+        repoRoot: fakeRepo,
+        scenario: "build-link",
+        subagentTimeoutSeconds: 2,
+      });
+      try {
+        const zooDir = dirname(dirname(isolated.zooEntryPath));
+        expect(lstatSync(join(zooDir, "build")).isSymbolicLink()).toBe(true);
+        expect(existsSync(join(zooDir, "build", "zweb", "zweb.node"))).toBe(
+          true,
+        );
+        expect(existsSync(join(zooDir, "release"))).toBe(false);
+      } finally {
+        rmSync(isolated.root, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(fakeRepo, { recursive: true, force: true });
     }
   });
 

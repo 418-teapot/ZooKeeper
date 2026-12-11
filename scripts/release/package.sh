@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build release tarball via container on Debian 10.
-# Produces: release/zookeeper-<VERSION>-linux-gnu-x86_64.tar.gz
+# Produces: build/release/zookeeper-<VERSION>-linux-gnu-x86_64.tar.gz
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -32,8 +32,8 @@ for main in "$ROOT_DIR"/tools/*/src/main.rs; do
   [ -f "$main" ] || continue
   found_bins=$((found_bins + 1))
   bin="$(basename "$(dirname "$(dirname "$main")")")"
-  if [ ! -f "$ROOT_DIR/tools/bin/$bin" ]; then
-    echo "✖ 错误：编译失败，找不到二进制文件 tools/bin/$bin。" >&2
+  if [ ! -f "$ROOT_DIR/build/bin/$bin" ]; then
+    echo "✖ 错误：编译失败，找不到二进制文件 build/bin/$bin。" >&2
     exit 1
   fi
 done
@@ -41,16 +41,16 @@ if [ "$found_bins" -eq 0 ]; then
   echo "✖ 错误：未发现任何 Rust 二进制 crate。" >&2
   exit 1
 fi
-if [ ! -f "$ROOT_DIR/tools/zweb/zweb.node" ]; then
+if [ ! -f "$ROOT_DIR/build/zweb/zweb.node" ]; then
   echo "✖ 错误：编译失败，找不到 zweb N-API addon。" >&2
   exit 1
 fi
 
 echo "━━━ 步骤 3/4：准备打包文件 ━━━"
-mkdir -p "$STAGING/zookeeper/tools/bin"
-cp "$ROOT_DIR/tools/bin/"* "$STAGING/zookeeper/tools/bin/"
-mkdir -p "$STAGING/zookeeper/tools/zweb"
-cp "$ROOT_DIR/tools/zweb/zweb.node" "$STAGING/zookeeper/tools/zweb/"
+mkdir -p "$STAGING/zookeeper/build/bin"
+cp "$ROOT_DIR/build/bin/"* "$STAGING/zookeeper/build/bin/"
+mkdir -p "$STAGING/zookeeper/build/zweb"
+cp "$ROOT_DIR/build/zweb/zweb.node" "$STAGING/zookeeper/build/zweb/"
 cp install.py config.toml .env.example AGENTS.md README.md "$STAGING/zookeeper/"
 cp -r installer src vendor skills wiki "$STAGING/zookeeper/"
 find "$STAGING/zookeeper/installer" -type d -name __pycache__ \
@@ -58,9 +58,9 @@ find "$STAGING/zookeeper/installer" -type d -name __pycache__ \
 printf '%s\n' "${VERSION#v}" > "$STAGING/zookeeper/VERSION"
 
 echo "━━━ 步骤 4/4：打包发布包 ━━━"
-mkdir -p release
-tar czf "release/$TARBALL" -C "$STAGING" zookeeper
+mkdir -p build/release
+tar czf "build/release/$TARBALL" -C "$STAGING" zookeeper
 
 echo ""
-echo "✓ 发布包已生成：release/$TARBALL"
-echo "  大小：$(du -h "release/$TARBALL" | cut -f1)"
+echo "✓ 发布包已生成：build/release/$TARBALL"
+echo "  大小：$(du -h "build/release/$TARBALL" | cut -f1)"

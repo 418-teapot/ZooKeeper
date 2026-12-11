@@ -4,9 +4,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 MANIFEST="$ROOT_DIR/tools/Cargo.toml"
-TARGET_DIR="$ROOT_DIR/tools/target/release"
-BIN_DIR="$ROOT_DIR/tools/bin"
-NODE_PATH="$ROOT_DIR/tools/zweb/zweb.node"
+TARGET_DIR="$ROOT_DIR/build/cargo/release"
+BIN_DIR="$ROOT_DIR/build/bin"
+NODE_PATH="$ROOT_DIR/build/zweb/zweb.node"
 
 "${RUST_CARGO:-cargo}" build --manifest-path "$MANIFEST" --release
 
@@ -31,6 +31,7 @@ if [ "$found_bins" -eq 0 ]; then
   exit 1
 fi
 
+mkdir -p "$(dirname "$NODE_PATH")"
 rm -f "$NODE_PATH"
 shopt -s nullglob
 for candidate in "$TARGET_DIR"/*zweb.so "$TARGET_DIR"/*zweb.dylib "$TARGET_DIR"/*zweb.dll; do

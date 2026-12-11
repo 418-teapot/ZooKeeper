@@ -21,5 +21,4 @@ rust-test:
 	$(RUST_LLVM_ENV) $(RUST_CARGO) llvm-cov --manifest-path $(RUST_MANIFEST) --workspace --all-features --summary-only --fail-under-lines 90 -- --test-threads=1
 
 rust-clean:
-	$(RUST_CARGO) clean --manifest-path $(RUST_MANIFEST)
-	rm -rf tools/bin tools/zweb/zweb.node
+	rm -rf build/cargo build/bin build/zweb
