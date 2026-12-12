@@ -1,11 +1,18 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { OpenCodeMessage } from "../../../../src/adapters/opencode/types.js";
 import { runScenario } from "../runner-core.js";
 import { createPipelineSandbox } from "../sandbox.js";
 import { resetPipelineState } from "../teardown.js";
-import { createV1PipelineHost } from "./host.js";
-import { msg, textPart, toolPart } from "./messages.js";
+import { createOpenCodePipelineHost } from "./host.js";
+import {
+  assistantMsg,
+  toolCallPart,
+  toolMsg,
+  toolResultPart,
+  userMsg,
+} from "./messages.js";
 import type { Scenario } from "./types.js";
 
 const TEST_SID = "zoo-test-restart-roundtrip";
@@ -14,21 +21,23 @@ const SANDBOX = createPipelineSandbox("opencode-restart");
 
 const LONG = "x".repeat(500);
 
-function view() {
+function view(): OpenCodeMessage[] {
   return [
-    msg("user", "u0", [textPart("hello")], TEST_SID),
-    msg(
-      "assistant",
-      "a1",
+    userMsg("hello", { id: "u0" }),
+    assistantMsg(
       [
-        toolPart("c1", LONG, { cmd: "echo hello" }),
-        toolPart("c2", LONG, { cmd: "echo hello" }),
+        toolCallPart("c1", "bash", { cmd: "echo hello" }),
+        toolCallPart("c2", "bash", { cmd: "echo hello" }),
       ],
-      undefined,
-      { input: 100000, output: 200 },
+      { id: "a1", usage: { input: 100000, output: 200 } },
     ),
-    msg("user", "u2", [textPart("again")], TEST_SID),
-    msg("assistant", "a2", [toolPart("c3", LONG, { cmd: "echo x" })]),
+    toolMsg(
+      [toolResultPart("c1", "bash", LONG), toolResultPart("c2", "bash", LONG)],
+      { id: "tr1" },
+    ),
+    userMsg("again", { id: "u2" }),
+    assistantMsg([toolCallPart("c3", "bash", { cmd: "echo x" })], { id: "a2" }),
+    toolMsg([toolResultPart("c3", "bash", LONG)], { id: "tr2" }),
   ];
 }
 
@@ -79,7 +88,7 @@ afterAll(() => {
 
 describe("runner restart round-trip", () => {
   test("a simulated crash preserves the on-disk state so the next round reloads it", async () => {
-    await runScenario(SCENARIO, createV1PipelineHost(SANDBOX));
+    await runScenario(SCENARIO, createOpenCodePipelineHost(SANDBOX));
 
     expect(SANDBOX.runtime.store.dir).toBe(join(SANDBOX.root, "storage"));
     const filePath = join(SANDBOX.runtime.store.dir, `${TEST_SID}.json`);

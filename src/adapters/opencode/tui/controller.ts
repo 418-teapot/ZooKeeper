@@ -17,7 +17,7 @@ import { materializeEffectiveMarks } from "../../../core/context/release.js";
 import { createStateStore } from "../../../core/context/store.js";
 import { log } from "../../../utils/logger.js";
 import { history } from "../history.js";
-import type { ContextMessageEntry } from "../types.js";
+import type { OpenCodeMessage } from "../types.js";
 import type { CategoryInfo } from "./subagent.js";
 
 /** Host client, config, and setters the context panel controller drives. */
@@ -97,13 +97,9 @@ export function createContextController(
       const entries: Array<unknown> = Array.isArray(rawEntries)
         ? rawEntries
         : [];
-      const mapped: ContextMessageEntry[] = entries.filter(
-        (m): m is ContextMessageEntry =>
-          m != null &&
-          typeof (m as Record<string, unknown>)?.info === "object" &&
-          typeof (
-            (m as Record<string, unknown>)?.info as Record<string, unknown>
-          )?.role === "string",
+      const mapped: OpenCodeMessage[] = entries.filter(
+        (m): m is OpenCodeMessage =>
+          m != null && typeof (m as Record<string, unknown>)?.role === "string",
       );
       const view = history(mapped);
 

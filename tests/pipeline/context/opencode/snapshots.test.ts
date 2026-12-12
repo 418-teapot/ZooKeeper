@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { assertScenarioMatchesSnapshot } from "../runner-core.js";
 import { createPipelineSandbox } from "../sandbox.js";
 import { resetPipelineState } from "../teardown.js";
-import { createV1PipelineHost } from "./host.js";
+import { createOpenCodePipelineHost } from "./host.js";
 import { ALL_SCENARIOS } from "./scenarios/index.js";
 
 const SNAPSHOT_DIR = join(dirname(fileURLToPath(import.meta.url)), "snapshots");
@@ -13,7 +13,7 @@ const UPDATE = process.env.ZOO_SNAPSHOT_UPDATE === "1";
 
 const SANDBOX = createPipelineSandbox("opencode-snapshots");
 
-const HOST = createV1PipelineHost(SANDBOX);
+const HOST = createOpenCodePipelineHost(SANDBOX);
 
 beforeEach(() => {
   resetPipelineState(SANDBOX);

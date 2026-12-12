@@ -1,70 +1,144 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { SessionRequestMessage } from "@opencode/plugin/promise/session";
+import { history } from "../../../../src/adapters/opencode/history.js";
 import {
-  type ContextMessageEntry,
-  getCallId,
-  isMessageIgnored,
+  isCompactionMessage,
+  isSyntheticMessage,
+  type OpenCodeAssistantMessage,
+  type OpenCodeMessage,
+  type OpenCodeUserMessage,
+  readMessageUsage,
 } from "../../../../src/adapters/opencode/types.js";
 
-function entry(role: string, parts?: unknown[]): ContextMessageEntry {
-  return {
-    info: { role, id: "m1" },
-    parts: (parts ?? []) as unknown as ContextMessageEntry["parts"],
-  };
-}
-
-describe("getCallId", () => {
-  it("reads the callID field", () => {
-    assert.equal(getCallId({ callID: "call-1" }), "call-1");
-  });
-
-  it("falls back to the callId field", () => {
-    assert.equal(getCallId({ callId: "call-2" }), "call-2");
-  });
-
-  it("prefers callID over callId", () => {
-    assert.equal(getCallId({ callID: "a", callId: "b" }), "a");
-  });
-
-  it("returns undefined when neither field is present", () => {
-    assert.equal(getCallId({ type: "text", text: "hi" }), undefined);
-  });
-});
-
-describe("isMessageIgnored", () => {
-  it("returns true when info.ignored is truthy", () => {
-    const msg = entry("user") as ContextMessageEntry & {
-      info: { ignored?: boolean };
+describe("OpenCode V2 types and helpers", () => {
+  it("SessionRequestMessage is accepted by history and OpenCodeMessage text/tool shapes align", () => {
+    const reqUser: SessionRequestMessage = {
+      id: "u1",
+      role: "user",
+      content: [{ type: "text", text: "hello" }],
+      metadata: { zooSynthetic: true },
     };
-    msg.info.ignored = true;
-    assert.equal(isMessageIgnored(msg), true);
+    const reqAssistant: SessionRequestMessage = {
+      id: "a1",
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "thinking" },
+        { type: "tool-call", id: "c1", name: "bash", input: { cmd: "ls" } },
+        {
+          type: "tool-result",
+          id: "c1",
+          name: "bash",
+          result: { type: "text", value: "ok" },
+          providerExecuted: true,
+        },
+      ],
+    };
+    const projection = history([reqUser, reqAssistant]);
+    assert.equal(projection.messages.length, 2);
+    assert.equal(projection.invocations.length, 1);
+
+    const user: OpenCodeUserMessage = {
+      id: "u1",
+      role: "user",
+      content: [{ type: "text", text: "hello" }],
+    };
+    const assistant: OpenCodeAssistantMessage = {
+      id: "a1",
+      role: "assistant",
+      content: [{ type: "text", text: "world" }],
+    };
+    assert.equal(user.role, "user");
+    assert.equal(assistant.role, "assistant");
   });
 
-  it("returns true when every part is ignored", () => {
-    const msg = entry("user", [
-      { type: "text", text: "a", ignored: true },
-      { type: "text", text: "b", ignored: true },
-    ]);
-    assert.equal(isMessageIgnored(msg), true);
+  it("isSyntheticMessage checks metadata.zooSynthetic", () => {
+    const synthetic: OpenCodeMessage = {
+      id: "zoo-fold-b1",
+      role: "user",
+      content: [{ type: "text", text: "summary" }],
+      metadata: { zooSynthetic: true },
+    };
+    const plain: OpenCodeMessage = {
+      id: "u1",
+      role: "user",
+      content: [{ type: "text", text: "hi" }],
+    };
+    assert.equal(isSyntheticMessage(synthetic), true);
+    assert.equal(isSyntheticMessage(plain), false);
+    assert.equal(isSyntheticMessage(null), false);
   });
 
-  it("returns false when only some parts are ignored", () => {
-    const msg = entry("user", [
-      { type: "text", text: "a", ignored: true },
-      { type: "text", text: "b" },
-    ]);
-    assert.equal(isMessageIgnored(msg), false);
+  it("isCompactionMessage detects metadata flags and compaction parts", () => {
+    const byMeta: OpenCodeMessage = {
+      id: "c1",
+      role: "user",
+      content: [{ type: "text", text: "checkpoint" }],
+      metadata: { zooCompaction: true },
+    };
+    const byPart: OpenCodeMessage = {
+      id: "a1",
+      role: "assistant",
+      content: [
+        { type: "compaction", provider: "anthropic", text: "compacted" },
+      ],
+    };
+    const plain: OpenCodeMessage = {
+      id: "a2",
+      role: "assistant",
+      content: [{ type: "text", text: "normal" }],
+    };
+    assert.equal(isCompactionMessage(byMeta), true);
+    assert.equal(isCompactionMessage(byPart), true);
+    assert.equal(isCompactionMessage(plain), false);
+    assert.equal(isCompactionMessage(undefined), false);
   });
 
-  it("returns false for empty parts", () => {
-    assert.equal(isMessageIgnored(entry("user", [])), false);
-    assert.equal(isMessageIgnored(entry("user")), false);
-  });
+  it("readMessageUsage normalizes __zooUsage and tokens metadata", () => {
+    const withNested: OpenCodeMessage = {
+      role: "assistant",
+      content: [{ type: "text", text: "hi" }],
+      metadata: {
+        __zooUsage: {
+          input: 100,
+          output: 25,
+          reasoning: 10,
+          cache: { read: 40, write: 5 },
+        },
+      },
+    };
+    assert.deepEqual(readMessageUsage(withNested), {
+      input: 100,
+      output: 25,
+      reasoning: 10,
+      cacheRead: 40,
+      cacheWrite: 5,
+    });
 
-  it("returns false for a nullish message", () => {
-    assert.equal(
-      isMessageIgnored(null as unknown as ContextMessageEntry),
-      false,
-    );
+    const withFlatTokens: OpenCodeMessage = {
+      role: "assistant",
+      content: [{ type: "text", text: "hi" }],
+      metadata: {
+        tokens: {
+          input: 50,
+          output: 12,
+          cacheRead: 8,
+          cacheWrite: 2,
+        },
+      },
+    };
+    assert.deepEqual(readMessageUsage(withFlatTokens), {
+      input: 50,
+      output: 12,
+      reasoning: undefined,
+      cacheRead: 8,
+      cacheWrite: 2,
+    });
+
+    const withoutUsage: OpenCodeMessage = {
+      role: "assistant",
+      content: [{ type: "text", text: "hi" }],
+    };
+    assert.equal(readMessageUsage(withoutUsage), undefined);
   });
 });

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
-import { createV1Adapter } from "../../../../src/adapters/opencode/adapter.js";
+import { createOpenCodeAdapter } from "../../../../src/adapters/opencode/adapter.js";
+import type { OpenCodeMessage } from "../../../../src/adapters/opencode/types.js";
 import type {
   ContextPruningConfig,
   ModeProfile,
@@ -42,7 +43,7 @@ import {
 import { permitFor } from "../../../testkits/context-runtime.js";
 import { makeTmpDir } from "../../../testkits/tmp.js";
 
-const adapter = createV1Adapter();
+const adapter = createOpenCodeAdapter();
 const storeDir = makeTmpDir("zoo-context-hook");
 const store = createStateStore(storeDir);
 let runtime: ContextRuntime = createContextRuntime(store);
@@ -74,20 +75,17 @@ after(() => {
 });
 
 function msg(
-  role: string,
+  role: "user" | "assistant",
   id: string,
   text: string,
-  sessionID?: string,
+  _sessionID?: string,
   tokens?: { input?: number; output?: number },
-) {
+): OpenCodeMessage {
   return {
-    info: {
-      role,
-      id,
-      ...(sessionID ? { sessionID } : {}),
-      ...(tokens ? { tokens } : {}),
-    },
-    parts: [{ type: "text", text }],
+    id,
+    role,
+    content: [{ type: "text", text }],
+    ...(tokens ? { metadata: { __zooUsage: tokens } } : {}),
   };
 }
 
@@ -159,7 +157,7 @@ describe("unit.create enablement and permit guard", () => {
       permitFor("sess-compress-on"),
     );
     assert.equal(
-      withCompress.messages[withCompress.messages.length - 1]?.info.id,
+      withCompress.messages[withCompress.messages.length - 1]?.id,
       "zoo-nudge",
     );
 
@@ -332,7 +330,7 @@ describe("pipeline wiring and boundary guards", () => {
       true,
       adapter,
     );
-    assert.equal(out.messages[out.messages.length - 1]?.info.id, "zoo-nudge");
+    assert.equal(out.messages[out.messages.length - 1]?.id, "zoo-nudge");
   });
 
   it("rolls back uncommitted round on materialize throw and logs handler_crashed on write failure", async () => {

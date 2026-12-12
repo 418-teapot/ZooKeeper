@@ -1,4 +1,13 @@
-import { compactionSummaryMsg, msg, textPart, toolPart } from "../messages.js";
+import type { OpenCodeMessage } from "../../../../../src/adapters/opencode/types.js";
+import {
+  assistantMsg,
+  compactionSummaryMsg,
+  textPart,
+  toolCallPart,
+  toolMsg,
+  toolResultPart,
+  userMsg,
+} from "../messages.js";
 import type { Scenario } from "../types.js";
 
 const BASE_CONFIG = {
@@ -9,15 +18,22 @@ const BASE_CONFIG = {
   purgeErrors: {},
 };
 
-function smallConversation(sessionID: string) {
-  const msgs = [msg("user", "u0", [textPart("开场问题")], sessionID)];
+function smallConversation(): OpenCodeMessage[] {
+  const msgs: OpenCodeMessage[] = [userMsg("开场问题", { id: "u0" })];
   for (let i = 1; i <= 8; i++) {
     msgs.push(
-      msg("assistant", `a${i}`, [toolPart(`c-a${i}`, `data ${i}`)], undefined),
+      assistantMsg([toolCallPart(`c-a${i}`, "bash", { cmd: "x" })], {
+        id: `a${i}`,
+      }),
+    );
+    msgs.push(
+      toolMsg([toolResultPart(`c-a${i}`, "bash", `data ${i}`)], {
+        id: `tr${i}`,
+      }),
     );
   }
-  msgs.push(msg("user", "u9", [textPart("最后一个问题")], sessionID));
-  msgs.push(msg("assistant", "a10", [textPart("回答完毕")]));
+  msgs.push(userMsg("最后一个问题", { id: "u9" }));
+  msgs.push(assistantMsg([textPart("回答完毕")], { id: "a10" }));
   return msgs;
 }
 
@@ -28,16 +44,16 @@ export const G_FOLD_01: Scenario = {
   rounds: [
     {
       label: "baseline-no-blocks",
-      messages: smallConversation("golden-g-fold-01"),
+      messages: smallConversation(),
     },
     {
       label: "create-two-blocks-fold",
-      messages: smallConversation("golden-g-fold-01"),
+      messages: smallConversation(),
       action: {
         kind: "create-block",
         plan: {
-          anchorMessageId: "a2",
-          messageIds: ["u0", "a1", "a2"],
+          anchorMessageId: "tr2",
+          messageIds: ["u0", "a1", "tr1", "a2", "tr2"],
           summary: "first segment summary.",
           title: "第一段",
           compressedTokens: 900,
@@ -47,12 +63,12 @@ export const G_FOLD_01: Scenario = {
     },
     {
       label: "add-second-block-fold",
-      messages: smallConversation("golden-g-fold-01"),
+      messages: smallConversation(),
       action: {
         kind: "create-block",
         plan: {
-          anchorMessageId: "a6",
-          messageIds: ["a4", "a5", "a6"],
+          anchorMessageId: "tr6",
+          messageIds: ["a4", "tr4", "a5", "tr5", "a6", "tr6"],
           summary: "second segment summary.",
           title: "第二段",
           compressedTokens: 900,
@@ -70,12 +86,12 @@ export const G_FOLD_02: Scenario = {
   rounds: [
     {
       label: "create-b1",
-      messages: smallConversation("golden-g-fold-02"),
+      messages: smallConversation(),
       action: {
         kind: "create-block",
         plan: {
-          anchorMessageId: "a2",
-          messageIds: ["u0", "a1", "a2"],
+          anchorMessageId: "tr2",
+          messageIds: ["u0", "a1", "tr1", "a2", "tr2"],
           summary: "first segment summary.",
           title: "第一段",
           compressedTokens: 900,
@@ -85,12 +101,12 @@ export const G_FOLD_02: Scenario = {
     },
     {
       label: "create-b2",
-      messages: smallConversation("golden-g-fold-02"),
+      messages: smallConversation(),
       action: {
         kind: "create-block",
         plan: {
-          anchorMessageId: "a6",
-          messageIds: ["a4", "a5", "a6"],
+          anchorMessageId: "tr6",
+          messageIds: ["a4", "tr4", "a5", "tr5", "a6", "tr6"],
           summary: "second segment summary.",
           title: "第二段",
           compressedTokens: 900,
@@ -100,12 +116,12 @@ export const G_FOLD_02: Scenario = {
     },
     {
       label: "deactivate-b1",
-      messages: smallConversation("golden-g-fold-02"),
+      messages: smallConversation(),
       action: { kind: "stale-block", blockId: 1 },
     },
     {
       label: "deactivate-b2-view-restored",
-      messages: smallConversation("golden-g-fold-02"),
+      messages: smallConversation(),
       action: { kind: "stale-block", blockId: 2 },
     },
   ],
@@ -122,8 +138,8 @@ export const G_FOLD_03: Scenario = {
       action: {
         kind: "create-block",
         plan: {
-          anchorMessageId: "a3",
-          messageIds: ["u3", "a3"],
+          anchorMessageId: "tr3",
+          messageIds: ["u3", "a3", "tr3"],
           summary: "third turn summary.",
           title: "third",
           compressedTokens: 1500,
@@ -168,18 +184,23 @@ export const G_FOLD_03: Scenario = {
   ],
 };
 
-function revertView() {
+function revertView(): OpenCodeMessage[] {
   return [
-    msg("user", "u0", [textPart("hello")], "golden-g-fold-03"),
-    msg("assistant", "a1", [toolPart("call-1", "data")]),
-    msg("assistant", "a2", [toolPart("call-2", "done")]),
-    msg("user", "u3", [textPart("third")], "golden-g-fold-03"),
-    msg("assistant", "a3", [toolPart("call-3", "third output")]),
+    userMsg("hello", { id: "u0" }),
+    assistantMsg([toolCallPart("call-1", "bash", { cmd: "x" })], { id: "a1" }),
+    toolMsg([toolResultPart("call-1", "bash", "data")], { id: "tr1" }),
+    assistantMsg([toolCallPart("call-2", "bash", { cmd: "y" })], { id: "a2" }),
+    toolMsg([toolResultPart("call-2", "bash", "done")], { id: "tr2" }),
+    userMsg("third", { id: "u3" }),
+    assistantMsg([toolCallPart("call-3", "bash", { cmd: "z" })], { id: "a3" }),
+    toolMsg([toolResultPart("call-3", "bash", "third output")], {
+      id: "tr3",
+    }),
   ];
 }
 
-function revertedView() {
-  return revertView().slice(0, 3);
+function revertedView(): OpenCodeMessage[] {
+  return revertView().slice(0, 5);
 }
 
 export const G_FOLD_04: Scenario = {
@@ -190,18 +211,35 @@ export const G_FOLD_04: Scenario = {
     {
       label: "baseline-refs",
       messages: [
-        msg("user", "u0", [textPart("hello")], "golden-g-fold-04"),
-        msg("assistant", "a1", [toolPart("call-1", "data one")]),
-        msg("assistant", "a2", [toolPart("call-2", "data two")]),
-        msg("assistant", "a3", [toolPart("call-3", "data three")]),
-        msg("assistant", "a4", [toolPart("call-4", "data four")]),
-        msg("assistant", "a5", [toolPart("call-5", "data five")]),
+        userMsg("hello", { id: "u0" }),
+        assistantMsg([toolCallPart("call-1", "bash", { cmd: "x" })], {
+          id: "a1",
+        }),
+        toolMsg([toolResultPart("call-1", "bash", "data one")], { id: "tr1" }),
+        assistantMsg([toolCallPart("call-2", "bash", { cmd: "x" })], {
+          id: "a2",
+        }),
+        toolMsg([toolResultPart("call-2", "bash", "data two")], { id: "tr2" }),
+        assistantMsg([toolCallPart("call-3", "bash", { cmd: "x" })], {
+          id: "a3",
+        }),
+        toolMsg([toolResultPart("call-3", "bash", "data three")], {
+          id: "tr3",
+        }),
+        assistantMsg([toolCallPart("call-4", "bash", { cmd: "x" })], {
+          id: "a4",
+        }),
+        toolMsg([toolResultPart("call-4", "bash", "data four")], { id: "tr4" }),
+        assistantMsg([toolCallPart("call-5", "bash", { cmd: "x" })], {
+          id: "a5",
+        }),
+        toolMsg([toolResultPart("call-5", "bash", "data five")], { id: "tr5" }),
       ],
       action: {
         kind: "create-block",
         plan: {
-          anchorMessageId: "a4",
-          messageIds: ["a1", "a2", "a3", "a4"],
+          anchorMessageId: "tr4",
+          messageIds: ["a1", "tr1", "a2", "tr2", "a3", "tr3", "a4", "tr4"],
           summary: "early segment.",
           title: "compacted",
           compressedTokens: 1200,
@@ -212,29 +250,37 @@ export const G_FOLD_04: Scenario = {
     {
       label: "compaction-deactivates-renumbers",
       messages: [
-        compactionSummaryMsg(
-          "boundary_2",
-          "golden-g-fold-04",
-          "compaction summary",
-        ),
-        msg("user", "u0", [textPart("hello")], "golden-g-fold-04"),
-        msg("assistant", "a5", [toolPart("call-5", "data five")]),
-        msg("user", "u6", [textPart("again")], "golden-g-fold-04"),
-        msg("assistant", "a7", [toolPart("call-7", "data seven")]),
+        compactionSummaryMsg("boundary_2", "compaction summary"),
+        userMsg("hello", { id: "u0" }),
+        assistantMsg([toolCallPart("call-5", "bash", { cmd: "x" })], {
+          id: "a5",
+        }),
+        toolMsg([toolResultPart("call-5", "bash", "data five")], { id: "tr5" }),
+        userMsg("again", { id: "u6" }),
+        assistantMsg([toolCallPart("call-7", "bash", { cmd: "x" })], {
+          id: "a7",
+        }),
+        toolMsg([toolResultPart("call-7", "bash", "data seven")], {
+          id: "tr7",
+        }),
       ],
     },
     {
       label: "compaction-stable-renumber-continues",
       messages: [
-        compactionSummaryMsg(
-          "boundary_2",
-          "golden-g-fold-04",
-          "compaction summary",
-        ),
-        msg("user", "u0", [textPart("hello")], "golden-g-fold-04"),
-        msg("assistant", "a5", [toolPart("call-5", "data five")]),
-        msg("user", "u6", [textPart("again")], "golden-g-fold-04"),
-        msg("assistant", "a7", [toolPart("call-7", "data seven")]),
+        compactionSummaryMsg("boundary_2", "compaction summary"),
+        userMsg("hello", { id: "u0" }),
+        assistantMsg([toolCallPart("call-5", "bash", { cmd: "x" })], {
+          id: "a5",
+        }),
+        toolMsg([toolResultPart("call-5", "bash", "data five")], { id: "tr5" }),
+        userMsg("again", { id: "u6" }),
+        assistantMsg([toolCallPart("call-7", "bash", { cmd: "x" })], {
+          id: "a7",
+        }),
+        toolMsg([toolResultPart("call-7", "bash", "data seven")], {
+          id: "tr7",
+        }),
       ],
     },
   ],

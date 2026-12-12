@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import type {
+  ZooRpcEmitter,
+  ZooRpcToastEvent,
+} from "../../../../src/adapters/opencode/rpc.js";
 import {
-  createV1HistoryFetcher,
-  createV1ToolHost,
+  createOpenCodeHistoryFetcher,
+  createOpenCodeToolHost,
+  type OpenCodeToolHostSession,
   resolveSessionAgent,
-  type V1ToolHostClient,
 } from "../../../../src/adapters/opencode/tool-host.js";
-import type { ContextMessageEntry } from "../../../../src/adapters/opencode/types.js";
+import type { SessionMessageInfo } from "../../../../src/adapters/opencode/types.js";
 import {
   _getBufferForTesting,
   _resetForTesting,
@@ -16,530 +20,321 @@ afterEach(() => {
   _resetForTesting();
 });
 
+const NO_AGENT = () => undefined;
+
 function mapResolver(map: Map<string, string>) {
   return (sessionID: string): string | undefined => map.get(sessionID);
 }
 
-const NO_AGENT = () => undefined;
+function v2UserMessage(text: string): SessionMessageInfo {
+  return {
+    type: "user",
+    id: "m1",
+    agent: "beaver",
+    model: { providerID: "openai", id: "gpt-5" },
+    time: { created: 1 },
+    text,
+  } as unknown as SessionMessageInfo;
+}
 
-type PromptInput = {
-  path: { id: string };
-  body: {
-    noReply?: boolean;
-    parts: Array<{ type: "text"; text: string; ignored?: boolean }>;
-    agent?: string;
-  };
-};
+function v2AssistantMessage(text: string): SessionMessageInfo {
+  return {
+    type: "assistant",
+    id: "m2",
+    agent: "beaver",
+    model: { providerID: "openai", id: "gpt-5" },
+    time: { created: 2 },
+    finish: "stop",
+    content: [{ type: "text", text }],
+  } as unknown as SessionMessageInfo;
+}
 
-type ToastInput = {
-  body: {
-    title?: string;
-    message: string;
-    variant: "info" | "success" | "warning" | "error";
-    duration?: number;
-  };
-};
-
-function fakeClient(options: {
-  messages?: () => unknown;
-  prompt?: (input: PromptInput) => Promise<unknown>;
-  get?: (input: {
-    path: { id: string };
-  }) => Promise<{ agent?: string } | undefined>;
-  showToast?: (input: ToastInput) => Promise<unknown>;
-}): V1ToolHostClient {
-  const session: Record<string, unknown> = {};
-  if (options.messages !== undefined) {
-    session.messages = async () => options.messages?.();
-  }
-  if (options.prompt !== undefined) {
-    session.prompt = options.prompt;
+function fakeSession(options: {
+  context?: (input: { sessionID: string }) => unknown;
+  get?: (input: { sessionID: string }) => Promise<unknown>;
+}): OpenCodeToolHostSession {
+  const session: OpenCodeToolHostSession = {};
+  if (options.context !== undefined) {
+    session.context = async (input) =>
+      options.context?.(input) as SessionMessageInfo[];
   }
   if (options.get !== undefined) {
-    session.get = options.get;
+    session.get = options.get as OpenCodeToolHostSession["get"];
   }
-  const client: Record<string, unknown> = { session };
-  if (options.showToast !== undefined) {
-    client.tui = { showToast: options.showToast };
-  }
-  return client as unknown as V1ToolHostClient;
+  return session;
 }
 
-function v1Message(role: string, text: string): ContextMessageEntry {
+function fakeEmitter(): {
+  emitter: ZooRpcEmitter;
+  toasts: ZooRpcToastEvent[];
+} {
+  const toasts: ZooRpcToastEvent[] = [];
   return {
-    info: { role, id: "m1" } as ContextMessageEntry["info"],
-    parts: [{ type: "text", text }] as ContextMessageEntry["parts"],
+    toasts,
+    emitter: {
+      async emitStateChanged() {},
+      async emitToast(data) {
+        toasts.push(data);
+      },
+      async emitSelectSession() {},
+    },
   };
 }
 
-describe("fetchHistory", () => {
-  it("unwraps the { data: [...] } wrapper and projects to lens messages", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => ({ data: [v1Message("user", "Hello")] }) }),
+describe("createOpenCodeHistoryFetcher", () => {
+  it("unwraps { data: [...] } from session.context and projects to lens", async () => {
+    const calls: Array<{ sessionID: string }> = [];
+    const fetchHistory = createOpenCodeHistoryFetcher(
+      fakeSession({
+        context: (input) => {
+          calls.push(input);
+          return { data: [v2UserMessage("Hello")] };
+        },
+      }),
     );
+
     const snapshot = await fetchHistory("sess-1");
-    const msgs = snapshot.messages;
-    assert.equal(msgs.length, 1);
-    assert.equal(msgs[0].role, "user");
-    assert.equal(msgs[0].hidden, false);
-    assert.equal(msgs[0].regions[0].get(), "Hello");
+    assert.deepEqual(calls, [{ sessionID: "sess-1" }]);
+    assert.equal(snapshot.messages.length, 1);
+    assert.equal(snapshot.messages[0].role, "user");
+    assert.equal(snapshot.messages[0].hidden, false);
+    assert.equal(snapshot.messages[0].regions[0].get(), "Hello");
   });
 
-  it("accepts a bare array response", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => [v1Message("assistant", "Hi")] }),
+  it("accepts a bare array response from session.context", async () => {
+    const fetchHistory = createOpenCodeHistoryFetcher(
+      fakeSession({ context: () => [v2AssistantMessage("Hi")] }),
     );
     const snapshot = await fetchHistory("sess-1");
     assert.equal(snapshot.messages.length, 1);
     assert.equal(snapshot.messages[0].role, "assistant");
+    assert.equal(snapshot.messages[0].regions[0].get(), "Hi");
   });
 
-  it("maps an empty data array to an empty transcript", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => ({ data: [] }) }),
+  it("maps an empty array to an empty transcript", async () => {
+    const fetchHistory = createOpenCodeHistoryFetcher(
+      fakeSession({ context: () => ({ data: [] }) }),
     );
     const snapshot = await fetchHistory("sess-1");
     assert.deepEqual(snapshot.messages, []);
     assert.deepEqual(snapshot.invocations, []);
   });
 
-  it("rejects on res.error with its message", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => ({ error: { message: "boom" } }) }),
-    );
-    await assert.rejects(fetchHistory("sess-1"), /获取会话消息失败：boom/);
-  });
-
-  it("rejects on res.error without a message field", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => ({ error: "raw error" }) }),
-    );
-    await assert.rejects(fetchHistory("sess-1"), /获取会话消息失败：raw error/);
-  });
-
-  it("rejects with the API error when the messages call rejects", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({
-        messages: () => {
-          throw new Error("network down");
-        },
-      }),
-    );
+  it("rejects on envelope error, rejection, missing API, empty, or non-array", async () => {
     await assert.rejects(
-      fetchHistory("sess-1"),
+      createOpenCodeHistoryFetcher(
+        fakeSession({ context: () => ({ error: { message: "boom" } }) }),
+      )("sess-1"),
+      /获取会话消息失败：boom/,
+    );
+
+    await assert.rejects(
+      createOpenCodeHistoryFetcher(
+        fakeSession({ context: () => ({ error: "raw error" }) }),
+      )("sess-1"),
+      /获取会话消息失败：raw error/,
+    );
+
+    await assert.rejects(
+      createOpenCodeHistoryFetcher(
+        fakeSession({
+          context: () => {
+            throw new Error("network down");
+          },
+        }),
+      )("sess-1"),
       /无法获取会话消息：network down/,
     );
-    const entries = _getBufferForTesting().filter(
-      (entry) => entry.event === "fetch_messages_failed",
+    const errorLogs = _getBufferForTesting().filter(
+      (entry) =>
+        entry.level === "error" && entry.event === "fetch_messages_failed",
     );
-    assert.ok(entries.length > 0, "expected a fetch_messages_failed entry");
-    assert.equal(entries[0]?.level, "error");
-  });
+    assert.equal(errorLogs.length, 1);
 
-  it("rejects when the messages API is unavailable", async () => {
-    const fetchHistory = createV1HistoryFetcher(fakeClient({}));
     await assert.rejects(
-      fetchHistory("sess-1"),
+      createOpenCodeHistoryFetcher(fakeSession({}))("sess-1"),
       /无法获取会话消息：会话消息 API 不可用/,
     );
-  });
 
-  it("rejects on an empty response", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => null }),
-    );
-    await assert.rejects(fetchHistory("sess-1"), /会话消息 API 返回空结果/);
-  });
-
-  it("rejects on a non-array payload", async () => {
-    const fetchHistory = createV1HistoryFetcher(
-      fakeClient({ messages: () => ({ data: "nope" }) }),
-    );
-    await assert.rejects(fetchHistory("sess-1"), /会话消息格式异常：期望数组/);
-    const bareObjectFetch = createV1HistoryFetcher(
-      fakeClient({ messages: () => ({}) }),
-    );
     await assert.rejects(
-      bareObjectFetch("sess-1"),
+      createOpenCodeHistoryFetcher(fakeSession({ context: () => null }))(
+        "sess-1",
+      ),
+      /会话消息 API 返回空结果/,
+    );
+
+    await assert.rejects(
+      createOpenCodeHistoryFetcher(
+        fakeSession({ context: () => ({ data: "nope" }) }),
+      )("sess-1"),
       /会话消息格式异常：期望数组/,
     );
   });
 });
 
-describe("notify", () => {
+describe("createOpenCodeToolHost", () => {
   it("exposes only notify and toast (no fetchHistory)", () => {
-    const host = createV1ToolHost(fakeClient({}), NO_AGENT);
+    const host = createOpenCodeToolHost(fakeSession({}), NO_AGENT);
     assert.equal("fetchHistory" in host, false);
   });
-  it("posts an ignored prompt carrying the agent from the map", async () => {
-    const promptCalls: PromptInput[] = [];
-    const host = createV1ToolHost(
-      fakeClient({
-        prompt: async (input) => {
-          promptCalls.push(input);
-        },
-      }),
-      mapResolver(new Map([["sess-1", "beaver"]])),
+
+  it("emits an info toast via rpcEmitter.emitToast for notify without calling session.synthetic", async () => {
+    let syntheticCalled = false;
+    const { emitter, toasts } = fakeEmitter();
+    const sessionWithSynthetic = {
+      ...fakeSession({}),
+      synthetic: async () => {
+        syntheticCalled = true;
+      },
+    };
+    const host = createOpenCodeToolHost(
+      sessionWithSynthetic,
+      NO_AGENT,
+      emitter,
     );
+
     await host.notify("sess-1", "上下文压缩：完成");
-    assert.equal(promptCalls.length, 1);
-    assert.equal(promptCalls[0].path.id, "sess-1");
-    assert.equal(promptCalls[0].body.noReply, true);
-    assert.equal(promptCalls[0].body.agent, "beaver");
-    assert.deepEqual(promptCalls[0].body.parts, [
-      { type: "text", text: "上下文压缩：完成", ignored: true },
+    assert.equal(syntheticCalled, false);
+    assert.deepEqual(toasts, [
+      {
+        message: "上下文压缩：完成",
+        variant: "info",
+        sessionID: "sess-1",
+      },
     ]);
   });
 
-  it("resolves the agent via session.get when the map has no entry", async () => {
-    const promptCalls: PromptInput[] = [];
-    const host = createV1ToolHost(
-      fakeClient({
-        get: async () => ({ agent: "lynx" }),
-        prompt: async (input) => {
-          promptCalls.push(input);
-        },
-      }),
-      NO_AGENT,
-    );
-    await host.notify("sess-1", "上下文清理：完成");
-    assert.equal(promptCalls.length, 1);
-    assert.equal(promptCalls[0].body.agent, "lynx");
-  });
+  it("swallows rpcEmitter.emitToast failures and logs a warn entry", async () => {
+    const host = createOpenCodeToolHost(fakeSession({}), NO_AGENT, {
+      async emitStateChanged() {},
+      async emitToast() {
+        throw new Error("net down");
+      },
+      async emitSelectSession() {},
+    });
 
-  it("suppresses the notification when the agent cannot be resolved", async () => {
-    let promptCalled = false;
-    const host = createV1ToolHost(
-      fakeClient({
-        prompt: async () => {
-          promptCalled = true;
-        },
-      }),
-      NO_AGENT,
-    );
-    await host.notify("sess-1", "上下文清理：完成");
-    assert.equal(promptCalled, false, "prompt must not be called");
-    const suppress = _getBufferForTesting().find(
-      (entry) => entry.level === "warn" && entry.event === "notify_suppressed",
-    );
-    assert.ok(suppress, "expected a notify_suppressed warn entry");
-    assert.equal(suppress.sessionId, "sess-1");
-  });
-
-  it("suppresses the notification when session.get throws", async () => {
-    let promptCalled = false;
-    const host = createV1ToolHost(
-      fakeClient({
-        get: async () => {
-          throw new Error("session not found");
-        },
-        prompt: async () => {
-          promptCalled = true;
-        },
-      }),
-      NO_AGENT,
-    );
-    await host.notify("sess-1", "hi");
-    assert.equal(promptCalled, false, "prompt must not be called");
-    const suppress = _getBufferForTesting().find(
-      (entry) => entry.event === "notify_suppressed",
-    );
-    assert.ok(suppress, "expected a notify_suppressed warn entry");
-  });
-
-  it("swallows prompt failures and logs a warn entry", async () => {
-    const host = createV1ToolHost(
-      fakeClient({
-        prompt: async () => {
-          throw new Error("net down");
-        },
-      }),
-      mapResolver(new Map([["sess-1", "beaver"]])),
-    );
     await assert.doesNotReject(host.notify("sess-1", "hi"));
     const warn = _getBufferForTesting().find(
       (entry) => entry.level === "warn" && entry.event === "notify_failed",
     );
-    assert.ok(warn, "expected a notify_failed warn entry");
+    assert.ok(warn);
     assert.equal(warn.sessionId, "sess-1");
   });
 
-  it("no-ops when the prompt API is missing", async () => {
-    const host = createV1ToolHost(
-      fakeClient({}),
-      mapResolver(new Map([["sess-1", "beaver"]])),
-    );
+  it("no-ops when rpcEmitter is unavailable for notify", async () => {
+    const host = createOpenCodeToolHost(fakeSession({}), NO_AGENT);
     await assert.doesNotReject(host.notify("sess-1", "hi"));
   });
-});
 
-describe("toast", () => {
-  it("renders source and level through tui.showToast when available", () => {
-    const shown: ToastInput[] = [];
-    const host = createV1ToolHost(
-      fakeClient({
-        showToast: async (input) => {
-          shown.push(input);
-        },
-      }),
-      NO_AGENT,
-    );
+  it("broadcasts toast via rpcEmitter.emitToast with formatted message and sessionID", () => {
+    const { emitter, toasts } = fakeEmitter();
+    const host = createOpenCodeToolHost(fakeSession({}), NO_AGENT, emitter);
 
-    assert.doesNotThrow(() =>
-      host.toast?.("sess-1", {
-        source: "context-pruning",
-        level: "warning",
-        text: "上下文吃紧：已用 90%",
-      }),
-    );
-    assert.equal(shown.length, 1, "showToast called exactly once");
-    assert.equal(
-      shown[0].body.message,
-      "[zoo][context-pruning] 上下文吃紧：已用 90%",
-    );
-    assert.equal(shown[0].body.variant, "warning");
+    host.toast?.("sess-1", {
+      source: "context-pruning",
+      level: "warning",
+      text: "上下文吃紧：已用 90%",
+    });
+    host.toast?.("", {
+      source: "x",
+      level: "info",
+      text: "hi",
+    });
+
+    assert.deepEqual(toasts, [
+      {
+        message: "[zoo][context-pruning] 上下文吃紧：已用 90%",
+        variant: "warning",
+        sessionID: "sess-1",
+      },
+      {
+        message: "[zoo][x] hi",
+        variant: "info",
+      },
+    ]);
   });
 
-  it("maps the info level onto the info variant", () => {
-    const shown: ToastInput[] = [];
-    const host = createV1ToolHost(
-      fakeClient({
-        showToast: async (input) => {
-          shown.push(input);
-        },
-      }),
-      NO_AGENT,
-    );
-    host.toast?.("sess-1", { source: "x", level: "info", text: "hi" });
-    assert.equal(shown.length, 1);
-    assert.equal(shown[0].body.variant, "info");
-    assert.equal(shown[0].body.message, "[zoo][x] hi");
-  });
-
-  it("silently drops when the client has no tui surface", () => {
-    const host = createV1ToolHost(fakeClient({}), NO_AGENT);
+  it("no-ops safely when rpcEmitter is absent", () => {
+    const host = createOpenCodeToolHost(fakeSession({}), NO_AGENT);
     assert.doesNotThrow(() =>
-      host.toast?.("s", { source: "x", level: "warning", text: "hi" }),
+      host.toast?.("sess-1", { source: "x", level: "warning", text: "hi" }),
     );
-    assert.equal(
-      _getBufferForTesting().some((entry) => entry.event === "toast_failed"),
-      false,
-      "silent drop must not log a failure",
-    );
-  });
-
-  it("swallows a synchronous showToast throw and logs a warn", () => {
-    const host = createV1ToolHost(
-      fakeClient({
-        showToast: () => {
-          throw new Error("tui gone");
-        },
-      }),
-      NO_AGENT,
-    );
-    assert.doesNotThrow(() =>
-      host.toast?.("s", { source: "x", level: "info", text: "boom" }),
-    );
-    const warn = _getBufferForTesting().find(
-      (entry) => entry.level === "warn" && entry.event === "toast_failed",
-    );
-    assert.ok(warn, "expected a toast_failed warn entry");
-  });
-
-  it("swallows a rejected showToast promise and logs a warn", async () => {
-    const host = createV1ToolHost(
-      fakeClient({
-        showToast: async () => {
-          throw new Error("net down");
-        },
-      }),
-      NO_AGENT,
-    );
-    assert.doesNotThrow(() =>
-      host.toast?.("s", { source: "x", level: "info", text: "boom" }),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const warn = _getBufferForTesting().find(
-      (entry) => entry.level === "warn" && entry.event === "toast_failed",
-    );
-    assert.ok(warn, "expected a toast_failed warn entry");
   });
 });
 
 describe("resolveSessionAgent", () => {
-  it("(a) returns agent from the resolver when present", async () => {
-    const map = new Map<string, string>([["ses_test", "beaver"]]);
-    const client = {
-      session: {
-        get: () => {
-          throw new Error("should not be called");
-        },
-      },
-    };
-
+  it("returns cached agent without calling session.get", async () => {
+    const map = new Map([["ses_test", "beaver"]]);
     const result = await resolveSessionAgent(
       "ses_test",
-      client,
+      fakeSession({
+        get: async () => {
+          throw new Error("should not be called");
+        },
+      }),
       mapResolver(map),
     );
     assert.equal(result, "beaver");
   });
 
-  it("(b) falls back to client.session.get when the resolver has no entry", async () => {
-    const map = new Map<string, string>();
-    let getCalled = false;
-    const client = {
-      session: {
-        get: async (_opts: { path: { id: string } }) => {
-          getCalled = true;
+  it("falls back to V2 session.get({ sessionID }) for direct or { data } results", async () => {
+    const calls: Array<{ sessionID: string }> = [];
+    const direct = await resolveSessionAgent(
+      "ses_direct",
+      fakeSession({
+        get: async (input) => {
+          calls.push(input);
           return { agent: "lynx" };
         },
-      },
-    };
-
-    const result = await resolveSessionAgent(
-      "ses_unknown",
-      client,
-      mapResolver(map),
+      }),
+      NO_AGENT,
     );
-    assert.equal(result, "lynx");
-    assert.equal(getCalled, true);
+    assert.equal(direct, "lynx");
+    assert.deepEqual(calls, [{ sessionID: "ses_direct" }]);
+
+    const wrapped = await resolveSessionAgent(
+      "ses_wrapped",
+      fakeSession({
+        get: async () => ({ data: { agent: "mola" } }),
+      }),
+      NO_AGENT,
+    );
+    assert.equal(wrapped, "mola");
   });
 
-  it("(b) does NOT write back through the resolver after session.get fallback", async () => {
+  it("does not write back to the cache and returns undefined on missing/error", async () => {
     const map = new Map<string, string>();
-    const client = {
-      session: {
-        get: async (_opts: { path: { id: string } }) => {
-          return { agent: "mola" };
-        },
-      },
-    };
+    const agent = await resolveSessionAgent(
+      "ses_1",
+      fakeSession({ get: async () => ({ agent: "mola" }) }),
+      mapResolver(map),
+    );
+    assert.equal(agent, "mola");
+    assert.equal(map.has("ses_1"), false);
 
-    await resolveSessionAgent("ses_cache", client, mapResolver(map));
     assert.equal(
-      map.has("ses_cache"),
-      false,
-      "resolver backing map must NOT be written by resolveSessionAgent — single writer is message.updated handler",
+      await resolveSessionAgent(
+        "ses_empty",
+        fakeSession({ get: async () => ({}) }),
+        NO_AGENT,
+      ),
+      undefined,
     );
-  });
-
-  it("reflects mid-session agent change when the resolver source is later updated", async () => {
-    const map = new Map<string, string>();
-    let getCount = 0;
-    const client = {
-      session: {
-        get: async (_opts: { path: { id: string } }) => {
-          getCount++;
-          return { agent: "lynx" };
-        },
-      },
-    };
-
-    const result1 = await resolveSessionAgent(
-      "ses_change",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result1, "lynx");
-    assert.equal(getCount, 1);
     assert.equal(
-      map.has("ses_change"),
-      false,
-      "resolver backing map must NOT be written by resolveSessionAgent",
+      await resolveSessionAgent(
+        "ses_err",
+        fakeSession({
+          get: async () => {
+            throw new Error("not found");
+          },
+        }),
+        NO_AGENT,
+      ),
+      undefined,
     );
-
-    map.set("ses_change", "beaver");
-
-    const result2 = await resolveSessionAgent(
-      "ses_change",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result2, "beaver");
-    assert.equal(getCount, 1, "session.get must not be called again");
-  });
-
-  it("(b) returns undefined when session.get returns no agent field", async () => {
-    const map = new Map<string, string>();
-    const client = {
-      session: {
-        get: async (_opts: { path: { id: string } }) => ({}),
-      },
-    };
-
-    const result = await resolveSessionAgent(
-      "ses_noagent",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result, undefined);
-  });
-
-  it("(b) returns undefined when session.get throws", async () => {
-    const map = new Map<string, string>();
-    const client = {
-      session: {
-        get: async (_opts: { path: { id: string } }) => {
-          throw new Error("session not found");
-        },
-      },
-    };
-
-    const result = await resolveSessionAgent(
-      "ses_err",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result, undefined);
-  });
-
-  it("(c) returns undefined when no source has the agent", async () => {
-    const map = new Map<string, string>();
-    const client = {};
-
-    const result = await resolveSessionAgent(
-      "ses_none",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result, undefined);
-  });
-
-  it("(c) returns undefined when client has no session.get method", async () => {
-    const map = new Map<string, string>();
-    const client = { session: {} };
-
-    const result = await resolveSessionAgent(
-      "ses_noget",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result, undefined);
-  });
-
-  it("(a) takes priority over client.session.get", async () => {
-    const map = new Map<string, string>([["ses_priority", "kiwi"]]);
-    let getCalled = false;
-    const client = {
-      session: {
-        get: async (_opts: { path: { id: string } }) => {
-          getCalled = true;
-          return { agent: "eagle" };
-        },
-      },
-    };
-
-    const result = await resolveSessionAgent(
-      "ses_priority",
-      client,
-      mapResolver(map),
-    );
-    assert.equal(result, "kiwi");
     assert.equal(
-      getCalled,
-      false,
-      "session.get must not be called when the resolver has an entry",
+      await resolveSessionAgent("ses_none", undefined, NO_AGENT),
+      undefined,
     );
   });
 });

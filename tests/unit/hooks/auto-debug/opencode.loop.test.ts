@@ -10,6 +10,10 @@ import {
 import { dirname, join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { _resetOpenCodeProcessStateForTesting } from "../../../../src/adapters/opencode/process.js";
+import type {
+  SessionMessageAssistantTool,
+  SessionMessageInfo,
+} from "../../../../src/adapters/opencode/types.js";
 import { CONTINUATION_PROMPT } from "../../../../src/hooks/todo-continuation/decide.js";
 import { buildPlugin } from "../../../../src/opencode.js";
 import {
@@ -21,30 +25,110 @@ import {
   createCaseFixture,
   requireZdebugBinary,
 } from "../../../testkits/auto-debug.js";
+import { createFakeOpenCodeContext } from "../../../testkits/opencode-v2.js";
 import { makeTmpDir } from "../../../testkits/tmp.js";
 
-const ACTIVE_TODOS = [
-  { content: "Wire source", status: "in_progress", priority: "high", id: "1" },
-  { content: "Update tests", status: "pending", priority: "medium", id: "2" },
-];
+const MODEL_REF = { providerID: "anthropic", id: "claude-sonnet-4" } as never;
 
-const WORKED_TURN = [
-  { info: { role: "user" }, parts: [{ type: "text", text: "Implement." }] },
+const ACTIVE_TODOS = [
   {
-    info: { role: "assistant" },
-    parts: [
-      { type: "tool", tool: "write", state: { status: "completed" } },
-      { type: "text", text: "Done." },
+    schema: 2,
+    op: "init",
+    phases: [
+      {
+        name: "Default",
+        tasks: [
+          { content: "Wire source", status: "in_progress" },
+          { content: "Update tests", status: "pending" },
+        ],
+      },
     ],
   },
 ];
 
-const WAKE_ECHO = {
-  info: { role: "user" },
-  parts: [{ type: "text", text: CONTINUATION_PROMPT }],
+function userMsg(text: string, id = "u1"): SessionMessageInfo {
+  return { id: id as never, type: "user", text, time: { created: 1 } };
+}
+
+function assistantMsg(
+  content: Extract<SessionMessageInfo, { type: "assistant" }>["content"],
+  error?: Extract<SessionMessageInfo, { type: "assistant" }>["error"],
+): SessionMessageInfo {
+  return {
+    id: "a1" as never,
+    type: "assistant",
+    agent: "dolphin" as never,
+    model: MODEL_REF,
+    time: { created: 2 },
+    content,
+    ...(error ? { error } : {}),
+  };
+}
+
+function toolPart(
+  name: string,
+  status: "running" | "completed" | "error" | "streaming",
+): SessionMessageAssistantTool {
+  if (status === "running") {
+    return {
+      type: "tool" as const,
+      id: "t1" as never,
+      name,
+      state: { status: "running" as const, input: {}, metadata: {} },
+      time: { created: 2, ran: 2 },
+    };
+  }
+  if (status === "streaming") {
+    return {
+      type: "tool" as const,
+      id: "t1" as never,
+      name,
+      state: { status: "streaming" as const, input: "{}" },
+      time: { created: 2 },
+    };
+  }
+  if (status === "error") {
+    return {
+      type: "tool" as const,
+      id: "t1" as never,
+      name,
+      state: {
+        status: "error" as const,
+        input: {},
+        error: { type: "tool.execution", message: "boom" },
+      },
+      time: { created: 2, ran: 2, completed: 3 },
+    };
+  }
+  return {
+    type: "tool" as const,
+    id: "t1" as never,
+    name,
+    state: {
+      status: "completed" as const,
+      input: {},
+      content: [{ type: "text" as const, text: "done" }],
+    },
+    time: { created: 2, ran: 2, completed: 3 },
+  };
+}
+
+const WORKED_TURN: SessionMessageInfo[] = [
+  userMsg("Implement."),
+  assistantMsg([
+    toolPart("write", "completed"),
+    { type: "text", text: "Done." },
+  ]),
+];
+
+const WAKE_ECHO: SessionMessageInfo = {
+  id: "u-echo" as never,
+  type: "user",
+  text: CONTINUATION_PROMPT,
+  metadata: { zooContinuation: true },
+  time: { created: 3 },
 };
 
-const HOST_AGENTS = { agent: { dolphin: { mode: "primary" } } };
 const CONTINUATION_PROFILE = {
   agents: ["dolphin"],
   skills: [],
@@ -67,107 +151,158 @@ function runtimeConfig(maxWakes = 3) {
   };
 }
 
-type PromptCall = {
-  path: { id: string };
-  body: {
-    agent?: string;
-    messageID?: string;
-    parts: Array<{ type: string; text: string }>;
-  };
-};
+interface PromptCall {
+  sessionID: string;
+  id?: string | null;
+  text: string;
+  delivery?: "steer" | "queue" | null;
+  metadata?: Record<string, unknown>;
+}
 
-function makeClient(
+function makeFakeContext(
   opts: {
-    todos?: Array<Record<string, unknown>>;
-    messages?: Array<Record<string, unknown>>;
-    onMessages?: () => Promise<unknown>;
+    directory?: string;
+    todos?: unknown;
+    messages?: SessionMessageInfo[];
+    onContext?: () => Promise<unknown>;
     onPrompt?: (input: PromptCall) => Promise<unknown>;
   } = {},
 ) {
   const calls: PromptCall[] = [];
   let transcript = opts.messages ?? WORKED_TURN;
-  const client = {
-    config: { get: async () => ({ data: HOST_AGENTS }) },
+  const fake = createFakeOpenCodeContext({
+    directory: opts.directory ?? "/workspace",
+    agents: { dolphin: { mode: "primary" } },
+    storage: {
+      get: async (key) =>
+        key.startsWith("todo/") ? (opts.todos ?? ACTIVE_TODOS) : undefined,
+    },
     session: {
-      todo: async () => ({ data: opts.todos ?? ACTIVE_TODOS }),
-      messages: opts.onMessages ?? (async () => ({ data: transcript })),
-      promptAsync: async (input: PromptCall) => {
+      context: (opts.onContext ?? (async () => transcript)) as never,
+      prompt: async (input) => {
         calls.push(input);
         return opts.onPrompt ? opts.onPrompt(input) : {};
       },
     },
-  };
+  });
   return {
-    client,
+    fake,
     calls,
-    setTranscript: (messages: Array<Record<string, unknown>>) => {
+    setTranscript: (messages: SessionMessageInfo[]) => {
       transcript = messages;
     },
   };
 }
 
 async function bindAgent(
-  plugin: Record<string, any>,
+  fake: ReturnType<typeof createFakeOpenCodeContext>,
   agent: string,
   sessionID = "s1",
 ): Promise<void> {
-  await plugin.event({
-    event: {
-      type: "message.updated",
-      properties: { info: { agent, sessionID } },
-    },
+  await fake.emitEvent({
+    type: "session.agent.selected",
+    data: { sessionID, agent },
   });
 }
 
+const IDLE_TERMINAL_EVENTS = new Set([
+  "wake_injected",
+  "wake_inject_failed",
+  "cause_unobservable",
+  "settle_interlock",
+  "settle_silent",
+  "settle_cancelled",
+]);
+
+async function waitForIdleDone(beforeLogCount: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const recent = _getBufferForTesting().slice(beforeLogCount);
+    if (recent.some((entry) => IDLE_TERMINAL_EVENTS.has(String(entry.event)))) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 async function idle(
-  plugin: Record<string, any>,
+  fake: ReturnType<typeof createFakeOpenCodeContext>,
   sessionID = "s1",
+  wait = true,
 ): Promise<void> {
-  await plugin.event({
-    event: { type: "session.idle", properties: { sessionID } },
+  const before = _getBufferForTesting().length;
+  await fake.emitEvent({
+    type: "session.execution.succeeded",
+    data: { sessionID },
   });
+  if (wait) {
+    await waitForIdleDone(before);
+  }
 }
 
 function loggedEvent(event: string): boolean {
   return _getBufferForTesting().some((entry) => entry.event === event);
 }
 
+let origZooDebug: string | undefined;
+
+before(() => {
+  origZooDebug = process.env.ZOO_DEBUG;
+  process.env.ZOO_DEBUG = "1";
+});
+
+after(() => {
+  if (origZooDebug === undefined) delete process.env.ZOO_DEBUG;
+  else process.env.ZOO_DEBUG = origZooDebug;
+});
+
 afterEach(() => {
   _resetForTesting();
   _resetOpenCodeProcessStateForTesting();
 });
 
-describe("session.idle — host gates and settle-cause classification", () => {
+describe("session.execution.* — host gates and settle-cause classification", () => {
   it("wakes orchestrator with reminder text and skips non-orchestrator or disabled hook", async () => {
-    const { client, calls } = makeClient();
-    const plugin = await buildPlugin({ client }, runtimeConfig(), rawConfig());
-    await bindAgent(plugin, "dolphin");
-    await idle(plugin);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].path.id, "s1");
-    assert.equal(calls[0].body.agent, "dolphin");
-    assert.ok(calls[0].body.parts[0].text.startsWith(CONTINUATION_PROMPT));
-    assert.ok(calls[0].body.parts[0].text.includes("Wire source"));
+    const { fake, calls } = makeFakeContext();
+    const plugin = await buildPlugin(fake.ctx, runtimeConfig(), rawConfig());
+    try {
+      await bindAgent(fake, "dolphin");
+      await idle(fake);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].sessionID, "s1");
+      assert.ok(calls[0].text.startsWith(CONTINUATION_PROMPT));
+      assert.ok(calls[0].text.includes("Wire source"));
+      assert.equal(calls[0].delivery, "queue");
+      assert.deepEqual(calls[0].metadata, { zooContinuation: true });
+    } finally {
+      await plugin.cleanup();
+    }
 
-    const sub = makeClient();
-    const p2 = await buildPlugin(
-      { client: sub.client },
-      runtimeConfig(),
-      rawConfig(),
-    );
-    await bindAgent(p2, "beaver");
-    await idle(p2);
-    assert.equal(sub.calls.length, 0);
+    const sub = makeFakeContext();
+    const p2 = await buildPlugin(sub.fake.ctx, runtimeConfig(), rawConfig());
+    try {
+      await bindAgent(sub.fake, "beaver");
+      await idle(sub.fake, "s1", false);
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(sub.calls.length, 0);
+    } finally {
+      await p2.cleanup();
+    }
 
-    const noHook = makeClient();
+    const noHook = makeFakeContext();
     const p3 = await buildPlugin(
-      { client: noHook.client },
+      noHook.fake.ctx,
       runtimeConfig(3),
       rawConfig([]),
     );
-    await bindAgent(p3, "dolphin");
-    await idle(p3);
-    assert.equal(noHook.calls.length, 0);
+    try {
+      await bindAgent(noHook.fake, "dolphin");
+      await idle(noHook.fake, "s1", false);
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(noHook.calls.length, 0);
+    } finally {
+      await p3.cleanup();
+    }
   });
 
   for (const continuation of [
@@ -177,203 +312,192 @@ describe("session.idle — host gates and settle-cause classification", () => {
     { max_wakes: "3" },
   ]) {
     it(`stays inert for invalid continuation=${JSON.stringify(continuation)}`, async () => {
-      const { client, calls } = makeClient();
+      const { fake, calls } = makeFakeContext();
       const plugin = await buildPlugin(
-        { client },
+        fake.ctx,
         continuation === undefined ? {} : { continuation },
         rawConfig(),
       );
-      await bindAgent(plugin, "dolphin");
-      await idle(plugin);
-      assert.equal(calls.length, 0);
+      try {
+        await bindAgent(fake, "dolphin");
+        await idle(fake, "s1", false);
+        await new Promise((r) => setTimeout(r, 15));
+        assert.equal(calls.length, 0);
+      } finally {
+        await plugin.cleanup();
+      }
     });
   }
 
   for (const [label, status, expectedCalls] of [
-    ["pending question silences", "pending", 0],
+    ["pending question silences", "running", 0],
     ["completed question wakes", "completed", 1],
   ] as const) {
     it(`awaiting-input classification: ${label}`, async () => {
-      const { client, calls } = makeClient({
+      const { fake, calls } = makeFakeContext({
         messages: [
-          {
-            info: { role: "assistant" },
-            parts: [
-              { type: "tool", tool: "question", state: { status } },
-              ...(status === "completed"
-                ? [
-                    {
-                      type: "tool",
-                      tool: "write",
-                      state: { status: "completed" },
-                    },
-                  ]
-                : []),
-            ],
-          },
+          assistantMsg([
+            toolPart("question", status),
+            ...(status === "completed" ? [toolPart("write", "completed")] : []),
+          ]),
         ],
       });
-      const plugin = await buildPlugin(
-        { client },
-        runtimeConfig(),
-        rawConfig(),
-      );
-      await bindAgent(plugin, "dolphin");
-      await idle(plugin);
-      assert.equal(calls.length, expectedCalls);
+      const plugin = await buildPlugin(fake.ctx, runtimeConfig(), rawConfig());
+      try {
+        await bindAgent(fake, "dolphin");
+        await idle(fake);
+        assert.equal(calls.length, expectedCalls);
+      } finally {
+        await plugin.cleanup();
+      }
     });
   }
 
-  it("silences aborted session.error, AbortError assistant message, and transcript read errors", async () => {
-    const e1 = makeClient();
-    const p1 = await buildPlugin(
-      { client: e1.client },
-      runtimeConfig(),
-      rawConfig(),
-    );
-    await bindAgent(p1, "dolphin");
-    await p1.event({
-      event: {
-        type: "session.error",
-        properties: { sessionID: "s1", error: { name: "MessageAbortedError" } },
-      },
-    });
-    await idle(p1);
-    assert.equal(e1.calls.length, 0);
+  it("silences interrupted event, aborted assistant message, and context read errors", async () => {
+    const e1 = makeFakeContext();
+    const p1 = await buildPlugin(e1.fake.ctx, runtimeConfig(), rawConfig());
+    try {
+      await bindAgent(e1.fake, "dolphin");
+      const before = _getBufferForTesting().length;
+      await e1.fake.emitEvent({
+        type: "session.execution.interrupted",
+        data: { sessionID: "s1", reason: "user" },
+      });
+      await waitForIdleDone(before);
+      assert.equal(e1.calls.length, 0);
+    } finally {
+      await p1.cleanup();
+    }
 
-    const e2 = makeClient({
-      messages: [
-        {
-          info: { role: "assistant", error: { name: "AbortError" } },
-          parts: [],
-        },
-      ],
+    const e2 = makeFakeContext({
+      messages: [assistantMsg([], { type: "aborted", message: "Stopped" })],
     });
-    const p2 = await buildPlugin(
-      { client: e2.client },
-      runtimeConfig(),
-      rawConfig(),
-    );
-    await bindAgent(p2, "dolphin");
-    await idle(p2);
-    assert.equal(e2.calls.length, 0);
+    const p2 = await buildPlugin(e2.fake.ctx, runtimeConfig(), rawConfig());
+    try {
+      await bindAgent(e2.fake, "dolphin");
+      await idle(e2.fake);
+      assert.equal(e2.calls.length, 0);
+    } finally {
+      await p2.cleanup();
+    }
 
-    const e3 = makeClient({
-      onMessages: async () => {
+    const e3 = makeFakeContext({
+      onContext: async () => {
         throw new Error("boom");
       },
     });
-    const p3 = await buildPlugin(
-      { client: e3.client },
-      runtimeConfig(),
-      rawConfig(),
-    );
-    await bindAgent(p3, "dolphin");
-    await idle(p3);
-    assert.equal(e3.calls.length, 0);
+    const p3 = await buildPlugin(e3.fake.ctx, runtimeConfig(), rawConfig());
+    try {
+      await bindAgent(e3.fake, "dolphin");
+      await idle(e3.fake);
+      assert.equal(e3.calls.length, 0);
+    } finally {
+      await p3.cleanup();
+    }
   });
 
-  it("logs wake_inject_failed when host rejects promptAsync", async () => {
-    const { client, calls } = makeClient({
+  it("logs wake_inject_failed when host rejects prompt", async () => {
+    const { fake, calls } = makeFakeContext({
       onPrompt: async () => {
         throw new Error("boom");
       },
     });
-    const plugin = await buildPlugin({ client }, runtimeConfig(), rawConfig());
-    await bindAgent(plugin, "dolphin");
-    await idle(plugin);
-    assert.equal(calls.length, 1);
-    assert.equal(loggedEvent("wake_inject_failed"), true);
+    const plugin = await buildPlugin(fake.ctx, runtimeConfig(), rawConfig());
+    try {
+      await bindAgent(fake, "dolphin");
+      await idle(fake);
+      assert.equal(calls.length, 1);
+      assert.equal(loggedEvent("wake_inject_failed"), true);
+    } finally {
+      await plugin.cleanup();
+    }
   });
 });
 
-describe("session.idle — echo filtering, progress lock, and budget reset", () => {
-  async function feedUserMessage(
-    plugin: Record<string, any>,
-    messageID: string | undefined,
+describe("session.execution.* — echo filtering, progress lock, and budget reset", () => {
+  async function feedInboxMessage(
+    fake: ReturnType<typeof createFakeOpenCodeContext>,
+    inboxID: string | undefined,
+    metadata?: Record<string, unknown>,
   ): Promise<void> {
-    await plugin.event({
-      event: {
-        type: "message.updated",
-        properties: {
-          info: {
-            id: messageID,
-            role: "user",
-            sessionID: "s1",
-            agent: "dolphin",
-          },
+    await fake.emitEvent({
+      type: "session.inbox.enqueued",
+      data: {
+        sessionID: "s1",
+        inboxID,
+        item: {
+          type: "user",
+          payload: metadata ? { metadata } : {},
         },
       },
     });
   }
 
-  it("ignores wake echo messageID and resets budget + lock only on real user message", async () => {
-    const { client, calls, setTranscript } = makeClient();
-    const plugin = await buildPlugin({ client }, runtimeConfig(1), rawConfig());
-    await bindAgent(plugin, "dolphin");
+  it("ignores wake echo inboxID and resets budget + lock only on real user message", async () => {
+    const { fake, calls, setTranscript } = makeFakeContext();
+    const plugin = await buildPlugin(fake.ctx, runtimeConfig(1), rawConfig());
+    try {
+      await bindAgent(fake, "dolphin");
 
-    await idle(plugin);
-    assert.equal(calls.length, 1);
-    const echoID = calls[0].body.messageID;
-    assert.ok(echoID);
+      await idle(fake);
+      assert.equal(calls.length, 1);
+      const echoID = calls[0].id ?? undefined;
+      assert.ok(echoID);
 
-    await feedUserMessage(plugin, echoID);
-    setTranscript([
-      ...WORKED_TURN,
-      WAKE_ECHO,
-      {
-        info: { role: "assistant" },
-        parts: [{ type: "text", text: "All done." }],
-      },
-    ]);
-    await idle(plugin);
-    assert.equal(calls.length, 1);
+      await feedInboxMessage(fake, echoID, { zooContinuation: true });
+      setTranscript([
+        ...WORKED_TURN,
+        WAKE_ECHO,
+        assistantMsg([{ type: "text", text: "All done." }]),
+      ]);
+      await idle(fake);
+      assert.equal(calls.length, 1);
 
-    await feedUserMessage(plugin, "msg_user_real");
-    setTranscript([
-      { info: { role: "user" }, parts: [{ type: "text", text: "keep going" }] },
-      {
-        info: { role: "assistant" },
-        parts: [{ type: "text", text: "Nothing left." }],
-      },
-    ]);
-    await idle(plugin);
-    assert.equal(calls.length, 2);
+      await feedInboxMessage(fake, "msg_user_real");
+      setTranscript([
+        userMsg("keep going", "u2"),
+        assistantMsg([{ type: "text", text: "Nothing left." }]),
+      ]);
+      await idle(fake);
+      assert.equal(calls.length, 2);
+    } finally {
+      await plugin.cleanup();
+    }
   });
 
   it("releases awaiting-progress lock on read-only tool call without double-spending budget", async () => {
-    const { client, calls, setTranscript } = makeClient();
-    const plugin = await buildPlugin({ client }, runtimeConfig(2), rawConfig());
-    await bindAgent(plugin, "dolphin");
+    const { fake, calls, setTranscript } = makeFakeContext();
+    const plugin = await buildPlugin(fake.ctx, runtimeConfig(2), rawConfig());
+    try {
+      await bindAgent(fake, "dolphin");
 
-    await idle(plugin);
-    await feedUserMessage(plugin, calls[0].body.messageID);
+      await idle(fake);
+      await feedInboxMessage(fake, calls[0].id ?? undefined, {
+        zooContinuation: true,
+      });
 
-    setTranscript([
-      ...WORKED_TURN,
-      WAKE_ECHO,
-      {
-        info: { role: "assistant" },
-        parts: [{ type: "text", text: "Complete." }],
-      },
-    ]);
-    await idle(plugin);
-    assert.equal(calls.length, 1);
+      setTranscript([
+        ...WORKED_TURN,
+        WAKE_ECHO,
+        assistantMsg([{ type: "text", text: "Complete." }]),
+      ]);
+      await idle(fake);
+      assert.equal(calls.length, 1);
 
-    setTranscript([
-      ...WORKED_TURN,
-      WAKE_ECHO,
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "tool", tool: "read", state: { status: "completed" } },
+      setTranscript([
+        ...WORKED_TURN,
+        WAKE_ECHO,
+        assistantMsg([
+          toolPart("read", "completed"),
           { type: "text", text: "Checked." },
-        ],
-      },
-    ]);
-    await idle(plugin);
-    assert.equal(calls.length, 2);
-    assert.ok(calls[1].body.parts[0].text.startsWith(CONTINUATION_PROMPT));
+        ]),
+      ]);
+      await idle(fake);
+      assert.equal(calls.length, 2);
+      assert.ok(calls[1].text.startsWith(CONTINUATION_PROMPT));
+    } finally {
+      await plugin.cleanup();
+    }
   });
 });
 
@@ -397,7 +521,7 @@ function autoDebugRawConfig() {
   };
 }
 
-describe("session.idle — auto-debug end to end", () => {
+describe("session.execution.* — auto-debug end to end", () => {
   let origPath: string | undefined;
 
   before(() => {
@@ -411,13 +535,13 @@ describe("session.idle — auto-debug end to end", () => {
   });
 
   async function pluginFor(fixture: CaseFixture, maxWakes = 3) {
-    const { client, calls } = makeClient();
+    const { fake, calls } = makeFakeContext({ directory: fixture.workspace });
     const plugin = await buildPlugin(
-      { client, directory: fixture.workspace },
+      fake.ctx,
       autoDebugRuntimeConfig(maxWakes),
       autoDebugRawConfig(),
     );
-    return { plugin, calls };
+    return { plugin, fake, calls };
   }
 
   for (const [label, verifyCommand, expectedCalls] of [
@@ -428,18 +552,17 @@ describe("session.idle — auto-debug end to end", () => {
     it(label, async () => {
       const fixture = await createCaseFixture({ verifyCommand });
       try {
-        const { plugin, calls } = await pluginFor(fixture);
-        await bindAgent(plugin, "dolphin");
-        await idle(plugin);
-        assert.equal(calls.length, expectedCalls);
-        if (expectedCalls > 0) {
-          assert.equal(calls[0].body.agent, "dolphin");
-          assert.ok(calls[0].body.parts[0].text.includes("判据重跑结果"));
-          assert.ok(
-            calls[0].body.parts[0].text.includes(
-              ".zoo/debug/CASE-1/summary.md",
-            ),
-          );
+        const { plugin, fake, calls } = await pluginFor(fixture);
+        try {
+          await bindAgent(fake, "dolphin");
+          await idle(fake);
+          assert.equal(calls.length, expectedCalls);
+          if (expectedCalls > 0) {
+            assert.ok(calls[0].text.includes("判据重跑结果"));
+            assert.ok(calls[0].text.includes(".zoo/debug/CASE-1/summary.md"));
+          }
+        } finally {
+          await plugin.cleanup();
         }
       } finally {
         fixture.dispose();
@@ -450,26 +573,30 @@ describe("session.idle — auto-debug end to end", () => {
   it("stops waking once auto-debug budget is spent and honors abort interlock", async () => {
     const fixture = await createCaseFixture({ verifyCommand: "exit 1" });
     try {
-      const { plugin, calls } = await pluginFor(fixture, 1);
-      await bindAgent(plugin, "dolphin");
-      await idle(plugin);
-      assert.equal(calls.length, 1);
-      await idle(plugin);
-      assert.equal(calls.length, 1);
+      const { plugin, fake, calls } = await pluginFor(fixture, 1);
+      try {
+        await bindAgent(fake, "dolphin");
+        await idle(fake);
+        assert.equal(calls.length, 1);
+        await idle(fake);
+        assert.equal(calls.length, 1);
+      } finally {
+        await plugin.cleanup();
+      }
 
       const aborted = await pluginFor(fixture);
-      await bindAgent(aborted.plugin, "dolphin");
-      await aborted.plugin.event({
-        event: {
-          type: "session.error",
-          properties: {
-            sessionID: "s1",
-            error: { name: "MessageAbortedError" },
-          },
-        },
-      });
-      await idle(aborted.plugin);
-      assert.equal(aborted.calls.length, 0);
+      try {
+        await bindAgent(aborted.fake, "dolphin");
+        const before = _getBufferForTesting().length;
+        await aborted.fake.emitEvent({
+          type: "session.execution.interrupted",
+          data: { sessionID: "s1", reason: "user" },
+        });
+        await waitForIdleDone(before);
+        assert.equal(aborted.calls.length, 0);
+      } finally {
+        await aborted.plugin.cleanup();
+      }
     } finally {
       fixture.dispose();
     }
@@ -526,7 +653,7 @@ const OPEN_CASE_REPORT = {
   },
 };
 
-describe("session.idle — settle cancellation", () => {
+describe("session.execution.* — settle cancellation", () => {
   it("drops the settle when session.deleted cancels mid-strategy", async () => {
     const workspace = makeTmpDir("zoo-loop-cancel");
     mkdirSync(join(workspace, ".zoo", "debug", "CASE-1"), { recursive: true });
@@ -548,39 +675,41 @@ const timer = setInterval(() => {
 }, 5);
 `,
         async (binDir) => {
-          const { client, calls } = makeClient();
+          const { fake, calls } = makeFakeContext({ directory: workspace });
           const plugin = await buildPlugin(
-            { client, directory: workspace },
+            fake.ctx,
             autoDebugRuntimeConfig(),
             autoDebugRawConfig(),
           );
-          await bindAgent(plugin, "dolphin");
+          try {
+            await bindAgent(fake, "dolphin");
 
-          const settling = idle(plugin);
-          await waitForFile(join(binDir, "started"));
+            const settling = idle(fake, "s1", false);
+            await waitForFile(join(binDir, "started"));
 
-          let stopped = false;
-          const stopping = plugin
-            .event({
-              event: {
+            let stopped = false;
+            const stopping = fake
+              .emitEvent({
                 type: "session.deleted",
-                properties: { info: { id: "s1" } },
-              },
-            })
-            .then(() => {
-              stopped = true;
-            });
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          assert.equal(stopped, false);
+                data: { sessionID: "s1" },
+              })
+              .then(() => {
+                stopped = true;
+              });
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            assert.equal(stopped, false);
 
-          writeFileSync(join(binDir, "release"), "1");
-          await settling;
-          await stopping;
-          const execCalls = readFileSync(join(binDir, "calls.log"), "utf8")
-            .trim()
-            .split("\n");
-          assert.equal(execCalls.length, 1);
-          assert.equal(calls.length, 0);
+            writeFileSync(join(binDir, "release"), "1");
+            await settling;
+            await stopping;
+            const execCalls = readFileSync(join(binDir, "calls.log"), "utf8")
+              .trim()
+              .split("\n");
+            assert.equal(execCalls.length, 1);
+            assert.equal(calls.length, 0);
+          } finally {
+            await plugin.cleanup();
+          }
         },
       );
     } finally {
@@ -595,47 +724,45 @@ const timer = setInterval(() => {
     it(`handles delivery that ${label} without repeating or logging failure`, async () => {
       const entered = deferred<void>();
       const gate = deferred<void>();
-      const { client, calls } = makeClient({
+      const { fake, calls } = makeFakeContext({
         onPrompt: async () => {
           entered.resolve();
           await gate.promise;
           return {};
         },
       });
-      const plugin = await buildPlugin(
-        { client },
-        runtimeConfig(1),
-        rawConfig(),
-      );
-      await bindAgent(plugin, "dolphin");
+      const plugin = await buildPlugin(fake.ctx, runtimeConfig(1), rawConfig());
+      try {
+        await bindAgent(fake, "dolphin");
 
-      const settling = idle(plugin);
-      await entered.promise;
+        const settling = idle(fake, "s1", false);
+        await entered.promise;
 
-      let stopped = false;
-      const stopping = plugin
-        .event({
-          event: {
+        let stopped = false;
+        const stopping = fake
+          .emitEvent({
             type: "session.deleted",
-            properties: { info: { id: "s1" } },
-          },
-        })
-        .then(() => {
-          stopped = true;
-        });
-      await flushMicrotasks();
-      assert.equal(stopped, false);
+            data: { sessionID: "s1" },
+          })
+          .then(() => {
+            stopped = true;
+          });
+        await flushMicrotasks();
+        assert.equal(stopped, false);
 
-      if (rejectDelivery) {
-        gate.reject(new Error("the delivery was cancelled"));
-      } else {
-        gate.resolve();
+        if (rejectDelivery) {
+          gate.reject(new Error("the delivery was cancelled"));
+        } else {
+          gate.resolve();
+        }
+        await settling;
+        await stopping;
+
+        assert.equal(calls.length, 1);
+        assert.equal(loggedEvent("wake_inject_failed"), false);
+      } finally {
+        await plugin.cleanup();
       }
-      await settling;
-      await stopping;
-
-      assert.equal(calls.length, 1);
-      assert.equal(loggedEvent("wake_inject_failed"), false);
     });
   }
 });

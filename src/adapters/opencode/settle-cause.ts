@@ -3,15 +3,10 @@ import { log } from "../../utils/logger.js";
 import {
   countTurnToolCalls,
   hasUnansweredQuestion,
-  type IdleMessageEntry,
   lastAssistantAborted,
+  lastIdleInterrupted,
 } from "./message-shape.js";
-
-interface MessagesClient {
-  session?: {
-    messages?: (input: { path: { id: string } }) => Promise<unknown>;
-  };
-}
+import type { OpenCodeSessionClient, SessionMessageInfo } from "./types.js";
 
 /** Stop cause and activity flag the loop reads after a session turns idle. */
 export interface IdleOutcome {
@@ -24,28 +19,28 @@ export interface AbortRecord {
   takeAborted(): boolean;
 }
 
-/** Classifies an idle stop from host messages; unknown causes yield null. */
+/** Classifies an idle stop from V2 context messages; unknown causes yield null. */
 export async function classifyStopCause(
-  client: MessagesClient | undefined,
+  client: OpenCodeSessionClient | undefined,
   abortRecord: AbortRecord,
   sessionID: string,
 ): Promise<IdleOutcome | null> {
   if (abortRecord.takeAborted()) {
     return { cause: "aborted", hadActivity: false };
   }
-  const fetchMessages = client?.session?.messages;
-  if (typeof fetchMessages !== "function") {
+  const fetchContext = client?.session?.context;
+  if (typeof fetchContext !== "function") {
     log.warn({
       hook: "loop",
       event: "cause_unobservable",
       sessionId: sessionID,
-      reason: "session.messages unavailable",
+      reason: "session.context unavailable",
     });
     return null;
   }
-  let messages: IdleMessageEntry[];
+  let messages: SessionMessageInfo[];
   try {
-    const res = await fetchMessages({ path: { id: sessionID } });
+    const res = await fetchContext({ sessionID });
     const data = Array.isArray(res)
       ? res
       : (res as { data?: unknown } | undefined)?.data;
@@ -54,23 +49,23 @@ export async function classifyStopCause(
         hook: "loop",
         event: "cause_unobservable",
         sessionId: sessionID,
-        reason: "messages payload not an array",
+        reason: "context payload not an array",
       });
       return null;
     }
-    messages = data as IdleMessageEntry[];
+    messages = data as SessionMessageInfo[];
   } catch (err) {
     log.warn({
       hook: "loop",
       event: "cause_unobservable",
       sessionId: sessionID,
-      reason: "messages fetch failed",
+      reason: "context fetch failed",
       error: String(err),
     });
     return null;
   }
   const hadActivity = countTurnToolCalls(messages) > 0;
-  if (lastAssistantAborted(messages)) {
+  if (lastIdleInterrupted(messages) || lastAssistantAborted(messages)) {
     return { cause: "aborted", hadActivity };
   }
   if (hasUnansweredQuestion(messages)) {

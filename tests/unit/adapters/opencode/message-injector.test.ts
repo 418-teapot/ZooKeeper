@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   createOpenCodeMessageInjector,
-  type InjectorClient,
+  type OpenCodeInjectorSession,
 } from "../../../../src/adapters/opencode/message-injector.js";
 import { _resetForTesting, initLogger } from "../../../../src/utils/logger.js";
 import { makeTmpDir } from "../../../testkits/tmp.js";
@@ -24,73 +24,60 @@ afterEach(() => {
 });
 
 interface PromptCall {
-  path: { id: string };
-  body?: {
-    agent?: string;
-    parts: Array<{ type: "text"; text: string }>;
-  };
+  sessionID: string;
+  text: string;
+  delivery?: "steer" | "queue";
+  metadata?: Record<string, unknown>;
 }
 
-function makeClient(options: { promptRejects?: Error; agent?: string }): {
-  client: InjectorClient;
+function makeSession(options: { promptRejects?: Error } = {}): {
+  session: OpenCodeInjectorSession;
   calls: PromptCall[];
 } {
   const calls: PromptCall[] = [];
-  const client: InjectorClient = {
-    session: {
-      promptAsync: async (input) => {
-        calls.push(input as PromptCall);
-        if (options.promptRejects) throw options.promptRejects;
-      },
-      get: async () => ({ agent: options.agent }),
+  const session: OpenCodeInjectorSession = {
+    prompt: async (input) => {
+      calls.push(input);
+      if (options.promptRejects) throw options.promptRejects;
     },
   };
-  return { client, calls };
+  return { session, calls };
 }
 
-describe("OpenCode message injector", () => {
-  it("injects text with the registry-resolved agent", async () => {
-    const { client, calls } = makeClient({});
-    const injector = createOpenCodeMessageInjector(client, (id) =>
-      id === "sess-1" ? "dolphin" : undefined,
-    );
+describe("OpenCode V2 message injector", () => {
+  it("injects text via V2 session.prompt with queue delivery and zooInjected metadata", async () => {
+    const { session, calls } = makeSession();
+    const injector = createOpenCodeMessageInjector(session);
 
     await injector.inject("sess-1", "启动调查");
 
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].path.id, "sess-1");
-    assert.equal(calls[0].body?.agent, "dolphin");
-    assert.deepEqual(calls[0].body?.parts, [
-      { type: "text", text: "启动调查" },
+    assert.deepEqual(calls, [
+      {
+        sessionID: "sess-1",
+        text: "启动调查",
+        delivery: "queue",
+        metadata: { zooInjected: true },
+      },
     ]);
   });
 
-  it("falls back to session.get when the registry has no agent", async () => {
-    const { client, calls } = makeClient({ agent: "beaver" });
-    const injector = createOpenCodeMessageInjector(client, () => undefined);
+  it("rejects when session or session.prompt is unavailable", async () => {
+    const noMethod = createOpenCodeMessageInjector({});
+    await assert.rejects(
+      () => noMethod.inject("sess-1", "x"),
+      /session\.prompt/,
+    );
 
-    await injector.inject("sess-2", "目标");
-
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].body?.agent, "beaver");
+    const nullSession = createOpenCodeMessageInjector(null);
+    await assert.rejects(
+      () => nullSession.inject("sess-1", "x"),
+      /session\.prompt/,
+    );
   });
 
-  it("rejects when promptAsync is unavailable", async () => {
-    const injector = createOpenCodeMessageInjector({}, () => "dolphin");
-    await assert.rejects(() => injector.inject("sess-1", "x"), /promptAsync/);
-  });
-
-  it("rejects when the session agent cannot be resolved", async () => {
-    const { client, calls } = makeClient({});
-    const injector = createOpenCodeMessageInjector(client, () => undefined);
-
-    await assert.rejects(() => injector.inject("sess-3", "x"), /agent/);
-    assert.equal(calls.length, 0, "must not prompt without an agent");
-  });
-
-  it("propagates a promptAsync rejection", async () => {
-    const { client } = makeClient({ promptRejects: new Error("boom") });
-    const injector = createOpenCodeMessageInjector(client, () => "dolphin");
+  it("propagates a session.prompt rejection", async () => {
+    const { session } = makeSession({ promptRejects: new Error("boom") });
+    const injector = createOpenCodeMessageInjector(session);
 
     await assert.rejects(() => injector.inject("sess-1", "x"), /boom/);
   });

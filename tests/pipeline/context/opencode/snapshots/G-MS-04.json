@@ -14,9 +14,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c1\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -39,9 +51,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c1\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -56,9 +80,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c3\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -81,9 +117,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c1\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c1\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -98,9 +146,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c3\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m4] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c3\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -115,9 +175,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c5\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m6] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c5\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -142,9 +214,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c1\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c1\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -159,9 +243,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c3\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m4] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c3\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -176,9 +272,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c5\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m6] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c5\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -193,9 +301,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c7\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -218,9 +338,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c1\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c1\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -235,9 +367,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c3\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m4] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c3\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -252,9 +396,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c5\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m6] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c5\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -269,9 +425,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c7\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m8] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c7\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -286,9 +454,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c9\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -313,9 +493,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c1\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c1\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -330,9 +522,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c3\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m4] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c3\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -347,9 +551,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c5\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m6] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c5\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -364,9 +580,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"echo c7\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m8] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "{\"cmd\":\"echo c7\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -381,9 +609,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c9\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -398,9 +638,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo c11\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { createZooRpcEmitter } from "../../../src/adapters/opencode/rpc.js";
 import { createOpenCodeHostServices } from "../../../src/adapters/opencode/services.js";
 import { createPiLifecycleWiring } from "../../../src/adapters/pi/lifecycle-wiring.js";
 import {
@@ -102,32 +103,19 @@ async function piServices(
   return services;
 }
 
-function hostConfig(agents: readonly string[]) {
-  return {
-    config: {
-      get: async () => ({
-        data: {
-          agent: Object.fromEntries(
-            agents.map((name) => [name, { mode: "primary" }]),
-          ),
-        },
-      }),
-    },
-  };
-}
-
 async function openCodeServices(
   zoo: Record<string, unknown>,
   raw: Record<string, unknown>,
-  agents: readonly string[] = [],
 ) {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope(zoo, raw),
-    client: hostConfig(agents),
+    session: undefined,
+    storage: { get: async () => undefined, set: async () => {} },
     directory: "",
     process: piProcess,
     contextRuntime: CONTEXT_RUNTIME,
     sessionCatalog: SESSION_CATALOG,
+    rpcEmitter: createZooRpcEmitter({ emit: async () => {} }),
   });
   const kernel = createLifecycleKernel(declarations);
   const extension = await kernel.ensureExtension();
@@ -183,25 +171,32 @@ describe("host composition — service graph order", () => {
 
     assert.deepEqual(
       declarations.extension.map((definition) => definition.name),
-      ["runScope", "capabilities", "composition", "loop"],
-    );
-    assert.deepEqual(
-      declarations.extension[1].deps.map((definition) => definition.name),
-      ["runScope"],
-    );
-    assert.deepEqual(
-      declarations.extension[2].deps.map((definition) => definition.name),
-      ["capabilities"],
+      [
+        "runScope",
+        "todoStore",
+        "subagentTracker",
+        "capabilities",
+        "composition",
+        "loop",
+      ],
     );
     assert.deepEqual(
       declarations.extension[3].deps.map((definition) => definition.name),
+      ["runScope", "todoStore"],
+    );
+    assert.deepEqual(
+      declarations.extension[4].deps.map((definition) => definition.name),
+      ["capabilities"],
+    );
+    assert.deepEqual(
+      declarations.extension[5].deps.map((definition) => definition.name),
       ["composition"],
     );
   });
 
   it("builds both loop engines from the composed settle strategies", async () => {
     const pi = await piServices(RUNTIME, RAW);
-    const openCode = await openCodeServices(RUNTIME, RAW, ["dolphin", "mola"]);
+    const openCode = await openCodeServices(RUNTIME, RAW);
 
     assert.equal(pi.loop.engine === undefined, false);
     assert.equal(openCode.services.loop.engine === undefined, false);
@@ -219,7 +214,7 @@ describe("host composition — service graph order", () => {
 describe("host composition — selection agreement", () => {
   it("composes the same selection on both hosts", async () => {
     const pi = await piServices(RUNTIME, RAW);
-    const openCode = await openCodeServices(RUNTIME, RAW, ["dolphin", "mola"]);
+    const openCode = await openCodeServices(RUNTIME, RAW);
 
     assert.deepEqual(measured(pi.composition.selection), {
       status: "ready",
@@ -240,7 +235,7 @@ describe("host composition — selection agreement", () => {
 
   it("closes both hosts on the same invalid orchestrator", async () => {
     const pi = await piServices(RUNTIME, INVALID_RAW);
-    const openCode = await openCodeServices(RUNTIME, INVALID_RAW, ["mola"]);
+    const openCode = await openCodeServices(RUNTIME, INVALID_RAW);
 
     const expected = {
       status: "invalid",

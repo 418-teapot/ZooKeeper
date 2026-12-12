@@ -29,11 +29,9 @@ import {
 import { _resetForTesting } from "../../../src/utils/logger.js";
 import { composeForTest } from "../../testkits/compose.js";
 import {
-  applyToolConfigHook,
   composeToolHooks,
   makePlugin,
   POLY_RUNTIME,
-  polyHostConfig,
 } from "../../testkits/config.js";
 import { callFor, permitFor } from "../../testkits/context-runtime.js";
 import { makeTmpDir } from "../../testkits/tmp.js";
@@ -907,31 +905,19 @@ describe("compress tool execute — error paths", () => {
 });
 
 describe("compress tool registration gate", () => {
-  it("compress absent from the profile tools list → no compress tool", () => {
+  it("compress absent from the profile tools list -> not in ToolEditor", () => {
     const { client } = mockClient([]);
     const hooks = composeToolHooks(client, { dedup: {}, purgeErrors: {} }, []);
     assert.equal(hooks, undefined);
   });
 
-  it("decompress only in the list → compress stays unregistered", () => {
+  it("decompress only in the list -> compress stays unregistered", () => {
     const { client } = mockClient([]);
     const hooks = composeToolHooks(client, { dedup: {}, purgeErrors: {} }, [
       "decompress",
     ]);
     assert.ok(hooks !== undefined, "decompress tool registers");
     assert.equal(hooks.compress, undefined);
-  });
-
-  it("compress absent from the profile tools list → primary_tools untouched", async () => {
-    const config = { experimental: { primary_tools: ["bash"] } };
-    await applyToolConfigHook(config, []);
-    assert.deepEqual(config.experimental.primary_tools, ["bash"]);
-  });
-
-  it("decompress only in the list → primary_tools gets no compress", async () => {
-    const config = { experimental: { primary_tools: ["bash"] } };
-    await applyToolConfigHook(config, ["decompress"]);
-    assert.deepEqual(config.experimental.primary_tools, ["bash", "decompress"]);
   });
 
   it("compress in the profile tools list → registered with an executable", () => {
@@ -1050,34 +1036,55 @@ describe("compress tool registration gate", () => {
   });
 });
 
-describe("config hook — primary_tools", () => {
-  it("appends compress + decompress preserving pre-existing entries", async () => {
-    const plugin = (await makePlugin()) as any;
-    const config: Record<string, any> = {
-      ...polyHostConfig(),
-      experimental: { primary_tools: ["bash", "edit"] },
-    };
+describe("V2 tool registration & primary-only context gate", () => {
+  it("registers compress + decompress in ToolEditor and filters them for non-primary agents", async () => {
+    const { publication, fake } = await makePlugin();
+    try {
+      assert.ok(fake.tools.has("compress"));
+      assert.ok(fake.tools.has("decompress"));
 
-    await plugin.config(config);
+      const contextHook = fake.getContextHook();
+      assert.ok(contextHook);
 
-    assert.deepEqual(config.experimental.primary_tools, [
-      "bash",
-      "edit",
-      "compress",
-      "decompress",
-    ]);
-  });
+      const primaryEvent = {
+        sessionID: "s-primary" as any,
+        agent: "dolphin" as any,
+        model: {
+          providerID: "anthropic" as any,
+          id: "claude-sonnet-4-5" as any,
+        },
+        system: [],
+        options: {},
+        tools: {
+          bash: { description: "bash", input: {} },
+          edit: { description: "edit", input: {} },
+          compress: { description: "compress", input: {} },
+          decompress: { description: "decompress", input: {} },
+        },
+        messages: [],
+      };
+      await contextHook(primaryEvent);
+      assert.deepEqual(Object.keys(primaryEvent.tools).sort(), [
+        "bash",
+        "compress",
+        "decompress",
+        "edit",
+      ]);
 
-  it("creates experimental.primary_tools when absent", async () => {
-    const plugin = (await makePlugin()) as any;
-    const config: Record<string, any> = polyHostConfig();
-
-    await plugin.config(config);
-
-    assert.deepEqual(config.experimental?.primary_tools, [
-      "compress",
-      "decompress",
-    ]);
+      const subagentEvent = {
+        ...primaryEvent,
+        sessionID: "s-sub" as any,
+        agent: "beaver" as any,
+        tools: { ...primaryEvent.tools },
+      };
+      await contextHook(subagentEvent);
+      assert.deepEqual(Object.keys(subagentEvent.tools).sort(), [
+        "bash",
+        "edit",
+      ]);
+    } finally {
+      await publication.cleanup();
+    }
   });
 });
 

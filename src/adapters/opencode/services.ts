@@ -23,25 +23,59 @@ import {
 } from "../../core/session/resources.js";
 import type { RunScope } from "../../core/subagent/registry.js";
 import { REGISTRY } from "../../registry.js";
-import { createV1Adapter } from "./adapter.js";
-import { readHostMaterialisation } from "./config.js";
-import { createOpenCodeHandoffTarget } from "./handoff-target.js";
-import { createOpenCodeMessageInjector } from "./message-injector.js";
-import { todoSourceFromClient } from "./todo-source.js";
+import { createOpenCodeAdapter } from "./adapter.js";
 import {
-  createV1HistoryFetcher,
-  createV1ToolHost,
+  createOpenCodeHandoffTarget,
+  type OpenCodeHandoffSession,
+} from "./handoff-target.js";
+import {
+  createOpenCodeMessageInjector,
+  type OpenCodeInjectorSession,
+} from "./message-injector.js";
+import type { ZooRpcEmitter } from "./rpc.js";
+import {
+  createOpenCodeSubagentTracker,
+  type OpenCodeSubagentTracker,
+} from "./subagent-source.js";
+import {
+  createOpenCodeTodoSource,
+  createOpenCodeTodoStore,
+  type OpenCodeStorage,
+  type OpenCodeTodoStore,
+} from "./todo-store.js";
+import {
+  createOpenCodeHistoryFetcher,
+  createOpenCodeToolHost,
+  type OpenCodeToolHostSession,
   resolveSessionAgent,
 } from "./tool-host.js";
 
-/** Host handles the OpenCode service graph binds to config and sessions. */
+/** V2 session API subset required by OpenCode host services. */
+export type OpenCodeServiceSession = OpenCodeToolHostSession &
+  OpenCodeHandoffSession & {
+    readonly prompt?: (input: {
+      readonly sessionID: string;
+      readonly id?: string | null;
+      readonly text: string;
+      readonly delivery?: "steer" | "queue" | null;
+      readonly metadata?: {
+        readonly zooInjected?: boolean;
+        readonly zooContinuation?: boolean;
+      };
+    }) => Promise<unknown>;
+    readonly switchAgent?: OpenCodeInjectorSession["switchAgent"];
+  };
+
+/** Host handles the OpenCode V2 service graph binds to config and sessions. */
 export interface OpenCodeServiceHost {
   readonly scope: ProcessScope<ConfigSnapshot>;
-  readonly client: any;
+  readonly session: OpenCodeServiceSession | null | undefined;
+  readonly storage: OpenCodeStorage;
   readonly directory: string;
   readonly process: ProcessState;
   readonly contextRuntime: ContextRuntime;
   readonly sessionCatalog: SessionResourceCatalog;
+  readonly rpcEmitter: ZooRpcEmitter;
 }
 
 /** Host capabilities plus the agent resolvers the OpenCode hooks call. */
@@ -97,7 +131,7 @@ function createSessionRuntime(
   };
 }
 
-/** Builds the extension and session service declarations for OpenCode. */
+/** Builds the extension and session service declarations for OpenCode V2. */
 export function createOpenCodeHostServices(host: OpenCodeServiceHost) {
   const runs = host.process.runs.createScope();
 
@@ -108,40 +142,85 @@ export function createOpenCodeHostServices(host: OpenCodeServiceHost) {
     dispose: (scope) => scope.dispose(),
   });
 
+  const todoStore = defineExtensionService({
+    name: "todoStore",
+    deps: [],
+    create: (): OpenCodeTodoStore => createOpenCodeTodoStore(host.storage),
+    dispose: (store) => store.flush(),
+  });
+
+  const subagentTracker = defineExtensionService({
+    name: "subagentTracker",
+    deps: [runScope],
+    create: ({ deps }): OpenCodeSubagentTracker =>
+      createOpenCodeSubagentTracker({
+        runs: deps.runScope,
+        onStateChange: (sessionID, reason) => {
+          void host.rpcEmitter.emitStateChanged({ sessionID, reason });
+        },
+      }),
+  });
+
   const capabilities = defineExtensionService({
     name: "capabilities",
-    deps: [runScope],
-    create: async ({ deps }): Promise<OpenCodeCapabilities> => {
+    deps: [runScope, todoStore],
+    create: ({ deps }): OpenCodeCapabilities => {
       const resolveAgent = (sessionID: string): string | undefined =>
         host.process.sessionAgents.resolve(sessionID);
       const resolveCallerAgent = (sessionID: string) =>
-        resolveSessionAgent(sessionID, host.client, resolveAgent);
-      const materialisation =
-        host.scope.snapshot.modeProfile === null
-          ? undefined
-          : await readHostMaterialisation(host.client);
+        resolveSessionAgent(sessionID, host.session, resolveAgent);
+      const session = host.session;
+      const promptFn = session?.prompt;
+      const injectorSession: OpenCodeInjectorSession | null | undefined =
+        session == null
+          ? session
+          : {
+              ...(typeof promptFn === "function"
+                ? {
+                    prompt: (input) =>
+                      promptFn({
+                        sessionID: input.sessionID,
+                        text: input.text,
+                        ...(input.delivery !== undefined
+                          ? { delivery: input.delivery }
+                          : {}),
+                        ...(input.metadata?.zooInjected === true
+                          ? { metadata: { zooInjected: true } }
+                          : {}),
+                      }),
+                  }
+                : {}),
+              ...(typeof session.switchAgent === "function"
+                ? { switchAgent: session.switchAgent }
+                : {}),
+            };
       return {
         values: {
           ...configCapabilities(host.scope.snapshot),
           runs: deps.runScope,
           contextRuntime: host.contextRuntime,
-          todoSource: todoSourceFromClient(host.client),
+          todoStore: deps.todoStore,
+          todoSource: createOpenCodeTodoSource(deps.todoStore),
           directory: host.directory,
           resolveAgent,
           resolveCallerAgent,
-          toolHost: createV1ToolHost(host.client, resolveAgent),
-          fetchHistory: createV1HistoryFetcher(host.client),
-          adapter: createV1Adapter(),
+          toolHost: createOpenCodeToolHost(
+            host.session,
+            resolveAgent,
+            host.rpcEmitter,
+          ),
+          fetchHistory: createOpenCodeHistoryFetcher(host.session),
+          adapter: createOpenCodeAdapter(),
           messageInjector: createOpenCodeMessageInjector(
-            host.client,
+            injectorSession,
             resolveAgent,
           ),
           handoffTarget: createOpenCodeHandoffTarget(
-            host.client,
+            host.session,
             host.directory,
+            host.rpcEmitter,
           ),
         },
-        ...(materialisation === undefined ? {} : { materialisation }),
         resolveAgent,
         resolveCallerAgent,
       };
@@ -178,7 +257,14 @@ export function createOpenCodeHostServices(host: OpenCodeServiceHost) {
   });
 
   return {
-    extension: [runScope, capabilities, composition, loop] as const,
+    extension: [
+      runScope,
+      todoStore,
+      subagentTracker,
+      capabilities,
+      composition,
+      loop,
+    ] as const,
     session: [
       sessionRuntime,
       defineSessionResourcesService(host.sessionCatalog),

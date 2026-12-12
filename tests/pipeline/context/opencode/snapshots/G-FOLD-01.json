@@ -14,81 +14,165 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] data 1",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] data 2",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] data 3",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] data 4",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m6] data 5",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m7] data 6",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] data 7",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -98,9 +182,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m9] data 8",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -128,64 +224,124 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m1] [Block b1 · 3 条] 第一段\nfirst segment summary."
+          "text": "[m1] [Block b1 · 5 条] 第一段\nfirst segment summary."
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m2] data 3",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] data 4",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] data 5",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] data 6",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m6] data 7",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -195,9 +351,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m7] data 8",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -225,16 +393,28 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m1] [Block b1 · 3 条] 第一段\nfirst segment summary."
+          "text": "[m1] [Block b1 · 5 条] 第一段\nfirst segment summary."
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] data 3",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -244,16 +424,28 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b2",
-          "text": "[m3] [Block b2 · 3 条] 第二段\nsecond segment summary."
+          "text": "[m3] [Block b2 · 6 条] 第二段\nsecond segment summary."
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m4] data 7",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -263,9 +455,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m5] data 8",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]

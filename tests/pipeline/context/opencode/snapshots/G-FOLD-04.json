@@ -14,16 +14,28 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m2] [Block b1 · 4 条] compacted\nearly segment."
+          "text": "[m2] [Block b1 · 8 条] compacted\nearly segment."
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] data five",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -37,25 +49,36 @@
       "label": "compaction-deactivates-renumbers",
       "view": [
         {
-          "role": "assistant",
+          "role": "user",
           "toolParts": [],
           "boundary": true,
-          "ignored": true,
-          "text": "compaction summary"
+          "text": "[m1] compaction summary"
         },
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] hello"
+          "text": "[m2] hello"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] data five",
+              "output": "",
               "pruned": false,
-              "input": "",
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m3] data five",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -63,16 +86,28 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m3] again"
+          "text": "[m4] again"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m4] data seven",
+              "output": "",
               "pruned": false,
-              "input": "",
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m5] data seven",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -86,25 +121,36 @@
       "label": "compaction-stable-renumber-continues",
       "view": [
         {
-          "role": "assistant",
+          "role": "user",
           "toolParts": [],
           "boundary": true,
-          "ignored": true,
-          "text": "compaction summary"
+          "text": "[m1] compaction summary"
         },
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] hello"
+          "text": "[m2] hello"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] data five",
+              "output": "",
               "pruned": false,
-              "input": "",
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m3] data five",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -112,16 +158,28 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m3] again"
+          "text": "[m4] again"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m4] data seven",
+              "output": "",
               "pruned": false,
-              "input": "",
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m5] data seven",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]

@@ -7,19 +7,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] 开场问题"
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m2] filler 0"
+          "text": "[m1] filler 0"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m3] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -27,18 +22,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m4] filler 1"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m5] ok",
+              "output": "[m2] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -46,14 +36,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m6] filler 2"
+          "text": "[m3] filler 1"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m7] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -61,18 +51,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m8] filler 3"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m9] ok",
+              "output": "[m4] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -80,14 +65,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m10] filler 4"
+          "text": "[m5] filler 2"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m11] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -95,18 +80,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m12] filler 5"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m13] ok",
+              "output": "[m6] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -114,14 +94,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m14] filler 6"
+          "text": "[m7] filler 3"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m15] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -129,18 +109,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m16] filler 7"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m17] ok",
+              "output": "[m8] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -148,14 +123,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m18] filler 8"
+          "text": "[m9] filler 4"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m19] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -163,18 +138,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m20] filler 9"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m21] ok",
+              "output": "[m10] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -182,14 +152,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m22] filler 10"
+          "text": "[m11] filler 5"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m23] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -197,18 +167,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m24] filler 11"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m25] ok",
+              "output": "[m12] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -216,14 +181,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m26] filler 12"
+          "text": "[m13] filler 6"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m27] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -231,18 +196,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m28] filler 13"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] ok",
+              "output": "[m14] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -250,118 +210,28 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m30] filler 14"
+          "text": "[m15] do it"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m31] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m32] filler 15"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m33] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m34] filler 16"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m35] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m36] filler 17"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m37] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m38] filler 18"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m39] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m40] filler 19"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m41] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m42] do it"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m43] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m16] error output",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -377,19 +247,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] 开场问题"
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m2] filler 0"
+          "text": "[m1] filler 0"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m3] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -397,18 +262,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m4] filler 1"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m5] ok",
+              "output": "[m2] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -416,14 +276,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m6] filler 2"
+          "text": "[m3] filler 1"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m7] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -431,18 +291,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m8] filler 3"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m9] ok",
+              "output": "[m4] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -450,14 +305,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m10] filler 4"
+          "text": "[m5] filler 2"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m11] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -465,18 +320,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m12] filler 5"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m13] ok",
+              "output": "[m6] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -484,14 +334,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m14] filler 6"
+          "text": "[m7] filler 3"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m15] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -499,18 +349,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m16] filler 7"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m17] ok",
+              "output": "[m8] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -518,14 +363,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m18] filler 8"
+          "text": "[m9] filler 4"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m19] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -533,18 +378,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m20] filler 9"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m21] ok",
+              "output": "[m10] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -552,14 +392,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m22] filler 10"
+          "text": "[m11] filler 5"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m23] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -567,18 +407,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m24] filler 11"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m25] ok",
+              "output": "[m12] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -586,14 +421,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m26] filler 12"
+          "text": "[m13] filler 6"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m27] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -601,18 +436,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m28] filler 13"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] ok",
+              "output": "[m14] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -620,119 +450,29 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m30] filler 14"
+          "text": "[m15] do it"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m31] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m32] filler 15"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m33] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m34] filler 16"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m35] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m36] filler 17"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m37] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m38] filler 18"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m39] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m40] filler 19"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m41] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m42] do it"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m43] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"pruned\":\"[Input removed due to failed tool call - information no longer releva",
               "inputPruned": true
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m16] error output",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
             }
           ]
         }
@@ -749,19 +489,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] 开场问题"
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m2] filler 0"
+          "text": "[m1] filler 0"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m3] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -769,18 +504,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m4] filler 1"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m5] ok",
+              "output": "[m2] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -788,14 +518,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m6] filler 2"
+          "text": "[m3] filler 1"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m7] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -803,18 +533,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m8] filler 3"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m9] ok",
+              "output": "[m4] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -822,14 +547,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m10] filler 4"
+          "text": "[m5] filler 2"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m11] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -837,18 +562,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m12] filler 5"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m13] ok",
+              "output": "[m6] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -856,14 +576,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m14] filler 6"
+          "text": "[m7] filler 3"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m15] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -871,18 +591,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m16] filler 7"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m17] ok",
+              "output": "[m8] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -890,14 +605,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m18] filler 8"
+          "text": "[m9] filler 4"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m19] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -905,18 +620,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m20] filler 9"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m21] ok",
+              "output": "[m10] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -924,14 +634,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m22] filler 10"
+          "text": "[m11] filler 5"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m23] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -939,18 +649,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m24] filler 11"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m25] ok",
+              "output": "[m12] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -958,14 +663,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m26] filler 12"
+          "text": "[m13] filler 6"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m27] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -973,18 +678,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m28] filler 13"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] ok",
+              "output": "[m14] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -992,116 +692,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m30] filler 14"
+          "text": "[m15] do it"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m31] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m32] filler 15"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m33] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m34] filler 16"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m35] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m36] filler 17"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m37] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m38] filler 18"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m39] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m40] filler 19"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m41] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m42] do it"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m43] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"pruned\":\"[Input removed due to failed tool call - information no longer releva",
               "inputPruned": true
@@ -1109,18 +707,42 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m16] error output",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "user",
           "toolParts": [],
-          "text": "[m44] again"
+          "text": "[m17] again"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m45] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo hello\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1136,19 +758,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] 开场问题"
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m2] filler 0"
+          "text": "[m1] filler 0"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m3] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1156,18 +773,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m4] filler 1"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m5] ok",
+              "output": "[m2] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1175,14 +787,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m6] filler 2"
+          "text": "[m3] filler 1"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m7] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1190,18 +802,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m8] filler 3"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m9] ok",
+              "output": "[m4] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1209,14 +816,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m10] filler 4"
+          "text": "[m5] filler 2"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m11] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1224,18 +831,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m12] filler 5"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m13] ok",
+              "output": "[m6] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1243,14 +845,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m14] filler 6"
+          "text": "[m7] filler 3"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m15] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1258,18 +860,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m16] filler 7"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m17] ok",
+              "output": "[m8] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1277,14 +874,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m18] filler 8"
+          "text": "[m9] filler 4"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m19] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1292,18 +889,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m20] filler 9"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m21] ok",
+              "output": "[m10] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1311,14 +903,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m22] filler 10"
+          "text": "[m11] filler 5"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m23] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1326,18 +918,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m24] filler 11"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m25] ok",
+              "output": "[m12] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1345,14 +932,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m26] filler 12"
+          "text": "[m13] filler 6"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m27] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1360,18 +947,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m28] filler 13"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] ok",
+              "output": "[m14] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1379,116 +961,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m30] filler 14"
+          "text": "[m15] do it"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m31] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m32] filler 15"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m33] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m34] filler 16"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m35] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m36] filler 17"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m37] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m38] filler 18"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m39] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m40] filler 19"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m41] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m42] do it"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m43] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"pruned\":\"[Input removed due to failed tool call - information no longer releva",
               "inputPruned": true
@@ -1496,18 +976,42 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m16] error output",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "user",
           "toolParts": [],
-          "text": "[m44] again"
+          "text": "[m17] again"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m45] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"ok\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m18] error output",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1523,19 +1027,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m1] 开场问题"
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m2] filler 0"
+          "text": "[m1] filler 0"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m3] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1543,18 +1042,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m4] filler 1"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m5] ok",
+              "output": "[m2] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1562,14 +1056,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m6] filler 2"
+          "text": "[m3] filler 1"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m7] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1577,18 +1071,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m8] filler 3"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m9] ok",
+              "output": "[m4] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1596,14 +1085,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m10] filler 4"
+          "text": "[m5] filler 2"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m11] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1611,18 +1100,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m12] filler 5"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m13] ok",
+              "output": "[m6] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1630,14 +1114,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m14] filler 6"
+          "text": "[m7] filler 3"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m15] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1645,18 +1129,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m16] filler 7"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m17] ok",
+              "output": "[m8] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1664,14 +1143,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m18] filler 8"
+          "text": "[m9] filler 4"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m19] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1679,18 +1158,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m20] filler 9"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m21] ok",
+              "output": "[m10] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1698,14 +1172,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m22] filler 10"
+          "text": "[m11] filler 5"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m23] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1713,18 +1187,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m24] filler 11"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m25] ok",
+              "output": "[m12] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1732,14 +1201,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m26] filler 12"
+          "text": "[m13] filler 6"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m27] ok",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"echo filler\"}",
               "inputPruned": false
@@ -1747,18 +1216,13 @@
           ]
         },
         {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m28] filler 13"
-        },
-        {
-          "role": "assistant",
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] ok",
+              "output": "[m14] ok",
               "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1766,116 +1230,14 @@
         {
           "role": "user",
           "toolParts": [],
-          "text": "[m30] filler 14"
+          "text": "[m15] do it"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m31] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m32] filler 15"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m33] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m34] filler 16"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m35] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m36] filler 17"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m37] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m38] filler 18"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m39] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m40] filler 19"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m41] ok",
-              "pruned": false,
-              "input": "{\"cmd\":\"echo filler\"}",
-              "inputPruned": false
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "text": "[m42] do it"
-        },
-        {
-          "role": "assistant",
-          "toolParts": [
-            {
-              "tool": "bash",
-              "output": "[m43] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"pruned\":\"[Input removed due to failed tool call - information no longer releva",
               "inputPruned": true
@@ -1883,18 +1245,42 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m16] error output",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "user",
           "toolParts": [],
-          "text": "[m44] again"
+          "text": "[m17] again"
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m45] error output",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m18] error output",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]

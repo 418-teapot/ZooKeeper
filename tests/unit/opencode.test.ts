@@ -3,6 +3,7 @@ import { afterEach, describe, it } from "node:test";
 import { _resetOpenCodeProcessStateForTesting } from "../../src/adapters/opencode/process.js";
 import { buildPlugin } from "../../src/opencode.js";
 import { _resetForTesting } from "../../src/utils/logger.js";
+import { createFakeOpenCodeContext } from "../testkits/opencode-v2.js";
 import { cleanupPlanDir, writePlanFile } from "../testkits/plans.js";
 import { makeTmpDir } from "../testkits/tmp.js";
 
@@ -32,60 +33,61 @@ describe("plugin wiring", () => {
     agents: { dolphin: { mode: "primary" } },
   };
 
-  function hostClient(agent: Record<string, any>): Record<string, any> {
-    return { config: { get: async () => ({ data: { agent } }) } };
-  }
-
-  it("exposes all profile-driven hook handlers when the poly profile is active", async () => {
-    const plugin = (await buildPlugin(
-      { client: hostClient({ dolphin: { mode: "primary" } }) },
-      {},
-      POLY_RAW,
-    )) as Record<string, unknown>;
-    const handlerNames = [
-      "config",
-      "event",
-      "experimental.chat.messages.transform",
-      "experimental.chat.system.transform",
-      "experimental.text.complete",
-      "tool.definition",
-      "tool.execute.before",
-      "tool.execute.after",
-      "command.execute.before",
-    ];
-    for (const name of handlerNames) {
-      assert.equal(
-        typeof plugin[name],
-        "function",
-        `expected hook handler "${name}" to be a function`,
-      );
+  it("registers all profile-driven transforms and hooks when the poly profile is active", async () => {
+    const registered: string[] = [];
+    const fake = createFakeOpenCodeContext({
+      agents: { dolphin: { mode: "primary" } },
+      onAgentTransform: () => registered.push("agent:transform"),
+      onToolTransform: () => registered.push("tool:transform"),
+      onCommandTransform: () => registered.push("command:transform"),
+      onHookRegister: (name) => registered.push(name),
+    });
+    const plugin = await buildPlugin(fake.ctx, {}, POLY_RAW);
+    try {
+      assert.equal(typeof plugin.cleanup, "function");
+      assert.equal(typeof plugin.dispose, "function");
+      for (const expected of [
+        "agent:transform",
+        "tool:transform",
+        "command:transform",
+        "session:context",
+        "tool:execute.before",
+        "tool:execute.after",
+      ]) {
+        assert.ok(
+          registered.includes(expected),
+          `expected "${expected}" to be registered`,
+        );
+      }
+      assert.ok(fake.commands.has("go"));
+      assert.ok(fake.getRpcHandlers());
+      assert.equal(fake.isEventSubscribed(), true);
+    } finally {
+      await plugin.cleanup();
     }
   });
 
-  it("exposes only the infrastructure hooks when the profile is null", async () => {
-    const plugin = (await buildPlugin({ client: {} }, {})) as Record<
-      string,
-      unknown
-    >;
-    const infrastructure = [
-      "config",
-      "event",
-      "experimental.chat.system.transform",
-    ];
-    for (const name of infrastructure) {
-      assert.equal(
-        typeof plugin[name],
-        "function",
-        `expected infrastructure hook "${name}" to be a function`,
-      );
+  it("registers only resident context, RPC, and event loop when the profile is null", async () => {
+    const registered: string[] = [];
+    const fake = createFakeOpenCodeContext({
+      onAgentTransform: () => registered.push("agent:transform"),
+      onSkillTransform: () => registered.push("skill:transform"),
+      onToolTransform: () => registered.push("tool:transform"),
+      onCommandTransform: () => registered.push("command:transform"),
+      onHookRegister: (name) => registered.push(name),
+    });
+    const plugin = await buildPlugin(fake.ctx, {});
+    try {
+      assert.deepEqual(registered, ["session:context"]);
+      assert.equal(fake.getBeforeExecuteHook(), undefined);
+      assert.equal(fake.getAfterExecuteHook(), undefined);
+      assert.equal(fake.commands.size, 0);
+      assert.equal(fake.tools.size, 0);
+      assert.ok(fake.getRpcHandlers());
+      assert.equal(fake.isEventSubscribed(), true);
+    } finally {
+      await plugin.cleanup();
     }
-    assert.equal(plugin["tool.definition"], undefined);
-    assert.equal(plugin["tool.execute.before"], undefined);
-    assert.equal(plugin["tool.execute.after"], undefined);
-    assert.equal(plugin["experimental.chat.messages.transform"], undefined);
-    assert.equal(plugin["experimental.text.complete"], undefined);
-    assert.equal(plugin["command.execute.before"], undefined);
-    assert.equal(plugin.tool, undefined);
   });
 });
 
@@ -101,74 +103,38 @@ describe("plugin wiring — /go handoff executor", () => {
     return dir;
   }
 
-  function recordingClient(created: string[]): Record<string, unknown> {
-    return {
-      session: {
-        create: async (input: { body: { agent: string } }) => {
-          created.push(input.body.agent);
-          return { data: { id: "ses-exec" } };
-        },
-        promptAsync: async () => ({}),
-        prompt: async () => ({}),
-      },
-    };
-  }
-
-  function executorClient(recorded: {
-    created: string[];
-    delivered: string[];
-    confirmed: string[];
-  }): Record<string, unknown> {
-    return {
-      session: {
-        create: async (input: { body: { agent: string } }) => {
-          recorded.created.push(input.body.agent);
-          return { data: { id: "ses-exec" } };
-        },
-        promptAsync: async (input: { body: { agent: string } }) => {
-          recorded.delivered.push(input.body.agent);
-          return {};
-        },
-        prompt: async (input: { body: { parts: Array<{ text: string }> } }) => {
-          recorded.confirmed.push(input.body.parts[0].text);
-          return {};
-        },
-      },
-    };
-  }
-
-  function withAgentTable(
-    client: Record<string, unknown>,
-    agent: Record<string, any>,
-  ): Record<string, any> {
-    return { ...client, config: { get: async () => ({ data: { agent } }) } };
-  }
-
   async function runGo(
-    plugin: Record<string, any>,
+    fake: ReturnType<typeof createFakeOpenCodeContext>,
     sessionID: string,
   ): Promise<void> {
-    await assert.rejects(() =>
-      plugin["command.execute.before"]({
-        command: "go",
-        sessionID,
-        arguments: "",
-      }),
-    );
+    const cmd = fake.commands.get("go");
+    assert.ok(cmd);
+    await cmd.execute({
+      sessionID: sessionID as never,
+      prompt: { text: "" },
+      delivery: "queue",
+    });
   }
 
   it("creates the executor session under the selection's orchestrator", async () => {
     const dir = planWorkspace();
     const created: string[] = [];
     try {
-      const plugin = (await buildPlugin(
-        {
-          client: withAgentTable(recordingClient(created), {
-            dolphin: { mode: "primary" },
-            mola: { mode: "primary" },
-          }),
-          directory: dir,
+      const fake = createFakeOpenCodeContext({
+        directory: dir,
+        agents: {
+          dolphin: { mode: "primary" },
+          mola: { mode: "primary" },
         },
+        session: {
+          create: async (input) => {
+            if (input.agent) created.push(input.agent);
+            return { id: "ses-exec" };
+          },
+        },
+      });
+      const plugin = await buildPlugin(
+        fake.ctx,
         {},
         {
           mode: "poly",
@@ -184,31 +150,44 @@ describe("plugin wiring — /go handoff executor", () => {
             mola: { mode: "primary" },
           },
         },
-      )) as Record<string, any>;
-
-      await runGo(plugin, "ses-parent");
-
-      assert.deepEqual(created, ["dolphin"]);
+      );
+      try {
+        await runGo(fake, "ses-parent");
+        assert.deepEqual(created, ["dolphin"]);
+      } finally {
+        await plugin.cleanup();
+      }
     } finally {
       cleanupPlanDir(dir);
     }
   });
 
-  it("carries the selection's orchestrator through create, delivery, and confirmation", async () => {
+  it("carries the selection's orchestrator through create, delivery, confirmation, and RPC focus", async () => {
     const dir = planWorkspace();
     const recorded: {
       created: string[];
-      delivered: string[];
-      confirmed: string[];
-    } = { created: [], delivered: [], confirmed: [] };
+      delivered: Array<{ sessionID: string; text: string }>;
+    } = { created: [], delivered: [] };
     try {
-      const plugin = (await buildPlugin(
-        {
-          client: withAgentTable(executorClient(recorded), {
-            dolphin: { mode: "primary" },
-          }),
-          directory: dir,
+      const fake = createFakeOpenCodeContext({
+        directory: dir,
+        agents: { dolphin: { mode: "primary" } },
+        session: {
+          create: async (input) => {
+            if (input.agent) recorded.created.push(input.agent);
+            return { id: "ses-exec" };
+          },
+          prompt: async (input) => {
+            recorded.delivered.push({
+              sessionID: input.sessionID,
+              text: input.text,
+            });
+            return {};
+          },
         },
+      });
+      const plugin = await buildPlugin(
+        fake.ctx,
         {},
         {
           mode: "poly",
@@ -221,29 +200,48 @@ describe("plugin wiring — /go handoff executor", () => {
           },
           agents: { dolphin: { mode: "primary" } },
         },
-      )) as Record<string, any>;
+      );
+      try {
+        await runGo(fake, "ses-parent");
 
-      await runGo(plugin, "ses-parent");
-
-      assert.deepEqual(recorded.created, ["dolphin"]);
-      assert.deepEqual(recorded.delivered, ["dolphin"]);
-      assert.deepEqual(recorded.confirmed, ["Plan handed off to dolphin."]);
+        assert.deepEqual(recorded.created, ["dolphin"]);
+        assert.equal(recorded.delivered.length, 1);
+        assert.equal(recorded.delivered[0]?.sessionID, "ses-exec");
+        assert.deepEqual(fake.rpcEvents, [
+          { name: "selectSession", payload: { sessionID: "ses-exec" } },
+          {
+            name: "toast",
+            payload: {
+              message: "Plan handed off to dolphin.",
+              variant: "info",
+              sessionID: "ses-exec",
+            },
+          },
+        ]);
+      } finally {
+        await plugin.cleanup();
+      }
     } finally {
       cleanupPlanDir(dir);
     }
   });
 
-  it("keeps the plugin when the profile cannot provide the orchestrator", async () => {
+  it("keeps the plugin inert when the profile cannot provide the orchestrator", async () => {
     const dir = planWorkspace();
     const created: string[] = [];
     try {
-      const plugin = (await buildPlugin(
-        {
-          client: withAgentTable(recordingClient(created), {
-            beaver: { mode: "subagent" },
-          }),
-          directory: dir,
+      const fake = createFakeOpenCodeContext({
+        directory: dir,
+        agents: { beaver: { mode: "subagent" } },
+        session: {
+          create: async (input) => {
+            if (input.agent) created.push(input.agent);
+            return { id: "ses-exec" };
+          },
         },
+      });
+      const plugin = await buildPlugin(
+        fake.ctx,
         {},
         {
           mode: "poly",
@@ -256,18 +254,16 @@ describe("plugin wiring — /go handoff executor", () => {
           },
           agents: { beaver: { mode: "subagent" } },
         },
-      )) as Record<string, any>;
-
-      assert.equal(plugin["command.execute.before"], undefined);
-      assert.equal(typeof plugin.event, "function");
-      assert.equal(
-        typeof plugin["experimental.chat.system.transform"],
-        "function",
       );
-      const config: Record<string, any> = { agent: {} };
-      await plugin.config(config);
-      assert.equal(config.default_agent, undefined);
-      assert.deepEqual(created, []);
+      try {
+        assert.equal(fake.commands.has("go"), false);
+        assert.equal(fake.getDefaultAgent(), undefined);
+        assert.ok(fake.getContextHook());
+        assert.equal(fake.isEventSubscribed(), true);
+        assert.deepEqual(created, []);
+      } finally {
+        await plugin.cleanup();
+      }
     } finally {
       cleanupPlanDir(dir);
     }

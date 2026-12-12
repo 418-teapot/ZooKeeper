@@ -4,6 +4,8 @@ import {
   _resetOpenCodeProcessStateForTesting,
   openCodeProcessState,
 } from "../../../../src/adapters/opencode/process.js";
+import type { OpenCodeStartPublication } from "../../../../src/adapters/opencode/publisher.js";
+import type { SessionMessageInfo } from "../../../../src/adapters/opencode/types.js";
 import {
   type ContextRuntime,
   createContextRuntime,
@@ -11,8 +13,7 @@ import {
 import { buildPlugin } from "../../../../src/opencode.js";
 import { _resetForTesting } from "../../../../src/utils/logger.js";
 import { permitFor } from "../../../testkits/context-runtime.js";
-
-const HOST_AGENTS = { agent: { dolphin: { mode: "primary" } } };
+import { createFakeOpenCodeContext } from "../../../testkits/opencode-v2.js";
 
 const PROFILE = {
   agents: ["dolphin"],
@@ -29,84 +30,125 @@ const RAW_AGENTS = {
 };
 
 const ACTIVE_TODOS = [
-  { content: "Wire source", status: "in_progress", priority: "high", id: "1" },
+  {
+    schema: 2,
+    op: "init",
+    phases: [
+      {
+        name: "Default",
+        tasks: [
+          { content: "Wire source", status: "in_progress" },
+          { content: "Update tests", status: "pending" },
+        ],
+      },
+    ],
+  },
 ];
 
-const WORKED_TURN = [
+const WORKED_TURN: SessionMessageInfo[] = [
   {
-    info: { role: "user" },
-    parts: [{ type: "text", text: "Implement the change." }],
+    id: "u1" as never,
+    type: "user",
+    text: "Implement the change.",
+    time: { created: 1 },
   },
   {
-    info: { role: "assistant" },
-    parts: [
-      { type: "tool", tool: "write", state: { status: "completed" } },
+    id: "a1" as never,
+    type: "assistant",
+    agent: "dolphin" as never,
+    model: { providerID: "anthropic", id: "claude-sonnet-4" } as never,
+    time: { created: 2 },
+    content: [
+      {
+        type: "tool",
+        id: "t1" as never,
+        name: "write",
+        state: {
+          status: "completed",
+          input: {},
+          content: [{ type: "text", text: "ok" }],
+        },
+        time: { created: 2, ran: 2, completed: 3 },
+      },
       { type: "text", text: "Implemented the change." },
     ],
   },
 ];
 
-type PromptCall = {
-  path: { id: string };
-  body: { agent?: string; messageID?: string };
-};
+interface PromptCall {
+  sessionID: string;
+  id?: string | null;
+  text: string;
+  delivery?: "steer" | "queue" | null;
+  metadata?: Record<string, unknown>;
+}
 
 async function buildTestPlugin(maxWakes = 3): Promise<{
-  plugin: Record<string, any>;
+  plugin: OpenCodeStartPublication;
+  fake: ReturnType<typeof createFakeOpenCodeContext>;
   calls: PromptCall[];
   runtime: ContextRuntime;
 }> {
   const calls: PromptCall[] = [];
   const runtime = createContextRuntime();
-  const client = {
-    config: { get: async () => ({ data: HOST_AGENTS }) },
+  const fake = createFakeOpenCodeContext({
+    agents: { dolphin: { mode: "primary" } },
+    models: [
+      {
+        id: "model",
+        providerID: "anthropic",
+        limit: { context: 1000 },
+      },
+    ],
+    storage: {
+      get: async (key) => (key.startsWith("todo/") ? ACTIVE_TODOS : undefined),
+    },
     session: {
-      todo: async () => ({ data: ACTIVE_TODOS }),
-      messages: async () => ({ data: WORKED_TURN }),
-      promptAsync: async (input: PromptCall) => {
+      context: async () => WORKED_TURN,
+      prompt: async (input) => {
         calls.push(input);
         return {};
       },
     },
-  };
-  const plugin = (await buildPlugin(
-    { client },
-    {
-      continuation: { max_wakes: maxWakes },
-    },
+  });
+  const plugin = await buildPlugin(
+    fake.ctx,
+    { continuation: { max_wakes: maxWakes } },
     RAW_AGENTS,
     { contextRuntime: runtime },
-  )) as Record<string, any>;
-  return { plugin, calls, runtime };
+  );
+  return { plugin, fake, calls, runtime };
 }
 
 async function bindAgent(
-  plugin: Record<string, any>,
+  fake: ReturnType<typeof createFakeOpenCodeContext>,
   sessionID: string,
+  agent = "dolphin",
 ): Promise<void> {
-  await plugin.event({
-    event: {
-      type: "message.updated",
-      properties: { info: { agent: "dolphin", sessionID } },
-    },
+  await fake.emitEvent({
+    type: "session.agent.selected",
+    data: { sessionID, agent },
   });
 }
 
 async function idle(
-  plugin: Record<string, any>,
+  fake: ReturnType<typeof createFakeOpenCodeContext>,
   sessionID: string,
 ): Promise<void> {
-  await plugin.event({
-    event: { type: "session.idle", properties: { sessionID } },
+  await fake.emitEvent({
+    type: "session.execution.succeeded",
+    data: { sessionID },
   });
+  await new Promise((r) => setTimeout(r, 15));
 }
 
 async function deleted(
-  plugin: Record<string, any>,
+  fake: ReturnType<typeof createFakeOpenCodeContext>,
   sessionID: string,
 ): Promise<void> {
-  await plugin.event({
-    event: { type: "session.deleted", properties: { info: { id: sessionID } } },
+  await fake.emitEvent({
+    type: "session.deleted",
+    data: { sessionID },
   });
 }
 
@@ -117,146 +159,177 @@ afterEach(() => {
 
 describe("session lifetime — first observation", () => {
   it("wakes a session whose first event was not session.created", async () => {
-    const { plugin, calls } = await buildTestPlugin();
+    const { plugin, fake, calls } = await buildTestPlugin();
+    try {
+      await bindAgent(fake, "s1");
+      await idle(fake, "s1");
 
-    await bindAgent(plugin, "s1");
-    await idle(plugin, "s1");
-
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].path.id, "s1");
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].sessionID, "s1");
+    } finally {
+      await plugin.dispose();
+    }
   });
 
   it("creates nothing for an event without a session id", async () => {
-    const { plugin, calls } = await buildTestPlugin();
+    const { plugin, fake, calls } = await buildTestPlugin();
+    try {
+      await fake.emitEvent({
+        type: "session.agent.selected",
+        data: { agent: "x" },
+      });
+      await fake.emitEvent({ type: "session.execution.started", data: {} });
+      await fake.emitEvent({ type: "session.execution.succeeded", data: {} });
+      await fake.emitEvent({
+        type: "session.execution.interrupted",
+        data: {},
+      });
 
-    await plugin.event({
-      event: { type: "message.updated", properties: { info: { agent: "x" } } },
-    });
-    await plugin.event({ event: { type: "session.idle", properties: {} } });
-    await plugin.event({ event: { type: "session.error", properties: {} } });
-
-    assert.equal(calls.length, 0);
-    assert.equal(openCodeProcessState().sessionAgents.resolve(""), undefined);
+      assert.equal(calls.length, 0);
+      assert.equal(openCodeProcessState().sessionAgents.resolve(""), undefined);
+    } finally {
+      await plugin.dispose();
+    }
   });
 });
 
 describe("session lifetime — per-session state", () => {
   it("keeps one session's abort away from its sibling", async () => {
-    const { plugin, calls } = await buildTestPlugin();
-    await bindAgent(plugin, "s1");
-    await bindAgent(plugin, "s2");
+    const { plugin, fake, calls } = await buildTestPlugin();
+    try {
+      await bindAgent(fake, "s1");
+      await bindAgent(fake, "s2");
 
-    await plugin.event({
-      event: {
-        type: "session.error",
-        properties: { sessionID: "s1", error: { name: "MessageAbortedError" } },
-      },
-    });
-    await idle(plugin, "s2");
+      await fake.emitEvent({
+        type: "session.execution.interrupted",
+        data: { sessionID: "s1", reason: "user" },
+      });
+      await idle(fake, "s2");
 
-    assert.deepEqual(
-      calls.map((call) => call.path.id),
-      ["s2"],
-    );
+      assert.deepEqual(
+        calls.map((call) => call.sessionID),
+        ["s2"],
+      );
+    } finally {
+      await plugin.dispose();
+    }
   });
 
   it("keeps one session's reminder budget away from its sibling", async () => {
-    const { plugin, calls } = await buildTestPlugin(1);
-    await bindAgent(plugin, "s1");
-    await bindAgent(plugin, "s2");
+    const { plugin, fake, calls } = await buildTestPlugin(1);
+    try {
+      await bindAgent(fake, "s1");
+      await bindAgent(fake, "s2");
 
-    await idle(plugin, "s1");
-    await idle(plugin, "s1");
-    assert.equal(calls.length, 1, "s1's allowance is spent");
+      await idle(fake, "s1");
+      await idle(fake, "s1");
+      assert.equal(calls.length, 1, "s1's allowance is spent");
 
-    await idle(plugin, "s2");
-    assert.deepEqual(
-      calls.map((call) => call.path.id),
-      ["s1", "s2"],
-    );
+      await idle(fake, "s2");
+      assert.deepEqual(
+        calls.map((call) => call.sessionID),
+        ["s1", "s2"],
+      );
+    } finally {
+      await plugin.dispose();
+    }
   });
 });
 
 describe("session lifetime — deletion", () => {
   it("stops only the deleted session", async () => {
-    const { plugin, calls } = await buildTestPlugin();
-    await bindAgent(plugin, "s1");
-    await bindAgent(plugin, "s2");
+    const { plugin, fake, calls } = await buildTestPlugin();
+    try {
+      await bindAgent(fake, "s1");
+      await bindAgent(fake, "s2");
 
-    await deleted(plugin, "s1");
-    await idle(plugin, "s2");
+      await deleted(fake, "s1");
+      await idle(fake, "s2");
 
-    assert.deepEqual(
-      calls.map((call) => call.path.id),
-      ["s2"],
-    );
-    assert.equal(openCodeProcessState().sessionAgents.resolve("s1"), undefined);
-    assert.equal(openCodeProcessState().sessionAgents.resolve("s2"), "dolphin");
+      assert.deepEqual(
+        calls.map((call) => call.sessionID),
+        ["s2"],
+      );
+      assert.equal(
+        openCodeProcessState().sessionAgents.resolve("s1"),
+        undefined,
+      );
+      assert.equal(
+        openCodeProcessState().sessionAgents.resolve("s2"),
+        "dolphin",
+      );
+    } finally {
+      await plugin.dispose();
+    }
   });
 
   it("does not rebuild a deleted session from a late event", async () => {
-    const { plugin, calls } = await buildTestPlugin();
-    await bindAgent(plugin, "s1");
-    await deleted(plugin, "s1");
+    const { plugin, fake, calls } = await buildTestPlugin();
+    try {
+      await bindAgent(fake, "s1");
+      await deleted(fake, "s1");
 
-    await plugin.event({
-      event: {
-        type: "message.updated",
-        properties: { info: { agent: "dolphin", sessionID: "s1" } },
-      },
-    });
-    await idle(plugin, "s1");
+      await bindAgent(fake, "s1");
+      await idle(fake, "s1");
 
-    assert.equal(openCodeProcessState().sessionAgents.resolve("s1"), undefined);
-    assert.equal(calls.length, 0);
+      assert.equal(
+        openCodeProcessState().sessionAgents.resolve("s1"),
+        undefined,
+      );
+      assert.equal(calls.length, 0);
+    } finally {
+      await plugin.dispose();
+    }
   });
 
   it("cleans the process-level records of a session it never observed", async () => {
-    const { plugin, runtime } = await buildTestPlugin();
-    openCodeProcessState().sessionAgents.bind("ghost", "dolphin");
-    runtime.setModelLimit(permitFor("ghost"), 1000, "model");
+    const { plugin, fake, runtime } = await buildTestPlugin();
+    try {
+      openCodeProcessState().sessionAgents.bind("ghost", "dolphin");
+      runtime.setModelLimit(permitFor("ghost"), 1000, "model");
 
-    await deleted(plugin, "ghost");
+      await deleted(fake, "ghost");
 
-    assert.equal(
-      openCodeProcessState().sessionAgents.resolve("ghost"),
-      undefined,
-    );
-    assert.equal(runtime.modelLimit("ghost"), undefined);
+      assert.equal(
+        openCodeProcessState().sessionAgents.resolve("ghost"),
+        undefined,
+      );
+      assert.equal(runtime.modelLimit("ghost"), undefined);
+    } finally {
+      await plugin.dispose();
+    }
   });
 });
 
 describe("session lifetime — plugin dispose", () => {
-  it("is exposed as the host's dispose hook", async () => {
+  it("is exposed as the host's dispose and cleanup handle", async () => {
     const { plugin } = await buildTestPlugin();
 
     assert.equal(typeof plugin.dispose, "function");
+    assert.equal(typeof plugin.cleanup, "function");
     await plugin.dispose();
   });
 
-  it("stops every session and leaves nothing to rebuild", async () => {
-    const { plugin, calls } = await buildTestPlugin();
-    await bindAgent(plugin, "s1");
-    await bindAgent(plugin, "s2");
+  it("stops every session and aborts the event loop", async () => {
+    const { plugin, fake, calls } = await buildTestPlugin();
+    await bindAgent(fake, "s1");
+    await bindAgent(fake, "s2");
 
     await plugin.dispose();
 
+    assert.equal(fake.isEventAborted(), true);
     assert.equal(openCodeProcessState().sessionAgents.resolve("s1"), "dolphin");
     assert.equal(openCodeProcessState().sessionAgents.resolve("s2"), "dolphin");
-    await idle(plugin, "s1");
-    await plugin.event({
-      event: {
-        type: "message.updated",
-        properties: { info: { agent: "dolphin", sessionID: "s1" } },
-      },
+    await fake.emitEvent({
+      type: "session.execution.succeeded",
+      data: { sessionID: "s1" },
     });
     assert.equal(calls.length, 0, "a disposed session must not wake");
-    assert.equal(openCodeProcessState().sessionAgents.resolve("s1"), "dolphin");
   });
 
   it("keeps the persisted context of a disposed session", async () => {
-    const { plugin, runtime } = await buildTestPlugin();
-    await bindAgent(plugin, "s1");
+    const { plugin, fake, runtime } = await buildTestPlugin();
+    await bindAgent(fake, "s1");
     runtime.setModelLimit(permitFor("s1"), 1000, "model");
 
     await plugin.dispose();
@@ -266,31 +339,38 @@ describe("session lifetime — plugin dispose", () => {
   });
 
   it("cleans up a resident plugin with no profile", async () => {
-    const plugin = (await buildPlugin({ client: {} }, {})) as Record<
-      string,
-      any
-    >;
+    const fake = createFakeOpenCodeContext();
+    const plugin = await buildPlugin(fake.ctx, {});
 
     assert.equal(typeof plugin.dispose, "function");
     await plugin.dispose();
+    assert.equal(fake.isEventAborted(), true);
   });
 });
 
-describe("session lifetime — system transform", () => {
+describe("session lifetime — context hook", () => {
   it("captures the model limit of a live session", async () => {
-    const { plugin, runtime } = await buildTestPlugin();
+    const { plugin, fake, runtime } = await buildTestPlugin();
+    try {
+      const contextHook = fake.getContextHook();
+      assert.ok(contextHook);
 
-    await plugin["experimental.chat.system.transform"](
-      {
-        sessionID: "s1",
-        model: { id: "model", limit: { context: 1000, output: 100 } },
-      },
-      { system: [] },
-    );
+      await contextHook({
+        sessionID: "s1" as never,
+        agent: "dolphin" as never,
+        model: { providerID: "anthropic" as never, id: "model" as never },
+        system: [],
+        options: {},
+        tools: {},
+        messages: [],
+      });
 
-    assert.deepEqual(runtime.modelLimit("s1"), {
-      context: 1000,
-      modelId: "model",
-    });
+      assert.deepEqual(runtime.modelLimit("s1"), {
+        context: 1000,
+        modelId: "model",
+      });
+    } finally {
+      await plugin.dispose();
+    }
   });
 });

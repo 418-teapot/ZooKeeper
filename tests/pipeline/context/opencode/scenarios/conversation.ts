@@ -1,6 +1,13 @@
-import type { ContextMessageEntry } from "../../../../../src/adapters/opencode/types.js";
+import type { OpenCodeMessage } from "../../../../../src/adapters/opencode/types.js";
 import type { CompressRangeInput } from "../../../../../src/core/context/compress.js";
-import { msg, textPart, toolPart } from "../messages.js";
+import {
+  assistantMsg,
+  textPart,
+  toolCallPart,
+  toolMsg,
+  toolResultPart,
+  userMsg,
+} from "../messages.js";
 
 export const LONG_OUTPUT = "x".repeat(8000);
 
@@ -10,28 +17,28 @@ export function refFor(index: number): string {
   return `m${String(index + 1).padStart(4, "0")}`;
 }
 
-export function longConversation(sessionID: string): ContextMessageEntry[] {
-  return conversation(sessionID, LONG_OUTPUT);
+export function longConversation(_sessionID: string): OpenCodeMessage[] {
+  return conversation(LONG_OUTPUT);
 }
 
-export function shortConversation(sessionID: string): ContextMessageEntry[] {
-  return conversation(sessionID, SHORT_OUTPUT);
+export function shortConversation(_sessionID: string): OpenCodeMessage[] {
+  return conversation(SHORT_OUTPUT);
 }
 
-function conversation(
-  sessionID: string,
-  output: string,
-): ContextMessageEntry[] {
-  const msgs: ContextMessageEntry[] = [
-    msg("user", "u0", [textPart("开场问题")], sessionID),
-  ];
+function conversation(output: string): OpenCodeMessage[] {
+  const msgs: OpenCodeMessage[] = [userMsg("开场问题", { id: "u0" })];
   for (let i = 1; i <= 28; i++) {
     msgs.push(
-      msg("assistant", `a${i}`, [toolPart(`c-${i}`, output, { cmd: "x" })]),
+      assistantMsg([toolCallPart(`c-${i}`, "bash", { cmd: "x" })], {
+        id: `a${i}`,
+      }),
+    );
+    msgs.push(
+      toolMsg([toolResultPart(`c-${i}`, "bash", output)], { id: `tr${i}` }),
     );
   }
-  msgs.push(msg("user", "u29", [textPart("最后一个问题")]));
-  msgs.push(msg("assistant", "a30", [textPart("回答完毕")]));
+  msgs.push(userMsg("最后一个问题", { id: "u29" }));
+  msgs.push(assistantMsg([textPart("回答完毕")], { id: "a30" }));
   return msgs;
 }
 

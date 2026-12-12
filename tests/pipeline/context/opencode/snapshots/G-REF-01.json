@@ -14,9 +14,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"input\":\"\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] tool-out",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -31,9 +43,9 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m4] ",
+              "output": "",
               "pruned": false,
-              "input": "x",
+              "input": "{\"input\":\"x\"}",
               "inputPruned": false
             }
           ]
@@ -41,12 +53,6 @@
         {
           "role": "user",
           "toolParts": []
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "ignored": true,
-          "text": "ignored"
         },
         {
           "role": "user",
@@ -71,9 +77,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"input\":\"\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] tool-out",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -88,9 +106,9 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m4] ",
+              "output": "",
               "pruned": false,
-              "input": "x",
+              "input": "{\"input\":\"x\"}",
               "inputPruned": false
             }
           ]
@@ -98,12 +116,6 @@
         {
           "role": "user",
           "toolParts": []
-        },
-        {
-          "role": "user",
-          "toolParts": [],
-          "ignored": true,
-          "text": "ignored"
         },
         {
           "role": "user",
@@ -128,16 +140,28 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m2] [Block b1 · 2 条] test\ntest summary."
+          "text": "[m2] [Block b1 · 3 条] test\ntest summary."
         },
         {
           "role": "assistant",
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] done",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]

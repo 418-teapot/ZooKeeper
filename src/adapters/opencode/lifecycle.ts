@@ -10,9 +10,7 @@ export type OpenCodeLifecycleOperations = Pick<
 /** Subset of host event fields that carry a session identifier. */
 export interface OpenCodeLifecycleEvent {
   readonly type?: string;
-  readonly properties?: {
-    readonly info?: { readonly id?: unknown };
-  };
+  readonly data?: { readonly sessionID?: unknown };
 }
 
 /** Lifecycle action the mapping reports to the event hook caller. */
@@ -36,7 +34,7 @@ const DISPOSE_REASON = "dispose";
 /** Reads the session identifier from a host event; missing yields null. */
 export function openCodeEventSessionID(event: unknown): string | null {
   if (typeof event !== "object" || event === null) return null;
-  const id = (event as OpenCodeLifecycleEvent).properties?.info?.id;
+  const id = (event as OpenCodeLifecycleEvent).data?.sessionID;
   return typeof id === "string" ? id : null;
 }
 

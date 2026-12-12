@@ -1,11 +1,19 @@
+import type {
+  SessionMessageAssistantTool,
+  SessionMessageInfo,
+} from "./types.js";
+
 const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set([
   "question",
+  "ask",
   "ask_user_question",
   "askuserquestion",
 ]);
 
-/** Host error names that mark an aborted assistant message. */
-export const ABORT_ERROR_NAMES: ReadonlySet<string> = new Set([
+/** Structured error types that mark an aborted assistant or idle message. */
+export const ABORT_ERROR_TYPES: ReadonlySet<string> = new Set([
+  "aborted",
+  "interrupted",
   "MessageAbortedError",
   "AbortError",
 ]);
@@ -21,48 +29,34 @@ export function newInjectedMessageID(): string {
   return `msg_${time.toString(16).padStart(12, "0")}${suffix}`;
 }
 
-/** Message fields the idle checks read from host session messages. */
-export interface IdleMessageEntry {
-  info?: {
-    role?: string;
-    error?: { name?: string };
-    synthetic?: boolean;
-  };
-  parts?: Array<Record<string, unknown>>;
+function isRealUserMessage(message: SessionMessageInfo): boolean {
+  return message.type === "user" && message.metadata?.zooSynthetic !== true;
 }
 
-function getPartToolName(part: Record<string, unknown>): string | undefined {
-  const name = part.tool ?? part.name ?? part.toolName;
-  return typeof name === "string" ? name : undefined;
+function isUnansweredQuestionPart(part: SessionMessageAssistantTool): boolean {
+  if (!QUESTION_TOOL_NAMES.has(part.name.toLowerCase())) return false;
+  return part.state.status !== "completed" && part.state.status !== "error";
 }
 
-function isToolPart(part: Record<string, unknown>): boolean {
-  const type = part.type;
-  return type === "tool" || type === "tool_use" || type === "tool-invocation";
-}
-
-function isUnansweredQuestionPart(part: Record<string, unknown>): boolean {
-  if (!isToolPart(part)) return false;
-  const name = getPartToolName(part)?.toLowerCase();
-  if (name === undefined || !QUESTION_TOOL_NAMES.has(name)) return false;
-  const state = part.state as { status?: unknown } | undefined;
-  return state?.status !== "completed";
-}
-
-/** Reports whether the latest assistant message leaves a question open. */
+/** Reports whether the current turn leaves an interactive question open. */
 export function hasUnansweredQuestion(
-  messages: readonly IdleMessageEntry[],
+  messages: readonly SessionMessageInfo[],
 ): boolean {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    const role = message?.info?.role;
-    if (role === "user") {
-      if (message.info?.synthetic === true) continue;
+    if (!message) continue;
+    if (message.type === "synthetic") continue;
+    if (message.type === "user") {
+      if (message.metadata?.zooSynthetic === true) continue;
       return false;
     }
-    if (role === "assistant") {
-      const parts = Array.isArray(message.parts) ? message.parts : [];
-      return parts.some(isUnansweredQuestionPart);
+    if (message.type === "assistant") {
+      const parts = Array.isArray(message.content) ? message.content : [];
+      for (const part of parts) {
+        if (part?.type === "tool" && isUnansweredQuestionPart(part)) {
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -70,24 +64,44 @@ export function hasUnansweredQuestion(
 
 /** Reports whether the latest assistant message ended with an abort error. */
 export function lastAssistantAborted(
-  messages: readonly IdleMessageEntry[],
+  messages: readonly SessionMessageInfo[],
 ): boolean {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const info = messages[i]?.info;
-    if (info?.role !== "assistant") continue;
-    const name = info.error?.name;
-    return name !== undefined && ABORT_ERROR_NAMES.has(name);
+    const message = messages[i];
+    if (!message) continue;
+    if (isRealUserMessage(message)) return false;
+    if (message.type !== "assistant") continue;
+    const errType = message.error?.type;
+    return errType !== undefined && ABORT_ERROR_TYPES.has(errType);
   }
   return false;
 }
 
-/** Counts named tool calls made since the latest user message. */
+/** Reports whether the trailing idle marker ended with interruption. */
+export function lastIdleInterrupted(
+  messages: readonly SessionMessageInfo[],
+): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message) continue;
+    if (isRealUserMessage(message)) return false;
+    if (message.type !== "idle") continue;
+    return (
+      message.outcome === "interrupted" ||
+      (message.error !== undefined && ABORT_ERROR_TYPES.has(message.error.type))
+    );
+  }
+  return false;
+}
+
+/** Counts tool parts in assistant messages after the latest user message. */
 export function countTurnToolCalls(
-  messages: readonly IdleMessageEntry[],
+  messages: readonly SessionMessageInfo[],
 ): number {
   let start = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.info?.role === "user") {
+    const message = messages[i];
+    if (message && isRealUserMessage(message)) {
       start = i + 1;
       break;
     }
@@ -95,11 +109,10 @@ export function countTurnToolCalls(
   let count = 0;
   for (let i = start; i < messages.length; i++) {
     const message = messages[i];
-    if (message?.info?.role !== "assistant") continue;
-    const parts = Array.isArray(message.parts) ? message.parts : [];
+    if (message?.type !== "assistant") continue;
+    const parts = Array.isArray(message.content) ? message.content : [];
     for (const part of parts) {
-      if (!isToolPart(part)) continue;
-      if (getPartToolName(part) !== undefined) count++;
+      if (part?.type === "tool") count += 1;
     }
   }
   return count;

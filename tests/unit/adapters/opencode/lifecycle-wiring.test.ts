@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import {
-  createOpenCodeLifecycleWiring,
-  withSessionWork,
-} from "../../../../src/adapters/opencode/lifecycle-wiring.js";
+import { createOpenCodeLifecycleWiring } from "../../../../src/adapters/opencode/lifecycle-wiring.js";
+import { createZooRpcEmitter } from "../../../../src/adapters/opencode/rpc.js";
 import { createOpenCodeHostServices } from "../../../../src/adapters/opencode/services.js";
 import { createConfigScope } from "../../../../src/core/config-snapshot.js";
 import {
@@ -28,7 +26,6 @@ import {
   createSessionResourceCatalog,
   type SessionResourceCatalog,
 } from "../../../../src/core/session/resources.js";
-import type { ToolCallContext, ToolResult } from "../../../../src/core/unit.js";
 import {
   _getBufferForTesting,
   _resetForTesting,
@@ -84,7 +81,7 @@ function sandboxStore() {
     deletes.push(sessionID);
     originalDelete(sessionID);
   };
-  return { store: sandbox, dir: "", deletes };
+  return { store: sandbox, deletes };
 }
 
 async function stageBlock(sessionID: string): Promise<void> {
@@ -102,18 +99,20 @@ async function stageBlock(sessionID: string): Promise<void> {
   });
 }
 
-function sessionEvent(type: string, id?: string) {
-  return { type, properties: { info: id === undefined ? {} : { id } } };
+function sessionEvent(type: string, sessionID?: string) {
+  return { type, data: sessionID === undefined ? {} : { sessionID } };
 }
 
 function buildWiring() {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope({}, {}),
-    client: {},
+    session: undefined,
+    storage: { get: async () => undefined, set: async () => {} },
     directory: "",
     process,
     contextRuntime: runtime,
     sessionCatalog,
+    rpcEmitter: createZooRpcEmitter({ emit: async () => {} }),
   });
   return createOpenCodeLifecycleWiring({
     extensionServices: declarations.extension,
@@ -153,6 +152,21 @@ function buildRecordingWiring(options: { failSession?: boolean } = {}) {
     sessionCatalog,
   });
   return { wiring, log };
+}
+
+async function waitFor(predicate: () => boolean): Promise<void> {
+  for (let tick = 0; tick < 200 && !predicate(); tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  assert.equal(predicate(), true, "the expected state was never reached");
+}
+
+function gate() {
+  let open = () => {};
+  const waited = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { waited, open };
 }
 
 describe("OpenCode lifecycle wiring — first use", () => {
@@ -399,16 +413,10 @@ describe("OpenCode lifecycle wiring — deletion boundary", () => {
 
     const blocker = gate();
     let holding = false;
-    const hooks = withSessionWork(
-      {
-        "command.execute.before": async (_input: { sessionID: string }) => {
-          holding = true;
-          await blocker.waited;
-        },
-      },
-      wiring,
-    );
-    const running = hooks["command.execute.before"]({ sessionID: "s1" });
+    const running = wiring.runSession("s1", async () => {
+      holding = true;
+      await blocker.waited;
+    });
     await waitFor(() => holding);
 
     const disposing = wiring.dispose();
@@ -439,16 +447,10 @@ describe("OpenCode lifecycle wiring — deletion boundary", () => {
 
     const blocker = gate();
     let holding = false;
-    const hooks = withSessionWork(
-      {
-        "command.execute.before": async (_input: { sessionID: string }) => {
-          holding = true;
-          await blocker.waited;
-        },
-      },
-      wiring,
-    );
-    const running = hooks["command.execute.before"]({ sessionID: "s1" });
+    const running = wiring.runSession("s1", async () => {
+      holding = true;
+      await blocker.waited;
+    });
     await waitFor(() => holding);
 
     const deleting = wiring.handleEvent(sessionEvent("session.deleted", "s1"));
@@ -470,6 +472,7 @@ describe("OpenCode lifecycle wiring — deletion boundary", () => {
     const wiring = buildWiring();
     await wiring.ensureSession("s1");
     await stageBlock("s1");
+    process.sessionAgents.bind("dolphin", "dolphin");
     process.sessionAgents.bind("s1", "dolphin");
 
     const first = await wiring.handleEvent(
@@ -574,694 +577,126 @@ describe("OpenCode lifecycle wiring — dispose", () => {
   });
 });
 
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let tick = 0; tick < 200 && !predicate(); tick += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  assert.equal(predicate(), true, "the expected state was never reached");
-}
-
-function gate() {
-  let open = () => {};
-  const waited = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { waited, open };
-}
-
-type EventInput = {
-  event: { type: string; properties?: Record<string, unknown> };
-};
-
-function toolEntry(
-  execute: (args: unknown, toolCtx: unknown) => Promise<ToolResult>,
-) {
-  return {
-    name: "compress",
-    description: "Compress a range.",
-    args: { ranges: {} },
-    required: ["ranges"],
-    execute,
-  };
-}
-
-describe("session work around ordinary hooks", () => {
-  it("admits a hook under the permit of the session it names", async () => {
+describe("runSession admission, signal linkage, and cancellation", () => {
+  it("admits work under the session permit, links caller signal, and isolates errors", async () => {
     const { wiring, log } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      {
-        "tool.execute.before": async (input: { sessionID: string }) => {
-          log.push(`body:${input.sessionID}`);
-        },
+    const caller = new AbortController();
+    let seenPermit: WorkPermit | undefined;
+
+    const value = await wiring.runSession(
+      "s1",
+      (permit) => {
+        seenPermit = permit;
+        log.push(`body:${permit.sessionID}`);
+        return "ok";
       },
-      wiring,
+      caller.signal,
     );
 
-    await hooks["tool.execute.before"]({ sessionID: "s1" });
-
+    assert.equal(value, "ok");
     assert.deepEqual(log, ["create:ext", "create:worker:s1", "body:s1"]);
-  });
-
-  it("derives the transform's session from the first message", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      {
-        "experimental.chat.messages.transform": async (
-          _input: Record<string, never>,
-          _output: unknown,
-        ) => {},
-      },
-      wiring,
-    );
-
-    await hooks["experimental.chat.messages.transform"](
-      {},
-      {
-        messages: [{ info: { sessionID: "s2" }, parts: [] }],
-      },
-    );
-
-    assert.deepEqual(log, ["create:ext", "create:worker:s2"]);
-  });
-
-  it("runs the system transform without a session and issues no permit", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const permits: Array<WorkPermit | undefined> = [];
-    const hooks = withSessionWork(
-      {
-        "experimental.chat.system.transform": async (
-          _input: { sessionID?: string; model?: unknown },
-          _output: unknown,
-          permit?: WorkPermit,
-        ) => {
-          permits.push(permit);
-        },
-      },
-      wiring,
-    );
-
-    await hooks["experimental.chat.system.transform"](
-      { model: { id: "gpt-5.5", limit: { context: 1000, output: 100 } } },
-      { system: ["prompt"] },
-    );
-
-    assert.equal(permits.length, 1, "the handler still runs");
-    assert.equal(permits[0], undefined, "no permit is issued");
-    assert.deepEqual(log, [], "no session record is created");
-  });
-
-  it("admits the system transform for the session it names", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const permits: Array<WorkPermit | undefined> = [];
-    const hooks = withSessionWork(
-      {
-        "experimental.chat.system.transform": async (
-          _input: { sessionID?: string; model?: unknown },
-          _output: unknown,
-          permit?: WorkPermit,
-        ) => {
-          permits.push(permit);
-        },
-      },
-      wiring,
-    );
-
-    await hooks["experimental.chat.system.transform"](
-      { sessionID: "s1", model: { id: "m", limit: { context: 1, output: 1 } } },
-      { system: [] },
-    );
-
-    assert.equal(permits[0]?.sessionID, "s1");
-    assert.deepEqual(log, ["create:ext", "create:worker:s1"]);
-  });
-
-  it("runs no hook for a call that names no session", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    let ran = 0;
-    const hooks = withSessionWork(
-      {
-        "tool.execute.before": async () => {
-          ran += 1;
-        },
-        "experimental.chat.messages.transform": async (
-          _input: Record<string, never>,
-          _output: unknown,
-        ) => {
-          ran += 1;
-        },
-      },
-      wiring,
-    );
-
-    await hooks["tool.execute.before"]();
-    await hooks["experimental.chat.messages.transform"]({}, {});
-
-    assert.equal(ran, 0, "a call without a session id is refused");
-    assert.deepEqual(log, [], "nothing is created for a nameless call");
-  });
-
-  it("runs no hook after the host deleted the session", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    await wiring.ensureSession("s1");
-    await wiring.handleEvent(sessionEvent("session.deleted", "s1"));
-    let ran = 0;
-    const hooks = withSessionWork(
-      {
-        "tool.execute.before": async (_input: { sessionID?: string }) => {
-          ran += 1;
-        },
-      },
-      wiring,
-    );
-
-    await hooks["tool.execute.before"]({ sessionID: "s1" });
-
-    assert.equal(ran, 0, "a late hook must not run on a deleted session");
-    assert.deepEqual(log, [
-      "create:ext",
-      "create:worker:s1",
-      "dispose:worker:s1:session.deleted:delete-session",
-    ]);
-  });
-
-  it("runs no hook after the plugin disposed", async () => {
-    const { wiring } = buildRecordingWiring();
-    await wiring.ensureSession("s1");
-    await wiring.dispose();
-    let ran = 0;
-    const hooks = withSessionWork(
-      {
-        "tool.execute.before": async (_input: { sessionID?: string }) => {
-          ran += 1;
-        },
-      },
-      wiring,
-    );
-
-    await hooks["tool.execute.before"]({ sessionID: "s1" });
-
-    assert.equal(ran, 0);
-  });
-
-  it("leaves the hooks that address no session alone", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const config = async () => {};
-    const definition = async () => {};
-    const hooks = withSessionWork(
-      { config, "tool.definition": definition },
-      wiring,
-    );
-
-    assert.equal(hooks.config, config);
-    assert.equal(
-      hooks["tool.definition"],
-      definition,
-      "definitions keep enhancing",
-    );
-    await hooks.config();
-    assert.deepEqual(log, [], "the configuration stage enters no session");
-  });
-
-  it("propagates a hook's error unchanged", async () => {
-    const { wiring } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      {
-        "command.execute.before": async (_input: { sessionID?: string }) => {
-          throw new Error("command handled");
-        },
-      },
-      wiring,
-    );
-
-    await assert.rejects(
-      () => hooks["command.execute.before"]({ sessionID: "s1" }),
-      /command handled/,
-    );
-  });
-});
-
-describe("session work around registered tools", () => {
-  it("runs a tool under its session's permit and keeps its metadata", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const seen: Array<{ args: unknown; call: ToolCallContext }> = [];
-    const entry = toolEntry(async (args, raw) => {
-      seen.push({ args, call: raw as ToolCallContext });
-      return { text: "compressed" };
-    });
-    const hooks = withSessionWork({ tool: { compress: entry } }, wiring);
-    const caller = new AbortController();
-
-    const result = await hooks.tool.compress.execute(
-      { ranges: [1] },
-      { sessionID: "s1", messageID: "m1", abort: caller.signal },
-    );
-
-    assert.equal(result, "compressed", "the business result propagates");
-    assert.deepEqual(log, ["create:ext", "create:worker:s1"]);
-    assert.deepEqual(seen[0]?.args, { ranges: [1] });
-    assert.equal(seen[0]?.call.sessionID, "s1");
-    assert.equal(hooks.tool.compress.description, entry.description);
-    assert.deepEqual(hooks.tool.compress.args, entry.args);
-    assert.deepEqual(hooks.tool.compress.required, ["ranges"]);
-  });
-
-  it("reports structured data as the host's metadata", async () => {
-    const { wiring } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async () => ({
-            text: "applied",
-            data: { blocks: [1] },
-          })),
-        },
-      },
-      wiring,
-    );
-
-    const result = await hooks.tool.compress.execute({}, { sessionID: "s1" });
-
-    assert.deepEqual(result, {
-      output: "applied",
-      metadata: { blocks: [1] },
-    });
-  });
-
-  it("hands the tool the permit's signal over its own abort", async () => {
-    const { wiring } = buildRecordingWiring();
-    const seen: ToolCallContext[] = [];
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async (_args, raw) => {
-            seen.push(raw as ToolCallContext);
-            return { text: "ok" };
-          }),
-        },
-      },
-      wiring,
-    );
-    const caller = new AbortController();
-
-    await hooks.tool.compress.execute(
-      {},
-      { sessionID: "s1", abort: caller.signal },
-    );
-
-    const permit = seen[0]?.permit as {
-      sessionID: string;
-      signal: AbortSignal;
-      isActive(): boolean;
-    };
-    assert.equal(permit.sessionID, "s1");
-    assert.notEqual(seen[0]?.signal, caller.signal);
-    assert.equal(seen[0]?.signal, permit.signal, "signal is the permit's");
-    assert.equal(permit.isActive(), false, "the permit ends with the call");
+    assert.equal(seenPermit?.sessionID, "s1");
+    assert.notEqual(seenPermit?.signal, caller.signal);
+    assert.equal(seenPermit?.isActive(), false);
 
     caller.abort();
-    assert.equal(
-      seen[0]?.signal.aborted,
-      true,
-      "the tool's signal follows the caller",
-    );
-  });
-
-  it("aborts a running tool when the host deletes its session", async () => {
-    const { wiring } = buildRecordingWiring();
-    let toolAbort: AbortSignal | undefined;
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async (_args, raw) => {
-            toolAbort = (raw as ToolCallContext).signal;
-            return { text: "ok" };
-          }),
-        },
-      },
-      wiring,
-    );
-    await hooks.tool.compress.execute({}, { sessionID: "s1" });
-
-    await wiring.handleEvent(sessionEvent("session.deleted", "s1"));
-
-    assert.equal(toolAbort?.aborted, true);
-  });
-
-  it("refuses a tool call that names no session", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    let ran = 0;
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async () => {
-            ran += 1;
-            return { text: "ok" };
-          }),
-        },
-      },
-      wiring,
-    );
-
-    assert.equal(
-      await hooks.tool.compress.execute({}, {}),
-      "",
-      "a refused call returns an empty string",
-    );
-    assert.equal(ran, 0);
-    assert.deepEqual(log, []);
-  });
-
-  it("refuses a tool call for a session the host deleted", async () => {
-    const { wiring } = buildRecordingWiring();
-    await wiring.ensureSession("s1");
-    await wiring.handleEvent(sessionEvent("session.deleted", "s1"));
-    let ran = 0;
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async () => {
-            ran += 1;
-            return { text: "ok" };
-          }),
-        },
-      },
-      wiring,
-    );
-
-    assert.equal(
-      await hooks.tool.compress.execute({}, { sessionID: "s1" }),
-      "",
-    );
-    assert.equal(ran, 0);
-  });
-
-  it("accepts the host's snake-case session id", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      {
-        tool: { compress: toolEntry(async () => ({ text: "ok" })) },
-      },
-      wiring,
-    );
-
-    await hooks.tool.compress.execute({}, { sessionId: "s2" });
-
-    assert.deepEqual(log, ["create:ext", "create:worker:s2"]);
-  });
-
-  it("propagates a tool's error unchanged", async () => {
-    const { wiring } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async () => {
-            throw new Error("tool failed");
-          }),
-        },
-      },
-      wiring,
-    );
+    assert.equal(seenPermit?.signal.aborted, true);
 
     await assert.rejects(
-      () => hooks.tool.compress.execute({}, { sessionID: "s1" }),
-      /tool failed/,
+      () =>
+        wiring.runSession("s1", () => {
+          throw new Error("work failed");
+        }),
+      /work failed/,
     );
   });
-});
 
-describe("session work around host events", () => {
-  it("admits a message update under the event's session permit", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const seen: string[] = [];
-    const hooks = withSessionWork(
-      {
-        event: async (input: EventInput) => {
-          seen.push(input.event.type);
-        },
-      },
-      wiring,
-    );
-
-    await hooks.event({
-      event: {
-        type: "message.updated",
-        properties: { info: { sessionID: "s1" } },
-      },
-    });
-
-    assert.deepEqual(seen, ["message.updated"]);
-    assert.deepEqual(log, ["create:ext", "create:worker:s1"]);
-  });
-
-  it("admits an idle and an error under the event's session permit", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const seen: string[] = [];
-    const hooks = withSessionWork(
-      {
-        event: async (input: EventInput) => {
-          seen.push(input.event.type);
-        },
-      },
-      wiring,
-    );
-
-    await hooks.event({
-      event: { type: "session.idle", properties: { sessionID: "s1" } },
-    });
-    await hooks.event({
-      event: { type: "session.error", properties: { sessionID: "s2" } },
-    });
-
-    assert.deepEqual(seen, ["session.idle", "session.error"]);
-    assert.deepEqual(log, [
-      "create:ext",
-      "create:worker:s1",
-      "create:worker:s2",
-    ]);
-  });
-
-  it("hands the event body the permit whose signal the stop aborts", async () => {
-    const { wiring } = buildRecordingWiring();
-    let permit: WorkPermit | undefined;
-    const hooks = withSessionWork(
-      {
-        event: async (_input: EventInput, issued?: WorkPermit) => {
-          permit = issued;
-        },
-      },
-      wiring,
-    );
-
-    await hooks.event({
-      event: { type: "session.idle", properties: { sessionID: "s1" } },
-    });
-
-    assert.equal(permit?.sessionID, "s1");
-    assert.equal(permit?.signal.aborted, false);
-    assert.equal(permit?.isActive(), false, "the permit ends with the call");
-  });
-
-  it("runs no work event that names no session", async () => {
+  it("refuses work without a valid session id or after deletion/dispose", async () => {
     const { wiring, log } = buildRecordingWiring();
     let ran = 0;
-    const hooks = withSessionWork(
-      {
-        event: async (_input: EventInput) => {
+
+    for (const id of [undefined, null, "", "   "]) {
+      assert.equal(
+        await wiring.runSession(id, () => {
           ran += 1;
-        },
-      },
-      wiring,
-    );
-
-    for (const type of ["message.updated", "session.error", "session.idle"]) {
-      await hooks.event({ event: { type, properties: {} } });
+          return "no";
+        }),
+        undefined,
+      );
     }
-
     assert.equal(ran, 0);
     assert.deepEqual(log, []);
-  });
 
-  it("routes a creation and a deletion without business admission", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const hooks = withSessionWork(
-      { event: (input: EventInput) => wiring.handleEvent(input.event) },
-      wiring,
-    );
-
-    await hooks.event({ event: sessionEvent("session.created", "s1") });
-    await hooks.event({ event: sessionEvent("session.deleted", "s1") });
-    const late = await hooks.event({
-      event: sessionEvent("session.deleted", "s1"),
-    });
-
-    assert.deepEqual(late, {
-      action: "stop-session",
-      sessionID: "s1",
-      report: { errors: [] },
-    });
-    assert.deepEqual(log, [
-      "create:ext",
-      "create:worker:s1",
-      "dispose:worker:s1:session.deleted:delete-session",
-    ]);
-  });
-
-  it("leaves an unmapped event to the hook and admits nothing", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const seen: string[] = [];
-    const hooks = withSessionWork(
-      {
-        event: async (input: EventInput) => {
-          seen.push(input.event.type);
-        },
-      },
-      wiring,
-    );
-
-    await hooks.event({
-      event: { type: "session.updated", properties: { info: { id: "s1" } } },
-    });
-
-    assert.deepEqual(seen, ["session.updated"]);
-    assert.deepEqual(log, []);
-  });
-});
-
-describe("stops against running session work", () => {
-  it("waits for a running hook before disposing its session", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const blocker = gate();
-    const hooks = withSessionWork(
-      {
-        "command.execute.before": async (_input: { sessionID?: string }) => {
-          log.push("body:start");
-          await blocker.waited;
-          log.push("body:end");
-        },
-      },
-      wiring,
-    );
-
-    const running = hooks["command.execute.before"]({ sessionID: "s1" });
-    await waitFor(() => log.includes("body:start"));
-    const disposing = wiring.dispose();
-    let disposed = false;
-    void disposing.then(() => {
-      disposed = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(disposed, false, "the dispose must wait for the hook");
-
-    blocker.open();
-    await running;
-    assert.deepEqual(await disposing, { errors: [] });
-    assert.deepEqual(log, [
-      "create:ext",
-      "create:worker:s1",
-      "body:start",
-      "body:end",
-      "dispose:worker:s1:dispose:release-runtime",
-      "dispose:ext:dispose",
-    ]);
-  });
-
-  it("cancels a running tool on dispose and waits for it", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const blocker = gate();
-    let toolAbort: AbortSignal | undefined;
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async (_args, raw) => {
-            toolAbort = (raw as ToolCallContext).signal;
-            log.push("tool:start");
-            await blocker.waited;
-            log.push(`tool:end:${toolAbort?.aborted}`);
-            return { text: "ok" };
-          }),
-        },
-      },
-      wiring,
-    );
-
-    const running = hooks.tool.compress.execute({}, { sessionID: "s1" });
-    await waitFor(() => log.includes("tool:start"));
-    const disposing = wiring.dispose();
-    await waitFor(() => toolAbort?.aborted === true);
+    await wiring.ensureSession("s1");
+    await wiring.handleEvent(sessionEvent("session.deleted", "s1"));
     assert.equal(
-      log.includes("dispose:ext:dispose"),
-      false,
-      "the tool's session is not disposed yet",
+      await wiring.runSession("s1", () => {
+        ran += 1;
+        return "no";
+      }),
+      undefined,
     );
 
+    await wiring.ensureSession("s2");
+    await wiring.dispose();
+    assert.equal(
+      await wiring.runSession("s2", () => {
+        ran += 1;
+        return "no";
+      }),
+      undefined,
+    );
+    assert.equal(ran, 0);
+  });
+
+  it("cancels and waits for running session work on dispose without aborting siblings early", async () => {
+    const { wiring, log } = buildRecordingWiring();
+    const blocker = gate();
+    let signal: AbortSignal | undefined;
+
+    const running = wiring.runSession("s1", async (permit) => {
+      signal = permit.signal;
+      log.push("work:start");
+      await blocker.waited;
+      log.push(`work:end:${permit.signal.aborted}`);
+      return "done";
+    });
+    await waitFor(() => log.includes("work:start"));
+
+    const disposing = wiring.dispose();
+    await waitFor(() => signal?.aborted === true);
+    assert.equal(log.includes("dispose:ext:dispose"), false);
+
     blocker.open();
-    assert.equal(await running, "ok");
+    assert.equal(await running, "done");
     assert.deepEqual(await disposing, { errors: [] });
     assert.deepEqual(log.slice(-3), [
-      "tool:end:true",
+      "work:end:true",
       "dispose:worker:s1:dispose:release-runtime",
       "dispose:ext:dispose",
     ]);
   });
 
-  it("waits for a running hook before deleting its session", async () => {
-    const { wiring, log } = buildRecordingWiring();
-    const blocker = gate();
-    const hooks = withSessionWork(
-      {
-        "command.execute.before": async (_input: { sessionID?: string }) => {
-          log.push("body:start");
-          await blocker.waited;
-          log.push("body:end");
-        },
-      },
-      wiring,
-    );
-
-    const running = hooks["command.execute.before"]({ sessionID: "s1" });
-    await waitFor(() => log.includes("body:start"));
-    const stopping = wiring.handleEvent(sessionEvent("session.deleted", "s1"));
-    let stopped = false;
-    void stopping.then(() => {
-      stopped = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(stopped, false, "the deletion must wait for the hook");
-
-    blocker.open();
-    await running;
-    await stopping;
-    assert.deepEqual(log.slice(2), [
-      "body:start",
-      "body:end",
-      "dispose:worker:s1:session.deleted:delete-session",
-    ]);
-  });
-
-  it("stops one session without cancelling another's work", async () => {
+  it("cancels and waits for running session work on session.deleted without cancelling siblings", async () => {
     const { wiring } = buildRecordingWiring();
     const blocker = gate();
     const signals = new Map<string, AbortSignal>();
-    const hooks = withSessionWork(
-      {
-        tool: {
-          compress: toolEntry(async (_args, raw) => {
-            const call = raw as ToolCallContext;
-            signals.set(call.sessionID, call.signal);
-            await blocker.waited;
-            return { text: call.sessionID };
-          }),
-        },
-      },
-      wiring,
-    );
 
-    const first = hooks.tool.compress.execute({}, { sessionID: "s1" });
-    const second = hooks.tool.compress.execute({}, { sessionID: "s2" });
+    const first = wiring.runSession("s1", async (permit) => {
+      signals.set("s1", permit.signal);
+      await blocker.waited;
+      return "s1";
+    });
+    const second = wiring.runSession("s2", async (permit) => {
+      signals.set("s2", permit.signal);
+      await blocker.waited;
+      return "s2";
+    });
     await waitFor(() => signals.size === 2);
+
     const stopping = wiring.handleEvent(sessionEvent("session.deleted", "s1"));
     await waitFor(() => signals.get("s1")?.aborted === true);
-    assert.equal(signals.get("s2")?.aborted, false, "a sibling keeps running");
+    assert.equal(signals.get("s2")?.aborted, false);
 
     blocker.open();
     await stopping;

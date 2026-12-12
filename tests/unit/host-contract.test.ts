@@ -6,6 +6,7 @@ import {
   _getBufferForTesting,
   _resetForTesting,
 } from "../../src/utils/logger.js";
+import { createFakeOpenCodeContext } from "../testkits/opencode-v2.js";
 import {
   mockApi,
   piScope,
@@ -47,13 +48,15 @@ async function observe(
   body: () => Promise<{
     capabilities: readonly string[];
     resident: readonly string[];
+    cleanup?: () => Promise<void>;
   }>,
 ): Promise<Observed> {
   _resetForTesting();
-  const { capabilities, resident } = await body();
+  const { capabilities, resident, cleanup } = await body();
   const entry = _getBufferForTesting().find(
     (e) => e.event === "selection_invalid",
   );
+  await cleanup?.();
   const reason =
     entry === undefined
       ? null
@@ -65,42 +68,31 @@ async function observe(
   return { capabilities, resident, reason };
 }
 
-const OPENCODE_CAPABILITY_KEYS = [
-  "tool.definition",
-  "tool",
-  "tool.execute.before",
-  "tool.execute.after",
-  "experimental.chat.messages.transform",
-  "experimental.text.complete",
-  "command.execute.before",
-] as const;
-
-const OPENCODE_RESIDENT_KEYS = [
-  "config",
-  "dispose",
-  "event",
-  "experimental.chat.system.transform",
-] as const;
-
-function observeOpenCode(
-  raw: Record<string, unknown>,
-  agentTable: Record<string, unknown>,
-): Promise<Observed> {
+function observeOpenCode(raw: Record<string, unknown>): Promise<Observed> {
   return observe(async () => {
-    const client = {
-      config: { get: async () => ({ data: { agent: agentTable } }) },
-    };
-    const plugin = (await buildPlugin({ client }, {}, raw)) as Record<
-      string,
-      any
-    >;
+    const capabilities: string[] = [];
+    const resident: string[] = [];
+    const fake = createFakeOpenCodeContext({
+      agents: { mola: { mode: "primary" } },
+      onAgentTransform: () => capabilities.push("agent:transform"),
+      onSkillTransform: () => capabilities.push("skill:transform"),
+      onToolTransform: () => capabilities.push("tool:transform"),
+      onCommandTransform: () => capabilities.push("command:transform"),
+      onHookRegister: (name) => {
+        if (name === "session:context") {
+          resident.push(name);
+        } else {
+          capabilities.push(name);
+        }
+      },
+    });
+    const plugin = await buildPlugin(fake.ctx, {}, raw);
+    if (fake.getRpcHandlers()) resident.push("rpc");
+    if (fake.isEventSubscribed()) resident.push("event");
     return {
-      capabilities: OPENCODE_CAPABILITY_KEYS.filter(
-        (key) => typeof plugin[key] === "function",
-      ),
-      resident: OPENCODE_RESIDENT_KEYS.filter(
-        (key) => typeof plugin[key] === "function",
-      ),
+      capabilities,
+      resident,
+      cleanup: () => plugin.cleanup(),
     };
   });
 }
@@ -125,18 +117,18 @@ function observePi(raw: Record<string, unknown>): Promise<Observed> {
 
 describe("host contract — disabled selection", () => {
   it("closes every profile-driven capability on both hosts", async () => {
-    const openCode = await observeOpenCode({}, {});
+    const openCode = await observeOpenCode({});
     const pi = await observePi({});
 
     assert.deepEqual(openCode.capabilities, []);
     assert.deepEqual(pi.capabilities, []);
-    assert.deepEqual(openCode.resident, [...OPENCODE_RESIDENT_KEYS]);
+    assert.deepEqual(openCode.resident, ["session:context", "rpc", "event"]);
     assert.ok(pi.resident.includes("zoo-notice"));
     assert.ok(pi.resident.includes("event-handlers"));
   });
 
   it("records no invalid reason on either host", async () => {
-    const openCode = await observeOpenCode({}, {});
+    const openCode = await observeOpenCode({});
     const pi = await observePi({});
 
     assert.equal(openCode.reason, null);
@@ -146,22 +138,18 @@ describe("host contract — disabled selection", () => {
 
 describe("host contract — invalid selection (orchestrator not enabled)", () => {
   it("closes every profile-driven capability on both hosts", async () => {
-    const openCode = await observeOpenCode(RAW, {
-      mola: { mode: "primary" },
-    });
+    const openCode = await observeOpenCode(RAW);
     const pi = await observePi(RAW);
 
     assert.deepEqual(openCode.capabilities, []);
     assert.deepEqual(pi.capabilities, []);
-    assert.deepEqual(openCode.resident, [...OPENCODE_RESIDENT_KEYS]);
+    assert.deepEqual(openCode.resident, ["session:context", "rpc", "event"]);
     assert.ok(pi.resident.includes("zoo-notice"));
     assert.ok(pi.resident.includes("event-handlers"));
   });
 
   it("records the same structured reason on both hosts", async () => {
-    const openCode = await observeOpenCode(RAW, {
-      mola: { mode: "primary" },
-    });
+    const openCode = await observeOpenCode(RAW);
     const pi = await observePi(RAW);
 
     const expected: Reason = {

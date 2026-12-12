@@ -1,9 +1,36 @@
-import { msg, textPart, toolPart } from "../messages.js";
+import type { OpenCodeMessage } from "../../../../../src/adapters/opencode/types.js";
+import {
+  assistantMsg,
+  toolCallPart,
+  toolMsg,
+  toolResultPart,
+  userMsg,
+} from "../messages.js";
 import type { Scenario } from "../types.js";
 
 const SID = "golden-g-persist-01";
 
 const LONG = "x".repeat(500);
+
+function persistView(): OpenCodeMessage[] {
+  return [
+    userMsg("hello", { id: "u0" }),
+    assistantMsg(
+      [
+        toolCallPart("c1", "bash", { cmd: "echo hello" }),
+        toolCallPart("c2", "bash", { cmd: "echo hello" }),
+      ],
+      { id: "a1", usage: { input: 100000, output: 200 } },
+    ),
+    toolMsg(
+      [toolResultPart("c1", "bash", LONG), toolResultPart("c2", "bash", LONG)],
+      { id: "tr1" },
+    ),
+    userMsg("again", { id: "u2" }),
+    assistantMsg([toolCallPart("c3", "bash", { cmd: "echo x" })], { id: "a2" }),
+    toolMsg([toolResultPart("c3", "bash", LONG)], { id: "tr2" }),
+  ];
+}
 
 export const G_PERSIST_01: Scenario = {
   id: "G-PERSIST-01",
@@ -17,21 +44,7 @@ export const G_PERSIST_01: Scenario = {
   rounds: [
     {
       label: "create-mark-and-block-persist",
-      messages: [
-        msg("user", "u0", [textPart("hello")], SID),
-        msg(
-          "assistant",
-          "a1",
-          [
-            toolPart("c1", LONG, { cmd: "echo hello" }),
-            toolPart("c2", LONG, { cmd: "echo hello" }),
-          ],
-          undefined,
-          { input: 100000, output: 200 },
-        ),
-        msg("user", "u2", [textPart("again")], SID),
-        msg("assistant", "a2", [toolPart("c3", LONG, { cmd: "echo x" })]),
-      ],
+      messages: persistView(),
       action: {
         kind: "create-block",
         plan: {
@@ -46,40 +59,12 @@ export const G_PERSIST_01: Scenario = {
     },
     {
       label: "restart-continues",
-      messages: [
-        msg("user", "u0", [textPart("hello")], SID),
-        msg(
-          "assistant",
-          "a1",
-          [
-            toolPart("c1", LONG, { cmd: "echo hello" }),
-            toolPart("c2", LONG, { cmd: "echo hello" }),
-          ],
-          undefined,
-          { input: 100000, output: 200 },
-        ),
-        msg("user", "u2", [textPart("again")], SID),
-        msg("assistant", "a2", [toolPart("c3", LONG, { cmd: "echo x" })]),
-      ],
+      messages: persistView(),
       action: { kind: "restart" },
     },
     {
       label: "second-turn-after-restart",
-      messages: [
-        msg("user", "u0", [textPart("hello")], SID),
-        msg(
-          "assistant",
-          "a1",
-          [
-            toolPart("c1", LONG, { cmd: "echo hello" }),
-            toolPart("c2", LONG, { cmd: "echo hello" }),
-          ],
-          undefined,
-          { input: 100000, output: 200 },
-        ),
-        msg("user", "u2", [textPart("again")], SID),
-        msg("assistant", "a2", [toolPart("c3", LONG, { cmd: "echo x" })]),
-      ],
+      messages: persistView(),
     },
   ],
 };

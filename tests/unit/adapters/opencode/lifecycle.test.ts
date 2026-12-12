@@ -43,8 +43,8 @@ function buildLifecycle(log: string[], failSessionDispose = false) {
   return createSessionLifecycle(kernel, createSessionResourceCatalog([]));
 }
 
-function sessionEvent(type: string, id?: string) {
-  return { type, properties: { info: id === undefined ? {} : { id } } };
+function sessionEvent(type: string, sessionID?: string) {
+  return { type, data: sessionID === undefined ? {} : { sessionID } };
 }
 
 describe("OpenCode lifecycle mapping", () => {
@@ -93,9 +93,9 @@ describe("OpenCode lifecycle mapping", () => {
   it("creates nothing when the event carries no usable session id", async () => {
     for (const event of [
       { type: "session.created" },
-      { type: "session.created", properties: {} },
+      { type: "session.created", data: {} },
       sessionEvent("session.created"),
-      { type: "session.created", properties: { info: { id: "" } } },
+      { type: "session.created", data: { sessionID: "" } },
     ]) {
       const log: string[] = [];
       const mapping = createOpenCodeLifecycleMapping(buildLifecycle(log));

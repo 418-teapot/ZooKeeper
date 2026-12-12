@@ -12,7 +12,8 @@ import { buildPiSubagentExtension } from "../../src/adapters/pi/publisher.js";
 import { buildPlugin } from "../../src/opencode.js";
 import { zookeeperPi } from "../../src/pi.js";
 import { _resetForTesting } from "../../src/utils/logger.js";
-import { POLY_RAW, POLY_RUNTIME, withHostConfig } from "../testkits/config.js";
+import { POLY_RAW, POLY_RUNTIME } from "../testkits/config.js";
+import { createFakeOpenCodeContext } from "../testkits/opencode-v2.js";
 import { mockApi, resetPiTestState } from "../testkits/pi-wiring.js";
 import {
   buildRuntimeStateFromToml,
@@ -107,15 +108,25 @@ describe("start protocol — every real entry", () => {
   });
 
   it("rethrows the OpenCode entry's own start error before any host write", async () => {
-    const input = { client: withHostConfig({}), directory: "/workspace" };
+    const fake = createFakeOpenCodeContext({
+      agents: { dolphin: { mode: "primary" } },
+    });
 
     await assert.rejects(
-      buildPlugin(input, POLY_RUNTIME, POLY_RAW, {
-        scanSkills(): string[] {
-          throw new Error("scan failed");
+      buildPlugin(
+        {
+          ...fake.ctx,
+          rpc: {
+            register: async () => {
+              throw new Error("rpc failed");
+            },
+          },
         },
-      }),
-      /scan failed/,
+        POLY_RUNTIME,
+        POLY_RAW,
+      ),
+      /rpc failed/,
     );
+    assert.equal(fake.isEventSubscribed(), false);
   });
 });

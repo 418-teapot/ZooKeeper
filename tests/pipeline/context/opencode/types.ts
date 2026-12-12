@@ -1,11 +1,11 @@
-import type { ContextMessageEntry } from "../../../../src/adapters/opencode/types.js";
+import type { OpenCodeMessage } from "../../../../src/adapters/opencode/types.js";
 import type {
   Scenario as SharedScenario,
   ScenarioRound as SharedScenarioRound,
 } from "../types.js";
 
-export type Scenario = SharedScenario<ContextMessageEntry>;
-export type ScenarioRound = SharedScenarioRound<ContextMessageEntry>;
+export type Scenario = SharedScenario<OpenCodeMessage>;
+export type ScenarioRound = SharedScenarioRound<OpenCodeMessage>;
 
 export type {
   CompressionPlan,

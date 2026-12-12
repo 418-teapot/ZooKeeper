@@ -14,7 +14,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -22,313 +22,637 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m7] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m27] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m28] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -338,9 +662,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m29] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -373,256 +709,508 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m2] [Block b1 · 6 条] 第一段\n用户请求执行命令，助手完成了操作。"
+          "text": "[m2] [Block b1 · 12 条] 第一段\n用户请求执行命令，助手完成了操作。"
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m7] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -632,9 +1220,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -650,10 +1250,10 @@
           "text": "[m26] 回答完毕"
         }
       ],
-      "toolResult": "上下文压缩：已压缩 6 条消息为压缩块 b1：第一段，约回收 12.0K tokens",
+      "toolResult": "上下文压缩：已压缩 12 条消息为压缩块 b1：第一段，约回收 12.0K tokens",
       "toolError": null,
       "notifications": [
-        "上下文压缩：已压缩 6 条消息为压缩块 b1：第一段，约回收 12.0K tokens"
+        "上下文压缩：已压缩 12 条消息为压缩块 b1：第一段，约回收 12.0K tokens"
       ]
     },
     {
@@ -669,7 +1269,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -677,313 +1277,637 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m7] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m27] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m28] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -993,9 +1917,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m29] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1011,10 +1947,10 @@
           "text": "[m31] 回答完毕"
         }
       ],
-      "toolResult": "上下文解压：已恢复压缩块 b1 的 6 条原始消息，约回胀 12.0K tokens，下一轮上下文生效——本轮请勿引用其原文。",
+      "toolResult": "上下文解压：已恢复压缩块 b1 的 12 条原始消息，约回胀 12.0K tokens，下一轮上下文生效——本轮请勿引用其原文。",
       "toolError": null,
       "notifications": [
-        "上下文解压：已恢复压缩块 b1 的 6 条原始消息，约回胀 12.0K tokens，下一轮上下文生效——本轮请勿引用其原文。"
+        "上下文解压：已恢复压缩块 b1 的 12 条原始消息，约回胀 12.0K tokens，下一轮上下文生效——本轮请勿引用其原文。"
       ]
     },
     {
@@ -1030,7 +1966,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -1038,37 +1974,85 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1078,9 +2062,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1090,220 +2086,436 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b2",
-          "text": "[m7] [Block b2 · 4 条] 第四段\n用户请求执行命令，助手完成了操作。"
+          "text": "[m7] [Block b2 · 8 条] 第四段\n用户请求执行命令，助手完成了操作。"
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1313,9 +2525,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1331,10 +2555,10 @@
           "text": "[m28] 回答完毕"
         }
       ],
-      "toolResult": "上下文压缩：已压缩 4 条消息为压缩块 b2：第四段，约回收 8.0K tokens",
+      "toolResult": "上下文压缩：已压缩 8 条消息为压缩块 b2：第四段，约回收 8.0K tokens",
       "toolError": null,
       "notifications": [
-        "上下文压缩：已压缩 4 条消息为压缩块 b2：第四段，约回收 8.0K tokens"
+        "上下文压缩：已压缩 8 条消息为压缩块 b2：第四段，约回收 8.0K tokens"
       ]
     },
     {
@@ -1350,7 +2574,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -1358,37 +2582,85 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1398,9 +2670,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1410,220 +2694,436 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b2",
-          "text": "[m7] [Block b2 · 4 条] 第四段\n用户请求执行命令，助手完成了操作。"
+          "text": "[m7] [Block b2 · 8 条] 第四段\n用户请求执行命令，助手完成了操作。"
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1633,9 +3133,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1668,7 +3180,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -1676,37 +3188,85 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1716,9 +3276,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1728,220 +3300,436 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b2",
-          "text": "[m7] [Block b2 · 4 条] 第四段\n用户请求执行命令，助手完成了操作。"
+          "text": "[m7] [Block b2 · 8 条] 第四段\n用户请求执行命令，助手完成了操作。"
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1951,9 +3739,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -1986,7 +3786,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -1994,37 +3794,85 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -2034,9 +3882,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -2046,220 +3906,436 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b2",
-          "text": "[m7] [Block b2 · 4 条] 第四段\n用户请求执行命令，助手完成了操作。"
+          "text": "[m7] [Block b2 · 8 条] 第四段\n用户请求执行命令，助手完成了操作。"
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -2269,9 +4345,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -2304,7 +4392,7 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
               "inputPruned": false
@@ -2312,313 +4400,637 @@
           ]
         },
         {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m2] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
+              "inputPruned": false
+            }
+          ]
+        },
+        {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m3] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m4] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m5] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m6] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m7] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m8] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m9] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m10] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m11] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m12] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m13] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m14] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m15] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m16] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m17] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m18] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m19] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m20] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m21] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m22] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m23] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m24] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m25] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m26] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m27] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
         },
         {
           "role": "assistant",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
           "toolParts": [
             {
               "tool": "bash",
               "output": "[m28] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
               "pruned": false,
-              "input": "{\"cmd\":\"x\"}",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -2628,9 +5040,21 @@
           "toolParts": [
             {
               "tool": "bash",
-              "output": "[m29] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "output": "",
               "pruned": false,
               "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
+              "output": "[m29] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+              "pruned": false,
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -2646,10 +5070,10 @@
           "text": "[m31] 回答完毕"
         }
       ],
-      "toolResult": "上下文解压：已恢复压缩块 b2 的 4 条原始消息，约回胀 8.0K tokens，下一轮上下文生效——本轮请勿引用其原文。",
+      "toolResult": "上下文解压：已恢复压缩块 b2 的 8 条原始消息，约回胀 8.0K tokens，下一轮上下文生效——本轮请勿引用其原文。",
       "toolError": null,
       "notifications": [
-        "上下文解压：已恢复压缩块 b2 的 4 条原始消息，约回胀 8.0K tokens，下一轮上下文生效——本轮请勿引用其原文。"
+        "上下文解压：已恢复压缩块 b2 的 8 条原始消息，约回胀 8.0K tokens，下一轮上下文生效——本轮请勿引用其原文。"
       ]
     }
   ]

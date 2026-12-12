@@ -1,5 +1,11 @@
-import type { ContextMessageEntry } from "../../../../../src/adapters/opencode/types.js";
-import { msg, textPart, toolPart } from "../messages.js";
+import type { OpenCodeMessage } from "../../../../../src/adapters/opencode/types.js";
+import {
+  assistantMsg,
+  toolCallPart,
+  toolMsg,
+  toolResultPart,
+  userMsg,
+} from "../messages.js";
 import type { Scenario } from "../types.js";
 
 const LONG = "x".repeat(500);
@@ -19,40 +25,44 @@ interface Turn {
   inputTokens?: number;
 }
 
-function turnMessages(sessionID: string, turn: Turn): ContextMessageEntry[] {
+function turnMessages(turn: Turn): OpenCodeMessage[] {
   const firstId = turn.calls[0]?.id ?? "none";
-  return [
-    msg("user", `u-${firstId}`, [textPart(turn.userText)], sessionID),
-    msg(
-      "assistant",
-      `a-${firstId}`,
-      turn.calls.map((call) =>
-        toolPart(
-          call.id,
-          call.output ?? (call.error ? "error output" : LONG),
-          call.args,
-          "bash",
-          call.error ? "error" : undefined,
-        ),
-      ),
-      undefined,
-      turn.inputTokens !== undefined
-        ? { input: turn.inputTokens, output: 200 }
-        : undefined,
+  const messages: OpenCodeMessage[] = [
+    userMsg(turn.userText, { id: `u-${firstId}` }),
+    assistantMsg(
+      turn.calls.map((call) => toolCallPart(call.id, "bash", call.args)),
+      {
+        id: `a-${firstId}`,
+        ...(turn.inputTokens !== undefined
+          ? { usage: { input: turn.inputTokens, output: 200 } }
+          : {}),
+      },
     ),
   ];
+  for (const call of turn.calls) {
+    messages.push(
+      toolMsg(
+        [
+          toolResultPart(
+            call.id,
+            "bash",
+            call.output ?? (call.error ? "error output" : LONG),
+            call.error === true,
+          ),
+        ],
+        { id: `tr-${call.id}` },
+      ),
+    );
+  }
+  return messages;
 }
 
-function longView(sessionID: string, turns: Turn[]): ContextMessageEntry[] {
-  const fillers: Turn[] = Array.from({ length: 20 }, (_, index) => ({
+function longView(turns: Turn[]): OpenCodeMessage[] {
+  const fillers: Turn[] = Array.from({ length: 7 }, (_, index) => ({
     userText: `filler ${index}`,
     calls: [{ id: `f${index}`, args: { cmd: "echo filler" }, output: SHORT }],
   }));
-  const messages = [msg("user", "u0", [textPart("开场问题")], sessionID)];
-  for (const turn of [...fillers, ...turns]) {
-    messages.push(...turnMessages(sessionID, turn));
-  }
-  return messages;
+  return [...fillers, ...turns].flatMap(turnMessages);
 }
 
 function duplicateTurn(inputTokens: number, output: string): Turn {
@@ -82,25 +92,25 @@ export const G_MS_01: Scenario = {
   rounds: [
     {
       label: "gate-closed-below-threshold",
-      messages: longView("golden-g-ms-01", [duplicateTurn(99000, LONG)]),
+      messages: longView([duplicateTurn(99000, LONG)]),
       action: { kind: "set-model-limit", context: 200000 },
     },
     {
       label: "protected-window-skips",
-      messages: longView("golden-g-ms-01", [duplicateTurn(100000, LONG)]),
+      messages: longView([duplicateTurn(100000, LONG)]),
       config: { ...DEDUP_CONFIG, activeMessages: 2 },
     },
     {
       label: "gate-open-marks-created-not-applied",
-      messages: longView("golden-g-ms-01", [duplicateTurn(100000, LONG)]),
+      messages: longView([duplicateTurn(100000, LONG)]),
     },
     {
       label: "applies-next-turn",
-      messages: longView("golden-g-ms-01", [duplicateTurn(100000, LONG)]),
+      messages: longView([duplicateTurn(100000, LONG)]),
     },
     {
       label: "zero-benefit-short-output",
-      messages: longView("golden-g-ms-01", [
+      messages: longView([
         duplicateTurn(100000, LONG),
         {
           userText: "again",
@@ -113,7 +123,7 @@ export const G_MS_01: Scenario = {
     },
     {
       label: "idempotent-rerun-no-new-marks",
-      messages: longView("golden-g-ms-01", [duplicateTurn(100000, LONG)]),
+      messages: longView([duplicateTurn(100000, LONG)]),
     },
   ],
 };
@@ -134,7 +144,7 @@ export const G_MS_02: Scenario = {
   rounds: [
     {
       label: "marks-error-input-pending-released",
-      messages: longView("golden-g-ms-02", [
+      messages: longView([
         {
           userText: "do it",
           calls: [{ id: "ce1", args: { cmd: LONG }, error: true }],
@@ -145,7 +155,7 @@ export const G_MS_02: Scenario = {
     },
     {
       label: "applies-next-turn",
-      messages: longView("golden-g-ms-02", [
+      messages: longView([
         {
           userText: "do it",
           calls: [{ id: "ce1", args: { cmd: LONG }, error: true }],
@@ -155,7 +165,7 @@ export const G_MS_02: Scenario = {
     },
     {
       label: "completed-parts-ignored",
-      messages: longView("golden-g-ms-02", [
+      messages: longView([
         {
           userText: "do it",
           calls: [{ id: "ce1", args: { cmd: LONG }, error: true }],
@@ -170,7 +180,7 @@ export const G_MS_02: Scenario = {
     },
     {
       label: "zero-benefit-short-input",
-      messages: longView("golden-g-ms-02", [
+      messages: longView([
         {
           userText: "do it",
           calls: [{ id: "ce1", args: { cmd: LONG }, error: true }],
@@ -185,7 +195,7 @@ export const G_MS_02: Scenario = {
     },
     {
       label: "protected-tool-skipped",
-      messages: longView("golden-g-ms-02", [
+      messages: longView([
         {
           userText: "do it",
           calls: [{ id: "ce1", args: { cmd: LONG }, error: true }],
@@ -209,19 +219,15 @@ export const G_MS_02: Scenario = {
   ],
 };
 
-function growthView(sessionID: string, turns: number): ContextMessageEntry[] {
-  const messages: ContextMessageEntry[] = [];
-  for (let index = 0; index < turns; index++) {
+function growthView(turns: number): OpenCodeMessage[] {
+  return Array.from({ length: turns }, (_, index) => {
     const id = `c${index * 2 + 1}`;
-    messages.push(
-      ...turnMessages(sessionID, {
-        userText: `call ${id}`,
-        calls: [{ id, args: { cmd: `echo ${id}` } }],
-        inputTokens: 100000,
-      }),
-    );
-  }
-  return messages;
+    return turnMessages({
+      userText: `call ${id}`,
+      calls: [{ id, args: { cmd: `echo ${id}` } }],
+      inputTokens: 100000,
+    });
+  }).flat();
 }
 
 export const G_MS_04: Scenario = {
@@ -238,7 +244,7 @@ export const G_MS_04: Scenario = {
   rounds: [
     {
       label: "accumulate-below-threshold",
-      messages: growthView("golden-g-ms-04", 1),
+      messages: growthView(1),
       action: {
         kind: "add-mark",
         callID: "c1",
@@ -249,7 +255,7 @@ export const G_MS_04: Scenario = {
     },
     {
       label: "accumulate-more",
-      messages: growthView("golden-g-ms-04", 2),
+      messages: growthView(2),
       action: {
         kind: "add-mark",
         callID: "c3",
@@ -260,7 +266,7 @@ export const G_MS_04: Scenario = {
     },
     {
       label: "reach-threshold-release",
-      messages: growthView("golden-g-ms-04", 3),
+      messages: growthView(3),
       action: {
         kind: "add-mark",
         callID: "c5",
@@ -271,7 +277,7 @@ export const G_MS_04: Scenario = {
     },
     {
       label: "seed-pending-below-threshold",
-      messages: growthView("golden-g-ms-04", 4),
+      messages: growthView(4),
       action: {
         kind: "add-mark",
         callID: "c7",
@@ -282,12 +288,12 @@ export const G_MS_04: Scenario = {
     },
     {
       label: "forced-flush-view-change",
-      messages: growthView("golden-g-ms-04", 5),
+      messages: growthView(5),
       action: { kind: "set-pending-view-change" },
     },
     {
       label: "no-pending-no-notification",
-      messages: growthView("golden-g-ms-04", 6),
+      messages: growthView(6),
     },
   ],
 };

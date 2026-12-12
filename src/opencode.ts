@@ -1,6 +1,8 @@
+import { Plugin } from "@opencode/plugin";
 import { openCodeProcessState } from "./adapters/opencode/process.js";
 import {
   createOpenCodeRuntime,
+  type OpenCodePluginContext,
   type OpenCodeStartOverrides,
   type OpenCodeStartPublication,
 } from "./adapters/opencode/publisher.js";
@@ -10,11 +12,11 @@ import { MAIN_ORIGIN, startRuntime } from "./core/runtime.js";
 import { loadRuntimeFile } from "./core/runtime-file.js";
 import { ensureLogger } from "./utils/logger.js";
 
-/** Starts the OpenCode runtime and returns its start publication. */
+/** Starts the OpenCode V2 runtime and returns its start publication. */
 export async function buildPlugin(
-  input: any,
-  runtimeConfig: any,
-  rawConfig?: any,
+  ctx: OpenCodePluginContext,
+  runtimeConfig: unknown,
+  rawConfig?: unknown,
   overrides?: OpenCodeStartOverrides,
 ): Promise<OpenCodeStartPublication> {
   initPluginLogger(runtimeConfig, "opencode");
@@ -27,19 +29,25 @@ export async function buildPlugin(
       createOpenCodeRuntime({
         scope: startScope,
         process,
-        pluginInput: input,
+        pluginInput: ctx,
         ...(overrides === undefined ? {} : { overrides }),
       }),
   });
   return handle.publication;
 }
 
-/** OpenCode server entry: builds the plugin from `~/.zoo/runtime.json`. */
-export async function zookeeper(input: any) {
+/** OpenCode V2 server entry: builds the plugin from `~/.zoo/runtime.json`. */
+export async function setupOpenCodePlugin(
+  ctx: Plugin.Context,
+): Promise<() => Promise<void>> {
   ensureLogger("opencode");
   const state = loadRuntimeFile();
-  return buildPlugin(input, state?.runtime ?? {}, state ?? {});
+  const publication = await buildPlugin(ctx, state?.runtime ?? {}, state ?? {});
+  return publication.cleanup;
 }
 
-/** OpenCode plugin module: the id and the server hook the host loads. */
-export default { id: "zookeeper", server: zookeeper };
+/** OpenCode 2 plugin definition loaded by the host runtime. */
+export default Plugin.define({
+  id: "zookeeper",
+  setup: setupOpenCodePlugin,
+});

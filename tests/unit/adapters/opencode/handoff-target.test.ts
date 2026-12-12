@@ -3,8 +3,13 @@ import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
   createOpenCodeHandoffTarget,
-  type PlanClient,
+  type OpenCodeHandoffSession,
 } from "../../../../src/adapters/opencode/handoff-target.js";
+import type {
+  ZooRpcEmitter,
+  ZooRpcSelectSessionEvent,
+  ZooRpcToastEvent,
+} from "../../../../src/adapters/opencode/rpc.js";
 import { executeHandoff } from "../../../../src/core/handoff.js";
 import { _resetForTesting, initLogger } from "../../../../src/utils/logger.js";
 import { cleanupPlan, createPlanFile } from "../../../testkits/plans.js";
@@ -31,54 +36,74 @@ afterEach(() => {
 
 const EXECUTOR = "alpha";
 
-function makeClient(overrides?: Partial<PlanClient>): {
-  client: PlanClient;
-  createCalls: any[];
-  promptAsyncCalls: any[];
-  promptCalls: any[];
+interface CreateCall {
+  title?: string;
+  agent?: string;
+  location?: { directory: string };
+}
+
+interface PromptCall {
+  sessionID: string;
+  text: string;
+  delivery?: string;
+}
+
+function makeSession(overrides?: Partial<OpenCodeHandoffSession>): {
+  session: OpenCodeHandoffSession;
+  createCalls: CreateCall[];
+  promptCalls: PromptCall[];
 } {
-  const createCalls: any[] = [];
-  const promptAsyncCalls: any[] = [];
-  const promptCalls: any[] = [];
-  const client: PlanClient = {
-    session: {
-      create: (input: any) => {
-        createCalls.push(input);
-        return Promise.resolve({
-          data: { id: "new-session-456" },
-          error: undefined,
-        });
-      },
-      promptAsync: (input: any) => {
-        promptAsyncCalls.push(input);
-        return Promise.resolve(undefined);
-      },
-      prompt: (input: any) => {
-        promptCalls.push(input);
-        return Promise.resolve(undefined);
-      },
-      ...overrides?.session,
+  const createCalls: CreateCall[] = [];
+  const promptCalls: PromptCall[] = [];
+  const session: OpenCodeHandoffSession = {
+    create: async (input) => {
+      createCalls.push(input);
+      return { id: "new-session-456" };
     },
-    tui: {
-      publish: () => Promise.resolve(undefined),
-      ...overrides?.tui,
-    },
-    route: {
-      navigate: () => {},
-      ...overrides?.route,
+    prompt: async (input) => {
+      promptCalls.push(input);
+      return undefined;
     },
     ...overrides,
   };
-  return { client, createCalls, promptAsyncCalls, promptCalls };
+  return { session, createCalls, promptCalls };
 }
 
-describe("OpenCode handoff target — session creation", () => {
-  it("creates the session with the handoff executor and the plan-slug title", async () => {
+function makeEmitter(onToast?: () => Promise<void>): {
+  emitter: ZooRpcEmitter;
+  selected: ZooRpcSelectSessionEvent[];
+  toasts: ZooRpcToastEvent[];
+  order: string[];
+} {
+  const selected: ZooRpcSelectSessionEvent[] = [];
+  const toasts: ZooRpcToastEvent[] = [];
+  const order: string[] = [];
+  return {
+    selected,
+    toasts,
+    order,
+    emitter: {
+      async emitStateChanged() {},
+      async emitToast(data) {
+        order.push("toast");
+        if (onToast) await onToast();
+        toasts.push(data);
+      },
+      async emitSelectSession(data) {
+        order.push("selectSession");
+        selected.push(data);
+      },
+    },
+  };
+}
+
+describe("OpenCode V2 handoff target — session creation", () => {
+  it("creates the session with title, agent, and location.directory", async () => {
     const sessionID = `test-create-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
-    const { client, createCalls } = makeClient();
+    const { session, createCalls } = makeSession();
 
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
+    const handoffTarget = createOpenCodeHandoffTarget(session, baseDir);
     await executeHandoff({
       handoffTarget,
       agent: EXECUTOR,
@@ -86,59 +111,83 @@ describe("OpenCode handoff target — session creation", () => {
       directory: baseDir,
     });
 
-    assert.equal(createCalls.length, 1);
-    assert.equal(createCalls[0].body.agent, EXECUTOR);
-    assert.equal(createCalls[0].body.title, "Execute: test-plan");
-    assert.equal(createCalls[0].query.directory, baseDir);
+    assert.deepEqual(createCalls, [
+      {
+        title: "Execute: test-plan",
+        agent: EXECUTOR,
+        location: { directory: baseDir },
+      },
+    ]);
 
     cleanupPlan(planPath);
   });
 
-  it("throws fail-closed when the client lacks session.create", async () => {
-    const sessionID = `test-no-create-${Date.now()}`;
+  it("supports { data: { id } } responses and rejects on missing API or error", async () => {
+    const sessionID = `test-wrapped-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
-    const client: PlanClient = {};
+    const { session } = makeSession({
+      create: async () => ({ data: { id: "wrapped-789" } }),
+    });
+    const { emitter, selected } = makeEmitter();
 
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
+    await executeHandoff({
+      handoffTarget: createOpenCodeHandoffTarget(session, baseDir, emitter),
+      agent: EXECUTOR,
+      sessionID,
+      directory: baseDir,
+    });
+    assert.deepEqual(selected, [{ sessionID: "wrapped-789" }]);
+    cleanupPlan(planPath);
+
+    const { planPath: plan2, baseDir: base2 } = createPlanFile("planning-done");
     await assert.rejects(
       () =>
         executeHandoff({
-          handoffTarget,
+          handoffTarget: createOpenCodeHandoffTarget({}, base2),
           agent: EXECUTOR,
           sessionID,
-          directory: baseDir,
+          directory: base2,
         }),
       /Session creation API is not available/,
     );
-    assert.ok(
-      readFileSync(planPath, "utf-8").includes("status: planning-done"),
-    );
+    assert.ok(readFileSync(plan2, "utf-8").includes("status: planning-done"));
+    cleanupPlan(plan2);
 
-    cleanupPlan(planPath);
+    const { planPath: plan3, baseDir: base3 } = createPlanFile("planning-done");
+    await assert.rejects(
+      () =>
+        executeHandoff({
+          handoffTarget: createOpenCodeHandoffTarget(
+            { create: async () => ({ error: "quota exceeded" }) },
+            base3,
+          ),
+          agent: EXECUTOR,
+          sessionID,
+          directory: base3,
+        }),
+      /Failed to create execution session: quota exceeded/,
+    );
+    cleanupPlan(plan3);
   });
 });
 
-describe("OpenCode handoff target — delivery ordering and atomicity", () => {
-  it("promptAsync runs BEFORE the plan is marked executing", async () => {
+describe("OpenCode V2 handoff target — delivery ordering and atomicity", () => {
+  it("delivers plan prompt via V2 session.prompt BEFORE marking plan executing", async () => {
     const sessionID = `test-order-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
 
     let statusAtPrompt: string | undefined;
-    const { client } = makeClient({
-      session: {
-        create: () =>
-          Promise.resolve({ data: { id: "sess-789" }, error: undefined }),
-        promptAsync: () => {
-          const content = readFileSync(planPath, "utf-8");
-          statusAtPrompt = /status:\s*(\S+)/.exec(content)?.[1];
-          return Promise.resolve(undefined);
-        },
+    const { session, promptCalls } = makeSession({
+      prompt: async (input) => {
+        promptCalls.push(input);
+        const content = readFileSync(planPath, "utf-8");
+        statusAtPrompt = /status:\s*(\S+)/.exec(content)?.[1];
+        return undefined;
       },
     });
 
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
     await executeHandoff({
-      handoffTarget,
+      handoffTarget: createOpenCodeHandoffTarget(session, baseDir),
       agent: EXECUTOR,
       sessionID,
       directory: baseDir,
@@ -146,51 +195,28 @@ describe("OpenCode handoff target — delivery ordering and atomicity", () => {
 
     assert.equal(statusAtPrompt, "planning-done");
     assert.ok(readFileSync(planPath, "utf-8").includes("status: executing"));
+    assert.equal(promptCalls.length, 1);
+    assert.equal(promptCalls[0].sessionID, "new-session-456");
+    assert.equal(promptCalls[0].delivery, "queue");
+    assert.ok(promptCalls[0].text.includes(planPath));
 
     cleanupPlan(planPath);
   });
 
-  it("promptAsync delivers the plan reference as the handoff executor", async () => {
-    const sessionID = `test-deliver-${Date.now()}`;
-    const { planPath, baseDir } = createPlanFile("planning-done");
-    const { client, promptAsyncCalls } = makeClient();
-
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
-    await executeHandoff({
-      handoffTarget,
-      agent: EXECUTOR,
-      sessionID,
-      directory: baseDir,
-    });
-
-    assert.equal(promptAsyncCalls.length, 1);
-    assert.equal(promptAsyncCalls[0].path.id, "new-session-456");
-    assert.equal(promptAsyncCalls[0].body.agent, EXECUTOR);
-    assert.ok(promptAsyncCalls[0].body.parts[0].text.includes(planPath));
-
-    cleanupPlan(planPath);
-  });
-
-  it("delivery failure → plan file untouched and handoff re-runnable", async () => {
+  it("leaves plan untouched on prompt failure and allows retry", async () => {
     const sessionID = `test-fail-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
     const before = readFileSync(planPath, "utf-8");
 
-    const failing = makeClient({
-      session: {
-        create: () =>
-          Promise.resolve({ data: { id: "sess-123" }, error: undefined }),
-        promptAsync: () => Promise.reject(new Error("delivery network error")),
+    const failing = makeSession({
+      prompt: async () => {
+        throw new Error("delivery network error");
       },
     });
-    const failingHandoffTarget = createOpenCodeHandoffTarget(
-      failing.client,
-      baseDir,
-    );
     await assert.rejects(
       () =>
         executeHandoff({
-          handoffTarget: failingHandoffTarget,
+          handoffTarget: createOpenCodeHandoffTarget(failing.session, baseDir),
           agent: EXECUTOR,
           sessionID,
           directory: baseDir,
@@ -199,10 +225,9 @@ describe("OpenCode handoff target — delivery ordering and atomicity", () => {
     );
     assert.equal(readFileSync(planPath, "utf-8"), before);
 
-    const ok = makeClient();
-    const okHandoffTarget = createOpenCodeHandoffTarget(ok.client, baseDir);
+    const ok = makeSession();
     await executeHandoff({
-      handoffTarget: okHandoffTarget,
+      handoffTarget: createOpenCodeHandoffTarget(ok.session, baseDir),
       agent: EXECUTOR,
       sessionID,
       directory: baseDir,
@@ -212,80 +237,102 @@ describe("OpenCode handoff target — delivery ordering and atomicity", () => {
     cleanupPlan(planPath);
   });
 
-  it("posts the silent confirmation naming the handoff executor", async () => {
-    const sessionID = `test-confirm-${Date.now()}`;
+  it("rejects when session.prompt is unavailable", async () => {
+    const sessionID = `test-no-prompt-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
-    const { client, promptCalls } = makeClient();
+    const { session } = makeSession({ prompt: undefined });
 
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
-    await executeHandoff({
-      handoffTarget,
-      agent: EXECUTOR,
-      sessionID,
-      directory: baseDir,
-    });
-
-    assert.equal(promptCalls.length, 1);
-    assert.equal(promptCalls[0].path.id, "new-session-456");
-    assert.equal(promptCalls[0].body.noReply, true);
-    assert.equal(promptCalls[0].body.parts[0].ignored, true);
-    assert.equal(
-      promptCalls[0].body.parts[0].text,
-      "Plan handed off to alpha.",
+    await assert.rejects(
+      () =>
+        executeHandoff({
+          handoffTarget: createOpenCodeHandoffTarget(session, baseDir),
+          agent: EXECUTOR,
+          sessionID,
+          directory: baseDir,
+        }),
+      /session\.prompt is not available/,
+    );
+    assert.ok(
+      readFileSync(planPath, "utf-8").includes("status: planning-done"),
     );
 
     cleanupPlan(planPath);
   });
 
-  it("the confirmation follows the executor of each handoff", async () => {
-    const sessionID = `test-confirm-dynamic-${Date.now()}`;
+  it("emits info toast confirmation after selectSession without calling session.synthetic, and absorbs toast failure", async () => {
+    const sessionID = `test-confirm-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
-    const { client, promptCalls } = makeClient();
+    let syntheticCalled = false;
+    const { session } = makeSession();
+    (session as Record<string, unknown>).synthetic = async () => {
+      syntheticCalled = true;
+    };
+    const { emitter, selected, toasts, order } = makeEmitter();
 
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
     await executeHandoff({
-      handoffTarget,
+      handoffTarget: createOpenCodeHandoffTarget(session, baseDir, emitter),
       agent: "beta",
       sessionID,
       directory: baseDir,
     });
 
-    assert.equal(promptCalls[0].body.parts[0].text, "Plan handed off to beta.");
-
+    assert.equal(syntheticCalled, false);
+    assert.deepEqual(order, ["selectSession", "toast"]);
+    assert.deepEqual(selected, [{ sessionID: "new-session-456" }]);
+    assert.deepEqual(toasts, [
+      {
+        message: "Plan handed off to beta.",
+        variant: "info",
+        sessionID: "new-session-456",
+      },
+    ]);
     cleanupPlan(planPath);
+
+    const { planPath: plan2, baseDir: base2 } = createPlanFile("planning-done");
+    const { emitter: failToastEmitter } = makeEmitter(async () => {
+      throw new Error("toast failed");
+    });
+    await assert.doesNotReject(
+      executeHandoff({
+        handoffTarget: createOpenCodeHandoffTarget(
+          session,
+          base2,
+          failToastEmitter,
+        ),
+        agent: EXECUTOR,
+        sessionID,
+        directory: base2,
+      }),
+    );
+    cleanupPlan(plan2);
   });
 });
 
-describe("OpenCode handoff target — TUI focus", () => {
-  it("navigates home then publishes tui.session.select for the new session", async () => {
+describe("OpenCode V2 handoff target — TUI focus", () => {
+  it("emits selectSession via rpcEmitter and no-ops when emitter is absent", async () => {
     const sessionID = `test-focus-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
+    const { session } = makeSession();
+    const { emitter, selected } = makeEmitter();
 
-    const navigations: string[] = [];
-    const publishes: any[] = [];
-    const { client } = makeClient({
-      route: { navigate: (name: string) => navigations.push(name) },
-      tui: {
-        publish: (input: any) => {
-          publishes.push(input);
-          return Promise.resolve(undefined);
-        },
-      },
-    });
-
-    const handoffTarget = createOpenCodeHandoffTarget(client, baseDir);
     await executeHandoff({
-      handoffTarget,
+      handoffTarget: createOpenCodeHandoffTarget(session, baseDir, emitter),
       agent: EXECUTOR,
       sessionID,
       directory: baseDir,
     });
-
-    assert.deepEqual(navigations, ["home"]);
-    assert.equal(publishes.length, 1);
-    assert.equal(publishes[0].body.type, "tui.session.select");
-    assert.equal(publishes[0].body.properties.sessionID, "new-session-456");
-
+    assert.deepEqual(selected, [{ sessionID: "new-session-456" }]);
     cleanupPlan(planPath);
+
+    const { planPath: plan2, baseDir: base2 } = createPlanFile("planning-done");
+    await assert.doesNotReject(
+      executeHandoff({
+        handoffTarget: createOpenCodeHandoffTarget(session, base2),
+        agent: EXECUTOR,
+        sessionID,
+        directory: base2,
+      }),
+    );
+    cleanupPlan(plan2);
   });
 });

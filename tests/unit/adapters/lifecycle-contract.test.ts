@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { createOpenCodeLifecycleMapping } from "../../../src/adapters/opencode/lifecycle.js";
 import { createOpenCodeLifecycleWiring } from "../../../src/adapters/opencode/lifecycle-wiring.js";
+import { createZooRpcEmitter } from "../../../src/adapters/opencode/rpc.js";
 import { createOpenCodeHostServices } from "../../../src/adapters/opencode/services.js";
 import { createPiLifecycleMapping } from "../../../src/adapters/pi/lifecycle.js";
 import { createPiLifecycleWiring } from "../../../src/adapters/pi/lifecycle-wiring.js";
@@ -93,11 +94,11 @@ function piContext(sessionID: string) {
 }
 
 function openCodeCreated(sessionID: string) {
-  return { type: "session.created", properties: { info: { id: sessionID } } };
+  return { type: "session.created", data: { sessionID } };
 }
 
 function openCodeDeleted(sessionID: string) {
-  return { type: "session.deleted", properties: { info: { id: sessionID } } };
+  return { type: "session.deleted", data: { sessionID } };
 }
 
 describe("host lifecycle mapping contract", () => {
@@ -153,7 +154,7 @@ describe("host lifecycle mapping contract", () => {
     const openCode = createOpenCodeLifecycleMapping(operations(openCodeLog));
     const openCodeOutcome = await openCode.handleEvent({
       type: "session.created",
-      properties: {},
+      data: {},
     });
 
     assert.deepEqual(
@@ -387,11 +388,13 @@ function buildPiWiring() {
 function buildOpenCodeWiring() {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope({}, {}),
-    client: {},
+    session: undefined,
+    storage: { get: async () => undefined, set: async () => {} },
     directory: "",
     process: piProcess,
     contextRuntime: runtime,
     sessionCatalog,
+    rpcEmitter: createZooRpcEmitter({ emit: async () => {} }),
   });
   return createOpenCodeLifecycleWiring({
     extensionServices: declarations.extension,

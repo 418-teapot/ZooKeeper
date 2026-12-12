@@ -1,13 +1,6 @@
-import { createV1Adapter } from "../../../../src/adapters/opencode/adapter.js";
+import { createOpenCodeAdapter } from "../../../../src/adapters/opencode/adapter.js";
 import { history } from "../../../../src/adapters/opencode/history.js";
-import {
-  createV1HistoryFetcher,
-  createV1ToolHost,
-} from "../../../../src/adapters/opencode/tool-host.js";
-import type {
-  ContextMessageEntry,
-  SessionClient,
-} from "../../../../src/adapters/opencode/types.js";
+import type { OpenCodeMessage } from "../../../../src/adapters/opencode/types.js";
 import type { ContextPruningConfig } from "../../../../src/core/config-types.js";
 import { contextPruningTransformHandler } from "../../../../src/core/context/pipeline.js";
 import { computeSpanHash } from "../../../../src/core/context/spanhash.js";
@@ -16,6 +9,8 @@ import {
   type Block,
   type SessionState,
 } from "../../../../src/core/context/state.js";
+import type { HistoryFetcher } from "../../../../src/core/ports/history.js";
+import type { ToolHost } from "../../../../src/core/ports/tool-host.js";
 import { createCompressTool } from "../../../../src/tools/compress.js";
 import { createDecompressTool } from "../../../../src/tools/decompress.js";
 import { callFor, permitFor } from "../../../testkits/context-runtime.js";
@@ -27,41 +22,62 @@ import type {
 } from "../types.js";
 import { captureView } from "./capture.js";
 
-function makeClient(
-  messages: ContextMessageEntry[],
-  notifications: string[],
-): SessionClient {
-  return {
-    session: {
-      messages: async () => ({ data: messages }),
-      get: async (_input: { path: { id: string } }) => ({
-        agent: "dolphin",
-      }),
-      prompt: async (input: {
-        path: { id: string };
-        body: {
-          parts?: Array<{ type: string; text?: string }>;
-        };
-      }) => {
-        const text = input.body.parts?.[0]?.text ?? "";
-        notifications.push(text);
-      },
-    },
-  } as unknown as SessionClient;
-}
-
 function ordinalOfMessageId(
-  messages: ContextMessageEntry[],
+  messages: OpenCodeMessage[],
   messageId: string,
 ): number {
   for (let i = 0; i < messages.length; i++) {
-    if (messages[i].info.id === messageId) return i;
+    if (messages[i]?.id === messageId) return i;
   }
   return -1;
 }
 
+function locateTarget(
+  messages: OpenCodeMessage[],
+  callID: string,
+): { ordinal: number; regionIndex: number } | null {
+  for (let ordinal = 0; ordinal < messages.length; ordinal++) {
+    const message = messages[ordinal];
+    if (!message) continue;
+    if (message.role === "tool") {
+      for (
+        let regionIndex = 0;
+        regionIndex < message.content.length;
+        regionIndex++
+      ) {
+        const part = message.content[regionIndex];
+        if (part?.type === "tool-result" && part.id === callID) {
+          return { ordinal, regionIndex };
+        }
+      }
+      continue;
+    }
+    if (message.role === "assistant") {
+      let regionIndex = 0;
+      for (const part of message.content) {
+        if (part.type === "tool-result" && part.id === callID) {
+          return { ordinal, regionIndex };
+        }
+        regionIndex += 1;
+      }
+    }
+  }
+  for (let ordinal = 0; ordinal < messages.length; ordinal++) {
+    const message = messages[ordinal];
+    if (message?.role !== "assistant") continue;
+    let regionIndex = 0;
+    for (const part of message.content) {
+      if (part.type === "tool-call" && part.id === callID) {
+        return { ordinal, regionIndex };
+      }
+      regionIndex += 1;
+    }
+  }
+  return null;
+}
+
 function resolveMarkTarget(
-  messages: ContextMessageEntry[],
+  messages: OpenCodeMessage[],
   callID: string,
 ): { ordinal: number; regionIndex: number; text: string } | null {
   const target = locateTarget(messages, callID);
@@ -74,34 +90,9 @@ function resolveMarkTarget(
   return { ...target, text };
 }
 
-function locateTarget(
-  messages: ContextMessageEntry[],
-  callID: string,
-): { ordinal: number; regionIndex: number } | null {
-  for (let ordinal = 0; ordinal < messages.length; ordinal++) {
-    const parts = messages[ordinal].parts ?? [];
-    let regionIndex = 0;
-    for (const part of parts) {
-      const p = part as unknown as Record<string, unknown>;
-      if (p.type === "tool" && p.state) {
-        const isMatch =
-          (p.callID as string | undefined) === callID ||
-          (p.callId as string | undefined) === callID;
-        if (isMatch) {
-          return { ordinal, regionIndex: regionIndex + 1 };
-        }
-        regionIndex += 2;
-      } else if (typeof p.text === "string") {
-        regionIndex += 1;
-      }
-    }
-  }
-  return null;
-}
-
 function landPlan(
   state: SessionState,
-  messages: ContextMessageEntry[],
+  messages: OpenCodeMessage[],
   plan: CompressionPlan,
 ): void {
   const startOrdinal = ordinalOfMessageId(messages, plan.messageIds[0] ?? "");
@@ -138,13 +129,17 @@ async function runTool(
   action: ToolRoundAction,
   sessionID: string,
   config: ContextPruningConfig,
-  messages: ContextMessageEntry[],
+  messages: OpenCodeMessage[],
   notifications: string[],
 ): Promise<{ result: string | null; error: string | null }> {
-  const client = makeClient(messages, notifications);
   const call = callFor(sessionID, { permit: permitFor(sessionID) });
-  const toolHost = createV1ToolHost(client, () => undefined);
-  const fetchHistory = createV1HistoryFetcher(client);
+  const toolHost: ToolHost = {
+    async notify(_sid, text) {
+      notifications.push(text);
+    },
+    toast() {},
+  };
+  const fetchHistory: HistoryFetcher = async () => history(messages);
   switch (action.kind) {
     case "compress-tool": {
       const tool = createCompressTool(
@@ -189,10 +184,10 @@ async function runTool(
   }
 }
 
-export function createV1PipelineHost(
+export function createOpenCodePipelineHost(
   sandbox: PipelineSandbox,
-): PipelineHost<ContextMessageEntry> {
-  const adapter = createV1Adapter();
+): PipelineHost<OpenCodeMessage> {
+  const adapter = createOpenCodeAdapter();
   return {
     get runtime() {
       return sandbox.runtime;
@@ -207,7 +202,7 @@ export function createV1PipelineHost(
         config,
         notify,
         hasCompressTool,
-      )) as ContextMessageEntry[];
+      )) as OpenCodeMessage[];
       if (pruned !== messages) {
         messages.splice(0, messages.length, ...pruned);
       }

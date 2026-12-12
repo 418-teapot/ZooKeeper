@@ -14,9 +14,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] data",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -26,9 +38,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"y\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] done",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -38,7 +62,7 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m4] [Block b1 · 2 条] third\nthird turn summary."
+          "text": "[m4] [Block b1 · 3 条] third\nthird turn summary."
         }
       ],
       "toolResult": null,
@@ -58,9 +82,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] data",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -70,9 +106,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"y\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] done",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -82,7 +130,7 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m4] [Block b1 · 2 条] third\nthird turn summary."
+          "text": "[m4] [Block b1 · 3 条] third\nthird turn summary."
         }
       ],
       "toolResult": null,
@@ -102,9 +150,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] data",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -114,9 +174,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"y\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] done",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -126,7 +198,7 @@
           "toolParts": [],
           "synthetic": true,
           "sentinelId": "zoo-fold-b1",
-          "text": "[m4] [Block b1 · 2 条] third\nthird turn summary."
+          "text": "[m4] [Block b1 · 3 条] third\nthird turn summary."
         }
       ],
       "toolResult": null,
@@ -146,9 +218,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] data",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -158,9 +242,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"y\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] done",
               "pruned": false,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -183,9 +279,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -195,9 +303,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"y\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -222,9 +342,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"x\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m2] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]
@@ -234,9 +366,21 @@
           "toolParts": [
             {
               "tool": "bash",
+              "output": "",
+              "pruned": false,
+              "input": "{\"cmd\":\"y\"}",
+              "inputPruned": false
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "toolParts": [
+            {
+              "tool": "bash",
               "output": "[m3] [Output removed to save context - information superseded or no longer needed]",
               "pruned": true,
-              "input": "",
+              "input": null,
               "inputPruned": false
             }
           ]

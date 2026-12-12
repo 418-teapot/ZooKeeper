@@ -18,13 +18,17 @@ import {
   createContextController,
 } from "../../../../../src/adapters/opencode/tui/controller.js";
 import type { CategoryInfo } from "../../../../../src/adapters/opencode/tui/subagent.js";
-import type { ContextMessageEntry } from "../../../../../src/adapters/opencode/types.js";
+import type {
+  OpenCodeAssistantPart,
+  OpenCodeMessage,
+  OpenCodeMetadataUsage,
+  OpenCodeUserPart,
+} from "../../../../../src/adapters/opencode/types.js";
 import type { ContextPruningConfig } from "../../../../../src/core/config-types.js";
 import {
   computeSpanHash,
   contentFingerprint,
 } from "../../../../../src/core/context/spanhash.js";
-import { textPart } from "../../../../testkits/opencode-messages.js";
 
 function storageDir(): string {
   return join(homedir(), ".zoo", "storage");
@@ -42,19 +46,28 @@ function writeStateFile(sessionId: string, payload: unknown): void {
   renameSync(tmp, path);
 }
 
+function textPart(text: string): { type: "text"; text: string } {
+  return { type: "text", text };
+}
+
 function msg(
-  role: string,
+  role: "user" | "assistant",
   id: string,
   parts?: unknown[],
-  tokens?: Record<string, unknown>,
-): ContextMessageEntry {
-  return {
-    info: {
-      role,
+  tokens?: OpenCodeMetadataUsage,
+): OpenCodeMessage {
+  if (role === "user") {
+    return {
       id,
-      ...(tokens ? { tokens } : {}),
-    } as unknown as ContextMessageEntry["info"],
-    parts: (parts ?? []) as unknown as ContextMessageEntry["parts"],
+      role: "user",
+      content: (parts ?? []) as OpenCodeUserPart[],
+    };
+  }
+  return {
+    id,
+    role: "assistant",
+    content: (parts ?? []) as OpenCodeAssistantPart[],
+    ...(tokens ? { metadata: { __zooUsage: tokens } } : {}),
   };
 }
 
@@ -63,13 +76,23 @@ function toolPart(
   output: string,
   callId = "call_default",
   tool = "bash",
-): Record<string, unknown> {
-  return {
-    type: "tool",
-    tool,
-    callID: callId,
-    state: { input, output, status: "completed" },
-  };
+): OpenCodeAssistantPart[] {
+  return [
+    {
+      type: "tool-call",
+      id: callId,
+      name: tool,
+      input,
+      providerExecuted: true,
+    },
+    {
+      type: "tool-result",
+      id: callId,
+      name: tool,
+      result: { type: "text", value: output },
+      providerExecuted: true,
+    },
+  ];
 }
 
 interface SignalFrame {
@@ -153,7 +176,7 @@ function captureDeps(
 }
 
 function fakeClient(
-  messages: ContextMessageEntry[],
+  messages: OpenCodeMessage[],
 ): ContextControllerDeps["client"] {
   return {
     session: {
@@ -253,7 +276,7 @@ describe("folded view panel data", () => {
   function transcriptWithBlock(
     coverStart: number,
     coverEnd: number,
-  ): { messages: ContextMessageEntry[]; hash: string; summary: string } {
+  ): { messages: OpenCodeMessage[]; hash: string; summary: string } {
     const inside0 = msg("user", "u0", [textPart("a".repeat(64))]);
     const inside1 = msg("user", "u1", [textPart("b".repeat(64))]);
     const outside0 = msg("user", "u2", [textPart("x")]);
@@ -327,7 +350,7 @@ describe("effective prune marks over storage", () => {
   const output = "z".repeat(400);
   const messages = [
     msg("user", "u0", [textPart("x")]),
-    msg("assistant", "a0", [toolPart("echo hi", output, "call_1")], {
+    msg("assistant", "a0", toolPart("echo hi", output, "call_1"), {
       input: 500,
       output: 100,
     }),
@@ -490,7 +513,10 @@ describe("category breakdown numeric shape", () => {
       msg(
         "assistant",
         "a0",
-        [toolPart("xyz", "abc", "call_1"), toolPart("xyzw", "abcd", "call_2")],
+        [
+          ...toolPart("xyz", "abc", "call_1"),
+          ...toolPart("xyzw", "abcd", "call_2"),
+        ],
         { input: 5, output: 10 },
       ),
     ];

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { createZooRpcEmitter } from "../../../../src/adapters/opencode/rpc.js";
 import {
   createOpenCodeHostServices,
   sessionScopeState,
@@ -87,21 +88,19 @@ const SETTLE_RAW = {
   agents: { dolphin: { mode: "primary" } },
 };
 
-const SETTLE_HOST = { agent: { dolphin: { mode: "primary" } } };
-
 function buildKernel(withSettle = false) {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope(
       withSettle ? SETTLE_RUNTIME : {},
       withSettle ? SETTLE_RAW : {},
     ),
-    client: withSettle
-      ? { config: { get: async () => ({ data: SETTLE_HOST }) } }
-      : {},
+    session: undefined,
+    storage: { get: async () => undefined, set: async () => {} },
     directory: "",
     process,
     contextRuntime: runtime,
     sessionCatalog,
+    rpcEmitter: createZooRpcEmitter({ emit: async () => {} }),
   });
   const kernel = createLifecycleKernel(declarations);
   const lifecycle = createSessionLifecycle(kernel, sessionCatalog);
@@ -270,6 +269,8 @@ describe("OpenCode host services — declarations", () => {
     assert.ok(extension);
     assert.deepEqual(Object.keys(extension.services), [
       "runScope",
+      "todoStore",
+      "subagentTracker",
       "capabilities",
       "composition",
       "loop",

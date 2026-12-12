@@ -6,34 +6,32 @@ import {
   type ToolHost,
 } from "../../core/ports/tool-host.js";
 import { log } from "../../utils/logger.js";
-import { history } from "./history.js";
-import type { ContextMessageEntry, SessionClient } from "./types.js";
+import { history, sessionMessagesToRequestMessages } from "./history.js";
+import type { ZooRpcEmitter } from "./rpc.js";
+import type { SessionMessageInfo } from "./types.js";
 
-/** Host client surface for prompt notify and toasts. */
-export interface V1ToolHostClient extends SessionClient {
-  tui?: {
-    showToast?: (input: {
-      body: {
-        title?: string;
-        message: string;
-        variant: "info" | "success" | "warning" | "error";
-        duration?: number;
-      };
-    }) => Promise<unknown>;
-  };
+/** V2 session API subset required by history fetcher and agent lookup. */
+export interface OpenCodeToolHostSession {
+  context?: (input: {
+    sessionID: string;
+  }) => Promise<SessionMessageInfo[] | { data?: SessionMessageInfo[] }>;
+  get?: (input: {
+    sessionID: string;
+  }) => Promise<{ agent?: string } | { data?: { agent?: string } } | undefined>;
 }
 
-/** Builds the OpenCode cold-session history fetcher; failures throw. */
-export function createV1HistoryFetcher(client: SessionClient): HistoryFetcher {
+/** Builds the OpenCode V2 cold-session history fetcher; failures throw. */
+export function createOpenCodeHistoryFetcher(
+  session: Pick<OpenCodeToolHostSession, "context"> | null | undefined,
+): HistoryFetcher {
   return async function fetchHistory(sessionId: string): Promise<Projection> {
-    if (!client?.session?.messages) {
+    if (typeof session?.context !== "function") {
       throw new Error("无法获取会话消息：会话消息 API 不可用");
     }
 
     let rawMessages: unknown;
     try {
-      const res = await client.session.messages({ path: { id: sessionId } });
-      rawMessages = res;
+      rawMessages = await session.context({ sessionID: sessionId });
     } catch (err) {
       log.error({
         hook: "tool-host",
@@ -52,134 +50,94 @@ export function createV1HistoryFetcher(client: SessionClient): HistoryFetcher {
 
     const rawObj = rawMessages as {
       data?: unknown;
-      error?: { message?: string };
+      error?: { message?: string } | unknown;
     };
     if (rawObj.error) {
-      const msg = rawObj.error.message ?? String(rawObj.error);
+      const errObj = rawObj.error as { message?: string };
+      const msg = errObj.message ?? String(rawObj.error);
       throw new Error(`获取会话消息失败：${msg}`);
     }
-    const messages = (rawObj.data ?? rawMessages) as ContextMessageEntry[];
 
+    const messages = (rawObj.data ?? rawMessages) as SessionMessageInfo[];
     if (!Array.isArray(messages)) {
       throw new Error("会话消息格式异常：期望数组");
     }
-    return history(messages);
+
+    return history(sessionMessagesToRequestMessages(messages));
   };
 }
 
-/** Builds the tool host; notify and toast degrade silently on failure. */
-export function createV1ToolHost(
-  client: V1ToolHostClient,
-  resolveAgent: (sessionID: string) => string | undefined,
+/** Builds the V2 tool host; notify and toast degrade silently on failure. */
+export function createOpenCodeToolHost(
+  _session?: unknown,
+  _resolveAgent?: (sessionID: string) => string | undefined,
+  rpcEmitter?: ZooRpcEmitter,
 ): ToolHost {
   return {
     async notify(sessionId: string, text: string): Promise<void> {
-      // noReply stops a reply; ignored keeps the text out of context.
-      const body: {
-        noReply: boolean;
-        parts: Array<{ type: "text"; text: string; ignored: boolean }>;
-        agent?: string;
-      } = {
-        noReply: true,
-        parts: [{ type: "text", text, ignored: true }],
-      };
-
-      const send = async (): Promise<void> => {
-        try {
-          await client?.session?.prompt?.({
-            path: { id: sessionId },
-            body,
-          });
-        } catch (err) {
-          log.warn({
-            hook: "tool-host",
-            event: "notify_failed",
-            sessionId,
-            error: String(err),
-          });
-        }
-      };
+      if (!rpcEmitter) {
+        log.debug({
+          hook: "tool-host",
+          event: "notify_skipped",
+          sessionId,
+          reason: "rpcEmitter unavailable",
+        });
+        return;
+      }
 
       try {
-        const agent = await resolveSessionAgent(
-          sessionId,
-          client,
-          resolveAgent,
-        );
-        if (agent) {
-          body.agent = agent;
-          await send();
-          return;
-        }
-        log.warn({
-          hook: "tool-host",
-          event: "notify_suppressed",
-          sessionId,
-          reason: "agent unresolved",
+        await rpcEmitter.emitToast({
+          message: text,
+          variant: "info",
+          ...(sessionId ? { sessionID: sessionId } : {}),
         });
       } catch (err) {
         log.warn({
           hook: "tool-host",
-          event: "notify_suppressed",
+          event: "notify_failed",
           sessionId,
-          reason: "agent unresolved",
           error: String(err),
         });
       }
     },
 
     toast(sessionId: string, toast: ToastPayload): void {
-      const tui = client.tui;
-      if (tui === undefined || typeof tui.showToast !== "function") {
+      if (!rpcEmitter) {
         log.debug({
           hook: "tool-host",
           event: "toast_skipped",
           sessionId,
-          reason: "tui.showToast unavailable",
+          reason: "rpcEmitter unavailable",
         });
         return;
       }
 
-      const warnFailure = (err: unknown): void => {
-        log.warn({
-          hook: "tool-host",
-          event: "toast_failed",
-          sessionId,
-          error: String(err),
-        });
-      };
-      try {
-        void tui
-          .showToast({
-            body: {
-              message: formatToastMessage(toast),
-              variant: toast.level,
-            },
-          })
-          .catch(warnFailure);
-      } catch (err) {
-        warnFailure(err);
-      }
+      void rpcEmitter.emitToast({
+        message: formatToastMessage(toast),
+        variant: toast.level,
+        ...(sessionId ? { sessionID: sessionId } : {}),
+      });
     },
   };
 }
 
-/** Resolves the session agent from the registry, falling back to the host. */
+/** Resolves the session agent from the cache, falling back to V2 `session.get`. */
 export async function resolveSessionAgent(
   sessionID: string,
-  client: SessionClient,
-  resolveAgent: (sessionID: string) => string | undefined,
+  session: Pick<OpenCodeToolHostSession, "get"> | null | undefined,
+  resolveCached: (sessionID: string) => string | undefined,
 ): Promise<string | undefined> {
-  const mapped = resolveAgent(sessionID);
+  const mapped = resolveCached(sessionID);
   if (mapped) return mapped;
 
-  if (client?.session?.get) {
+  if (typeof session?.get === "function") {
     try {
-      const sessionInfo = await client.session.get({
-        path: { id: sessionID },
-      });
-      if (sessionInfo?.agent) {
-        return sessionInfo.agent;
+      const res = await session.get({ sessionID });
+      const info =
+        (res as { data?: { agent?: string } } | undefined)?.data ??
+        (res as { agent?: string } | undefined);
+      if (typeof info?.agent === "string" && info.agent.length > 0) {
+        return info.agent;
       }
     } catch {}
   }

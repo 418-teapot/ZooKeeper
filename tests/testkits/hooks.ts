@@ -1,25 +1,43 @@
 import {
-  type HostTodoItem,
-  type TinyClient,
-  todoSourceFromClient,
-} from "../../src/adapters/opencode/todo-source.js";
+  createOpenCodeTodoSource,
+  createOpenCodeTodoStore,
+  type OpenCodeStorage,
+} from "../../src/adapters/opencode/todo-store.js";
+import { serializeSnapshot } from "../../src/core/todo/serialize.js";
 import type { TodoSource } from "../../src/core/todo/source.js";
 import { todoSourceFromStore } from "../../src/core/todo/source.js";
 import type { TodoStateStore } from "../../src/core/todo/store.js";
-import type { TodoPhase } from "../../src/core/todo/types.js";
+import {
+  isTodoStatus,
+  type TodoItem,
+  type TodoPhase,
+} from "../../src/core/todo/types.js";
 
-export type HostTodo = HostTodoItem;
+export interface HostTodo {
+  content: string;
+  status: string;
+  priority?: string;
+  id?: string;
+  blocker?: string;
+}
 
-export function mockClient(items: HostTodo[]): TinyClient {
+export function mockStorage(items: HostTodo[]): OpenCodeStorage {
+  const tasks: TodoItem[] = items.map((item) => ({
+    content: item.content,
+    status: isTodoStatus(item.status) ? item.status : "abandoned",
+    ...(item.blocker === undefined ? {} : { blocker: item.blocker }),
+  }));
+  const phases: TodoPhase[] =
+    tasks.length > 0 ? [{ name: "Default", tasks }] : [];
+  const snapshot = serializeSnapshot("init", phases);
   return {
-    session: {
-      todo: async () => ({ data: items }),
-    },
+    get: async () => snapshot,
+    set: async () => {},
   };
 }
 
 export function sourceOf(items: HostTodo[]): TodoSource {
-  return todoSourceFromClient(mockClient(items));
+  return createOpenCodeTodoSource(createOpenCodeTodoStore(mockStorage(items)));
 }
 
 export function fakeStore(phases: TodoPhase[]): TodoStateStore {

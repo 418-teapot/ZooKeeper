@@ -1,17 +1,27 @@
-import { msg, msgWithInfo, textPart, toolPart } from "../messages.js";
+import type { OpenCodeMessage } from "../../../../../src/adapters/opencode/types.js";
+import {
+  assistantMsg,
+  textPart,
+  toolCallPart,
+  toolMsg,
+  toolResultPart,
+  userMsg,
+} from "../messages.js";
 import type { Scenario } from "../types.js";
 
 const SID = "golden-g-nudge-01";
 
-function nudgeMessages(sessionID: string, inputTokens: number) {
+function nudgeMessages(inputTokens: number): OpenCodeMessage[] {
   return [
-    msg("user", "u1", [textPart("hello")], sessionID),
-    msg("assistant", "a1", [toolPart("call-1", "data one")], undefined, {
-      input: inputTokens,
-      output: 100,
+    userMsg("hello", { id: "u1" }),
+    assistantMsg([toolCallPart("call-1", "bash", { cmd: "x" })], {
+      id: "a1",
+      usage: { input: inputTokens, output: 100 },
     }),
-    msg("user", "u2", [textPart("again")], sessionID),
-    msg("assistant", "a2", [toolPart("call-2", "data two")]),
+    toolMsg([toolResultPart("call-1", "bash", "data one")], { id: "tr1" }),
+    userMsg("again", { id: "u2" }),
+    assistantMsg([toolCallPart("call-2", "bash", { cmd: "x" })], { id: "a2" }),
+    toolMsg([toolResultPart("call-2", "bash", "data two")], { id: "tr2" }),
   ];
 }
 
@@ -41,37 +51,37 @@ export const G_NUDGE_01: Scenario = {
   rounds: [
     {
       label: "set-limit-baseline-silent",
-      messages: nudgeMessages(SID, 140000),
+      messages: nudgeMessages(140000),
       action: { kind: "set-model-limit", context: 200000 },
     },
     {
       label: "gentle-trigger",
-      messages: nudgeMessages(SID, 150000),
+      messages: nudgeMessages(150000),
     },
     {
       label: "frozen-silent",
-      messages: nudgeMessages(SID, 150000),
+      messages: nudgeMessages(150000),
     },
     {
       label: "ratchet-down-silent",
-      messages: nudgeMessages(SID, 100000),
+      messages: nudgeMessages(100000),
     },
     {
       label: "re-trigger-after-ratchet",
-      messages: nudgeMessages(SID, 135000),
+      messages: nudgeMessages(135000),
     },
     {
       label: "urgent-trigger",
-      messages: nudgeMessages(SID, 165000),
+      messages: nudgeMessages(165000),
     },
     {
       label: "gate-closed-no-compress-tool",
-      messages: nudgeMessages(SID, 165000),
+      messages: nudgeMessages(165000),
       hasCompressTool: false,
     },
     {
       label: "gate-closed-no-nudge-config",
-      messages: nudgeMessages(SID, 165000),
+      messages: nudgeMessages(165000),
       config: {
         activeMessages: 2,
         activeTokens: 0,
@@ -85,19 +95,25 @@ export const G_NUDGE_01: Scenario = {
 
 const REF_SID = "golden-g-ref-01";
 
-function refMessages(sessionID: string) {
+function refMessages(): OpenCodeMessage[] {
   return [
-    msg("user", "u1", [textPart("part-a"), textPart("part-b")], sessionID),
-    msg("assistant", "a1", [toolPart("c1", "tool-out")]),
-    msg("assistant", "a2", [textPart("text-a"), textPart("text-b")]),
-    msgWithInfo({ role: "assistant", id: "a3" }, [
-      { type: "tool", callID: "c3", state: { input: "x" }, tool: "bash" },
-    ]),
-    msgWithInfo({ role: "user", id: "u4", sessionID }, [
-      { type: "custom", value: "x" },
-    ]),
-    msg("user", "u5", [textPart("ignored", true)], sessionID),
-    msg("user", "u6", [textPart("note m0009 inline")], sessionID),
+    userMsg([textPart("part-a"), textPart("part-b")], { id: "u1" }),
+    assistantMsg([toolCallPart("c1", "bash", { input: "" })], { id: "a1" }),
+    toolMsg([toolResultPart("c1", "bash", "tool-out")], { id: "tr1" }),
+    assistantMsg([textPart("text-a"), textPart("text-b")], { id: "a2" }),
+    assistantMsg([toolCallPart("c3", "bash", { input: "x" })], { id: "a3" }),
+    userMsg(
+      [
+        {
+          type: "media",
+          media: {
+            source: { type: "base64", data: "eA==", mediaType: "image/png" },
+          },
+        },
+      ],
+      { id: "u4" },
+    ),
+    userMsg("note m0009 inline", { id: "u6" }),
   ];
 }
 
@@ -108,25 +124,31 @@ export const G_REF_01: Scenario = {
   rounds: [
     {
       label: "injection-branches",
-      messages: refMessages(REF_SID),
+      messages: refMessages(),
     },
     {
       label: "strip-reinject-idempotent",
-      messages: refMessages(REF_SID),
+      messages: refMessages(),
     },
     {
       label: "fold-renumbering-covered-messages-no-ref",
       messages: [
-        msg("user", "u1", [textPart("hello")], REF_SID),
-        msg("assistant", "a1", [toolPart("call-1", "data")]),
-        msg("user", "u2", [textPart("again")], REF_SID),
-        msg("assistant", "a2", [toolPart("call-2", "done")]),
+        userMsg("hello", { id: "u1" }),
+        assistantMsg([toolCallPart("call-1", "bash", { cmd: "x" })], {
+          id: "a1",
+        }),
+        toolMsg([toolResultPart("call-1", "bash", "data")], { id: "tr1" }),
+        userMsg("again", { id: "u2" }),
+        assistantMsg([toolCallPart("call-2", "bash", { cmd: "x" })], {
+          id: "a2",
+        }),
+        toolMsg([toolResultPart("call-2", "bash", "done")], { id: "tr2" }),
       ],
       action: {
         kind: "create-block",
         plan: {
           anchorMessageId: "u2",
-          messageIds: ["a1", "u2"],
+          messageIds: ["a1", "tr1", "u2"],
           summary: "test summary.",
           title: "test",
           compressedTokens: 1500,

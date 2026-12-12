@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
-import { createV1Adapter } from "../../../../src/adapters/opencode/adapter.js";
+import { createOpenCodeAdapter } from "../../../../src/adapters/opencode/adapter.js";
+import type { OpenCodeMessage } from "../../../../src/adapters/opencode/types.js";
 import type { ContextPruningConfig } from "../../../../src/core/config-types.js";
 import { PRUNED_TOOL_OUTPUT_REPLACEMENT } from "../../../../src/core/context/message-parts.js";
 import { contextPruningTransformHandler } from "../../../../src/core/context/pipeline.js";
@@ -36,37 +37,26 @@ afterEach(() => {
   }
 });
 
-interface FixtureMessage {
-  info: {
-    role: string;
-    id: string;
-    sessionID: string;
-    tokens?: { input?: number; output?: number };
-  };
-  parts: unknown[];
-}
-
 const TOOL_TEXT = "y".repeat(2000);
 
-function transcript(sessionID: string): FixtureMessage[] {
+function transcript(_sessionID: string): OpenCodeMessage[] {
   const text = TOOL_TEXT;
   return [
     {
-      info: { role: "user", id: "u1", sessionID },
-      parts: [{ type: "text", text: "start" }],
+      id: "u1",
+      role: "user",
+      content: [{ type: "text", text: "start" }],
     },
     {
-      info: {
-        role: "assistant",
-        id: "a1",
-        sessionID,
-        tokens: { input: 1000, output: 100 },
-      },
-      parts: [{ type: "text", text }],
+      id: "a1",
+      role: "assistant",
+      content: [{ type: "text", text }],
+      metadata: { __zooUsage: { input: 1000, output: 100 } },
     },
     {
-      info: { role: "user", id: "u2", sessionID },
-      parts: [{ type: "text", text: "continue" }],
+      id: "u2",
+      role: "user",
+      content: [{ type: "text", text: "continue" }],
     },
   ];
 }
@@ -80,7 +70,7 @@ const CONFIG: ContextPruningConfig = {
   compress: { thresholdTokens: 0, maxRanges: 8 },
 };
 
-const adapter = createV1Adapter();
+const adapter = createOpenCodeAdapter();
 
 function sandboxRuntime(): { runtime: ContextRuntime; store: StateStore } {
   const dir = makeTmpDir("zoo-context-e2e");
@@ -236,9 +226,9 @@ describe("cancellation mid-round", () => {
     const cancelling = {
       ...adapter,
       applyEdits(
-        conversation: unknown,
+        conversation: OpenCodeMessage[],
         edits: Parameters<typeof adapter.applyEdits>[1],
-      ): unknown {
+      ): OpenCodeMessage[] {
         controller.abort();
         return adapter.applyEdits(conversation, edits);
       },
@@ -302,16 +292,15 @@ describe("cancellation after the commit", () => {
     assert.ok(runtime.roundView(sessionID), "the committed view is published");
     assert.equal(notices.length, 1, "the committed release is announced");
     assert.deepEqual(toasts, [], "no nudge ran in this round");
-    const rendered = result as Array<{ parts: Array<{ text?: string }> }>;
+    const rendered = result as OpenCodeMessage[];
     assert.equal(
       rendered.length,
       3,
       "the committed view is handed back to the caller",
     );
+    const secondPart = rendered[1].content[0] as { text?: string };
     assert.ok(
-      String(rendered[1].parts[0]?.text).includes(
-        PRUNED_TOOL_OUTPUT_REPLACEMENT,
-      ),
+      String(secondPart?.text).includes(PRUNED_TOOL_OUTPUT_REPLACEMENT),
       "the returned conversation carries the committed release",
     );
   });

@@ -2,62 +2,78 @@ import type { RegionEdit, RenderEntry } from "../../core/context/lens.js";
 import { applyLineInjections } from "../../core/context/render-plan.js";
 import { applyRegionEdits } from "../../core/context/writable-regions.js";
 import { history } from "./history.js";
-import type { ContextMessageEntry, ContextTextPart } from "./types.js";
+import type {
+  OpenCodeMessage,
+  OpenCodeUserMessage,
+  SessionRequestMessage,
+} from "./types.js";
 
-/** Copies entries and their parts so host arrays stay untouched by edits. */
-export function copyEntries(
-  entries: ContextMessageEntry[],
-): ContextMessageEntry[] {
-  return entries.map((entry) => {
-    if (entry === null || entry === undefined) return entry;
-    const parts = entry.parts?.map(copyPart);
+function cloneValue<T>(value: T): T {
+  return value === undefined ? value : structuredClone(value);
+}
+
+function copyPart<P extends OpenCodeMessage["content"][number]>(part: P): P {
+  if (!part || typeof part !== "object") return part;
+  // Preserve media asset instances so class methods on host objects survive.
+  if (part.type === "media") return { ...part };
+  if (part.type === "tool-call") {
+    return { ...part, input: cloneValue(part.input) };
+  }
+  if (part.type === "tool-result") {
+    return { ...part, result: cloneValue(part.result) };
+  }
+  return { ...part };
+}
+
+/** Deep-copies request messages so caller arrays stay untouched by edits. */
+export function copyMessages(
+  messages: readonly (OpenCodeMessage | SessionRequestMessage)[],
+): OpenCodeMessage[] {
+  return messages.map((message) => {
+    if (message == null) return message as unknown as OpenCodeMessage;
+    const msg = message as OpenCodeMessage;
     return {
-      ...entry,
-      info: { ...entry.info },
-      ...(parts === undefined ? {} : { parts }),
-    };
+      ...msg,
+      content: Array.isArray(msg.content) ? msg.content.map(copyPart) : [],
+      ...(msg.metadata ? { metadata: { ...msg.metadata } } : {}),
+    } as OpenCodeMessage;
   });
 }
 
-function copyPart(part: ContextTextPart): ContextTextPart {
-  if (part === null || part === undefined) return part;
-  const state = (part as { state?: Record<string, unknown> }).state;
-  return state === undefined
-    ? { ...part }
-    : ({ ...part, state: { ...state } } as ContextTextPart);
-}
-
-/** Applies region edits in place to the copied history of these entries. */
+/** Applies region edits to a copy; the input messages stay unchanged. */
 export function applyEdits(
-  entries: ContextMessageEntry[],
+  messages: readonly (OpenCodeMessage | SessionRequestMessage)[],
   edits: RegionEdit[],
-): void {
-  applyRegionEdits(history(entries).messages, edits);
+): OpenCodeMessage[] {
+  const copies = copyMessages(messages);
+  applyRegionEdits(history(copies).messages, edits);
+  return copies;
 }
 
-function summaryEntry(text: string, id?: number): ContextMessageEntry {
+function summaryMessage(text: string, id?: number): OpenCodeUserMessage {
   return {
-    info: { role: "user", id: `zoo-fold-b${id ?? 0}`, synthetic: true },
-    parts: [{ type: "text", text }],
+    id: `zoo-fold-b${id ?? 0}`,
+    role: "user",
+    content: [{ type: "text", text }],
+    metadata: { zooSynthetic: true },
   };
 }
 
-/** Renders the plan in place; summary rows become synthetic user entries. */
+/** Materializes the render plan on a copy; summary rows become user entries. */
 export function materialize(
-  entries: ContextMessageEntry[],
+  messages: readonly (OpenCodeMessage | SessionRequestMessage)[],
   plan: RenderEntry[],
-): ContextMessageEntry[] {
-  applyLineInjections(history(entries).messages, plan);
+): OpenCodeMessage[] {
+  const copies = copyMessages(messages);
+  applyLineInjections(history(copies).messages, plan);
 
-  const out: ContextMessageEntry[] = [];
+  const out: OpenCodeMessage[] = [];
   for (const entry of plan) {
     out.push(
       entry.kind === "summary"
-        ? summaryEntry(entry.text, entry.id)
-        : entries[entry.ordinal],
+        ? summaryMessage(entry.text, entry.id)
+        : copies[entry.ordinal],
     );
   }
-  entries.length = 0;
-  entries.push(...out);
-  return entries;
+  return out;
 }

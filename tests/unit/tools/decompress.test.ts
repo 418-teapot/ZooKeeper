@@ -32,11 +32,9 @@ import {
 import { _resetForTesting } from "../../../src/utils/logger.js";
 import { composeForTest } from "../../testkits/compose.js";
 import {
-  applyToolConfigHook,
   composeToolHooks,
   makePlugin,
   POLY_RUNTIME,
-  polyHostConfig,
 } from "../../testkits/config.js";
 import { projectMessages } from "../../testkits/context.js";
 import { callFor, permitFor } from "../../testkits/context-runtime.js";
@@ -663,50 +661,51 @@ describe("decompress tool registration gate", () => {
   });
 });
 
-describe("config hook — primary_tools", () => {
-  it("decompress absent from the profile tools list → primary_tools untouched", async () => {
-    const config = { experimental: { primary_tools: ["bash"] } };
-    await applyToolConfigHook(config, []);
-    assert.deepEqual(config.experimental.primary_tools, ["bash"]);
-  });
+describe("V2 primary-only context gate", () => {
+  it("keeps compress and decompress for primary agents and strips them for non-primary agents", async () => {
+    const { publication, fake } = await makePlugin();
+    try {
+      const contextHook = fake.getContextHook();
+      assert.ok(contextHook);
 
-  it("compress only in the list → primary_tools gets no decompress", async () => {
-    const config = { experimental: { primary_tools: ["bash"] } };
-    await applyToolConfigHook(config, ["compress"]);
-    assert.deepEqual(config.experimental.primary_tools, ["bash", "compress"]);
-  });
+      const tools = {
+        bash: { description: "bash", input: {} },
+        edit: { description: "edit", input: {} },
+        compress: { description: "compress", input: {} },
+        decompress: { description: "decompress", input: {} },
+      };
 
-  it("decompress in the list → appends decompress preserving pre-existing entries", async () => {
-    const config = { experimental: { primary_tools: ["bash", "compress"] } };
-    await applyToolConfigHook(config, ["compress", "decompress"]);
-    assert.deepEqual(config.experimental.primary_tools, [
-      "bash",
-      "compress",
-      "decompress",
-    ]);
-  });
+      const primaryEvent = {
+        sessionID: "s-primary" as any,
+        agent: "dolphin" as any,
+        model: {
+          providerID: "anthropic" as any,
+          id: "claude-sonnet-4-5" as any,
+        },
+        system: [],
+        options: {},
+        tools: { ...tools },
+        messages: [],
+      };
+      await contextHook(primaryEvent);
+      assert.deepEqual(Object.keys(primaryEvent.tools).sort(), [
+        "bash",
+        "compress",
+        "decompress",
+        "edit",
+      ]);
 
-  it("is idempotent — never duplicates decompress", async () => {
-    const config = { experimental: { primary_tools: ["decompress"] } };
-    await applyToolConfigHook(config, ["decompress"]);
-    assert.deepEqual(config.experimental.primary_tools, ["decompress"]);
-  });
-
-  it("plugin config hook appends both compress and decompress preserving entries", async () => {
-    const plugin = (await makePlugin()) as any;
-    const config: Record<string, any> = {
-      ...polyHostConfig(),
-      experimental: { primary_tools: ["bash", "edit"] },
-    };
-
-    await plugin.config(config);
-
-    assert.deepEqual(config.experimental.primary_tools, [
-      "bash",
-      "edit",
-      "compress",
-      "decompress",
-    ]);
+      const subEvent = {
+        ...primaryEvent,
+        sessionID: "s-sub" as any,
+        agent: "lynx" as any,
+        tools: { ...tools },
+      };
+      await contextHook(subEvent);
+      assert.deepEqual(Object.keys(subEvent.tools).sort(), ["bash", "edit"]);
+    } finally {
+      await publication.cleanup();
+    }
   });
 });
 
