@@ -11,7 +11,10 @@ import {
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
-import { history } from "../../../../../src/adapters/opencode/history.js";
+import {
+  history,
+  sessionMessagesToRequestMessages,
+} from "../../../../../src/adapters/opencode/history.js";
 import {
   type ContextController,
   type ContextControllerDeps,
@@ -19,10 +22,10 @@ import {
 } from "../../../../../src/adapters/opencode/tui/controller.js";
 import type { CategoryInfo } from "../../../../../src/adapters/opencode/tui/subagent.js";
 import type {
-  OpenCodeAssistantPart,
-  OpenCodeMessage,
   OpenCodeMetadataUsage,
-  OpenCodeUserPart,
+  SessionMessageAssistant,
+  SessionMessageAssistantTool,
+  SessionMessageInfo,
 } from "../../../../../src/adapters/opencode/types.js";
 import type { ContextPruningConfig } from "../../../../../src/core/config-types.js";
 import {
@@ -53,21 +56,42 @@ function textPart(text: string): { type: "text"; text: string } {
 function msg(
   role: "user" | "assistant",
   id: string,
-  parts?: unknown[],
+  parts?: Array<{ type: "text"; text: string } | SessionMessageAssistantTool>,
   tokens?: OpenCodeMetadataUsage,
-): OpenCodeMessage {
+): SessionMessageInfo {
   if (role === "user") {
+    const text = (parts ?? [])
+      .map((p) => (p.type === "text" ? p.text : ""))
+      .join("");
     return {
       id,
-      role: "user",
-      content: (parts ?? []) as OpenCodeUserPart[],
+      type: "user",
+      time: { created: 0 },
+      text,
     };
   }
+  const content: SessionMessageAssistant["content"] =
+    parts && parts.length > 0 ? parts : [{ type: "text", text: "ok" }];
   return {
     id,
-    role: "assistant",
-    content: (parts ?? []) as OpenCodeAssistantPart[],
-    ...(tokens ? { metadata: { __zooUsage: tokens } } : {}),
+    type: "assistant",
+    agent: "dolphin",
+    model: { providerID: "anthropic", id: "claude-sonnet" },
+    time: { created: 0 },
+    content,
+    ...(tokens
+      ? {
+          tokens: {
+            input: tokens.input ?? 0,
+            output: tokens.output ?? 0,
+            reasoning: tokens.reasoning ?? 0,
+            cache: {
+              read: tokens.cache?.read ?? 0,
+              write: tokens.cache?.write ?? 0,
+            },
+          },
+        }
+      : {}),
   };
 }
 
@@ -76,21 +100,19 @@ function toolPart(
   output: string,
   callId = "call_default",
   tool = "bash",
-): OpenCodeAssistantPart[] {
+): SessionMessageAssistantTool[] {
   return [
     {
-      type: "tool-call",
+      type: "tool",
       id: callId,
       name: tool,
-      input,
-      providerExecuted: true,
-    },
-    {
-      type: "tool-result",
-      id: callId,
-      name: tool,
-      result: { type: "text", value: output },
-      providerExecuted: true,
+      executed: true,
+      time: { created: 0 },
+      state: {
+        status: "completed",
+        input: { cmd: input },
+        content: [{ type: "text", text: output }],
+      },
     },
   ];
 }
@@ -128,11 +150,11 @@ function captureDeps(
   const deps: ContextControllerDeps = {
     client: client ?? {
       session: {
-        messages: async () => ({ data: [] }),
+        context: async () => [],
       },
     },
     contextConfig,
-    state: {},
+    state: { session: { get: () => undefined } },
     setCache: (v) => {
       frame.cache.push(v);
     },
@@ -176,11 +198,11 @@ function captureDeps(
 }
 
 function fakeClient(
-  messages: OpenCodeMessage[],
+  messages: SessionMessageInfo[],
 ): ContextControllerDeps["client"] {
   return {
     session: {
-      messages: async () => ({ data: messages }),
+      context: async () => messages,
     },
   };
 }
@@ -276,13 +298,13 @@ describe("folded view panel data", () => {
   function transcriptWithBlock(
     coverStart: number,
     coverEnd: number,
-  ): { messages: OpenCodeMessage[]; hash: string; summary: string } {
+  ): { messages: SessionMessageInfo[]; hash: string; summary: string } {
     const inside0 = msg("user", "u0", [textPart("a".repeat(64))]);
     const inside1 = msg("user", "u1", [textPart("b".repeat(64))]);
     const outside0 = msg("user", "u2", [textPart("x")]);
     const outside1 = msg("user", "u3", [textPart("y")]);
     const messages = [inside0, inside1, outside0, outside1];
-    const view = history(messages);
+    const view = history(sessionMessagesToRequestMessages(messages));
     const hash = computeSpanHash(view, coverStart, coverEnd);
     const summary = "fold summary";
     return { messages, hash, summary };
@@ -388,7 +410,7 @@ describe("effective prune marks over storage", () => {
 
       assert.equal(frame.categories.length, 1);
       const cat = frame.categories[0] as CategoryInfo;
-      assert.equal(cat.tool, 22);
+      assert.equal(cat.tool, 25);
       assert.equal(cat.total, 600);
       assert.deepEqual(frame.loaded, [true]);
       assert.deepEqual(frame.error, [false]);
@@ -425,7 +447,7 @@ describe("effective prune marks over storage", () => {
       await controller.compute(SID);
 
       const cat = frame.categories[0] as CategoryInfo;
-      assert.equal(cat.tool, 102);
+      assert.equal(cat.tool, 105);
     } finally {
       if (existsSync(statePath)) rmSync(statePath);
     }
@@ -455,7 +477,7 @@ describe("effective prune marks over storage", () => {
       await controller.compute(SID);
 
       const cat = frame.categories[0] as CategoryInfo;
-      assert.equal(cat.tool, 102);
+      assert.equal(cat.tool, 105);
     } finally {
       if (existsSync(statePath)) rmSync(statePath);
     }
@@ -517,7 +539,7 @@ describe("category breakdown numeric shape", () => {
           ...toolPart("xyz", "abc", "call_1"),
           ...toolPart("xyzw", "abcd", "call_2"),
         ],
-        { input: 5, output: 10 },
+        { input: 15, output: 10 },
       ),
     ];
 
@@ -527,7 +549,7 @@ describe("category breakdown numeric shape", () => {
     await controller.compute(SID);
 
     const cat = frame.categories[0] as CategoryInfo;
-    assert.equal(cat.tool, 4);
+    assert.equal(cat.tool, 10);
     assert.equal(cat.user + cat.assistant + cat.tool + cat.system, cat.total);
   });
 });
@@ -627,6 +649,170 @@ describe("read-only semantics", () => {
 
     const dirAfter = storageDirListing();
     assert.deepEqual(dirAfter, dirBefore);
+  });
+});
+
+describe("OpenCode 2 client.session.context and cumulative/trend stats", () => {
+  it("calls client.session.context({ sessionID }) directly and reads state.session.get tokens", async () => {
+    const requested: Array<{ sessionID: string }> = [];
+    const messages: SessionMessageInfo[] = [
+      msg("user", "u0", [textPart("hello")]),
+      msg("assistant", "a0", [textPart("hi")], {
+        input: 100,
+        output: 20,
+        cache: { read: 100, write: 0 },
+      }),
+      msg("assistant", "a1", [textPart("again")], {
+        input: 50,
+        output: 30,
+        cache: { read: 150, write: 0 },
+      }),
+    ];
+    const { deps, frame, reset } = captureDeps({
+      session: {
+        context: async (input) => {
+          requested.push(input);
+          return messages;
+        },
+      },
+    });
+    deps.state = {
+      session: {
+        get: (id: string) =>
+          id === "ses-v2"
+            ? {
+                tokens: {
+                  input: 100,
+                  cache: { read: 300, write: 0 },
+                },
+              }
+            : undefined,
+      },
+    };
+    reset();
+
+    const controller = createContextController(deps);
+    await controller.compute("ses-v2");
+
+    assert.deepEqual(requested, [{ sessionID: "ses-v2" }]);
+    assert.deepEqual(frame.error, [false]);
+    assert.deepEqual(frame.loaded, [true]);
+    assert.deepEqual(frame.cache, ["75.0%"]);
+    assert.deepEqual(frame.cumulative, ["75.0%"]);
+    assert.deepEqual(frame.trendLabel, ["↑25.0%"]);
+    assert.deepEqual(frame.trend, [25]);
+    assert.deepEqual(frame.detail, [
+      { cacheRead: 250, input: 150, output: 50, total: 450 },
+    ]);
+  });
+
+  it("ignores legacy { data } envelope and sets error=true when client.session.context rejects", async () => {
+    const wrapped = captureDeps({
+      session: {
+        context: async () =>
+          ({
+            data: [msg("user", "u0", [textPart("wrapped")])],
+          }) as never,
+      },
+    });
+    wrapped.reset();
+    const wrappedCtrl = createContextController(wrapped.deps);
+    assert.deepEqual(await wrappedCtrl.fetchSessionMessages("ses-wrap"), []);
+
+    const { deps, frame, reset } = captureDeps({
+      session: {
+        context: async () => {
+          throw new Error("context unavailable");
+        },
+      },
+    });
+    reset();
+
+    const controller = createContextController(deps);
+    await controller.compute("ses-err");
+
+    assert.deepEqual(frame.error, [true]);
+    assert.deepEqual(frame.loaded, []);
+  });
+});
+
+describe("session switch debounce and cancel", () => {
+  it("cancels a pending scheduleRefresh('ses-1') when compute('ses-2') runs", async () => {
+    const requested: string[] = [];
+    const { deps, frame, reset } = captureDeps({
+      session: {
+        context: async ({ sessionID }) => {
+          requested.push(sessionID);
+          if (sessionID === "ses-1") {
+            return [
+              msg("user", "u1", [textPart("one")]),
+              msg("assistant", "a1", [textPart("r1")], {
+                input: 10,
+                output: 5,
+                cache: { read: 0, write: 0 },
+              }),
+            ];
+          }
+          return [
+            msg("user", "u2", [textPart("two")]),
+            msg("assistant", "a2", [textPart("r2")], {
+              input: 50,
+              output: 10,
+              cache: { read: 150, write: 0 },
+            }),
+          ];
+        },
+      },
+    });
+    reset();
+
+    const controller = createContextController(deps);
+    controller.scheduleRefresh("ses-1");
+    await controller.compute("ses-2");
+
+    assert.deepEqual(requested, ["ses-2"]);
+    assert.deepEqual(frame.cache, ["75.0%"]);
+
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2_100);
+    });
+
+    assert.deepEqual(requested, ["ses-2"]);
+    assert.deepEqual(frame.cache, ["75.0%"]);
+  });
+
+  it("cancel() clears pending debounce and drops in-flight compute results", async () => {
+    let resolveInFlight!: (value: SessionMessageInfo[]) => void;
+    const requested: string[] = [];
+    const { deps, frame, reset } = captureDeps({
+      session: {
+        context: ({ sessionID }) => {
+          requested.push(sessionID);
+          if (requested.length === 1) {
+            return new Promise<SessionMessageInfo[]>((resolve) => {
+              resolveInFlight = resolve;
+            });
+          }
+          return Promise.resolve([msg("user", "u2", [textPart("late")])]);
+        },
+      },
+    });
+    reset();
+
+    const controller = createContextController(deps);
+    const pending = controller.compute("ses-1");
+    controller.scheduleRefresh("ses-1");
+    controller.cancel();
+
+    resolveInFlight([msg("user", "u1", [textPart("stale")])]);
+    await pending;
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 2_100);
+    });
+
+    assert.deepEqual(requested, ["ses-1"]);
+    assert.deepEqual(frame.loaded, []);
+    assert.deepEqual(frame.categories, []);
   });
 });
 

@@ -145,7 +145,15 @@ export function createOpenCodeHostServices(host: OpenCodeServiceHost) {
   const todoStore = defineExtensionService({
     name: "todoStore",
     deps: [],
-    create: (): OpenCodeTodoStore => createOpenCodeTodoStore(host.storage),
+    create: (): OpenCodeTodoStore =>
+      createOpenCodeTodoStore(host.storage, {
+        onChange: (sessionId) => {
+          void host.rpcEmitter?.emitStateChanged({
+            sessionID: sessionId,
+            reason: "todo",
+          });
+        },
+      }),
     dispose: (store) => store.flush(),
   });
 

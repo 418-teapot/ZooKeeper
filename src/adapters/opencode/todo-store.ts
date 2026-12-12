@@ -1,4 +1,7 @@
-import { serializeSnapshot } from "../../core/todo/serialize.js";
+import {
+  restoreFromHistory,
+  serializeSnapshot,
+} from "../../core/todo/serialize.js";
 import {
   type TodoSource,
   todoSourceFromStore,
@@ -11,11 +14,17 @@ import { log } from "../../utils/logger.js";
 export interface OpenCodeStorage {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
-  remove?(key: string): Promise<void>;
+  remove(key: string): Promise<void>;
 }
 
-/** Todo state store with `remove` and `flush` for persisted session keys. */
+/** Optional callbacks for an OpenCode todo store. */
+export interface OpenCodeTodoStoreOptions {
+  onChange?: (sessionId: string) => void;
+}
+
+/** Todo state store with `peek`, `remove`, and `flush` for persisted session keys. */
 export interface OpenCodeTodoStore extends TodoStateStore {
+  peek(sessionId: string): Promise<TodoPhase[]>;
   remove(sessionId: string): Promise<void>;
   flush(): Promise<void>;
 }
@@ -31,10 +40,14 @@ function storageKey(sessionId: string): string {
  */
 export function createOpenCodeTodoStore(
   storage: OpenCodeStorage,
+  options?: OpenCodeTodoStoreOptions,
 ): OpenCodeTodoStore {
   const pendingBySession = new Map<string, Promise<void>>();
+  const cachedSessions = new Set<string>();
 
-  const inner = createTodoStore(async (sessionId) => {
+  async function readCandidates(
+    sessionId: string,
+  ): Promise<readonly unknown[]> {
     try {
       const stored = await storage.get(storageKey(sessionId));
       if (stored === undefined || stored === null) return [];
@@ -48,7 +61,9 @@ export function createOpenCodeTodoStore(
       });
       return [];
     }
-  });
+  }
+
+  const inner = createTodoStore(readCandidates);
 
   function enqueueSessionOp(
     sessionId: string,
@@ -83,28 +98,47 @@ export function createOpenCodeTodoStore(
   }
 
   return {
-    get(sessionId) {
-      return inner.get(sessionId);
+    async get(sessionId) {
+      const phases = await inner.get(sessionId);
+      cachedSessions.add(sessionId);
+      return phases;
+    },
+
+    async peek(sessionId) {
+      if (!sessionId) return [];
+      if (cachedSessions.has(sessionId)) {
+        return inner.get(sessionId);
+      }
+      const pending = pendingBySession.get(sessionId);
+      if (pending) await pending;
+      if (cachedSessions.has(sessionId)) {
+        return inner.get(sessionId);
+      }
+      const candidates = await readCandidates(sessionId);
+      if (candidates.length === 0) return [];
+      return restoreFromHistory(candidates);
     },
 
     set(sessionId, phases) {
+      cachedSessions.add(sessionId);
       inner.set(sessionId, phases);
       enqueuePersist(sessionId, phases);
+      options?.onChange?.(sessionId);
     },
 
     invalidate(sessionId) {
+      cachedSessions.delete(sessionId);
       inner.invalidate(sessionId);
     },
 
     remove(sessionId) {
+      cachedSessions.delete(sessionId);
       inner.invalidate(sessionId);
-      const removeFn = storage.remove;
-      if (typeof removeFn !== "function") {
-        return pendingBySession.get(sessionId) ?? Promise.resolve();
-      }
       return enqueueSessionOp(sessionId, "todo_remove_failed", () =>
-        removeFn.call(storage, storageKey(sessionId)),
-      );
+        storage.remove(storageKey(sessionId)),
+      ).then(() => {
+        options?.onChange?.(sessionId);
+      });
     },
 
     serialize(fn) {

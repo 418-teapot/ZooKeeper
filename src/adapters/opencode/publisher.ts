@@ -205,6 +205,7 @@ export function createOpenCodeRuntime(
           ? await capabilities.resolveCallerAgent(sessionID)
           : cachedAgent;
         const mode = scope.snapshot.modeProfile?.name;
+        const todos = await todoStore.peek(sessionID);
         return {
           sessionID,
           ...(mode !== undefined ? { mode } : {}),
@@ -212,6 +213,7 @@ export function createOpenCodeRuntime(
           foldedCount: counts?.foldedCount ?? 0,
           releasedCount: counts?.releasedCount ?? 0,
           subagents: subagentTracker.listForSession(sessionID),
+          todos,
         };
       },
     });

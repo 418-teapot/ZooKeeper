@@ -122,21 +122,23 @@ describe("OpenCode V2 handoff target — session creation", () => {
     cleanupPlan(planPath);
   });
 
-  it("supports { data: { id } } responses and rejects on missing API or error", async () => {
+  it("reads { id } directly from session.create and rejects on missing API, missing id, or rejection", async () => {
     const sessionID = `test-wrapped-${Date.now()}`;
     const { planPath, baseDir } = createPlanFile("planning-done");
     const { session } = makeSession({
-      create: async () => ({ data: { id: "wrapped-789" } }),
+      create: async () => ({ data: { id: "wrapped-789" } }) as never,
     });
-    const { emitter, selected } = makeEmitter();
 
-    await executeHandoff({
-      handoffTarget: createOpenCodeHandoffTarget(session, baseDir, emitter),
-      agent: EXECUTOR,
-      sessionID,
-      directory: baseDir,
-    });
-    assert.deepEqual(selected, [{ sessionID: "wrapped-789" }]);
+    await assert.rejects(
+      () =>
+        executeHandoff({
+          handoffTarget: createOpenCodeHandoffTarget(session, baseDir),
+          agent: EXECUTOR,
+          sessionID,
+          directory: baseDir,
+        }),
+      /Failed to create execution session: no session ID returned/,
+    );
     cleanupPlan(planPath);
 
     const { planPath: plan2, baseDir: base2 } = createPlanFile("planning-done");
@@ -158,14 +160,18 @@ describe("OpenCode V2 handoff target — session creation", () => {
       () =>
         executeHandoff({
           handoffTarget: createOpenCodeHandoffTarget(
-            { create: async () => ({ error: "quota exceeded" }) },
+            {
+              create: async () => {
+                throw new Error("quota exceeded");
+              },
+            },
             base3,
           ),
           agent: EXECUTOR,
           sessionID,
           directory: base3,
         }),
-      /Failed to create execution session: quota exceeded/,
+      /quota exceeded/,
     );
     cleanupPlan(plan3);
   });

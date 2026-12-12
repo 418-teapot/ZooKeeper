@@ -33,6 +33,7 @@ export function mockStorage(items: HostTodo[]): OpenCodeStorage {
   return {
     get: async () => snapshot,
     set: async () => {},
+    remove: async () => {},
   };
 }
 

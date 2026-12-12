@@ -108,23 +108,31 @@ pub fn open_db_target(target: &DbTarget) -> Option<Connection> {
     }
 }
 
+/// Required tables for a valid `OpenCode` V2 database.
+const V2_TABLES: [&str; 3] = ["session_v2", "session_message", "session_part"];
+
 /// Aggregates every `opencode*.db` file in `data_dir` into one connection.
 ///
 /// The first file becomes the main connection, the rest are `ATTACH`ed
-/// read-only as `aux1..auxN`, and temporary views named `session`,
-/// `message`, and `part` merge the per-table rows across all databases.
-///
-/// Falls back to a plain single-file open of the first discovered database
-/// when ATTACH or view creation fails (e.g. schema drift), so the
-/// aggregate still serves that file's rows.
+/// read-only as `aux1..auxN`, and temporary views named `session_v2`,
+/// `session_message`, and `session_part` merge the per-table rows across
+/// all valid V2 databases. Databases missing any of the three V2 tables are
+/// ignored as a whole.
 #[must_use]
 pub fn open_aggregate_in(data_dir: &str) -> Option<Connection> {
     let paths = discover_databases(data_dir);
-    let first = paths.first()?;
-    if paths.len() == 1 {
-        return open_db(first);
+    if paths.is_empty() {
+        return None;
     }
-    open_multi_db(&paths).or_else(|| open_db(first))
+    if paths.len() == 1 {
+        let conn = open_db(&paths[0])?;
+        return is_valid_v2_schema(&conn, "main").then_some(conn);
+    }
+    open_multi_db(&paths).or_else(|| {
+        paths
+            .into_iter()
+            .find_map(|p| open_db(&p).filter(|c| is_valid_v2_schema(c, "main")))
+    })
 }
 
 /// Open the first path as the main connection, ATTACH the rest, and create
@@ -139,6 +147,14 @@ fn open_multi_db(paths: &[String]) -> Option<Connection> {
     }
     create_merge_views(&conn, paths.len()).ok()?;
     Some(conn)
+}
+
+/// True when `schema` declares all three V2 tables (`session_v2`,
+/// `session_message`, `session_part`).
+fn is_valid_v2_schema(conn: &Connection, schema: &str) -> bool {
+    V2_TABLES.iter().all(|table| {
+        table_columns(conn, schema, table).is_ok_and(|c| !c.is_empty())
+    })
 }
 
 /// Return the column names of `table` in `schema`, in table order.
@@ -164,54 +180,51 @@ fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// Create temp views shadowing `session`, `message`, and `part` with a
-/// UNION ALL over the main and all attached databases.
+/// Create temp views shadowing `session_v2`, `session_message`, and
+/// `session_part` with a UNION ALL over all valid attached V2 databases.
 ///
-/// Each view exposes the union of column names across every database,
-/// ordered first by the main database's column order and then by any
-/// remaining columns that only appear in aux databases (in the first aux
-/// database's order in which they appear). In each branch's SELECT list,
-/// columns that branch lacks are emitted as `NULL AS <col>`, so every
-/// branch of the UNION ALL yields the same column set and rows stay aligned
-/// by name rather than by position. Databases whose tables declare their
-/// columns in a different order, or that are missing a column entirely,
-/// still merge correctly without dropping any column that any database has.
+/// A database is valid only if it declares all three tables; databases
+/// missing any of the three tables are ignored as a whole. Each view exposes
+/// the union of column names across valid databases, ordered first by the
+/// first valid database's column order and then by any remaining columns from
+/// later databases, filling missing columns with `NULL AS <col>`.
 fn create_merge_views(conn: &Connection, count: usize) -> rusqlite::Result<()> {
-    for table in ["session", "message", "part"] {
-        let schema_cols: Vec<Vec<String>> = (0..count)
-            .map(|i| {
-                let schema = if i == 0 { "main" } else { &format!("aux{i}") };
-                table_columns(conn, schema, table)
-            })
-            .collect::<rusqlite::Result<_>>()?;
-
-        // Order the exposed columns: first the main database's columns in
-        // its order, then any column unique to aux databases (appended in
-        // the order of the first aux database that declares it).
-        let main_cols = &schema_cols[0];
-        let mut expose: Vec<&String> =
-            Vec::with_capacity(schema_cols.iter().map(Vec::len).sum());
-        for col in main_cols {
-            if !expose.contains(&col) {
-                expose.push(col);
-            }
+    let mut valid_schemas: Vec<(String, [Vec<String>; 3])> = Vec::new();
+    for i in 0..count {
+        let schema =
+            if i == 0 { "main".to_string() } else { format!("aux{i}") };
+        let Ok(v2) = table_columns(conn, &schema, V2_TABLES[0]) else {
+            continue;
+        };
+        let Ok(msg) = table_columns(conn, &schema, V2_TABLES[1]) else {
+            continue;
+        };
+        let Ok(part) = table_columns(conn, &schema, V2_TABLES[2]) else {
+            continue;
+        };
+        if v2.is_empty() || msg.is_empty() || part.is_empty() {
+            continue;
         }
-        for cols in schema_cols.iter().skip(1) {
-            for col in cols {
+        valid_schemas.push((schema, [v2, msg, part]));
+    }
+    if valid_schemas.is_empty() {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+
+    for (table_idx, table) in V2_TABLES.iter().enumerate() {
+        let mut expose: Vec<&String> = Vec::new();
+        for (_, tables) in &valid_schemas {
+            for col in &tables[table_idx] {
                 if !expose.contains(&col) {
                     expose.push(col);
                 }
             }
         }
 
-        // The schema prefix lives only on the FROM clause; the SELECT list
-        // uses plain column names in an identical order across every branch
-        // so UNION ALL aligns by name. Schema names are not valid column
-        // qualifiers in the SELECT list.
-        let sources: Vec<String> = (0..count)
-            .map(|i| {
-                let schema = if i == 0 { "main" } else { &format!("aux{i}") };
-                let this_cols = &schema_cols[i];
+        let sources: Vec<String> = valid_schemas
+            .iter()
+            .map(|(schema, tables)| {
+                let this_cols = &tables[table_idx];
                 let select: Vec<String> = expose
                     .iter()
                     .map(|col| {
@@ -280,7 +293,7 @@ pub fn resolve_session_id(
     // 1. Try exact match. `DISTINCT` dedups rows when the same session
     // ID exists in several databases' merged view.
     let Ok(mut stmt) =
-        conn.prepare("SELECT DISTINCT id FROM session WHERE id = ?")
+        conn.prepare("SELECT DISTINCT id FROM session_v2 WHERE id = ?")
     else {
         return Ok(None);
     };
@@ -297,7 +310,7 @@ pub fn resolve_session_id(
     // 2. Fall back to LIKE prefix match
     let pattern = format!("{prefix}%");
     let Ok(mut like_stmt) =
-        conn.prepare("SELECT id FROM session WHERE id LIKE ?")
+        conn.prepare("SELECT DISTINCT id FROM session_v2 WHERE id LIKE ?")
     else {
         return Ok(None);
     };
@@ -375,7 +388,7 @@ pub fn row_to_session_value(row: &rusqlite::Row<'_>) -> Value {
 
 /// Run a session query with the given WHERE/ORDER/LIMIT clause and parameters.
 ///
-/// Constructs `SELECT {SESSION_COLS} FROM session {where_order}`,
+/// Constructs `SELECT {SESSION_COLS} FROM session_v2 {where_order}`,
 /// maps each row through `row_to_session_value`, and returns results.
 ///
 /// The caller includes the full suffix starting from WHERE through LIMIT
@@ -393,7 +406,7 @@ pub fn query_sessions_where(
     let Some(conn) = open_db_target(target) else {
         return Ok(vec![]);
     };
-    let sql = format!("SELECT {SESSION_COLS} FROM session {where_order}");
+    let sql = format!("SELECT {SESSION_COLS} FROM session_v2 {where_order}");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params, |row| Ok(row_to_session_value(row)))?;
     rows.collect::<Result<Vec<_>, _>>()
@@ -421,40 +434,16 @@ mod tests {
             test_support::temp_dir("zutil-resolve-session")?.join("session.db");
 
         let conn = Connection::open(&path)?;
-        conn.execute_batch(
-            "CREATE TABLE session (
-                id TEXT PRIMARY KEY,
-                parent_id TEXT,
-                title TEXT,
-                slug TEXT,
-                agent TEXT,
-                directory TEXT,
-                model TEXT,
-                time_created INTEGER,
-                time_updated INTEGER,
-                cost REAL,
-                tokens_input REAL,
-                tokens_output REAL,
-                tokens_reasoning REAL,
-                tokens_cache_read REAL,
-                tokens_cache_write REAL
-            );",
-        )?;
+        test_db::create_common_tables(&conn)?;
 
-        conn.execute(
-            "INSERT INTO session (id) VALUES (?1)",
-            rusqlite::params!["ses-abc123"],
-        )?;
-
-        conn.execute(
-            "INSERT INTO session (id) VALUES (?1)",
-            rusqlite::params!["ses-def456"],
-        )?;
-
-        conn.execute(
-            "INSERT INTO session (id) VALUES (?1)",
-            rusqlite::params!["ses-abc789"],
-        )?;
+        for id in ["ses-abc123", "ses-def456", "ses-abc789"] {
+            conn.execute(
+                "INSERT INTO session_v2 (id, project_id, slug, directory, \
+                 version, time_created, time_updated) \
+                 VALUES (?1, 'proj', 'slug', '/d', '2.4.1', 0, 0)",
+                rusqlite::params![id],
+            )?;
+        }
 
         conn.close().map_err(|(_, err)| err)?;
         Ok(path.to_str().ok_or("non-utf8 db path")?.to_string())
@@ -614,7 +603,7 @@ mod tests {
         let conn =
             open_aggregate_in(&dir).ok_or("aggregate open should work")?;
         let count: i64 = conn.query_row(
-            "SELECT count(*) FROM session WHERE id = 'ses-shared'",
+            "SELECT count(*) FROM session_v2 WHERE id = 'ses-shared'",
             [],
             |r| r.get(0),
         )?;
@@ -645,10 +634,11 @@ mod tests {
         Ok(())
     }
 
-    /// Create a DB file whose `session` table declares its columns in
-    /// `col_order` (the listed names, in order). `message`/`part` tables
-    /// are created normally. Inserts one session row with the given
-    /// `title`/`agent`/`directory`/`time_updated` for verification.
+    /// Create a DB file whose `session_v2` table declares its columns in
+    /// `col_order` (the listed names, in order). `session_message` and
+    /// `session_part` tables are created normally. Inserts one session row
+    /// with the given `title`/`agent`/`directory`/`time_updated` for
+    /// verification.
     fn create_reordered_session_db(
         dir: &std::path::Path,
         file: &str,
@@ -660,28 +650,35 @@ mod tests {
         let path = dir.join(file);
         let conn = Connection::open(&path)?;
         conn.execute_batch(&format!(
-            "CREATE TABLE session ({})",
+            "CREATE TABLE session_v2 ({})",
             col_order
                 .iter()
                 .map(|c| format!("{c} TEXT"))
                 .collect::<Vec<_>>()
                 .join(", ")
         ))?;
-        // message/part must exist too so the merge views build.
+        // session_message/session_part must exist too so all merge views
+        // build.
         conn.execute_batch(
-            "CREATE TABLE message (
+            "CREATE TABLE session_message (
                 id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
-                time_created INTEGER,
-                data TEXT
+                type TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL,
+                data TEXT NOT NULL
             );
-            CREATE TABLE part (
-                id TEXT PRIMARY KEY,
+            CREATE TABLE session_part (
                 message_id TEXT NOT NULL,
                 session_id TEXT NOT NULL,
-                time_created INTEGER,
-                time_updated INTEGER,
-                data TEXT
+                ordinal INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                call_id TEXT,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL,
+                data TEXT NOT NULL,
+                PRIMARY KEY (message_id, ordinal)
             );",
         )?;
 
@@ -706,7 +703,7 @@ mod tests {
         }
         conn.execute(
             &format!(
-                "INSERT INTO session ({cols}) VALUES ({})",
+                "INSERT INTO session_v2 ({cols}) VALUES ({})",
                 vals.join(", ")
             ),
             [],
@@ -860,11 +857,15 @@ mod tests {
             open_aggregate_in(&dir).ok_or("aggregate open should work")?;
 
         let msg_count: i64 =
-            conn.query_row("SELECT count(*) FROM message", [], |r| r.get(0))?;
+            conn.query_row("SELECT count(*) FROM session_message", [], |r| {
+                r.get(0)
+            })?;
         assert_eq!(msg_count, 2, "one message row per DB, merged");
 
         let part_count: i64 =
-            conn.query_row("SELECT count(*) FROM part", [], |r| r.get(0))?;
+            conn.query_row("SELECT count(*) FROM session_part", [], |r| {
+                r.get(0)
+            })?;
         assert_eq!(part_count, 2, "one part row per DB, merged");
 
         let _ = fs::remove_dir_all(&dir);
@@ -964,6 +965,106 @@ mod tests {
             names.contains(&"opencode-link.db".to_string()),
             "symlinked DB must be discovered, got: {names:?}"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn test_v2_aggregate_ignores_incomplete_db_missing_session_part()
+    -> TestResult {
+        let dir = test_support::temp_dir("zutil-v2-missing-part")?;
+
+        let conn1 = Connection::open(dir.join("opencode.db"))?;
+        test_db::create_common_tables(&conn1)?;
+        conn1.execute(
+            "INSERT INTO session_v2 (id, project_id, slug, directory, title, \
+             version, time_created, time_updated) \
+             VALUES ('ses_v2_main','p','s','/d','main v2','2.5.1',1000,2000)",
+            [],
+        )?;
+        test_db::insert_message(
+            &conn1,
+            "msg_1",
+            "ses_v2_main",
+            "assistant",
+            1,
+            1000,
+            "{}",
+        )?;
+        test_db::insert_part(
+            &conn1,
+            &test_db::PartRow {
+                message_id: "msg_1",
+                session_id: "ses_v2_main",
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 1000,
+                time_updated: 2000,
+                data: r#"{"type":"text","text":"hi"}"#,
+            },
+        )?;
+        conn1.close().map_err(|(_, err)| err)?;
+
+        // Aux DB lacks session_part: the entire DB must be ignored.
+        let conn2 = Connection::open(dir.join("opencode-stable.db"))?;
+        conn2.execute_batch(
+            "CREATE TABLE session_v2 (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                slug TEXT NOT NULL,
+                directory TEXT NOT NULL,
+                title TEXT,
+                version TEXT NOT NULL,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL
+            );
+            CREATE TABLE session_message (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                type TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                time_created INTEGER NOT NULL,
+                time_updated INTEGER NOT NULL,
+                data TEXT NOT NULL
+            );",
+        )?;
+        conn2.execute(
+            "INSERT INTO session_v2 VALUES ('ses_v2_aux','p','s2','/d2','aux v2','2.0.0',3000,4000)",
+            [],
+        )?;
+        conn2.execute(
+            "INSERT INTO session_message VALUES ('msg_2','ses_v2_aux','user',1,3000,3000,'{\"text\":\"hello\"}')",
+            [],
+        )?;
+        conn2.close().map_err(|(_, err)| err)?;
+
+        let target = DbTarget::Aggregate(dir.to_string_lossy().to_string());
+        assert_eq!(resolve_session_id("ses_v2_aux", &target), Ok(None));
+        assert_eq!(
+            resolve_session_id("ses_v2_main", &target),
+            Ok(Some("ses_v2_main".to_string()))
+        );
+        let rows = query_sessions_where(&target, "ORDER BY id", &[])?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].get("id").and_then(Value::as_str),
+            Some("ses_v2_main")
+        );
+
+        let conn = open_aggregate_in(&dir.to_string_lossy())
+            .ok_or("aggregate open")?;
+        let msg_count: i64 =
+            conn.query_row("SELECT count(*) FROM session_message", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(msg_count, 1);
+        let part_count: i64 =
+            conn.query_row("SELECT count(*) FROM session_part", [], |r| {
+                r.get(0)
+            })?;
+        assert_eq!(part_count, 1);
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

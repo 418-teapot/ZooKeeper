@@ -107,7 +107,11 @@ function buildWiring() {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope({}, {}),
     session: undefined,
-    storage: { get: async () => undefined, set: async () => {} },
+    storage: {
+      get: async () => undefined,
+      set: async () => {},
+      remove: async () => {},
+    },
     directory: "",
     process,
     contextRuntime: runtime,

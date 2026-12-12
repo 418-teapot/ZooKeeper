@@ -153,7 +153,48 @@ describe("createOpenCodeRuntime — prepare", () => {
         foldedCount: 0,
         releasedCount: 0,
         subagents: [],
+        todos: [],
       });
+      assert.equal(getCalls, 0);
+
+      // Verify querying ses-unknown did not cache an empty entry in memory:
+      // persisting a snapshot later is visible without invalidation.
+      const sampleTodos = [
+        {
+          name: "Phase 1",
+          tasks: [{ content: "Persisted task", status: "in_progress" }],
+        },
+      ];
+      fake.storageMap.set("todo/ses-persisted", {
+        op: "init",
+        phases: sampleTodos,
+      });
+      const persistedState = await handlers.getSessionState(
+        { sessionID: "ses-persisted" },
+        rpcCtx,
+      );
+      assert.deepEqual(persistedState, {
+        sessionID: "ses-persisted",
+        mode: "poly",
+        foldedCount: 0,
+        releasedCount: 0,
+        subagents: [],
+        todos: sampleTodos,
+      });
+      assert.equal(getCalls, 0);
+
+      fake.storageMap.set("todo/ses-unknown", {
+        op: "init",
+        phases: sampleTodos,
+      });
+      const unknownAfterPersist = await handlers.getSessionState(
+        { sessionID: "ses-unknown" },
+        rpcCtx,
+      );
+      assert.deepEqual(
+        (unknownAfterPersist as { todos: unknown }).todos,
+        sampleTodos,
+      );
       assert.equal(getCalls, 0);
 
       const cachedState = await handlers.getSessionState(
@@ -167,6 +208,7 @@ describe("createOpenCodeRuntime — prepare", () => {
         foldedCount: 0,
         releasedCount: 0,
         subagents: [],
+        todos: [],
       });
       assert.equal(getCalls, 0);
 
@@ -209,6 +251,7 @@ describe("createOpenCodeRuntime — prepare", () => {
         foldedCount: 1,
         releasedCount: 0,
         subagents: [],
+        todos: [],
       });
     } finally {
       await pub.dispose();

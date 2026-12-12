@@ -2,54 +2,57 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
-/// Create the `session` and `message` tables (identical schemas in both tools).
+/// Create the `session_v2`, `session_message`, and `session_part` tables
+/// matching `OpenCode` 2.4.1+.
 ///
 /// # Errors
 ///
 /// Returns a `rusqlite::Error` if the SQL table creation fails.
 pub fn create_common_tables(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE session (
+        "CREATE TABLE session_v2 (
             id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            workspace_id TEXT,
             parent_id TEXT,
+            slug TEXT NOT NULL,
+            directory TEXT NOT NULL,
+            path TEXT,
             title TEXT,
-            slug TEXT,
+            version TEXT NOT NULL,
+            cost REAL DEFAULT 0 NOT NULL,
+            tokens_input INTEGER DEFAULT 0 NOT NULL,
+            tokens_output INTEGER DEFAULT 0 NOT NULL,
+            tokens_reasoning INTEGER DEFAULT 0 NOT NULL,
+            tokens_cache_read INTEGER DEFAULT 0 NOT NULL,
+            tokens_cache_write INTEGER DEFAULT 0 NOT NULL,
             agent TEXT,
-            directory TEXT,
             model TEXT,
-            time_created INTEGER,
-            time_updated INTEGER,
-            cost REAL,
-            tokens_input REAL,
-            tokens_output REAL,
-            tokens_reasoning REAL,
-            tokens_cache_read REAL,
-            tokens_cache_write REAL
+            time_created INTEGER NOT NULL,
+            time_updated INTEGER NOT NULL,
+            time_idle INTEGER,
+            time_busy INTEGER,
+            idle_outcome TEXT
         );
-        CREATE TABLE message (
+        CREATE TABLE session_message (
             id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
-            time_created INTEGER,
-            data TEXT
-        );",
-    )
-}
-
-/// Create the `part` table used by the CLI fixture schema
-/// (`create_common_tables` covers `session` and `message`).
-///
-/// # Errors
-///
-/// Returns a `rusqlite::Error` if the SQL table creation fails.
-pub fn create_part_table(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE part (
-            id TEXT PRIMARY KEY,
+            type TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            time_created INTEGER NOT NULL,
+            time_updated INTEGER NOT NULL,
+            data TEXT NOT NULL
+        );
+        CREATE TABLE session_part (
             message_id TEXT NOT NULL,
             session_id TEXT NOT NULL,
-            time_created INTEGER,
-            time_updated INTEGER,
-            data TEXT
+            ordinal INTEGER NOT NULL,
+            type TEXT NOT NULL,
+            call_id TEXT,
+            time_created INTEGER NOT NULL,
+            time_updated INTEGER NOT NULL,
+            data TEXT NOT NULL,
+            PRIMARY KEY (message_id, ordinal)
         );",
     )
 }
@@ -57,9 +60,10 @@ pub fn create_part_table(conn: &Connection) -> rusqlite::Result<()> {
 /// Create a two-database fixture directory.
 ///
 /// `opencode.db` holds `db1_ids` and `opencode-stable.db` holds
-/// `db2_ids`, both with the full `session`/`message`/`part` schema. One
-/// message + part pair is inserted per database (attached to the first id
-/// of each list) so the merge views can be exercised for all three tables.
+/// `db2_ids`, both with the full `session_v2`/`session_message`/
+/// `session_part` schema. One message + part pair is inserted per
+/// database (attached to the first id of each list) so the merge views can
+/// be exercised for all three tables.
 ///
 /// # Errors
 ///
@@ -74,7 +78,7 @@ pub fn create_two_db_dir(
     create_db_with_rows(&dir.join("opencode-stable.db"), db2_ids)
 }
 
-/// Create a second-DB fixture (session `ses-900` + one message/part).
+/// Create a second-DB fixture (session `ses-900` + one user message).
 ///
 /// The session lives only in this database with unique
 /// title/slug/agent/model values. Used by CLI integration tests to
@@ -87,51 +91,36 @@ pub fn create_two_db_dir(
 pub fn create_second_db(path: &Path) -> rusqlite::Result<()> {
     let conn = Connection::open(path)?;
     create_common_tables(&conn)?;
-    create_part_table(&conn)?;
 
-    conn.execute(
-        "INSERT INTO session VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
-        rusqlite::params![
-            "ses-900",
-            Option::<&str>::None,
-            "archived stable channel session",
-            "archived-stable-channel",
-            "kiwi",
-            "/srv",
-            r#"{"name":"deepseek-v4"}"#,
-            1_715_000_600_000_i64,
-            1_715_000_700_000_i64,
-            0.001,
-            10.0,
-            5.0,
-            0.0,
-            0.0,
-            0.0,
-        ],
+    insert_session(
+        &conn,
+        &SessionRow {
+            id: "ses-900",
+            parent_id: None,
+            title: "archived stable channel session",
+            slug: "archived-stable-channel",
+            agent: "kiwi",
+            directory: "/srv",
+            model: r#"{"id":"deepseek-v4","providerID":"deepseek"}"#,
+            time_created: 1_715_000_600_000,
+            time_updated: 1_715_000_700_000,
+            cost: 0.001,
+            tokens_input: 10,
+            tokens_output: 5,
+            tokens_reasoning: 0,
+            tokens_cache_read: 0,
+            tokens_cache_write: 0,
+        },
     )?;
 
-    conn.execute(
-        "INSERT INTO message (id, session_id, time_created, data) \
-         VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![
-            "msg-900",
-            "ses-900",
-            1_715_000_610_000_i64,
-            r#"{"role":"user","agent":"kiwi"}"#,
-        ],
-    )?;
-
-    conn.execute(
-        "INSERT INTO part (id, message_id, session_id, time_created, \
-         time_updated, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![
-            "part-900",
-            "msg-900",
-            "ses-900",
-            1_715_000_610_000_i64,
-            1_715_000_610_000_i64,
-            r#"{"type":"text","text":"hello from the stable channel"}"#,
-        ],
+    insert_message(
+        &conn,
+        "msg-900",
+        "ses-900",
+        "user",
+        1,
+        1_715_000_610_000,
+        r#"{"time":{"created":1715000610000},"text":"hello from the stable channel","files":[],"agents":[]}"#,
     )?;
 
     conn.close().map_err(|(_, err)| err)
@@ -142,37 +131,43 @@ pub fn create_second_db(path: &Path) -> rusqlite::Result<()> {
 fn create_db_with_rows(path: &Path, ids: &[&str]) -> rusqlite::Result<()> {
     let conn = Connection::open(path)?;
     create_common_tables(&conn)?;
-    create_part_table(&conn)?;
     for id in ids {
         conn.execute(
-            "INSERT INTO session (id) VALUES (?1)",
+            "INSERT INTO session_v2 (id, project_id, slug, directory, \
+             version, time_created, time_updated) \
+             VALUES (?1, 'proj-test', 'slug', '/app', '2.4.1', 0, 0)",
             rusqlite::params![id],
         )?;
     }
     if let Some(first) = ids.first() {
         let msg_id = format!("fix-msg-{first}");
-        conn.execute(
-            "INSERT INTO message (id, session_id) VALUES (?1, ?2)",
-            rusqlite::params![msg_id, first],
+        insert_message(
+            &conn,
+            &msg_id,
+            first,
+            "assistant",
+            1,
+            0,
+            r#"{"content":[]}"#,
         )?;
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, data) \
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![
-                format!("fix-part-{first}"),
-                msg_id,
-                first,
-                r#"{"type":"text","text":"fixture"}"#,
-            ],
+        insert_part(
+            &conn,
+            &PartRow {
+                message_id: &msg_id,
+                session_id: first,
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 0,
+                time_updated: 0,
+                data: r#"{"type":"text","text":"fixture"}"#,
+            },
         )?;
     }
     conn.close().map_err(|(_, err)| err)
 }
 
-/// Column values for one `session` row in a CLI fixture database.
-///
-/// Mirrors the schema created by [`create_common_tables`]: fifteen columns
-/// with a nullable `parent_id`.
+/// Column values for one `session_v2` row in a CLI fixture database.
 pub struct SessionRow<'a> {
     /// Primary key, e.g. `ses-001`.
     pub id: &'a str,
@@ -186,7 +181,8 @@ pub struct SessionRow<'a> {
     pub agent: &'a str,
     /// Working directory recorded on the session.
     pub directory: &'a str,
-    /// Raw JSON model descriptor, e.g. `{"name":"deepseek-v4"}`.
+    /// Raw JSON model descriptor, e.g. `{"id":"gpt-5","providerID":"openai"}`,
+    /// or empty string for NULL.
     pub model: &'a str,
     /// Creation time in epoch milliseconds.
     pub time_created: i64,
@@ -195,18 +191,18 @@ pub struct SessionRow<'a> {
     /// Accumulated cost.
     pub cost: f64,
     /// Input token count.
-    pub tokens_input: f64,
+    pub tokens_input: i64,
     /// Output token count.
-    pub tokens_output: f64,
+    pub tokens_output: i64,
     /// Reasoning token count.
-    pub tokens_reasoning: f64,
+    pub tokens_reasoning: i64,
     /// Cache-read token count.
-    pub tokens_cache_read: f64,
+    pub tokens_cache_read: i64,
     /// Cache-write token count.
-    pub tokens_cache_write: f64,
+    pub tokens_cache_write: i64,
 }
 
-/// Insert one full `session` row from `row`.
+/// Insert one `session_v2` row from `row`.
 ///
 /// # Errors
 ///
@@ -215,33 +211,43 @@ pub fn insert_session(
     conn: &Connection,
     row: &SessionRow<'_>,
 ) -> rusqlite::Result<()> {
+    let model = (!row.model.is_empty()).then_some(row.model);
+    let agent = (!row.agent.is_empty()).then_some(row.agent);
     conn.execute(
-        "INSERT INTO session VALUES \
-         (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+        "INSERT INTO session_v2 (
+            id, project_id, parent_id, slug, directory, title, version,
+            cost, tokens_input, tokens_output, tokens_reasoning,
+            tokens_cache_read, tokens_cache_write, agent, model,
+            time_created, time_updated
+        ) VALUES (
+            ?1, 'proj-test', ?2, ?3, ?4, ?5, '2.4.1',
+            ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+        )",
         rusqlite::params![
             row.id,
             row.parent_id,
-            row.title,
             row.slug,
-            row.agent,
             row.directory,
-            row.model,
-            row.time_created,
-            row.time_updated,
+            row.title,
             row.cost,
             row.tokens_input,
             row.tokens_output,
             row.tokens_reasoning,
             row.tokens_cache_read,
             row.tokens_cache_write,
+            agent,
+            model,
+            row.time_created,
+            row.time_updated,
         ],
     )?;
     Ok(())
 }
 
-/// Insert one `message` row.
+/// Insert one `session_message` row.
 ///
-/// `data` is the raw JSON payload stored on the row.
+/// `msg_type` is stored in the `type` column; `data` is the raw JSON
+/// payload stored on the row.
 ///
 /// # Errors
 ///
@@ -250,13 +256,72 @@ pub fn insert_message(
     conn: &Connection,
     id: &str,
     session_id: &str,
+    msg_type: &str,
+    seq: i64,
     time_created: i64,
     data: &str,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO message (id, session_id, time_created, data) \
-         VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![id, session_id, time_created, data],
+        "INSERT INTO session_message (
+            id, session_id, type, seq, time_created, time_updated, data
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            id,
+            session_id,
+            msg_type,
+            seq,
+            time_created,
+            time_created,
+            data,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Column values for one `session_part` row in a fixture database.
+pub struct PartRow<'a> {
+    /// Owning `session_message.id`.
+    pub message_id: &'a str,
+    /// Owning `session_v2.id`.
+    pub session_id: &'a str,
+    /// Zero-based part index within the message.
+    pub ordinal: i64,
+    /// Part kind (`text`, `reasoning`, `tool`).
+    pub part_type: &'a str,
+    /// Tool call id (`tool_...`), or `None` for non-tool parts.
+    pub call_id: Option<&'a str>,
+    /// Creation time in epoch milliseconds.
+    pub time_created: i64,
+    /// Last-update time in epoch milliseconds.
+    pub time_updated: i64,
+    /// Raw JSON part payload.
+    pub data: &'a str,
+}
+
+/// Insert one `session_part` row.
+///
+/// # Errors
+///
+/// Returns a `rusqlite::Error` if the insert fails.
+pub fn insert_part(
+    conn: &Connection,
+    row: &PartRow<'_>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO session_part (
+            message_id, session_id, ordinal, type, call_id,
+            time_created, time_updated, data
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        rusqlite::params![
+            row.message_id,
+            row.session_id,
+            row.ordinal,
+            row.part_type,
+            row.call_id,
+            row.time_created,
+            row.time_updated,
+            row.data,
+        ],
     )?;
     Ok(())
 }
@@ -266,8 +331,8 @@ pub fn insert_message(
 ///
 /// `ses-001` is the root "auth middleware debug" session (agent
 /// `beaver`, `/app`) and `ses-002` is the root "DB migration from v2 to
-/// v3" session (agent `lynx`, `/db`). Both use the default model
-/// `{"name":"deepseek-v4"}` and a NULL `parent_id`.
+/// v3" session (agent `lynx`, `/db`, with no session-level model so
+/// model-absent tests remain deterministic).
 ///
 /// Call [`create_common_tables`] before this helper.
 ///
@@ -284,15 +349,15 @@ pub fn seed_common_sessions(conn: &Connection) -> rusqlite::Result<()> {
             slug: "auth-middleware-debug",
             agent: "beaver",
             directory: "/app",
-            model: r#"{"name":"deepseek-v4"}"#,
+            model: r#"{"id":"gpt-5","providerID":"openai"}"#,
             time_created: 1_715_000_000_000,
             time_updated: 1_715_000_100_000,
             cost: 0.012,
-            tokens_input: 500.0,
-            tokens_output: 300.0,
-            tokens_reasoning: 0.0,
-            tokens_cache_read: 0.0,
-            tokens_cache_write: 0.0,
+            tokens_input: 500,
+            tokens_output: 300,
+            tokens_reasoning: 0,
+            tokens_cache_read: 0,
+            tokens_cache_write: 0,
         },
     )?;
     insert_session(
@@ -304,15 +369,15 @@ pub fn seed_common_sessions(conn: &Connection) -> rusqlite::Result<()> {
             slug: "db-migration-v2-v3",
             agent: "lynx",
             directory: "/db",
-            model: r#"{"name":"deepseek-v4"}"#,
+            model: "",
             time_created: 1_715_000_200_000,
             time_updated: 1_715_000_300_000,
             cost: 0.008,
-            tokens_input: 200.0,
-            tokens_output: 100.0,
-            tokens_reasoning: 50.0,
-            tokens_cache_read: 0.0,
-            tokens_cache_write: 0.0,
+            tokens_input: 200,
+            tokens_output: 100,
+            tokens_reasoning: 50,
+            tokens_cache_read: 0,
+            tokens_cache_write: 0,
         },
     )
 }
@@ -322,7 +387,7 @@ mod tests {
     use super::*;
     use crate::test_support::TestResult;
 
-    /// Open an in-memory DB with the `session`/`message` tables ready.
+    /// Open an in-memory DB with the `session_v2`/`session_message` tables ready.
     fn memory_db() -> Result<Connection, rusqlite::Error> {
         let conn = Connection::open_in_memory()?;
         create_common_tables(&conn)?;
@@ -335,7 +400,7 @@ mod tests {
         column: &str,
     ) -> rusqlite::Result<String> {
         conn.query_row(
-            &format!("SELECT {column} FROM session WHERE id = ?1"),
+            &format!("SELECT {column} FROM session_v2 WHERE id = ?1"),
             rusqlite::params![id],
             |row| row.get(0),
         )
@@ -347,7 +412,7 @@ mod tests {
         column: &str,
     ) -> rusqlite::Result<i64> {
         conn.query_row(
-            &format!("SELECT {column} FROM session WHERE id = ?1"),
+            &format!("SELECT {column} FROM session_v2 WHERE id = ?1"),
             rusqlite::params![id],
             |row| row.get(0),
         )
@@ -359,7 +424,7 @@ mod tests {
         column: &str,
     ) -> rusqlite::Result<f64> {
         conn.query_row(
-            &format!("SELECT {column} FROM session WHERE id = ?1"),
+            &format!("SELECT {column} FROM session_v2 WHERE id = ?1"),
             rusqlite::params![id],
             |row| row.get(0),
         )
@@ -370,7 +435,7 @@ mod tests {
         let conn = memory_db()?;
         seed_common_sessions(&conn)?;
         let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM session", [], |row| {
+            conn.query_row("SELECT COUNT(*) FROM session_v2", [], |row| {
                 row.get(0)
             })?;
         assert_eq!(count, 2);
@@ -393,7 +458,7 @@ mod tests {
         assert_eq!(session_text(&conn, "ses-001", "directory")?, "/app");
         assert_eq!(
             session_text(&conn, "ses-001", "model")?,
-            r#"{"name":"deepseek-v4"}"#
+            r#"{"id":"gpt-5","providerID":"openai"}"#
         );
         assert_eq!(
             session_i64(&conn, "ses-001", "time_created")?,
@@ -403,14 +468,8 @@ mod tests {
             (session_f64(&conn, "ses-001", "cost")? - 0.012).abs()
                 < f64::EPSILON
         );
-        assert!(
-            (session_f64(&conn, "ses-001", "tokens_input")? - 500.0).abs()
-                < f64::EPSILON
-        );
-        assert!(
-            (session_f64(&conn, "ses-001", "tokens_output")? - 300.0).abs()
-                < f64::EPSILON
-        );
+        assert_eq!(session_i64(&conn, "ses-001", "tokens_input")?, 500);
+        assert_eq!(session_i64(&conn, "ses-001", "tokens_output")?, 300);
         Ok(())
     }
 
@@ -428,10 +487,7 @@ mod tests {
             session_i64(&conn, "ses-002", "time_created")?,
             1_715_000_200_000
         );
-        assert!(
-            (session_f64(&conn, "ses-002", "tokens_reasoning")? - 50.0).abs()
-                < f64::EPSILON
-        );
+        assert_eq!(session_i64(&conn, "ses-002", "tokens_reasoning")?, 50);
         Ok(())
     }
 
@@ -447,19 +503,19 @@ mod tests {
                 slug: "s",
                 agent: "a",
                 directory: "/d",
-                model: "{}",
+                model: "",
                 time_created: 1,
                 time_updated: 2,
                 cost: 0.0,
-                tokens_input: 0.0,
-                tokens_output: 0.0,
-                tokens_reasoning: 0.0,
-                tokens_cache_read: 0.0,
-                tokens_cache_write: 0.0,
+                tokens_input: 0,
+                tokens_output: 0,
+                tokens_reasoning: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
             },
         )?;
         let parent: Option<String> = conn.query_row(
-            "SELECT parent_id FROM session WHERE id = 'ses-100'",
+            "SELECT parent_id FROM session_v2 WHERE id = 'ses-100'",
             [],
             |row| row.get(0),
         )?;
@@ -468,16 +524,45 @@ mod tests {
     }
 
     #[test]
-    fn test_insert_message_roundtrip() -> TestResult {
+    fn test_insert_message_and_part_roundtrip() -> TestResult {
         let conn = memory_db()?;
-        insert_message(&conn, "msg-001", "ses-001", 1_715_000_010_000, "{}")?;
-        let (sid, data): (String, String) = conn.query_row(
-            "SELECT session_id, data FROM message WHERE id = 'msg-001'",
+        insert_message(
+            &conn,
+            "msg-001",
+            "ses-001",
+            "assistant",
+            1,
+            1_715_000_010_000,
+            "{}",
+        )?;
+        insert_part(
+            &conn,
+            &PartRow {
+                message_id: "msg-001",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 1_715_000_010_000,
+                time_updated: 1_715_000_010_000,
+                data: r#"{"type":"text","text":"hi"}"#,
+            },
+        )?;
+        let (sid, mtype, data): (String, String, String) = conn.query_row(
+            "SELECT session_id, type, data FROM session_message WHERE id = 'msg-001'",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         assert_eq!(sid, "ses-001");
+        assert_eq!(mtype, "assistant");
         assert_eq!(data, "{}");
+
+        let pdata: String = conn.query_row(
+            "SELECT data FROM session_part WHERE message_id = 'msg-001' AND ordinal = 0",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(pdata, r#"{"type":"text","text":"hi"}"#);
         Ok(())
     }
 }

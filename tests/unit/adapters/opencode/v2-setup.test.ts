@@ -223,6 +223,7 @@ describe("OpenCode V2 plugin entry", () => {
       foldedCount: 0,
       releasedCount: 0,
       subagents: [],
+      todos: [],
     });
 
     await pub.cleanup();

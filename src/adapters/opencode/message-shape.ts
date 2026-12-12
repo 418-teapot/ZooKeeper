@@ -11,12 +11,7 @@ const QUESTION_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Structured error types that mark an aborted assistant or idle message. */
-export const ABORT_ERROR_TYPES: ReadonlySet<string> = new Set([
-  "aborted",
-  "interrupted",
-  "MessageAbortedError",
-  "AbortError",
-]);
+export const ABORT_ERROR_TYPES: ReadonlySet<string> = new Set(["aborted"]);
 
 /** Creates a host message ID for injected prompts so echoes can be matched. */
 export function newInjectedMessageID(): string {

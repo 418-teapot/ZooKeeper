@@ -12,12 +12,8 @@ import type { SessionMessageInfo } from "./types.js";
 
 /** V2 session API subset required by history fetcher and agent lookup. */
 export interface OpenCodeToolHostSession {
-  context?: (input: {
-    sessionID: string;
-  }) => Promise<SessionMessageInfo[] | { data?: SessionMessageInfo[] }>;
-  get?: (input: {
-    sessionID: string;
-  }) => Promise<{ agent?: string } | { data?: { agent?: string } } | undefined>;
+  context?: (input: { sessionID: string }) => Promise<SessionMessageInfo[]>;
+  get?: (input: { sessionID: string }) => Promise<{ agent?: string }>;
 }
 
 /** Builds the OpenCode V2 cold-session history fetcher; failures throw. */
@@ -29,9 +25,9 @@ export function createOpenCodeHistoryFetcher(
       throw new Error("无法获取会话消息：会话消息 API 不可用");
     }
 
-    let rawMessages: unknown;
+    let messages: SessionMessageInfo[];
     try {
-      rawMessages = await session.context({ sessionID: sessionId });
+      messages = await session.context({ sessionID: sessionId });
     } catch (err) {
       log.error({
         hook: "tool-host",
@@ -44,21 +40,10 @@ export function createOpenCodeHistoryFetcher(
       );
     }
 
-    if (!rawMessages) {
+    if (!messages) {
       throw new Error("会话消息 API 返回空结果");
     }
 
-    const rawObj = rawMessages as {
-      data?: unknown;
-      error?: { message?: string } | unknown;
-    };
-    if (rawObj.error) {
-      const errObj = rawObj.error as { message?: string };
-      const msg = errObj.message ?? String(rawObj.error);
-      throw new Error(`获取会话消息失败：${msg}`);
-    }
-
-    const messages = (rawObj.data ?? rawMessages) as SessionMessageInfo[];
     if (!Array.isArray(messages)) {
       throw new Error("会话消息格式异常：期望数组");
     }
@@ -132,10 +117,7 @@ export async function resolveSessionAgent(
 
   if (typeof session?.get === "function") {
     try {
-      const res = await session.get({ sessionID });
-      const info =
-        (res as { data?: { agent?: string } } | undefined)?.data ??
-        (res as { agent?: string } | undefined);
+      const info = await session.get({ sessionID });
       if (typeof info?.agent === "string" && info.agent.length > 0) {
         return info.agent;
       }

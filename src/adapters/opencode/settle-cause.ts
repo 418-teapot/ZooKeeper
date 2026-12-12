@@ -41,10 +41,7 @@ export async function classifyStopCause(
   let messages: SessionMessageInfo[];
   try {
     const res = await fetchContext({ sessionID });
-    const data = Array.isArray(res)
-      ? res
-      : (res as { data?: unknown } | undefined)?.data;
-    if (!Array.isArray(data)) {
+    if (!Array.isArray(res)) {
       log.warn({
         hook: "loop",
         event: "cause_unobservable",
@@ -53,7 +50,7 @@ export async function classifyStopCause(
       });
       return null;
     }
-    messages = data as SessionMessageInfo[];
+    messages = res;
   } catch (err) {
     log.warn({
       hook: "loop",

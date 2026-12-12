@@ -451,4 +451,119 @@ describe("createOpenCodeSubagentTracker", () => {
     );
     assert.deepEqual(tracker.listForSession("ses-a"), []);
   });
+
+  it("extracts model from session.step.started and error from session.execution.failed", () => {
+    const runs = createRunRegistry();
+    const changes: Array<{ sessionID: string; reason: string }> = [];
+    const tracker = createOpenCodeSubagentTracker({
+      runs,
+      onStateChange: (sessionID, reason) => {
+        changes.push({ sessionID, reason });
+      },
+    });
+
+    tracker.handleEvent(
+      jobEvent({
+        kind: "subagent",
+        id: "job-m1",
+        sessionID: "ses-parent",
+        childSessionID: "ses-child-m1",
+        agent: "beaver",
+        description: "Edit code",
+        status: "running",
+        time: { started: 100 },
+      }),
+    );
+
+    tracker.handleEvent({
+      type: "session.step.started",
+      data: {
+        sessionID: "ses-child-m1",
+        assistantMessageID: "msg-1",
+        agent: "beaver",
+        model: { providerID: "anthropic", id: "claude-sonnet-4" },
+        started: 120,
+      },
+    });
+
+    assert.equal(
+      tracker.listForSession("ses-parent")[0]?.model,
+      "anthropic/claude-sonnet-4",
+    );
+    assert.equal(runs.get("job-m1")?.model, "anthropic/claude-sonnet-4");
+
+    tracker.handleEvent({
+      type: "session.execution.failed",
+      data: {
+        sessionID: "ses-child-m1",
+        error: { type: "provider_error", message: "context overflow" },
+      },
+    });
+    tracker.handleEvent(
+      jobEvent({
+        kind: "subagent",
+        id: "job-m1",
+        sessionID: "ses-parent",
+        childSessionID: "ses-child-m1",
+        agent: "beaver",
+        description: "Edit code",
+        status: "error",
+        time: { started: 100, completed: 500 },
+      }),
+    );
+
+    const item = tracker.listForSession("ses-parent")[0];
+    assert.equal(item?.status, "error");
+    assert.equal(item?.model, "anthropic/claude-sonnet-4");
+    assert.equal(item?.error, "context overflow");
+    assert.equal(runs.get("job-m1")?.error, "context overflow");
+    assert.ok(changes.some((c) => c.reason.startsWith("subagent")));
+  });
+
+  it("ignores legacy job title/model/error fields and bare string model/error values", () => {
+    const runs = createRunRegistry();
+    const tracker = createOpenCodeSubagentTracker({ runs });
+
+    tracker.handleEvent(
+      jobEvent({
+        kind: "subagent",
+        id: "job-legacy",
+        sessionID: "ses-parent",
+        childSessionID: "ses-child-legacy",
+        agent: "lynx",
+        description: "",
+        title: "Legacy title",
+        model: "anthropic/legacy-model",
+        error: "legacy error",
+        status: "running",
+        time: { started: 100 },
+      }),
+    );
+
+    tracker.handleEvent({
+      type: "session.step.started",
+      data: {
+        sessionID: "ses-child-legacy",
+        model: "anthropic/bare-string",
+      },
+    });
+    tracker.handleEvent({
+      type: "session.execution.failed",
+      data: {
+        sessionID: "ses-child-legacy",
+        error: "bare string error",
+      },
+    });
+
+    assert.deepEqual(tracker.listForSession("ses-parent"), [
+      {
+        id: "job-legacy",
+        childSessionID: "ses-child-legacy",
+        agent: "lynx",
+        description: "",
+        status: "running",
+        startedAt: 100,
+      },
+    ]);
+  });
 });

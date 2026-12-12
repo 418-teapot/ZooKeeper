@@ -249,6 +249,16 @@ describe("startEventLoop", () => {
       },
     });
     queue.push({
+      type: "session.step.started",
+      data: {
+        sessionID: "ses-child",
+        assistantMessageID: "msg-c1",
+        agent: "lynx",
+        model: { providerID: "anthropic", id: "claude-haiku" },
+        started: 110,
+      },
+    });
+    queue.push({
       type: "session.step.ended",
       data: {
         sessionID: "ses-1",
@@ -264,6 +274,21 @@ describe("startEventLoop", () => {
       },
     });
     queue.push({
+      type: "session.step.ended",
+      data: {
+        sessionID: "ses-1",
+        messageID: "a-legacy-step",
+        finish: "stop",
+        cost: 0,
+        tokens: {
+          input: 10,
+          output: 5,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+      },
+    });
+    queue.push({
       type: "session.execution.succeeded",
       data: { sessionID: "ses-1" },
     });
@@ -271,6 +296,7 @@ describe("startEventLoop", () => {
     // Wait for async event loop processing
     await new Promise((r) => setTimeout(r, 30));
 
+    assert.equal(tokenCache.get("ses-1", "a-legacy-step"), undefined);
     assert.deepEqual(tokenCache.get("ses-1", "a-step"), {
       input: 120,
       output: 30,
@@ -286,6 +312,10 @@ describe("startEventLoop", () => {
     assert.equal(lifecycleEvents.length, 1);
     assert.equal(sessionAgents.resolve("ses-1"), "dolphin");
     assert.equal(subagentTracker.listForSession("ses-1").length, 1);
+    assert.equal(
+      subagentTracker.listForSession("ses-1")[0]?.model,
+      "anthropic/claude-haiku",
+    );
     assert.equal(prompts.length, 1);
     assert.equal(prompts[0]?.sessionID, "ses-1");
     assert.equal(prompts[0]?.text, "Continue remaining tasks.");
@@ -357,6 +387,7 @@ describe("startEventLoop", () => {
       todoStore: createOpenCodeTodoStore({
         get: async () => undefined,
         set: async () => {},
+        remove: async () => {},
       }),
       runSession: {
         runSession: async (_id, work) => work(permitFor("ses-1")),
@@ -422,6 +453,7 @@ describe("startEventLoop", () => {
       todoStore: createOpenCodeTodoStore({
         get: async () => undefined,
         set: async () => {},
+        remove: async () => {},
       }),
       runSession: {
         runSession: async (id, work) => work(permitFor(id ?? "")),

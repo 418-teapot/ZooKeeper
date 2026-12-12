@@ -110,7 +110,11 @@ async function openCodeServices(
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope(zoo, raw),
     session: undefined,
-    storage: { get: async () => undefined, set: async () => {} },
+    storage: {
+      get: async () => undefined,
+      set: async () => {},
+      remove: async () => {},
+    },
     directory: "",
     process: piProcess,
     contextRuntime: CONTEXT_RUNTIME,

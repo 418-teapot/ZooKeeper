@@ -83,6 +83,12 @@ describe("OpenCode V2 types and helpers", () => {
         { type: "compaction", provider: "anthropic", text: "compacted" },
       ],
     };
+    const byLegacyMeta: OpenCodeMessage = {
+      id: "c2",
+      role: "user",
+      content: [{ type: "text", text: "legacy" }],
+      metadata: { compaction: true },
+    };
     const plain: OpenCodeMessage = {
       id: "a2",
       role: "assistant",
@@ -90,11 +96,12 @@ describe("OpenCode V2 types and helpers", () => {
     };
     assert.equal(isCompactionMessage(byMeta), true);
     assert.equal(isCompactionMessage(byPart), true);
+    assert.equal(isCompactionMessage(byLegacyMeta), false);
     assert.equal(isCompactionMessage(plain), false);
     assert.equal(isCompactionMessage(undefined), false);
   });
 
-  it("readMessageUsage normalizes __zooUsage and tokens metadata", () => {
+  it("readMessageUsage reads __zooUsage.cache and ignores legacy metadata.tokens", () => {
     const withNested: OpenCodeMessage = {
       role: "assistant",
       content: [{ type: "text", text: "hi" }],
@@ -115,7 +122,7 @@ describe("OpenCode V2 types and helpers", () => {
       cacheWrite: 5,
     });
 
-    const withFlatTokens: OpenCodeMessage = {
+    const withLegacyTokens: OpenCodeMessage = {
       role: "assistant",
       content: [{ type: "text", text: "hi" }],
       metadata: {
@@ -127,13 +134,7 @@ describe("OpenCode V2 types and helpers", () => {
         },
       },
     };
-    assert.deepEqual(readMessageUsage(withFlatTokens), {
-      input: 50,
-      output: 12,
-      reasoning: undefined,
-      cacheRead: 8,
-      cacheWrite: 2,
-    });
+    assert.equal(readMessageUsage(withLegacyTokens), undefined);
 
     const withoutUsage: OpenCodeMessage = {
       role: "assistant",

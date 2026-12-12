@@ -1,5 +1,6 @@
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc";
 import { Rpc } from "@opencode/plugin/rpc";
+import type { TodoPhase } from "../../core/todo/types.js";
 import { log } from "../../utils/logger.js";
 
 /** Subagent run entry returned by `ZooRpc.methods.getSessionState`. */
@@ -11,6 +12,8 @@ export interface ZooRpcSubagentItem {
   status: string;
   startedAt: number;
   completedAt?: number;
+  model?: string;
+  error?: string;
   tokensInput?: number;
   tokensOutput?: number;
   tokensCacheRead?: number;
@@ -30,6 +33,7 @@ export interface ZooRpcSessionState {
   foldedCount: number;
   releasedCount: number;
   subagents: ZooRpcSubagentItem[];
+  todos: TodoPhase[];
 }
 
 /** Payload for `ZooRpc.events.stateChanged`. */
@@ -82,6 +86,8 @@ export const ZooRpc = Rpc.define({
                 status: { type: "string" },
                 startedAt: { type: "number" },
                 completedAt: { type: "number" },
+                model: { type: "string" },
+                error: { type: "string" },
                 tokensInput: { type: "number" },
                 tokensOutput: { type: "number" },
                 tokensCacheRead: { type: "number" },
@@ -98,8 +104,47 @@ export const ZooRpc = Rpc.define({
               additionalProperties: false,
             },
           },
+          todos: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string" },
+                tasks: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      content: { type: "string" },
+                      status: {
+                        type: "string",
+                        enum: [
+                          "pending",
+                          "in_progress",
+                          "completed",
+                          "abandoned",
+                          "blocked",
+                        ],
+                      },
+                      blocker: { type: "string" },
+                    },
+                    required: ["content", "status"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ["name", "tasks"],
+              additionalProperties: false,
+            },
+          },
         },
-        required: ["sessionID", "foldedCount", "releasedCount", "subagents"],
+        required: [
+          "sessionID",
+          "foldedCount",
+          "releasedCount",
+          "subagents",
+          "todos",
+        ],
         additionalProperties: false,
       },
     },

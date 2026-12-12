@@ -132,7 +132,7 @@ describe("classifyStopCause (OpenCode V2)", () => {
     assert.deepEqual(result, { cause: "settled", hadActivity: true });
   });
 
-  it("supports { data } wrapper responses", async () => {
+  it("returns null for { data } wrapper responses without unwrapping", async () => {
     const client = makeClient(async () => ({
       data: [user(), assistant([{ type: "text", text: "ok" }])],
     }));
@@ -141,7 +141,7 @@ describe("classifyStopCause (OpenCode V2)", () => {
       { takeAborted: () => false },
       "sess-1",
     );
-    assert.deepEqual(result, { cause: "settled", hadActivity: false });
+    assert.equal(result, null);
   });
 
   it("classifies interrupted idle outcome as aborted while preserving hadActivity", async () => {

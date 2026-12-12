@@ -107,7 +107,9 @@ export interface FakeOpenCodeContextOptions {
     { mode?: "primary" | "subagent" | "all"; hidden?: boolean }
   >;
   tools?: Record<string, Record<string, unknown>>;
-  models?: OpenCodeModelEntry[] | (() => Promise<unknown>);
+  models?:
+    | OpenCodeModelEntry[]
+    | (() => Promise<{ readonly data: ReadonlyArray<OpenCodeModelEntry> }>);
   storage?: Partial<OpenCodeStorage>;
   session?: Partial<OpenCodePluginContext["session"]>;
   onAgentTransform?: () => void;
@@ -177,7 +179,7 @@ export function createFakeOpenCodeContext(
       ...options.storage,
     },
     session: {
-      get: async () => undefined,
+      get: async () => ({}),
       context: async () => [],
       create: async () => ({ id: "ses-new" }),
       prompt: async () => ({}),
@@ -279,7 +281,7 @@ export function createFakeOpenCodeContext(
     model: {
       list: async () => {
         if (typeof options.models === "function") {
-          return (await options.models()) as never;
+          return options.models();
         }
         return { data: options.models ?? [] };
       },

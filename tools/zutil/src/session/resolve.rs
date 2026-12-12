@@ -294,7 +294,7 @@ mod tests {
     use crate::session::pi::PiSessionProvider;
     use crate::session::provider::SessionProvider;
     #[cfg(feature = "db-helpers")]
-    use crate::test_db::{create_common_tables, create_part_table};
+    use crate::test_db::create_common_tables;
 
     // ── fixtures ──────────────────────────────────────────────────────
 
@@ -365,7 +365,7 @@ mod tests {
         Ok(dir)
     }
 
-    /// Build a temp dir holding `opencode.db` with one `session` row per
+    /// Build a temp dir holding `opencode.db` with one `session_v2` row per
     /// entry `(id, started_ms, title)`. Returns the dir; the caller
     /// removes it after the test.
     #[cfg(feature = "db-helpers")]
@@ -376,11 +376,11 @@ mod tests {
         let dir = test_support::temp_dir(&format!("zutil-resolve-oc-{tag}"))?;
         let conn = Connection::open(dir.join("opencode.db"))?;
         create_common_tables(&conn)?;
-        create_part_table(&conn)?;
         for (id, started_at, title) in sessions {
             conn.execute(
-                "INSERT INTO session (id, title, directory, time_created) \
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO session_v2 (id, project_id, slug, title, \
+                 directory, version, time_created, time_updated) \
+                 VALUES (?1, 'proj', 'slug', ?2, ?3, '2.4.1', ?4, ?4)",
                 rusqlite::params![id, title, "/w", started_at],
             )?;
         }
@@ -774,10 +774,10 @@ mod tests {
         let dir = test_support::temp_dir(&format!("zutil-resolve-find-{tag}"))?;
         let conn = Connection::open(dir.join("opencode.db"))?;
         create_common_tables(&conn)?;
-        create_part_table(&conn)?;
         conn.execute(
-            "INSERT INTO session (id, parent_id, directory, title, \
-             time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO session_v2 (id, project_id, parent_id, slug, \
+             directory, title, version, time_created, time_updated) \
+             VALUES (?1, 'proj', ?2, 'slug', ?3, ?4, '2.4.1', ?5, ?6)",
             rusqlite::params![
                 "ses-find-oc",
                 Option::<&str>::None,
@@ -788,25 +788,14 @@ mod tests {
             ],
         )?;
         conn.execute(
-            "INSERT INTO message (id, session_id, time_created, data) \
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO session_message (id, session_id, type, seq, \
+             time_created, time_updated, data) \
+             VALUES (?1, ?2, 'user', 1, ?3, ?3, ?4)",
             rusqlite::params![
                 "msg-oc-1",
                 "ses-find-oc",
                 101_i64,
-                r#"{"role":"user","agent":"beaver"}"#
-            ],
-        )?;
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                "part-oc-1",
-                "msg-oc-1",
-                "ses-find-oc",
-                102_i64,
-                102_i64,
-                r#"{"type":"text","text":"find me too"}"#
+                r#"{"time":{"created":101},"text":"find me too"}"#
             ],
         )?;
         conn.close().map_err(|(_, err)| err)?;

@@ -314,6 +314,7 @@ function registerToolTransform(
       editor.add({
         name: toolDef.name,
         description: toolDef.description,
+        options: { codemode: false },
         input: toToolJsonSchema(toolDef),
         execute: async (input, toolCtx) => {
           // Reading toolCtx.signal once opts into cooperative stop on user cancel.

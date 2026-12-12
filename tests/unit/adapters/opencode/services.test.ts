@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { createZooRpcEmitter } from "../../../../src/adapters/opencode/rpc.js";
+import {
+  createZooRpcEmitter,
+  type ZooRpcEmitter,
+} from "../../../../src/adapters/opencode/rpc.js";
 import {
   createOpenCodeHostServices,
   sessionScopeState,
@@ -88,19 +91,23 @@ const SETTLE_RAW = {
   agents: { dolphin: { mode: "primary" } },
 };
 
-function buildKernel(withSettle = false) {
+function buildKernel(withSettle = false, rpcEmitter?: ZooRpcEmitter) {
   const declarations = createOpenCodeHostServices({
     scope: createConfigScope(
       withSettle ? SETTLE_RUNTIME : {},
       withSettle ? SETTLE_RAW : {},
     ),
     session: undefined,
-    storage: { get: async () => undefined, set: async () => {} },
+    storage: {
+      get: async () => undefined,
+      set: async () => {},
+      remove: async () => {},
+    },
     directory: "",
     process,
     contextRuntime: runtime,
     sessionCatalog,
-    rpcEmitter: createZooRpcEmitter({ emit: async () => {} }),
+    rpcEmitter: rpcEmitter ?? createZooRpcEmitter({ emit: async () => {} }),
   });
   const kernel = createLifecycleKernel(declarations);
   const lifecycle = createSessionLifecycle(kernel, sessionCatalog);
@@ -288,6 +295,28 @@ describe("OpenCode host services — declarations", () => {
 
     assert.ok(session);
     assert.equal(session.loop, undefined);
+  });
+
+  it("emits stateChanged(reason: 'todo') when todoStore set() or remove() runs", async () => {
+    const emitted: Array<{ name: string; data: unknown }> = [];
+    const emitter = createZooRpcEmitter({
+      emit: async (name, data) => {
+        emitted.push({ name, data });
+      },
+    });
+    const { kernel } = buildKernel(false, emitter);
+    const extension = await kernel.ensureExtension();
+    assert.ok(extension);
+
+    extension.services.todoStore.set("s1", [
+      { name: "P1", tasks: [{ content: "Task", status: "pending" }] },
+    ]);
+    await extension.services.todoStore.remove("s1");
+
+    assert.deepEqual(emitted, [
+      { name: "stateChanged", data: { sessionID: "s1", reason: "todo" } },
+      { name: "stateChanged", data: { sessionID: "s1", reason: "todo" } },
+    ]);
   });
 });
 

@@ -101,6 +101,7 @@ describe("createOpenCodeTodoStore", () => {
         throw new Error("storage read failed");
       },
       async set() {},
+      async remove() {},
     });
     assert.deepEqual(await failingStore.get("ses-err"), []);
     const warns = _getBufferForTesting().filter(
@@ -117,6 +118,7 @@ describe("createOpenCodeTodoStore", () => {
       async set() {
         throw new Error("disk full");
       },
+      async remove() {},
     });
 
     assert.doesNotThrow(() => store.set("ses-1", SAMPLE_PHASES));
@@ -149,6 +151,7 @@ describe("createOpenCodeTodoStore", () => {
         }
         written.push(value);
       },
+      async remove() {},
     };
     const store = createOpenCodeTodoStore(storage);
 
@@ -215,7 +218,7 @@ describe("createOpenCodeTodoStore", () => {
     assert.equal(data.has("todo/ses-1"), false);
   });
 
-  it("logs warn when storage.remove() rejects and no-ops when storage.remove is absent", async () => {
+  it("logs warn when storage.remove() rejects", async () => {
     const failingStore = createOpenCodeTodoStore({
       async get() {
         return undefined;
@@ -233,13 +236,69 @@ describe("createOpenCodeTodoStore", () => {
     assert.equal(warns.length, 1);
     assert.equal(warns[0]?.sessionId, "ses-1");
 
-    const noRemoveStore = createOpenCodeTodoStore({
+    const missingRemoveStore = createOpenCodeTodoStore({
       async get() {
         return undefined;
       },
       async set() {},
+    } as never);
+    await missingRemoveStore.remove("ses-2");
+    const warns2 = _getBufferForTesting().filter(
+      (entry) => entry.level === "warn" && entry.event === "todo_remove_failed",
+    );
+    assert.equal(warns2.length, 2);
+  });
+
+  it("invokes onChange on set() and after remove(), not on get() or invalidate()", async () => {
+    const changed: string[] = [];
+    const storage = memoryStorage({
+      "todo/ses-cold": { op: "init", phases: SAMPLE_PHASES },
     });
-    await assert.doesNotReject(noRemoveStore.remove("ses-2"));
+    const store = createOpenCodeTodoStore(storage, {
+      onChange: (sessionId) => {
+        changed.push(sessionId);
+      },
+    });
+
+    await store.get("ses-cold");
+    store.invalidate("ses-cold");
+    assert.deepEqual(changed, []);
+
+    store.set("ses-1", SAMPLE_PHASES);
+    assert.deepEqual(changed, ["ses-1"]);
+
+    await store.remove("ses-1");
+    assert.deepEqual(changed, ["ses-1", "ses-1"]);
+  });
+
+  it("peek() reads memory or persisted storage without caching cold unknown sessions", async () => {
+    const storage = memoryStorage({
+      "todo/ses-cold": { op: "init", phases: SAMPLE_PHASES },
+    });
+    const store = createOpenCodeTodoStore(storage);
+
+    // Cold unknown session returns [] and does not cache in memory
+    assert.deepEqual(await store.peek("ses-unknown"), []);
+    assert.equal(storage.gets.length, 1);
+    storage.data.set("todo/ses-unknown", {
+      op: "init",
+      phases: SAMPLE_PHASES,
+    });
+    assert.deepEqual(await store.peek("ses-unknown"), SAMPLE_PHASES);
+    assert.equal(storage.gets.length, 2);
+
+    // Cold persisted session restores without mutating storage or cache
+    assert.deepEqual(await store.peek("ses-cold"), SAMPLE_PHASES);
+    assert.equal(storage.gets.length, 3);
+
+    // After set(), peek() returns the live in-memory snapshot without reading storage
+    const updated: TodoPhase[] = [
+      { name: "Phase 2", tasks: [{ content: "New", status: "pending" }] },
+    ];
+    store.set("ses-live", updated);
+    const getsBeforeLive = storage.gets.length;
+    assert.deepEqual(await store.peek("ses-live"), updated);
+    assert.equal(storage.gets.length, getsBeforeLive);
   });
 });
 

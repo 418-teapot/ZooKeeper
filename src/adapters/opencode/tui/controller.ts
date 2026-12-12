@@ -16,21 +16,29 @@ import { configuredProtectionMap } from "../../../core/context/protection-map.js
 import { materializeEffectiveMarks } from "../../../core/context/release.js";
 import { createStateStore } from "../../../core/context/store.js";
 import { log } from "../../../utils/logger.js";
-import { history } from "../history.js";
-import type { OpenCodeMessage } from "../types.js";
+import { history, sessionMessagesToRequestMessages } from "../history.js";
+import type { SessionMessageInfo } from "../types.js";
 import type { CategoryInfo } from "./subagent.js";
 
 /** Host client, config, and setters the context panel controller drives. */
 export interface ContextControllerDeps {
   client: {
     session: {
-      messages(options: {
-        sessionID: string;
-        limit?: number;
-      }): Promise<unknown>;
+      context(input: { sessionID: string }): Promise<SessionMessageInfo[]>;
     };
   };
-  state: unknown;
+  state: {
+    session: {
+      get(id: string):
+        | {
+            tokens?: {
+              input?: number;
+              cache?: { read?: number; write?: number };
+            };
+          }
+        | undefined;
+    };
+  };
   contextConfig: ContextPruningConfig;
   setCache: (v: string) => void;
   setCategories: (v: CategoryInfo | null) => void;
@@ -44,12 +52,13 @@ export interface ContextControllerDeps {
 
 /** Message fetch, report compute, refresh, and dispose for the panel. */
 export interface ContextController {
-  fetchSessionMessages: (sessionId: string) => Promise<unknown[]>;
+  fetchSessionMessages: (sessionId: string) => Promise<SessionMessageInfo[]>;
   compute: (
     sessionId: string,
-    preFetched?: Promise<unknown[]>,
+    preFetched?: Promise<SessionMessageInfo[]>,
   ) => Promise<void>;
   scheduleRefresh: (sessionId: string) => void;
+  cancel: () => void;
   dispose: () => void;
 }
 
@@ -76,31 +85,36 @@ export function createContextController(
 
   const store = createStateStore();
 
-  async function fetchSessionMessages(sessionId: string): Promise<unknown[]> {
-    const res = await client.session.messages({
+  async function fetchSessionMessages(
+    sessionId: string,
+  ): Promise<SessionMessageInfo[]> {
+    const messages = await client.session.context({
       sessionID: sessionId,
     });
-    const resObj = res as { error?: { message?: string }; data?: unknown };
-    if (resObj.error) {
-      throw new Error(resObj.error.message ?? String(resObj.error));
-    }
-    const rawMessages = resObj.data ?? res;
-    return Array.isArray(rawMessages) ? rawMessages : [];
+    return Array.isArray(messages) ? messages : [];
   }
 
-  async function compute(sessionId: string, preFetched?: Promise<unknown[]>) {
+  function clearDebounce(): void {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = undefined;
+    }
+  }
+
+  async function compute(
+    sessionId: string,
+    preFetched?: Promise<SessionMessageInfo[]>,
+  ) {
+    clearDebounce();
     const seq = ++requestSeq;
     try {
       const rawEntries = preFetched
         ? await preFetched
         : await fetchSessionMessages(sessionId);
-      const entries: Array<unknown> = Array.isArray(rawEntries)
+      const entries: SessionMessageInfo[] = Array.isArray(rawEntries)
         ? rawEntries
         : [];
-      const mapped: OpenCodeMessage[] = entries.filter(
-        (m): m is OpenCodeMessage =>
-          m != null && typeof (m as Record<string, unknown>)?.role === "string",
-      );
+      const mapped = sessionMessagesToRequestMessages(entries);
       const view = history(mapped);
 
       let reportMessages: HostMessage[] = view.messages;
@@ -126,38 +140,14 @@ export function createContextController(
 
       const trendResult = computeCacheTrend(view.messages);
 
-      let cumulativeRate: number | null = null;
-      if (
-        typeof (stateSlice as Record<string, unknown>)?.session === "object" &&
-        typeof (
-          (stateSlice as Record<string, unknown>).session as Record<
-            string,
-            unknown
-          >
-        )?.get === "function"
-      ) {
-        const fn = (stateSlice as Record<string, unknown>).session as {
-          get: (id: string) =>
-            | {
-                tokens?: {
-                  input?: number;
-                  cache?: { read?: number; write?: number };
-                };
-              }
-            | undefined;
-        };
-        const session = fn.get(sessionId);
-        if (session?.tokens) {
-          const read = session.tokens.cache?.read ?? 0;
-          const write = session.tokens.cache?.write ?? 0;
-          const input = session.tokens.input ?? 0;
-          const denom = input + read + write;
-          cumulativeRate = denom > 0 ? read / denom : null;
-        } else {
-          cumulativeRate = computeCumulativeCacheRate(
-            view.messages,
-          ).cumulativeRate;
-        }
+      let cumulativeRate: number | null;
+      const session = stateSlice.session.get(sessionId);
+      if (session?.tokens) {
+        const read = session.tokens.cache?.read ?? 0;
+        const write = session.tokens.cache?.write ?? 0;
+        const input = session.tokens.input ?? 0;
+        const denom = input + read + write;
+        cumulativeRate = denom > 0 ? read / denom : null;
       } else {
         cumulativeRate = computeCumulativeCacheRate(
           view.messages,
@@ -203,18 +193,27 @@ export function createContextController(
   }
 
   function scheduleRefresh(sessionId: string) {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => compute(sessionId), 2000);
+    clearDebounce();
+    debounceTimer = setTimeout(() => {
+      debounceTimer = undefined;
+      void compute(sessionId);
+    }, 2000);
+  }
+
+  function cancel(): void {
+    clearDebounce();
+    requestSeq += 1;
   }
 
   function dispose(): void {
-    if (debounceTimer) clearTimeout(debounceTimer);
+    cancel();
   }
 
   return {
     fetchSessionMessages,
     compute,
     scheduleRefresh,
+    cancel,
     dispose,
   };
 }

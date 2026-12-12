@@ -45,6 +45,8 @@ describe("ZooRpc contract", () => {
               status: { type: "string" },
               startedAt: { type: "number" },
               completedAt: { type: "number" },
+              model: { type: "string" },
+              error: { type: "string" },
               tokensInput: { type: "number" },
               tokensOutput: { type: "number" },
               tokensCacheRead: { type: "number" },
@@ -61,8 +63,47 @@ describe("ZooRpc contract", () => {
             additionalProperties: false,
           },
         },
+        todos: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              tasks: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    content: { type: "string" },
+                    status: {
+                      type: "string",
+                      enum: [
+                        "pending",
+                        "in_progress",
+                        "completed",
+                        "abandoned",
+                        "blocked",
+                      ],
+                    },
+                    blocker: { type: "string" },
+                  },
+                  required: ["content", "status"],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ["name", "tasks"],
+            additionalProperties: false,
+          },
+        },
       },
-      required: ["sessionID", "foldedCount", "releasedCount", "subagents"],
+      required: [
+        "sessionID",
+        "foldedCount",
+        "releasedCount",
+        "subagents",
+        "todos",
+      ],
       additionalProperties: false,
     });
 

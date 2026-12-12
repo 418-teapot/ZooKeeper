@@ -455,7 +455,6 @@ function decodeBase64(data: string): string {
 }
 
 function textAttachmentPart(file: PersistedFile): OpenCodeTextPart {
-  const data = "data" in file ? file.data : "";
   const sourceLabel =
     file.name ??
     (file.source.type === "uri" ? file.source.uri : "inline attachment");
@@ -465,13 +464,12 @@ function textAttachmentPart(file: PersistedFile): OpenCodeTextPart {
       ? undefined
       : `Description: ${file.description}`,
     "",
-    decodeBase64(data),
+    decodeBase64(file.data),
   ].filter((line): line is string => line !== undefined);
   return { type: "text", text: `\n\n${lines.join("\n")}` };
 }
 
 function directoryAttachmentPart(file: PersistedFile): OpenCodeTextPart {
-  const data = "data" in file ? file.data : "";
   const label =
     attachmentLocation(file) ??
     file.name ??
@@ -481,8 +479,8 @@ function directoryAttachmentPart(file: PersistedFile): OpenCodeTextPart {
     file.description === undefined
       ? undefined
       : `Description: ${file.description}`,
-    data.length === 0 ? undefined : "",
-    data.length === 0 ? undefined : decodeBase64(data),
+    file.data.length === 0 ? undefined : "",
+    file.data.length === 0 ? undefined : decodeBase64(file.data),
   ].filter((line): line is string => line !== undefined);
   return { type: "text", text: `\n\n${lines.join("\n")}` };
 }

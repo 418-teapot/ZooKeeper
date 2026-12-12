@@ -9,9 +9,7 @@ export interface OpenCodeHandoffSession {
     title?: string;
     agent?: string;
     location?: { directory: string };
-  }) => Promise<
-    { id?: string } | { data?: { id?: string }; error?: unknown } | undefined
-  >;
+  }) => Promise<{ id: string }>;
   prompt?: (input: {
     sessionID: string;
     text: string;
@@ -33,25 +31,22 @@ export function createOpenCodeHandoffTarget(
             "Ensure the OpenCode plugin is properly loaded.",
         );
       }
-      const createResult = await session.create({
+      const created = await session.create({
         title: ctx.title,
         agent: ctx.agent,
         location: { directory },
       });
-      const raw = createResult as
-        | { id?: string; data?: { id?: string }; error?: unknown }
-        | undefined;
-      const error = raw?.error;
-      const createdId = raw?.data?.id ?? raw?.id;
-      if (error || !createdId) {
-        const errMsg = error ?? "no session ID returned";
+      const createdId = created?.id;
+      if (!createdId) {
         log.error({
           hook: "go-command",
           event: "session_create_failed",
           sessionId: ctx.parentage,
-          error: String(errMsg),
+          error: "no session ID returned",
         });
-        throw new Error(`Failed to create execution session: ${errMsg}`);
+        throw new Error(
+          "Failed to create execution session: no session ID returned",
+        );
       }
       return {
         id: createdId,

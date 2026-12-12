@@ -209,8 +209,6 @@ export interface OpenCodeMetadataUsage {
     read?: number;
     write?: number;
   };
-  cacheRead?: number;
-  cacheWrite?: number;
 }
 
 /** Request message metadata, including optional ZooKeeper annotations. */
@@ -266,9 +264,7 @@ export type OpenCodeMessage =
 /** V2 session client surface used to read persisted context messages. */
 export interface OpenCodeSessionClient {
   session?: {
-    context?: (input: {
-      sessionID: string;
-    }) => Promise<SessionMessageInfo[] | { data?: SessionMessageInfo[] }>;
+    context?: (input: { sessionID: string }) => Promise<SessionMessageInfo[]>;
   };
 }
 
@@ -284,10 +280,7 @@ export function isCompactionMessage(
   msg: OpenCodeMessage | SessionRequestMessage | null | undefined,
 ): boolean {
   if (!msg) return false;
-  if (
-    msg.metadata?.zooCompaction === true ||
-    msg.metadata?.compaction === true
-  ) {
+  if (msg.metadata?.zooCompaction === true) {
     return true;
   }
   if (msg.role === "assistant" && Array.isArray(msg.content)) {
@@ -300,14 +293,14 @@ export function isCompactionMessage(
 export function readMessageUsage(
   msg: OpenCodeMessage | SessionRequestMessage | null | undefined,
 ): TokenUsage | undefined {
-  const raw = msg?.metadata?.__zooUsage ?? msg?.metadata?.tokens;
+  const raw = msg?.metadata?.__zooUsage;
   if (!raw || typeof raw !== "object") return undefined;
   const usage = raw as OpenCodeMetadataUsage;
   return {
     input: usage.input,
     output: usage.output,
     reasoning: usage.reasoning,
-    cacheRead: usage.cacheRead ?? usage.cache?.read,
-    cacheWrite: usage.cacheWrite ?? usage.cache?.write,
+    cacheRead: usage.cache?.read,
+    cacheWrite: usage.cache?.write,
   };
 }

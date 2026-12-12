@@ -751,4 +751,41 @@ describe("sessionMessagesToRequestMessages (all 11 SessionMessageInfo variants)"
     assert.equal(projection.invocations[2].status, "error");
     assert.equal(measureMessages(projection.messages).exact, 1615);
   });
+
+  it("decodes text/plain and application/x-directory attachments using required file.data", () => {
+    const converted = sessionMessagesToRequestMessages([
+      {
+        id: "u-files",
+        type: "user",
+        text: "check files",
+        time: { created: 1 },
+        files: [
+          {
+            data: Buffer.from("hello file", "utf8").toString("base64"),
+            mime: "text/plain",
+            name: "note.txt",
+            source: { type: "uri", uri: "file:///tmp/note.txt" },
+          },
+          {
+            data: Buffer.from("a.ts\nb.ts", "utf8").toString("base64"),
+            mime: "application/x-directory",
+            source: { type: "uri", uri: "file:///tmp/dir" },
+          },
+        ],
+      },
+    ]);
+
+    assert.equal(converted.length, 1);
+    assert.deepEqual(converted[0].content, [
+      { type: "text", text: "check files" },
+      {
+        type: "text",
+        text: "\n\nAttached file: note.txt\n\nhello file",
+      },
+      {
+        type: "text",
+        text: "\n\nAttached directory: /tmp/dir\n\na.ts\nb.ts",
+      },
+    ]);
+  });
 });

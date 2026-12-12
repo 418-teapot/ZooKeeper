@@ -27,7 +27,6 @@ import {
 /** Minimal model entry shape read from `ctx.model.list()`. */
 export interface OpenCodeModelEntry {
   readonly id: string;
-  readonly modelID?: string;
   readonly providerID: string;
   readonly limit?: {
     readonly context?: number;
@@ -88,10 +87,8 @@ export function parseTokenUsage(
   const output = readFiniteNumber(raw.output);
   const reasoning = readFiniteNumber(raw.reasoning);
   const cacheObj = isRecord(raw.cache) ? raw.cache : undefined;
-  const cacheRead =
-    readFiniteNumber(cacheObj?.read) ?? readFiniteNumber(raw.cacheRead);
-  const cacheWrite =
-    readFiniteNumber(cacheObj?.write) ?? readFiniteNumber(raw.cacheWrite);
+  const cacheRead = readFiniteNumber(cacheObj?.read);
+  const cacheWrite = readFiniteNumber(cacheObj?.write);
   if (
     input === undefined &&
     output === undefined &&
@@ -114,10 +111,9 @@ export function parseTokenUsage(
 /** Runtime hook endpoints exposed by the OpenCode V2 plugin context. */
 export interface OpenCodeHookContext {
   readonly model: {
-    readonly list: () => Promise<
-      | { readonly data?: ReadonlyArray<OpenCodeModelEntry> }
-      | ReadonlyArray<OpenCodeModelEntry>
-    >;
+    readonly list: () => Promise<{
+      readonly data: ReadonlyArray<OpenCodeModelEntry>;
+    }>;
   };
   readonly session: Pick<SessionDomain, "hook"> & {
     readonly context?: NonNullable<OpenCodeSessionClient["session"]>["context"];
@@ -155,21 +151,13 @@ function createModelLimitLookup(modelApi: OpenCodeHookContext["model"]) {
 
     try {
       const response = await modelApi.list();
-      const models = Array.isArray(response)
-        ? response
-        : (response as { data?: ReadonlyArray<OpenCodeModelEntry> })?.data;
+      const models = response?.data;
       if (!Array.isArray(models)) return undefined;
 
       for (const model of models) {
         const contextLimit = model.limit?.context;
         if (typeof contextLimit !== "number" || contextLimit <= 0) continue;
         cache.set(modelCacheKey(model.providerID, model.id), contextLimit);
-        if (model.modelID !== undefined && model.modelID !== model.id) {
-          cache.set(
-            modelCacheKey(model.providerID, model.modelID),
-            contextLimit,
-          );
-        }
       }
       return cache.get(key);
     } catch (err) {
@@ -311,13 +299,8 @@ async function attachAssistantUsage(
     typeof fetchContext === "function"
   ) {
     try {
-      const raw = await fetchContext({ sessionID });
-      const items = Array.isArray(raw)
-        ? raw
-        : isRecord(raw) && Array.isArray(raw.data)
-          ? raw.data
-          : undefined;
-      if (items !== undefined) {
+      const items = await fetchContext({ sessionID });
+      if (Array.isArray(items)) {
         tokenCache.markHydrated(sessionID);
         for (const item of items) {
           if (

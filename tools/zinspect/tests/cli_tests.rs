@@ -91,24 +91,6 @@ impl TestFixture {
 
     // ── Database setup ────────────────────────────────────────────────────
 
-    fn insert_part(
-        conn: &Connection,
-        id: &str,
-        msg_id: &str,
-        ses_id: &str,
-        created: i64,
-        updated: i64,
-        data: &str,
-    ) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) \
-             VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![id, msg_id, ses_id, created, updated, data],
-        )?;
-        Ok(())
-    }
-
     fn seed_ses_003(
         conn: &Connection,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -122,35 +104,30 @@ impl TestFixture {
                 slug: "context-pruning",
                 agent: "beaver",
                 directory: "/app",
-                model: r#"{"name":"deepseek-v4"}"#,
+                model: r#"{"id":"deepseek-v4","providerID":"deepseek"}"#,
                 time_created: 1_715_000_400_000,
                 // Newest update → first in multi-session ordering.
                 time_updated: 1_715_000_500_000,
                 cost: 0.02,
-                tokens_input: 400.0,
-                tokens_output: 200.0,
-                tokens_reasoning: 0.0,
-                tokens_cache_read: 0.0,
-                tokens_cache_write: 0.0,
+                tokens_input: 400,
+                tokens_output: 200,
+                tokens_reasoning: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
             },
         )?;
         zutil::test_db::insert_message(
             conn,
             "msg-004",
             "ses-003",
+            "assistant",
+            1,
             1_715_000_410_000,
-            r#"{"role":"user","agent":"beaver"}"#,
-        )?;
-        // Gives ses-003 step data so the single-session pruning branch
-        // does not emit a warning into JSON stdout.
-        Self::insert_part(
-            conn,
-            "part-006",
-            "msg-004",
-            "ses-003",
-            1_715_000_410_000,
-            1_715_000_415_000,
-            r#"{"type":"step-finish","tokens":{"input":300,"output":150,"cache":{"read":100,"write":30}},"cost":0.009,"reason":"completed"}"#,
+            concat!(
+                r#"{"agent":"beaver","time":{"created":1715000410000,"completed":1715000415000},"#,
+                r#""content":[],"finish":"completed","cost":0.009,"#,
+                r#""tokens":{"input":300,"output":150,"cache":{"read":100,"write":30}}}"#,
+            ),
         )?;
         Ok(())
     }
@@ -159,62 +136,65 @@ impl TestFixture {
         let conn = Connection::open(path)?;
 
         zutil::test_db::create_common_tables(&conn)?;
-        zutil::test_db::create_part_table(&conn)?;
 
         // ── ses-001 ───────────────────────────────────────────────────────
         zutil::test_db::seed_common_sessions(&conn)?;
 
-        zutil::test_db::insert_message(
-            &conn,
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            r#"{"role":"user","agent":"beaver"}"#,
-        )?;
         // The first assistant message decides the session-level model.
         zutil::test_db::insert_message(
             &conn,
-            "msg-002",
+            "msg-001",
             "ses-001",
-            1_715_000_020_000,
-            r#"{"role":"assistant","agent":"beaver","model":{"providerID":"openai","modelID":"gpt-4o"},"time":{"created":1715000020000,"completed":1715000090000}}"#,
+            "assistant",
+            1,
+            1_715_000_010_000,
+            concat!(
+                r#"{"agent":"beaver","model":{"providerID":"openai","id":"gpt-4o"},"#,
+                r#""time":{"created":1715000010000,"completed":1715000015000},"#,
+                r#""content":[],"finish":"completed","cost":0.005,"#,
+                r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}}}"#,
+            ),
+        )?;
+        zutil::test_db::insert_part(
+            &conn,
+            &zutil::test_db::PartRow {
+                message_id: "msg-001",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "tool",
+                call_id: Some("part-002"),
+                time_created: 1_715_000_011_000,
+                time_updated: 1_715_000_011_000,
+                data: r#"{"type":"tool","id":"part-002","name":"read","state":{"status":"completed","input":{"filePath":"src/auth.ts"}}}"#,
+            },
         )?;
 
-        Self::insert_part(
+        zutil::test_db::insert_message(
             &conn,
-            "part-001",
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            1_715_000_015_000,
-            r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}},"cost":0.005,"reason":"completed"}"#,
-        )?;
-        Self::insert_part(
-            &conn,
-            "part-002",
-            "msg-001",
-            "ses-001",
-            1_715_000_011_000,
-            1_715_000_011_000,
-            r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts"}}}"#,
-        )?;
-        Self::insert_part(
-            &conn,
-            "part-003",
             "msg-002",
             "ses-001",
+            "assistant",
+            2,
             1_715_000_020_000,
-            1_715_000_025_000,
-            r#"{"type":"step-finish","tokens":{"input":200,"output":100,"cache":{"read":80,"write":20}},"cost":0.008,"reason":"completed"}"#,
+            concat!(
+                r#"{"agent":"beaver","model":{"providerID":"openai","id":"gpt-4o"},"#,
+                r#""time":{"created":1715000020000,"completed":1715000090000},"#,
+                r#""content":[],"finish":"completed","cost":0.008,"#,
+                r#""tokens":{"input":200,"output":100,"cache":{"read":80,"write":20}}}"#,
+            ),
         )?;
-        Self::insert_part(
+        zutil::test_db::insert_part(
             &conn,
-            "part-004",
-            "msg-002",
-            "ses-001",
-            1_715_000_021_000,
-            1_715_000_021_000,
-            r#"{"type":"tool","tool":"edit","state":{"input":{"filePath":"src/auth.ts"}}}"#,
+            &zutil::test_db::PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "tool",
+                call_id: Some("part-004"),
+                time_created: 1_715_000_021_000,
+                time_updated: 1_715_000_021_000,
+                data: r#"{"type":"tool","id":"part-004","name":"edit","state":{"status":"completed","input":{"filePath":"src/auth.ts"}}}"#,
+            },
         )?;
 
         // ── ses-002 ───────────────────────────────────────────────────────
@@ -222,17 +202,14 @@ impl TestFixture {
             &conn,
             "msg-003",
             "ses-002",
+            "assistant",
+            1,
             1_715_000_210_000,
-            r#"{"role":"user","agent":"lynx"}"#,
-        )?;
-        Self::insert_part(
-            &conn,
-            "part-005",
-            "msg-003",
-            "ses-002",
-            1_715_000_210_000,
-            1_715_000_220_000,
-            r#"{"type":"step-finish","tokens":{"input":200,"output":100,"cache":{"read":50,"write":20}},"cost":0.003,"reason":"completed"}"#,
+            concat!(
+                r#"{"agent":"lynx","time":{"created":1715000210000,"completed":1715000220000},"#,
+                r#""content":[],"finish":"completed","cost":0.003,"#,
+                r#""tokens":{"input":200,"output":100,"cache":{"read":50,"write":20}}}"#,
+            ),
         )?;
 
         Self::seed_ses_003(&conn)?;

@@ -8,6 +8,7 @@ import * as Tool from "@opencode/plugin/promise/tool";
 import { createOpenCodeAdapter } from "../../../../src/adapters/opencode/adapter.js";
 import {
   type OpenCodeHookContext,
+  parseTokenUsage,
   registerHooks,
 } from "../../../../src/adapters/opencode/hooks.js";
 import { readMessageUsage } from "../../../../src/adapters/opencode/types.js";
@@ -130,7 +131,6 @@ describe("registerHooks", () => {
           data: [
             {
               id: "claude-sonnet-4-5",
-              modelID: "claude-sonnet-4-5",
               providerID: "anthropic",
               limit: { context: 200_000, output: 16_000 },
             },
@@ -711,5 +711,139 @@ describe("registerHooks", () => {
       });
     });
     assert.equal(transformRan, true);
+  });
+
+  it("ignores legacy model.list() bare array, modelID index, flat cache fields, and { data } context wrapper", async () => {
+    assert.deepEqual(
+      parseTokenUsage({
+        input: 10,
+        output: 5,
+        cache: { read: 20, write: 2 },
+      }),
+      { input: 10, output: 5, cache: { read: 20, write: 2 } },
+    );
+    assert.equal(
+      parseTokenUsage({ cacheRead: 20, cacheWrite: 2 } as unknown),
+      undefined,
+    );
+
+    const fakeBareModels = createFakeHookContext([
+      async () => [
+        {
+          id: "claude-sonnet-4-5",
+          providerID: "anthropic",
+          limit: { context: 200_000 },
+        },
+      ],
+    ]);
+    const rt1 = createContextRuntime(createStateStore(tmpDir));
+    await registerHooks(fakeBareModels.ctx, {
+      composed: emptyComposed(),
+      agentModes: { dolphin: "primary" },
+      contextRuntime: rt1,
+      runSession: {
+        runSession: async (id, work) => work(permitFor(id ?? "")),
+      },
+    });
+    const handler1 = fakeBareModels.getContextHandler();
+    assert.ok(handler1);
+    await handler1({
+      sessionID: "ses-bare" as any,
+      agent: "dolphin" as any,
+      model: { providerID: "anthropic" as any, id: "claude-sonnet-4-5" as any },
+      system: [],
+      options: {},
+      tools: {},
+      messages: [],
+    });
+    assert.equal(rt1.modelLimit("ses-bare"), undefined);
+
+    const fakeModelIdOnly = createFakeHookContext([
+      async () => ({
+        data: [
+          {
+            id: "internal-id",
+            modelID: "external-alias",
+            providerID: "anthropic",
+            limit: { context: 200_000 },
+          },
+        ],
+      }),
+    ]);
+    const rt2 = createContextRuntime(createStateStore(tmpDir));
+    await registerHooks(fakeModelIdOnly.ctx, {
+      composed: emptyComposed(),
+      agentModes: { dolphin: "primary" },
+      contextRuntime: rt2,
+      runSession: {
+        runSession: async (id, work) => work(permitFor(id ?? "")),
+      },
+    });
+    const handler2 = fakeModelIdOnly.getContextHandler();
+    assert.ok(handler2);
+    await handler2({
+      sessionID: "ses-alias" as any,
+      agent: "dolphin" as any,
+      model: { providerID: "anthropic" as any, id: "external-alias" as any },
+      system: [],
+      options: {},
+      tools: {},
+      messages: [],
+    });
+    assert.equal(rt2.modelLimit("ses-alias"), undefined);
+
+    let seenWrappedUsage: ReturnType<typeof readMessageUsage>;
+    const fakeWrappedContext = createFakeHookContext([], async () => ({
+      data: [
+        {
+          id: "a1",
+          type: "assistant",
+          tokens: {
+            input: 100,
+            output: 10,
+            reasoning: 0,
+            cache: { read: 50, write: 0 },
+          },
+          content: [],
+        },
+      ],
+    }));
+    await registerHooks(fakeWrappedContext.ctx, {
+      composed: emptyComposed({
+        transform: [
+          {
+            name: "inspect",
+            handle: (output) => {
+              const msgs = output.messages as Array<{ id?: string }>;
+              const a1 = msgs.find((m) => m.id === "a1");
+              seenWrappedUsage = readMessageUsage(a1 as any);
+            },
+          },
+        ],
+      }),
+      agentModes: { dolphin: "primary" },
+      contextRuntime: createContextRuntime(createStateStore(tmpDir)),
+      runSession: {
+        runSession: async (id, work) => work(permitFor(id ?? "")),
+      },
+    });
+    const handler3 = fakeWrappedContext.getContextHandler();
+    assert.ok(handler3);
+    await handler3({
+      sessionID: "ses-wrap" as any,
+      agent: "dolphin" as any,
+      model: { providerID: "anthropic" as any, id: "claude-sonnet-4-5" as any },
+      system: [],
+      options: {},
+      tools: {},
+      messages: [
+        {
+          id: "a1",
+          role: "assistant",
+          content: [{ type: "text", text: "hi" }],
+        } as any,
+      ],
+    });
+    assert.equal(seenWrappedUsage, undefined);
   });
 });

@@ -16,6 +16,8 @@ interface TrackedSubagent {
   status: JobStatus;
   startedAt: number;
   completedAt?: number;
+  model?: string;
+  error?: string;
   tokensInput?: number;
   tokensOutput?: number;
   tokensReasoning?: number;
@@ -71,6 +73,21 @@ function readTokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+function extractModel(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const obj = value as Record<string, unknown>;
+  const id = readNonEmptyString(obj.id);
+  if (!id) return undefined;
+  const providerID = readNonEmptyString(obj.providerID);
+  return providerID ? `${providerID}/${id}` : id;
+}
+
+function extractError(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const obj = value as Record<string, unknown>;
+  return readNonEmptyString(obj.message) ?? readNonEmptyString(obj.type);
+}
+
 function toRpcItem(record: TrackedSubagent): ZooRpcSubagentItem {
   return {
     id: record.id,
@@ -82,6 +99,8 @@ function toRpcItem(record: TrackedSubagent): ZooRpcSubagentItem {
     ...(record.completedAt !== undefined
       ? { completedAt: record.completedAt }
       : {}),
+    ...(record.model !== undefined ? { model: record.model } : {}),
+    ...(record.error !== undefined ? { error: record.error } : {}),
     ...(record.tokensInput !== undefined
       ? { tokensInput: record.tokensInput }
       : {}),
@@ -125,11 +144,7 @@ export function createOpenCodeSubagentTracker(
     }
 
     const rawDescription =
-      typeof info.description === "string"
-        ? info.description
-        : typeof info.title === "string"
-          ? info.title
-          : "";
+      typeof info.description === "string" ? info.description : "";
     const time = info.time as Record<string, unknown> | undefined;
     const existing = byChildSession.get(childSessionID);
     const startedAt =
@@ -197,18 +212,49 @@ export function createOpenCodeSubagentTracker(
         runs.update(record.runKey, {
           ...(record.description ? { label: record.description } : {}),
           childSession: childSessionID,
+          ...(record.model !== undefined ? { model: record.model } : {}),
         });
       } else {
         runs.finish(record.runKey, {
           status: toRunStatus(info.status),
           ...(record.description ? { label: record.description } : {}),
           childSession: childSessionID,
+          ...(record.model !== undefined ? { model: record.model } : {}),
           ...(completedAt !== undefined ? { endedAt: completedAt } : {}),
+          ...(record.error !== undefined ? { error: record.error } : {}),
         });
       }
     }
 
     onStateChange?.(parentSessionID, "subagent");
+  }
+
+  function handleStepStarted(data: Record<string, unknown>): void {
+    const childSessionID = readNonEmptyString(data.sessionID);
+    if (!childSessionID) return;
+    const record = byChildSession.get(childSessionID);
+    if (!record || TERMINAL_JOB_STATUSES.has(record.status)) return;
+
+    const model = extractModel(data.model);
+    if (!model || record.model === model) return;
+
+    record.model = model;
+    runs.update(record.runKey, { model });
+    onStateChange?.(record.parentSessionID, "subagent_model");
+  }
+
+  function handleExecutionFailed(data: Record<string, unknown>): void {
+    const childSessionID = readNonEmptyString(data.sessionID);
+    if (!childSessionID) return;
+    const record = byChildSession.get(childSessionID);
+    if (!record) return;
+    if (record.status !== "running" && record.status !== "error") return;
+
+    const error = extractError(data.error);
+    if (!error || record.error === error) return;
+
+    record.error = error;
+    onStateChange?.(record.parentSessionID, "subagent_error");
   }
 
   function handleStepEnded(data: Record<string, unknown>): void {
@@ -253,8 +299,12 @@ export function createOpenCodeSubagentTracker(
 
       if (raw.type === "experimental.job.updated") {
         handleJobUpdated(data);
+      } else if (raw.type === "session.step.started") {
+        handleStepStarted(data);
       } else if (raw.type === "session.step.ended") {
         handleStepEnded(data);
+      } else if (raw.type === "session.execution.failed") {
+        handleExecutionFailed(data);
       }
     },
 

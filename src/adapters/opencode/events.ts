@@ -228,6 +228,9 @@ async function dispatchEvent(
     }
     case "session.execution.interrupted":
     case "session.execution.failed": {
+      if (type === "session.execution.failed") {
+        subagentTracker.handleEvent(event);
+      }
       const sessionID = readString(data.sessionID);
       if (!sessionID) return;
       const session = await sessions.sessionState(sessionID);
@@ -259,6 +262,7 @@ async function dispatchEvent(
       return;
     }
     case "session.step.started": {
+      subagentTracker.handleEvent(event);
       const sessionID = readString(data.sessionID);
       const agent = readString(data.agent);
       if (sessionID) {
@@ -285,8 +289,7 @@ async function dispatchEvent(
     case "session.step.ended": {
       subagentTracker.handleEvent(event);
       const sessionID = readString(data.sessionID);
-      const messageID =
-        readString(data.assistantMessageID) ?? readString(data.messageID);
+      const messageID = readString(data.assistantMessageID);
       const usage = parseTokenUsage(data.tokens);
       if (sessionID && messageID && usage) {
         tokenCache?.set(sessionID, messageID, usage);

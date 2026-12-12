@@ -174,6 +174,18 @@ describe("lastAssistantAborted and lastIdleInterrupted", () => {
     );
     assert.equal(
       lastAssistantAborted([
+        assistant([], { type: "MessageAbortedError", message: "Legacy" }),
+      ]),
+      false,
+    );
+    assert.equal(
+      lastAssistantAborted([
+        assistant([], { type: "AbortError", message: "Legacy" }),
+      ]),
+      false,
+    );
+    assert.equal(
+      lastAssistantAborted([
         assistant([], { type: "provider.auth", message: "Bad key" }),
       ]),
       false,

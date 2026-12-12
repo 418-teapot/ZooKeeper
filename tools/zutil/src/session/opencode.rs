@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 
 use rusqlite::Connection;
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 
 use crate::db_helpers::{
     DbTarget, open_db_target, opencode_data_dir, resolve_session_id,
@@ -85,7 +85,26 @@ impl Default for OpenCodeSessionProvider {
 
 // ── DB helpers ───────────────────────────────────────────────────────────────
 
-/// Map one `session` row to its metadata.
+/// Columns selected from `session_v2` for [`session_meta_from_row`].
+const SESSION_META_COLS: &str = "id, parent_id, directory, title, agent, \
+                                 model, time_created, time_updated";
+
+/// Format an `OpenCode` V2 model JSON object (`{id, providerID}`) as
+/// `providerID/id` (or bare `id` when `providerID` is absent).
+#[must_use]
+fn parse_model_value(val: &Value) -> Option<String> {
+    let obj = val.as_object()?;
+    let model_id =
+        obj.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let provider =
+        obj.get("providerID").and_then(Value::as_str).filter(|s| !s.is_empty());
+    Some(provider.map_or_else(
+        || model_id.to_string(),
+        |provider| format!("{provider}/{model_id}"),
+    ))
+}
+
+/// Map one `session_v2` row to its metadata.
 fn session_meta_from_row(
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<SessionMeta> {
@@ -93,6 +112,14 @@ fn session_meta_from_row(
     let parent_id: Option<String> = row.get("parent_id")?;
     let directory: Option<String> = row.get("directory")?;
     let title: Option<String> = row.get("title")?;
+    let agent: Option<String> =
+        row.get::<_, Option<String>>("agent")?.filter(|s| !s.is_empty());
+    let model_str: Option<String> = row.get("model")?;
+    let model = model_str
+        .as_deref()
+        .and_then(safe_json_loads)
+        .as_ref()
+        .and_then(parse_model_value);
     let started_at: Option<i64> = row.get("time_created")?;
     let updated_at: Option<i64> = row.get("time_updated")?;
     // The stored title is never truncated; `label` and `title` share it so
@@ -106,12 +133,8 @@ fn session_meta_from_row(
         label: label.clone(),
         title: label,
         updated_at,
-        // `model`/`agent` live in the message data and are resolved only
-        // when a session is opened (see `query_first_assistant_meta`);
-        // `list`/`search` leave them unset to avoid a per-session message
-        // scan.
-        model: None,
-        agent: None,
+        model,
+        agent,
     })
 }
 
@@ -129,193 +152,330 @@ fn sort_metas(metas: &mut [SessionMeta]) {
 fn query_all_session_metas(
     conn: &Connection,
 ) -> rusqlite::Result<Vec<SessionMeta>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, parent_id, directory, title, time_created, \
-         time_updated FROM session",
-    )?;
+    let sql = format!("SELECT {SESSION_META_COLS} FROM session_v2");
+    let mut stmt = conn.prepare(&sql)?;
     stmt.query_map([], session_meta_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()
 }
 
-/// Query one session's message+part rows in stream order and translate
-/// them into [`SessionEvent`]s.
-///
-/// The message and part ids are carried on the events that represent them:
-/// `Message` ← `message.id`, `ToolUse`/`ToolResult` ← `part.id` (a tool
-/// call is a single part, so both events share its id).
+/// One `session_message` row.
+struct MessageRow {
+    id: String,
+    msg_type: String,
+    time_created: Option<i64>,
+    data: Value,
+}
+
+/// One `session_part` row.
+struct PartRow {
+    message_id: String,
+    ordinal: i64,
+    call_id: Option<String>,
+    time_created: Option<i64>,
+    time_updated: Option<i64>,
+    data: Value,
+}
+
+/// Extract concatenated text blocks from a tool `state.content` value.
+fn extract_content_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| {
+                item.get("text")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.as_str())
+            })
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) if !other.is_null() => {
+            serde_json::to_string(other).unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
+
+/// Extract an error message from a tool `state.error` value.
+fn extract_error_text(err: Option<&Value>) -> String {
+    match err {
+        Some(Value::Object(obj)) => {
+            obj.get("message").and_then(Value::as_str).map_or_else(
+                || serde_json::to_string(obj).unwrap_or_default(),
+                ToString::to_string,
+            )
+        }
+        Some(Value::String(s)) => s.clone(),
+        Some(other) if !other.is_null() => {
+            serde_json::to_string(other).unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
+
+/// Query one session's messages and parts in stream order and translate them
+/// into [`SessionEvent`]s.
 fn query_session_events(
     conn: &Connection,
     session_id: &str,
 ) -> io::Result<Vec<SessionEvent>> {
-    let mut stmt = conn
+    let mut msg_stmt = conn
         .prepare(
-            "SELECT m.time_created AS msg_time, m.data AS msg_data, \
-             p.time_created AS part_time, p.time_updated AS part_time_updated, \
-             p.data AS part_data, m.id AS msg_id, p.id AS part_id \
-             FROM message m \
-             JOIN part p ON p.message_id = m.id \
-             WHERE m.session_id = ?1 \
-             ORDER BY m.time_created ASC, p.time_created ASC",
+            "SELECT id, type, time_created, data \
+             FROM session_message \
+             WHERE session_id = ?1 \
+             ORDER BY seq ASC, time_created ASC, id ASC",
         )
         .map_err(io_other)?;
-    let rows = stmt
+    let msg_rows = msg_stmt
         .query_map(rusqlite::params![session_id], |row| {
-            let msg_time: Option<i64> = row.get("msg_time")?;
-            let msg_data: String = row.get("msg_data")?;
-            let part_time: Option<i64> = row.get("part_time")?;
-            let part_time_updated: Option<i64> =
-                row.get("part_time_updated")?;
-            let part_data: String = row.get("part_data")?;
-            let msg_id: String = row.get("msg_id")?;
-            let part_id: String = row.get("part_id")?;
-            Ok(PartRow {
-                msg_time,
-                msg_data: safe_json_loads(&msg_data).unwrap_or(Value::Null),
-                part_time,
-                part_time_updated,
-                part_data: safe_json_loads(&part_data).unwrap_or(Value::Null),
-                msg_id,
-                part_id,
+            let id: String = row.get("id")?;
+            let msg_type: String = row.get("type")?;
+            let time_created: Option<i64> = row.get("time_created")?;
+            let data: String = row.get("data")?;
+            Ok(MessageRow {
+                id,
+                msg_type,
+                time_created,
+                data: safe_json_loads(&data).unwrap_or(Value::Null),
             })
         })
         .map_err(io_other)?;
 
+    let mut parts_by_msg: HashMap<String, Vec<PartRow>> = HashMap::new();
+    let mut part_stmt = conn
+        .prepare(
+            "SELECT message_id, ordinal, call_id, time_created, \
+             time_updated, data \
+             FROM session_part \
+             WHERE session_id = ?1 \
+             ORDER BY message_id ASC, ordinal ASC",
+        )
+        .map_err(io_other)?;
+    let part_rows = part_stmt
+        .query_map(rusqlite::params![session_id], |row| {
+            let message_id: String = row.get("message_id")?;
+            let ordinal: i64 = row.get("ordinal")?;
+            let call_id: Option<String> = row.get("call_id")?;
+            let time_created: Option<i64> = row.get("time_created")?;
+            let time_updated: Option<i64> = row.get("time_updated")?;
+            let data: String = row.get("data")?;
+            Ok(PartRow {
+                message_id,
+                ordinal,
+                call_id,
+                time_created,
+                time_updated,
+                data: safe_json_loads(&data).unwrap_or(Value::Null),
+            })
+        })
+        .map_err(io_other)?;
+    for part in part_rows.flatten() {
+        parts_by_msg.entry(part.message_id.clone()).or_default().push(part);
+    }
+
     let mut events = Vec::new();
-    for row in rows.flatten() {
-        append_part_events(row, &mut events);
+    for msg in msg_rows.flatten() {
+        append_message_events(&msg, parts_by_msg.get(&msg.id), &mut events);
     }
     Ok(events)
 }
 
-/// One `message` × `part` join row.
-struct PartRow {
-    /// `message.time_created` (milliseconds).
-    msg_time: Option<i64>,
-    /// Parsed `message.data`.
-    msg_data: Value,
-    /// `part.time_created` (milliseconds).
-    part_time: Option<i64>,
-    /// `part.time_updated` (milliseconds).
-    part_time_updated: Option<i64>,
-    /// Parsed `part.data`.
-    part_data: Value,
-    /// `message.id`.
-    msg_id: String,
-    /// `part.id`.
-    part_id: String,
+/// Translate one `session_message` row (and its parts, if any) into events.
+fn append_message_events(
+    msg: &MessageRow,
+    part_rows: Option<&Vec<PartRow>>,
+    events: &mut Vec<SessionEvent>,
+) {
+    let msg_ts = msg
+        .data
+        .get("time")
+        .and_then(|t| t.get("created"))
+        .and_then(Value::as_i64)
+        .or(msg.time_created)
+        .unwrap_or(0);
+
+    match msg.msg_type.as_str() {
+        "user" | "system" | "synthetic" => {
+            let text =
+                msg.data.get("text").and_then(Value::as_str).unwrap_or("");
+            if !text.is_empty() {
+                events.push(SessionEvent::Message {
+                    id: Some(msg.id.clone()),
+                    role: msg.msg_type.clone(),
+                    text: text.to_string(),
+                    timestamp: msg_ts,
+                });
+            }
+        }
+        "assistant" => {
+            if let Some(rows) = part_rows {
+                for row in rows {
+                    append_v2_part_events(
+                        &msg.id,
+                        msg_ts,
+                        &PartMeta {
+                            ordinal: row.ordinal,
+                            call_id: row.call_id.as_deref(),
+                            time_created: row.time_created,
+                            time_updated: row.time_updated,
+                        },
+                        &row.data,
+                        events,
+                    );
+                }
+            }
+
+            if msg.data.get("tokens").is_some()
+                || msg.data.get("cost").is_some()
+            {
+                events.push(usage_from_assistant(
+                    &msg.data,
+                    msg_ts,
+                    msg.id.clone(),
+                ));
+            }
+        }
+        // `idle` and unknown message types produce no session events.
+        _ => {}
+    }
 }
 
-/// Append the [`SessionEvent`]s that one message+part row represents.
-///
-/// Text parts become `Message`s, tool parts a `ToolUse`/`ToolResult` pair
-/// (timed by `state.time.start`/`end`), reasoning parts a `Reasoning`, and
-/// step-finish parts a `Usage` carrying the part's reason, reasoning
-/// tokens and the message's recorded duration. Unknown part types are
-/// skipped.
-fn append_part_events(row: PartRow, events: &mut Vec<SessionEvent>) {
-    let msg_time = row.msg_time;
-    let msg_data = row.msg_data;
-    let part_time = row.part_time;
-    let part_time_updated = row.part_time_updated;
-    let part_data = row.part_data;
-    let role = msg_data.get("role").and_then(Value::as_str).unwrap_or("");
+/// Metadata of one `session_part` row.
+struct PartMeta<'a> {
+    ordinal: i64,
+    call_id: Option<&'a str>,
+    time_created: Option<i64>,
+    time_updated: Option<i64>,
+}
+
+/// Append [`SessionEvent`]s for one V2 part (`text`, `reasoning`, `tool`).
+fn append_v2_part_events(
+    msg_id: &str,
+    msg_ts: i64,
+    meta: &PartMeta<'_>,
+    part_data: &Value,
+    events: &mut Vec<SessionEvent>,
+) {
     let part_type = part_data.get("type").and_then(Value::as_str).unwrap_or("");
-    let part_ms = part_time.or(msg_time).unwrap_or(0);
+    let created_ms = part_data
+        .get("time")
+        .and_then(|t| t.get("created"))
+        .and_then(Value::as_i64)
+        .or(meta.time_created)
+        .unwrap_or(msg_ts);
 
     match part_type {
         "text" => {
             let text =
                 part_data.get("text").and_then(Value::as_str).unwrap_or("");
-            if !text.is_empty() && (role == "user" || role == "assistant") {
+            if !text.is_empty() {
                 events.push(SessionEvent::Message {
-                    id: Some(row.msg_id),
-                    role: role.to_string(),
+                    id: Some(msg_id.to_string()),
+                    role: "assistant".to_string(),
                     text: text.to_string(),
-                    timestamp: part_ms,
+                    timestamp: created_ms,
                 });
             }
-        }
-        "tool" => {
-            let name = part_data
-                .get("tool")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            if name.is_empty() {
-                return;
-            }
-            let state = part_data.get("state");
-            let input = state
-                .and_then(|s| s.get("input"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let output = state
-                .and_then(|s| s.get("output"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let is_error =
-                state.and_then(|s| s.get("status")).and_then(Value::as_str)
-                    == Some("error");
-            let time = state.and_then(|s| s.get("time"));
-            let start_ms = time
-                .and_then(|t| t.get("start"))
-                .and_then(Value::as_i64)
-                .or(part_time)
-                .unwrap_or(part_ms);
-            let end_ms = time
-                .and_then(|t| t.get("end"))
-                .and_then(Value::as_i64)
-                .or(part_time_updated)
-                .unwrap_or(part_ms);
-            events.push(SessionEvent::ToolUse {
-                id: Some(row.part_id.clone()),
-                name: name.clone(),
-                input,
-                timestamp: start_ms,
-            });
-            events.push(SessionEvent::ToolResult {
-                id: Some(row.part_id),
-                name,
-                output: value_to_output(&output),
-                is_error,
-                timestamp: end_ms,
-            });
         }
         "reasoning" => {
             let text =
                 part_data.get("text").and_then(Value::as_str).unwrap_or("");
             if !text.is_empty() {
+                let id =
+                    part_data.get("id").and_then(Value::as_str).map_or_else(
+                        || format!("{msg_id}-part-{}", meta.ordinal),
+                        ToString::to_string,
+                    );
                 events.push(SessionEvent::Reasoning {
                     text: text.to_string(),
-                    timestamp: part_ms,
-                    id: Some(row.part_id),
+                    timestamp: created_ms,
+                    id: Some(id),
                 });
             }
         }
-        "step-finish" => {
-            events.push(usage_from_step_finish(
-                &part_data, &msg_data, part_ms, row.msg_id,
-            ));
-        }
-        // unknown part types are skipped
+        "tool" => append_v2_tool_part(msg_id, msg_ts, meta, part_data, events),
         _ => {}
     }
 }
 
-/// Build the `Usage` event one `step-finish` part represents.
-///
-/// The reason and reasoning-token count come from the part data; the
-/// message id from the owning message; the duration from the message's
-/// `time.completed - time.created` when both are recorded; the model from
-/// the owning message's `model` field.
-#[must_use]
-fn usage_from_step_finish(
+/// Append `ToolUse` (and `ToolResult` when finished) for one V2 tool part.
+fn append_v2_tool_part(
+    msg_id: &str,
+    msg_ts: i64,
+    meta: &PartMeta<'_>,
     part_data: &Value,
+    events: &mut Vec<SessionEvent>,
+) {
+    let name =
+        part_data.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    if name.is_empty() {
+        return;
+    }
+    let pid = part_data
+        .get("id")
+        .and_then(Value::as_str)
+        .or(meta.call_id)
+        .map_or_else(
+            || format!("{msg_id}-part-{}", meta.ordinal),
+            ToString::to_string,
+        );
+    let state = part_data.get("state");
+    let input =
+        state.and_then(|s| s.get("input")).cloned().unwrap_or(Value::Null);
+    let status = state
+        .and_then(|s| s.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let is_error = status == "error";
+    let part_time = part_data.get("time");
+    let start_ms = part_time
+        .and_then(|t| t.get("ran").or_else(|| t.get("created")))
+        .and_then(Value::as_i64)
+        .or(meta.time_created)
+        .unwrap_or(msg_ts);
+    let end_ms = part_time
+        .and_then(|t| t.get("completed"))
+        .and_then(Value::as_i64)
+        .or(meta.time_updated)
+        .unwrap_or(start_ms);
+    events.push(SessionEvent::ToolUse {
+        id: Some(pid.clone()),
+        name: name.clone(),
+        input,
+        timestamp: start_ms,
+    });
+    if status != "running" && status != "streaming" {
+        let output = if is_error {
+            let err_text =
+                extract_error_text(state.and_then(|s| s.get("error")));
+            if err_text.is_empty() {
+                extract_content_text(state.and_then(|s| s.get("content")))
+            } else {
+                err_text
+            }
+        } else {
+            extract_content_text(state.and_then(|s| s.get("content")))
+        };
+        events.push(SessionEvent::ToolResult {
+            id: Some(pid),
+            name,
+            output,
+            is_error,
+            timestamp: end_ms,
+        });
+    }
+}
+
+/// Build the `Usage` event for an `assistant` message in `session_message`.
+#[must_use]
+fn usage_from_assistant(
     msg_data: &Value,
-    timestamp: i64,
+    msg_ts: i64,
     message_id: String,
 ) -> SessionEvent {
-    let tokens = part_data.get("tokens");
+    let tokens = msg_data.get("tokens");
     let cache = tokens.and_then(|t| t.get("cache"));
     let input = tokens.and_then(|t| t.get("input")).map_or(0, num_to_i64);
     let output = tokens.and_then(|t| t.get("output")).map_or(0, num_to_i64);
@@ -323,23 +483,18 @@ fn usage_from_step_finish(
     let cache_write = cache.and_then(|c| c.get("write")).map_or(0, num_to_i64);
     let reasoning =
         tokens.and_then(|t| t.get("reasoning")).map_or(0, num_to_i64);
-    let cost = part_data.get("cost").and_then(Value::as_f64);
-    let reason = part_data
-        .get("reason")
+    let cost = msg_data.get("cost").and_then(Value::as_f64);
+    let reason = msg_data
+        .get("finish")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
-    let duration_ms = msg_data
-        .get("time")
-        .and_then(|t| t.get("created"))
-        .and_then(Value::as_i64)
-        .zip(
-            msg_data
-                .get("time")
-                .and_then(|t| t.get("completed"))
-                .and_then(Value::as_i64),
-        )
-        .map(|(created, completed)| (completed - created).max(0));
+    let time = msg_data.get("time");
+    let created = time.and_then(|t| t.get("created")).and_then(Value::as_i64);
+    let completed =
+        time.and_then(|t| t.get("completed")).and_then(Value::as_i64);
+    let duration_ms = created.zip(completed).map(|(c, done)| (done - c).max(0));
+    let timestamp = completed.or(created).unwrap_or(msg_ts);
     SessionEvent::Usage {
         input,
         output,
@@ -355,83 +510,40 @@ fn usage_from_step_finish(
     }
 }
 
-/// Model recorded on an `OpenCode` message, formatted `providerID/modelID`.
-///
-/// Accepts both the structured `model: {providerID, modelID}` object and
-/// a flat top-level `modelID` string. Returns `None` when the message
-/// records no model id.
+/// Model recorded on an `OpenCode` V2 message, formatted `providerID/id`.
 #[must_use]
 fn message_model(msg_data: &Value) -> Option<String> {
-    let (provider, model_id) = match msg_data.get("model") {
-        Some(Value::Object(obj)) => (
-            obj.get("providerID")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty()),
-            obj.get("modelID")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty()),
-        ),
-        _ => (
-            None,
-            msg_data
-                .get("modelID")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty()),
-        ),
-    };
-    let model_id = model_id?;
-    Some(provider.map_or_else(
-        || model_id.to_string(),
-        |provider| format!("{provider}/{model_id}"),
-    ))
+    msg_data.get("model").and_then(parse_model_value)
 }
 
 /// Query the model and agent of the session's first assistant message.
-///
-/// Walks messages in creation order and stops at the first
-/// `role == "assistant"` row. Returns `(model, agent)`; the model is
-/// formatted `providerID/modelID`, the agent is the message's `agent`
-/// field. Both stay `None` when the session has no assistant message.
 fn query_first_assistant_meta(
     conn: &Connection,
     session_id: &str,
 ) -> rusqlite::Result<(Option<String>, Option<String>)> {
     let mut stmt = conn.prepare(
-        "SELECT data FROM message WHERE session_id = ?1 \
-         ORDER BY time_created ASC, id ASC",
+        "SELECT data FROM session_message \
+         WHERE session_id = ?1 AND type = 'assistant' \
+         ORDER BY seq ASC, time_created ASC, id ASC LIMIT 1",
     )?;
-    let rows = stmt.query_map(rusqlite::params![session_id], |row| {
+    let mut rows = stmt.query_map(rusqlite::params![session_id], |row| {
         let data: String = row.get("data")?;
         Ok(safe_json_loads(&data).unwrap_or(Value::Null))
     })?;
-    for row in rows.flatten() {
-        if row.get("role").and_then(Value::as_str) == Some("assistant") {
-            let model = message_model(&row);
-            let agent = row
-                .get("agent")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string);
-            return Ok((model, agent));
-        }
+    if let Some(Ok(row)) = rows.next() {
+        let model = message_model(&row);
+        let agent = row
+            .get("agent")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        return Ok((model, agent));
     }
     Ok((None, None))
 }
 
-/// Render a tool output value as a string: bare strings stay unchanged,
-/// structured values are serialized to JSON.
-fn value_to_output(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        Value::String(s) => s.clone(),
-        other => serde_json::to_string(other).unwrap_or_default(),
-    }
-}
-
 /// Convert a JSON number to an integer: integers pass through, reals are
-/// rounded to the nearest integer (some schemas store token counts as
-/// reals like `3425.5`). Rounding happens before string conversion so a
-/// fractional value never fails the `i64` parse and silently becomes 0.
+/// rounded to the nearest integer.
 fn num_to_i64(v: &Value) -> i64 {
     v.as_i64().unwrap_or_else(|| {
         v.as_f64()
@@ -474,13 +586,10 @@ impl SessionProvider for OpenCodeSessionProvider {
             });
         };
 
+        let sql =
+            format!("SELECT {SESSION_META_COLS} FROM session_v2 WHERE id = ?1");
         let mut meta = conn
-            .query_row(
-                "SELECT id, parent_id, directory, title, time_created, \
-                 time_updated FROM session WHERE id = ?1",
-                rusqlite::params![id],
-                session_meta_from_row,
-            )
+            .query_row(&sql, rusqlite::params![id], session_meta_from_row)
             .map_err(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => {
                     ResolveError::NotFound {
@@ -491,13 +600,14 @@ impl SessionProvider for OpenCodeSessionProvider {
                 other => ResolveError::Io(io_other(other)),
             })?;
 
-        // The session-level model and agent live on the first assistant
-        // message's data; opening resolves them so `show`-style views can
-        // display them without a per-session scan on `list`/`search`.
         if let Ok((model, agent)) = query_first_assistant_meta(&conn, &meta.id)
         {
-            meta.model = model;
-            meta.agent = agent;
+            if model.is_some() {
+                meta.model = model;
+            }
+            if agent.is_some() {
+                meta.agent = agent;
+            }
         }
 
         let events =
@@ -512,30 +622,38 @@ impl SessionProvider for OpenCodeSessionProvider {
         let Some(conn) = open_db_target(&self.target) else {
             return Ok(Vec::new());
         };
-        // Title match, or any message/text / tool-result output match.
-        // `json_extract` limits the content match to text fields, so JSON
-        // keys and metadata never match.
         let pattern = format!("%{query}%");
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, parent_id, directory, title, time_created, \
-                 time_updated \
-                 FROM session \
-                 WHERE title LIKE ?1 \
-                    OR EXISTS ( \
-                        SELECT 1 FROM message m \
-                        JOIN part p ON p.message_id = m.id \
-                        WHERE m.session_id = session.id \
-                          AND (json_extract(p.data, '$.text') LIKE ?1 \
-                               OR json_extract(p.data, '$.state.output') \
-                                  LIKE ?1) \
-                    )",
-            )
-            .map_err(io_other)?;
+        let sql = format!(
+            "SELECT {SESSION_META_COLS} \
+             FROM session_v2 \
+             WHERE title LIKE ?1 \
+                OR EXISTS ( \
+                    SELECT 1 FROM session_message m \
+                    WHERE m.session_id = session_v2.id \
+                      AND json_valid(m.data) \
+                      AND json_extract(m.data, '$.text') LIKE ?1 \
+                ) \
+                OR EXISTS ( \
+                    SELECT 1 FROM session_part p \
+                    WHERE p.session_id = session_v2.id \
+                      AND json_valid(p.data) \
+                      AND (json_extract(p.data, '$.text') LIKE ?1 \
+                           OR (json_type(p.data, '$.state.error') = 'text' \
+                               AND json_extract(p.data, '$.state.error') LIKE ?1) \
+                           OR json_extract(p.data, '$.state.error.message') LIKE ?1 \
+                           OR (json_type(p.data, '$.state.content') = 'array' \
+                               AND EXISTS ( \
+                                   SELECT 1 FROM json_each(p.data, '$.state.content') c \
+                                   WHERE json_extract(c.value, '$.text') LIKE ?1 \
+                               ))) \
+                )"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(io_other)?;
         let rows = stmt
             .query_map(rusqlite::params![pattern], session_meta_from_row)
             .map_err(io_other)?;
-        let mut metas: Vec<SessionMeta> = rows.flatten().collect();
+        let mut metas: Vec<SessionMeta> =
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(io_other)?;
         sort_metas(&mut metas);
         Ok(metas)
     }
@@ -553,97 +671,59 @@ impl SessionProvider for OpenCodeSessionProvider {
         };
         let limit = i64::try_from(max_sessions).unwrap_or(i64::MAX);
 
-        // One single query resolves every session at once: the row set is
-        // restricted to the target id prefixes and the newest sessions,
-        // so no per-session open is needed. `substr` equality is a
-        // case-sensitive prefix match mirroring the in-memory event
-        // filter; message parts match on either the message id or their
-        // own part id.
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
             vec![Box::new(limit)];
         let mut conds: Vec<String> = Vec::new();
         for id in ids {
             conds.push(
                 "(substr(m.id, 1, length(?)) = ? \
-                 OR substr(p.id, 1, length(?)) = ?)"
+                  OR EXISTS (SELECT 1 FROM session_part p \
+                             WHERE p.message_id = m.id \
+                               AND (substr(p.call_id, 1, length(?)) = ? \
+                                    OR (json_valid(p.data) \
+                                        AND substr(json_extract(p.data, '$.id'), 1, length(?)) = ?))))"
                     .to_string(),
             );
-            for _ in 0..4 {
+            for _ in 0..6 {
                 params.push(Box::new(id.clone()));
             }
         }
         let sql = format!(
-            "SELECT m.session_id, m.time_created AS msg_time, \
-             m.data AS msg_data, p.time_created AS part_time, \
-             p.time_updated AS part_time_updated, p.data AS part_data, \
-             m.id AS msg_id, p.id AS part_id \
-             FROM message m \
-             JOIN part p ON p.message_id = m.id \
-             WHERE m.session_id IN (SELECT id FROM session \
+            "SELECT m.session_id \
+             FROM session_message m \
+             WHERE m.session_id IN (SELECT id FROM session_v2 \
                                     ORDER BY time_updated DESC LIMIT ?1) \
                AND ({}) \
-             ORDER BY m.time_created ASC, p.time_created ASC",
+             ORDER BY m.time_created ASC, m.seq ASC, m.id ASC",
             conds.join(" OR ")
         );
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =
             params.iter().map(std::convert::AsRef::as_ref).collect();
         let mut stmt = conn.prepare(&sql).map_err(io_other)?;
         let rows = stmt
-            .query_map(param_refs.as_slice(), |row| {
-                let msg_time: Option<i64> = row.get("msg_time")?;
-                let msg_data: String = row.get("msg_data")?;
-                let part_time: Option<i64> = row.get("part_time")?;
-                let part_time_updated: Option<i64> =
-                    row.get("part_time_updated")?;
-                let part_data: String = row.get("part_data")?;
-                let msg_id: String = row.get("msg_id")?;
-                let part_id: String = row.get("part_id")?;
-                let session_id: String = row.get("session_id")?;
-                Ok((
-                    session_id,
-                    PartRow {
-                        msg_time,
-                        msg_data: safe_json_loads(&msg_data)
-                            .unwrap_or(Value::Null),
-                        part_time,
-                        part_time_updated,
-                        part_data: safe_json_loads(&part_data)
-                            .unwrap_or(Value::Null),
-                        msg_id,
-                        part_id,
-                    },
-                ))
-            })
+            .query_map(param_refs.as_slice(), |row| row.get::<_, String>(0))
             .map_err(io_other)?;
 
-        // Group rows by session in first-appearance (stream) order.
         let mut sids: Vec<String> = Vec::new();
-        let mut by_session: HashMap<String, Vec<PartRow>> = HashMap::new();
         let mut seen: HashSet<String> = HashSet::new();
-        for (sid, part_row) in rows.flatten() {
+        for sid in rows.flatten() {
             if seen.insert(sid.clone()) {
-                sids.push(sid.clone());
+                sids.push(sid);
             }
-            by_session.entry(sid).or_default().push(part_row);
         }
 
+        let meta_sql =
+            format!("SELECT {SESSION_META_COLS} FROM session_v2 WHERE id = ?1");
         let mut out = Vec::new();
         for sid in &sids {
             let meta = conn
                 .query_row(
-                    "SELECT id, parent_id, directory, title, time_created, \
-                     time_updated FROM session WHERE id = ?1",
+                    &meta_sql,
                     rusqlite::params![sid],
                     session_meta_from_row,
                 )
                 .map_err(io_other)?;
-            let mut events = Vec::new();
-            let part_rows = by_session.remove(sid).unwrap_or_default();
-            for part_row in part_rows {
-                append_part_events(part_row, &mut events);
-            }
-            // A message-id hit pulls in all of its parts; keep only the
-            // events whose own id actually matches a wanted prefix.
+            let mut events = query_session_events(&conn, sid)?;
             events.retain(|ev| event_matches_any_prefix(ev, ids));
             if !events.is_empty() {
                 out.push((meta, events));
@@ -664,8 +744,7 @@ impl SessionProvider for OpenCodeSessionProvider {
                 continue;
             };
             let matched = entry
-                .get("session_id")
-                .or_else(|| entry.get("id"))
+                .get("sessionID")
                 .filter(|s| !s.is_empty())
                 .map(String::as_str);
             if matched != Some(sid.as_str()) {
@@ -680,24 +759,10 @@ impl SessionProvider for OpenCodeSessionProvider {
 
 // ── opencode.log parsing ──────────────────────────────────────────────────────
 
-/// Map a tool identifier string to a trace event type and icon.
-///
-/// Accepts both permission and tool name fields.
-#[must_use]
-fn tool_type_and_icon(tool_id: &str) -> (String, String) {
-    match tool_id {
-        "read" | "grep" | "glob" => ("tool_read".to_string(), "▶".to_string()),
-        "edit" | "write" => ("tool_write".to_string(), "◀".to_string()),
-        "bash" => ("tool_exec".to_string(), "⚙".to_string()),
-        "task" => ("tool_orch".to_string(), "◈".to_string()),
-        _ => ("tool_other".to_string(), "◆".to_string()),
-    }
-}
-
 /// Parse a single opencode `key=value` log line into a map.
 ///
 /// Uses `shlex` to split tokens; `.`-separated keys are normalized to
-/// underscores (`session.id` → `session_id`), and surrounding double
+/// underscores (`event.type` → `event_type`), and surrounding double
 /// quotes are stripped. Returns `None` for empty or unparseable lines.
 #[must_use]
 fn parse_opencode_line(line: &str) -> Option<HashMap<String, String>> {
@@ -723,359 +788,13 @@ fn parse_opencode_line(line: &str) -> Option<HashMap<String, String>> {
                 value = value[1..new_len].to_string();
             }
 
-            // Normalize key names (session.id -> session_id).
+            // Normalize key names (event.type -> event_type).
             let key = key.replace('.', "_");
             entry.insert(key, value);
         }
     }
 
     if entry.is_empty() { None } else { Some(entry) }
-}
-
-/// Build the detail map for a session-created event.
-fn build_created_detail(
-    entry: &HashMap<String, String>,
-    slug: &str,
-    agent: &str,
-    model_id: &str,
-    model_provider: &str,
-) -> Map<String, Value> {
-    let mut detail = Map::new();
-    detail.insert(
-        "id".to_string(),
-        Value::String(entry.get("id").cloned().unwrap_or_default()),
-    );
-    detail.insert("slug".to_string(), Value::String(slug.to_string()));
-    detail.insert("agent".to_string(), Value::String(agent.to_string()));
-    detail.insert("model_id".to_string(), Value::String(model_id.to_string()));
-    detail.insert(
-        "model_provider".to_string(),
-        Value::String(model_provider.to_string()),
-    );
-    detail.insert(
-        "title".to_string(),
-        Value::String(entry.get("title").cloned().unwrap_or_default()),
-    );
-    detail.insert(
-        "parent_id".to_string(),
-        Value::String(entry.get("parent_id").cloned().unwrap_or_default()),
-    );
-    detail.insert(
-        "project_id".to_string(),
-        Value::String(entry.get("projectID").cloned().unwrap_or_default()),
-    );
-    detail.insert(
-        "cost".to_string(),
-        Value::String(
-            entry.get("cost").cloned().unwrap_or_else(|| "0".to_string()),
-        ),
-    );
-    detail.insert(
-        "tokens_input".to_string(),
-        Value::String(
-            entry
-                .get("tokens_input")
-                .cloned()
-                .unwrap_or_else(|| "0".to_string()),
-        ),
-    );
-    detail.insert(
-        "tokens_output".to_string(),
-        Value::String(
-            entry
-                .get("tokens_output")
-                .cloned()
-                .unwrap_or_else(|| "0".to_string()),
-        ),
-    );
-    detail
-}
-
-/// Build a session-created event from an opencode log entry.
-#[must_use]
-fn classify_opencode_created(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let slug = entry.get("slug").map_or("", std::string::String::as_str);
-    let agent = entry.get("agent").map_or("", std::string::String::as_str);
-    let model_id =
-        entry.get("model_id").map_or("", std::string::String::as_str);
-    let model_provider =
-        entry.get("model_providerID").map_or("", std::string::String::as_str);
-    let title = entry
-        .get("title")
-        .map(std::string::String::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(slug);
-
-    let mut parts: Vec<String> = Vec::new();
-    if !slug.is_empty() {
-        parts.push(slug.to_string());
-    }
-    if !agent.is_empty() {
-        parts.push(format!("agent={agent}"));
-    }
-    if !model_id.is_empty() {
-        parts.push(format!("model={model_id}"));
-    }
-    if !model_provider.is_empty() {
-        parts.push(format!("provider={model_provider}"));
-    }
-
-    let summary = if parts.is_empty() {
-        if title.is_empty() || title == slug {
-            format!("Session {slug}")
-        } else {
-            format!("Session {slug}: {title}")
-        }
-    } else {
-        format!("Session {} ({})", slug, parts.join(", "))
-    };
-
-    let detail =
-        build_created_detail(entry, slug, agent, model_id, model_provider);
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("session".to_string()));
-    ev.insert("icon".to_string(), Value::String("◆".to_string()));
-    ev.insert("summary".to_string(), Value::String(summary));
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build a loop-step event from an opencode log entry.
-#[must_use]
-fn classify_opencode_loop(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let step = entry.get("step").cloned().unwrap_or_else(|| "0".to_string());
-    let mut detail = Map::new();
-    detail.insert("step".to_string(), Value::String(step.clone()));
-    detail.insert(
-        "session_id".to_string(),
-        Value::String(entry.get("session_id").cloned().unwrap_or_default()),
-    );
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("session".to_string()));
-    ev.insert("icon".to_string(), Value::String("◆".to_string()));
-    ev.insert(
-        "summary".to_string(),
-        Value::String(format!("Loop step={step}")),
-    );
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build a process-message event from an opencode log entry.
-#[must_use]
-fn classify_opencode_process(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let mut detail = Map::new();
-    detail.insert(
-        "message_id".to_string(),
-        Value::String(entry.get("messageID").cloned().unwrap_or_default()),
-    );
-    detail.insert(
-        "session_id".to_string(),
-        Value::String(entry.get("session_id").cloned().unwrap_or_default()),
-    );
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("session".to_string()));
-    ev.insert("icon".to_string(), Value::String("💬".to_string()));
-    ev.insert(
-        "summary".to_string(),
-        Value::String("Process message".to_string()),
-    );
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build an exiting-loop event from an opencode log entry.
-#[must_use]
-fn classify_opencode_exiting_loop(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let mut detail = Map::new();
-    detail.insert(
-        "session_id".to_string(),
-        Value::String(entry.get("session_id").cloned().unwrap_or_default()),
-    );
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("session".to_string()));
-    ev.insert("icon".to_string(), Value::String("◆".to_string()));
-    ev.insert("summary".to_string(), Value::String("Exiting loop".to_string()));
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build an LLM-runtime-selected event from an opencode log entry.
-#[must_use]
-fn classify_opencode_llm_runtime(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let provider =
-        entry.get("llm_provider").cloned().unwrap_or_else(|| "?".to_string());
-    let model =
-        entry.get("llm_model").cloned().unwrap_or_else(|| "?".to_string());
-
-    let mut detail = Map::new();
-    detail.insert("provider".to_string(), Value::String(provider.clone()));
-    detail.insert("model".to_string(), Value::String(model.clone()));
-    detail.insert(
-        "runtime".to_string(),
-        Value::String(entry.get("llm_runtime").cloned().unwrap_or_default()),
-    );
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("llm".to_string()));
-    ev.insert("icon".to_string(), Value::String("▲".to_string()));
-    ev.insert(
-        "summary".to_string(),
-        Value::String(format!("LLM {provider}/{model}")),
-    );
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build a stream event from an opencode log entry.
-#[must_use]
-fn classify_opencode_stream(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let provider =
-        entry.get("providerID").cloned().unwrap_or_else(|| "?".to_string());
-    let model =
-        entry.get("modelID").cloned().unwrap_or_else(|| "?".to_string());
-    let agent = entry.get("agent").cloned().unwrap_or_else(|| "?".to_string());
-    let mode = entry.get("mode").cloned().unwrap_or_else(|| "?".to_string());
-
-    let mut detail = Map::new();
-    detail.insert("provider".to_string(), Value::String(provider.clone()));
-    detail.insert("model".to_string(), Value::String(model.clone()));
-    detail.insert("agent".to_string(), Value::String(agent.clone()));
-    detail.insert("mode".to_string(), Value::String(mode.clone()));
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("llm_stream".to_string()));
-    ev.insert("icon".to_string(), Value::String("▲".to_string()));
-    ev.insert(
-        "summary".to_string(),
-        Value::String(format!(
-            "Stream {provider}/{model} agent={agent} ({mode})"
-        )),
-    );
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build an evaluated event (permission check or tool call).
-#[must_use]
-fn classify_opencode_evaluated(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let permission =
-        entry.get("permission").cloned().unwrap_or_else(|| "?".to_string());
-    let pattern = entry.get("pattern").cloned().unwrap_or_default();
-    let action =
-        entry.get("action_action").cloned().unwrap_or_else(|| "?".to_string());
-
-    let mut detail = Map::new();
-    detail.insert("permission".to_string(), Value::String(permission.clone()));
-    detail.insert("pattern".to_string(), Value::String(pattern.clone()));
-    detail.insert("action".to_string(), Value::String(action.clone()));
-
-    if action == "deny" {
-        // Denied → permission event.
-        let mut ev = Map::new();
-        ev.insert(
-            "timestamp".to_string(),
-            Value::String(timestamp.to_string()),
-        );
-        ev.insert("source".to_string(), Value::String("opencode".to_string()));
-        ev.insert("type".to_string(), Value::String("permission".to_string()));
-        ev.insert("icon".to_string(), Value::String("▼".to_string()));
-        ev.insert(
-            "summary".to_string(),
-            Value::String(format!("permission=deny {permission} {pattern}")),
-        );
-        ev.insert("detail".to_string(), Value::Object(detail));
-        return Value::Object(ev);
-    }
-
-    // Allowed → tool call (classified by permission).
-    let (event_type, icon) = tool_type_and_icon(&permission);
-
-    // Parse duration field if present.
-    if let Some(dur_str) = entry.get("duration")
-        && let Ok(dur) = dur_str.parse::<f64>()
-    {
-        detail.insert(
-            "duration_sec".to_string(),
-            Number::from_f64(dur).map_or(Value::Null, Value::Number),
-        );
-    }
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String(event_type));
-    ev.insert("icon".to_string(), Value::String(icon));
-    ev.insert(
-        "summary".to_string(),
-        Value::String(format!("{permission}: {pattern}")),
-    );
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
-}
-
-/// Build a file-touch event from an opencode log entry.
-#[must_use]
-fn classify_opencode_touching_file(
-    entry: &HashMap<String, String>,
-    timestamp: &str,
-) -> Value {
-    let file_path = entry.get("file").cloned().unwrap_or_default();
-    let action =
-        entry.get("action").cloned().unwrap_or_else(|| "edit".to_string());
-
-    let mut detail = Map::new();
-    detail.insert("file".to_string(), Value::String(file_path.clone()));
-    detail.insert("action".to_string(), Value::String(action.clone()));
-
-    let mut ev = Map::new();
-    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
-    ev.insert("source".to_string(), Value::String("opencode".to_string()));
-    ev.insert("type".to_string(), Value::String("file".to_string()));
-    ev.insert("icon".to_string(), Value::String("■".to_string()));
-    ev.insert(
-        "summary".to_string(),
-        Value::String(format!("{action}: {file_path}")),
-    );
-    ev.insert("detail".to_string(), Value::Object(detail));
-    Value::Object(ev)
 }
 
 /// Build a fallback hook event for unrecognized opencode messages.
@@ -1107,45 +826,81 @@ fn classify_opencode_fallback(
     Value::Object(ev)
 }
 
+/// Read the log entry `message` text.
+fn entry_message(entry: &HashMap<String, String>) -> &str {
+    entry.get("message").map_or("", String::as_str)
+}
+
+/// Build an event for `message=event` (`event.type=<type>`).
+#[must_use]
+fn classify_opencode_event(
+    entry: &HashMap<String, String>,
+    timestamp: &str,
+) -> Value {
+    let event_type = entry.get("event_type").map_or("", String::as_str);
+    let (ev_type, icon) = if event_type.starts_with("session.") {
+        ("session", "◆")
+    } else {
+        ("hook", "◈")
+    };
+    let summary = if event_type.is_empty() {
+        "Event".to_string()
+    } else {
+        format!("Event {event_type}")
+    };
+
+    let mut detail = Map::new();
+    detail.insert(
+        "event_type".to_string(),
+        Value::String(event_type.to_string()),
+    );
+    for (src_key, dst_key) in
+        [("event_id", "event_id"), ("role", "role"), ("event_data", "data")]
+    {
+        if let Some(val) = entry.get(src_key).filter(|s| !s.is_empty()) {
+            detail.insert(dst_key.to_string(), Value::String(val.clone()));
+        }
+    }
+    if let Some(sid) = entry
+        .get("sessionID")
+        .or_else(|| entry.get("event_data_sessionID"))
+        .filter(|s| !s.is_empty())
+    {
+        detail.insert("session_id".to_string(), Value::String(sid.clone()));
+    }
+
+    let mut ev = Map::new();
+    ev.insert("timestamp".to_string(), Value::String(timestamp.to_string()));
+    ev.insert("source".to_string(), Value::String("opencode".to_string()));
+    ev.insert("type".to_string(), Value::String(ev_type.to_string()));
+    ev.insert("icon".to_string(), Value::String(icon.to_string()));
+    ev.insert("summary".to_string(), Value::String(summary));
+    ev.insert("detail".to_string(), Value::Object(detail));
+    Value::Object(ev)
+}
+
 /// Convert a parsed opencode log entry to a unified event value.
 ///
 /// Match on `entry["message"]`:
-/// - `"created"` → session creation event
-/// - `"loop"` → loop step event
-/// - `"process"` → process message event
-/// - `"exiting loop"` → loop exit event
-/// - `"llm runtime selected"` → LLM runtime selection
-/// - `"stream"` → LLM stream event
-/// - `"evaluated"` → permission check or tool call
-/// - `"touching file"` → file touch event
+/// - `"event"` → V2 bus event (`event_type`)
 /// - fallback → hook event
 #[must_use]
 fn classify_opencode(entry: &HashMap<String, String>) -> Value {
-    let msg = entry.get("message").map_or("", std::string::String::as_str);
+    let msg = entry_message(entry);
     let timestamp = normalize_timestamp(
         entry.get("timestamp").map_or("", std::string::String::as_str),
     );
 
     match msg {
-        "created" => classify_opencode_created(entry, &timestamp),
-        "loop" => classify_opencode_loop(entry, &timestamp),
-        "process" => classify_opencode_process(entry, &timestamp),
-        "exiting loop" => classify_opencode_exiting_loop(entry, &timestamp),
-        "llm runtime selected" => {
-            classify_opencode_llm_runtime(entry, &timestamp)
-        }
-        "stream" => classify_opencode_stream(entry, &timestamp),
-        "evaluated" => classify_opencode_evaluated(entry, &timestamp),
-        "touching file" => classify_opencode_touching_file(entry, &timestamp),
+        "event" => classify_opencode_event(entry, &timestamp),
         _ => classify_opencode_fallback(entry, &timestamp, msg),
     }
 }
 
 /// Convert a classified opencode event into a [`HostEvent`].
 ///
-/// The kind is the classification name (`entry["message"]`); the data
-/// payload keeps the classified event's native fields (source, type,
-/// icon, summary, detail, timestamp).
+/// The kind is `entry["message"]`; the data payload keeps the classified
+/// event's native fields (source, type, icon, summary, detail, timestamp).
 fn host_event_from_classified(
     ev: &Value,
     entry: &HashMap<String, String>,
@@ -1155,7 +910,7 @@ fn host_event_from_classified(
             .get("timestamp")
             .and_then(Value::as_str)
             .map_or(0, iso_to_epoch_ms),
-        kind: entry.get("message").cloned().unwrap_or_default(),
+        kind: entry_message(entry).to_string(),
         summary: ev
             .get("summary")
             .and_then(Value::as_str)
@@ -1168,20 +923,22 @@ fn host_event_from_classified(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_db::{create_common_tables, create_part_table};
+    use crate::test_db::{
+        PartRow, SessionRow, create_common_tables, insert_message, insert_part,
+        insert_session,
+    };
     use crate::test_support::{self, TestResult};
     use std::fs;
 
     /// Create a temporary directory holding an `opencode.db` with
-    /// session/message/part fixtures for `ses-001` and its child
-    /// `ses-002`. Returns the dir path; the caller removes it after the
-    /// test.
+    /// `session_v2`/`session_message`/`session_part` fixtures for `ses-001`
+    /// and its child `ses-002`. Returns the dir path; the caller removes it
+    /// after the test.
     fn create_test_db() -> Result<String, Box<dyn std::error::Error>> {
         let dir = test_support::temp_dir("zutil-opencode-test")?;
 
         let conn = Connection::open(dir.join("opencode.db"))?;
         create_common_tables(&conn)?;
-        create_part_table(&conn)?;
         insert_sessions(&conn)?;
         insert_events(&conn)?;
         conn.close().map_err(|(_, err)| err)?;
@@ -1189,142 +946,138 @@ mod tests {
     }
 
     fn insert_sessions(conn: &Connection) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO session (id, parent_id, title, directory, \
-             time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                "ses-001",
-                Option::<&str>::None,
-                "refactor parser",
-                "/app",
-                1_715_000_000_000_i64,
-                1_715_000_080_000_i64,
-            ],
+        insert_session(
+            conn,
+            &SessionRow {
+                id: "ses-001",
+                parent_id: None,
+                title: "refactor parser",
+                slug: "refactor-parser",
+                agent: "",
+                directory: "/app",
+                model: "",
+                time_created: 1_715_000_000_000,
+                time_updated: 1_715_000_080_000,
+                cost: 0.005,
+                tokens_input: 100,
+                tokens_output: 50,
+                tokens_reasoning: 5,
+                tokens_cache_read: 30,
+                tokens_cache_write: 40,
+            },
         )?;
-        conn.execute(
-            "INSERT INTO session (id, parent_id, title, directory, \
-             time_created, time_updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                "ses-002",
-                "ses-001",
-                "child run",
-                "/app",
-                1_715_000_400_000_i64,
-                1_715_000_450_000_i64,
-            ],
-        )?;
-        Ok(())
+        insert_session(
+            conn,
+            &SessionRow {
+                id: "ses-002",
+                parent_id: Some("ses-001"),
+                title: "child run",
+                slug: "child-run",
+                agent: "",
+                directory: "/app",
+                model: "",
+                time_created: 1_715_000_400_000,
+                time_updated: 1_715_000_450_000,
+                cost: 0.0,
+                tokens_input: 0,
+                tokens_output: 0,
+                tokens_reasoning: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
+            },
+        )
     }
 
-    fn insert_message(
-        conn: &Connection,
-        id: &str,
-        sid: &str,
-        time: i64,
-        data: &str,
-    ) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO message (id, session_id, time_created, data) \
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![id, sid, time, data],
-        )?;
-        Ok(())
-    }
-
-    fn insert_part(
-        conn: &Connection,
-        id: &str,
-        msg_id: &str,
-        sid: &str,
-        time: i64,
-        updated: i64,
-        data: &str,
-    ) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO part (id, message_id, session_id, time_created, \
-             time_updated, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![id, msg_id, sid, time, updated, data],
-        )?;
-        Ok(())
-    }
-
-    /// One session's message+part fixture covering every mapping:
-    /// user text, tool with start/end, step-finish tokens, error tool.
+    /// One session's V2 message+part fixture covering user text, tool with
+    /// ran/completed, reasoning, assistant tokens/cost/finish, error tool.
     fn insert_events(conn: &Connection) -> rusqlite::Result<()> {
         insert_message(
             conn,
             "msg-001",
             "ses-001",
+            "user",
+            1,
             1_715_000_010_000,
-            r#"{"role":"user","agent":"beaver"}"#,
-        )?;
-        insert_part(
-            conn,
-            "part-001",
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            1_715_000_010_000,
-            r#"{"type":"text","text":"refactor the parser module"}"#,
+            r#"{"time":{"created":1715000010000},"text":"refactor the parser module","files":[],"agents":[]}"#,
         )?;
 
         insert_message(
             conn,
             "msg-002",
             "ses-001",
+            "assistant",
+            2,
             1_715_000_020_000,
-            r#"{"role":"assistant","agent":"beaver","modelID":"gpt-4","time":{"created":1715000020000,"completed":1715000090000}}"#,
+            concat!(
+                r#"{"agent":"beaver","model":{"id":"gpt-4"},"#,
+                r#""time":{"created":1715000020000,"completed":1715000090000},"#,
+                r#""content":[],"finish":"completed","cost":0.005,"#,
+                r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":40},"reasoning":5}}"#,
+            ),
         )?;
         insert_part(
             conn,
-            "part-002",
-            "msg-002",
-            "ses-001",
-            1_715_000_021_000,
-            1_715_000_025_000,
-            r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/parser.rs"},"output":"src/parser.rs\n","time":{"start":1715000021000,"end":1715000025000},"status":"completed"}}"#,
+            &PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "tool",
+                call_id: Some("part-002"),
+                time_created: 1_715_000_021_000,
+                time_updated: 1_715_000_025_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"part-002","name":"read","#,
+                    r#""state":{"status":"completed","input":{"filePath":"src/parser.rs"},"#,
+                    r#""content":[{"type":"text","text":"src/parser.rs\n"}]},"#,
+                    r#""time":{"created":1715000021000,"completed":1715000025000}}"#,
+                ),
+            },
         )?;
         insert_part(
             conn,
-            "part-003",
-            "msg-002",
-            "ses-001",
-            1_715_000_022_000,
-            1_715_000_022_000,
-            r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":40},"reasoning":5},"cost":0.005,"reason":"completed"}"#,
-        )?;
-        insert_part(
-            conn,
-            "part-005",
-            "msg-002",
-            "ses-001",
-            1_715_000_021_500,
-            1_715_000_021_500,
-            r#"{"type":"reasoning","text":"let me think about the parser"}"#,
+            &PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 1,
+                part_type: "reasoning",
+                call_id: None,
+                time_created: 1_715_000_021_500,
+                time_updated: 1_715_000_021_500,
+                data: r#"{"type":"reasoning","id":"part-005","text":"let me think about the parser"}"#,
+            },
         )?;
 
         insert_message(
             conn,
             "msg-003",
             "ses-001",
+            "assistant",
+            3,
             1_715_000_050_000,
-            r#"{"role":"assistant","agent":"beaver"}"#,
+            r#"{"agent":"beaver","content":[]}"#,
         )?;
         insert_part(
             conn,
-            "part-004",
-            "msg-003",
-            "ses-001",
-            1_715_000_051_000,
-            1_715_000_052_000,
-            r#"{"type":"tool","tool":"bash","state":{"input":{"command":"rm -rf /"},"output":"permission denied","time":{"start":1715000051000,"end":1715000052000},"status":"error"}}"#,
+            &PartRow {
+                message_id: "msg-003",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "tool",
+                call_id: Some("part-004"),
+                time_created: 1_715_000_051_000,
+                time_updated: 1_715_000_052_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"part-004","name":"bash","#,
+                    r#""state":{"status":"error","input":{"command":"rm -rf /"},"#,
+                    r#""error":{"type":"tool.execution","message":"permission denied"}},"#,
+                    r#""time":{"created":1715000051000,"completed":1715000052000}}"#,
+                ),
+            },
         )?;
         Ok(())
     }
 
     /// The events `open` must produce for [`insert_events`].
-    /// Order follows the query's `(message, part)` sort: part-002,
-    /// part-005, part-003 within msg-002.
     fn expected_events() -> Vec<SessionEvent> {
         vec![
             SessionEvent::Message {
@@ -1357,7 +1110,7 @@ mod tests {
                 cache_read: 30,
                 cache_write: 40,
                 cost: Some(0.005),
-                timestamp: 1_715_000_022_000,
+                timestamp: 1_715_000_090_000,
                 reasoning: 5,
                 reason: Some("completed".to_string()),
                 message_id: Some("msg-002".to_string()),
@@ -1557,17 +1310,21 @@ mod tests {
         Ok(())
     }
 
-    /// Write a temp `log/opencode.log` fixture under `dir` with lines for
+    /// Write a temp `log/opencode.log` fixture under `dir` with 2.5.1 lines for
     /// two sessions.
     fn write_log_fixture(
         dir: &std::path::Path,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let log_dir = dir.join("log");
         fs::create_dir_all(&log_dir)?;
-        let content = r#"timestamp=2025-01-09T12:34:56Z level=info message="created" session_id=ses-001 id=ses-001 slug=my-session agent=beaver model_id=gpt-4 model_providerID=openai title="Debug auth"
-timestamp=2025-01-09T12:35:00Z level=info message="loop" session_id=ses-001 step=1
-timestamp=2025-01-09T12:35:10Z level=info message="created" session_id=ses-999 id=ses-999 slug=other
-timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001 permission=read pattern=src/main.rs action_action=allow duration=1.5"#;
+        let content = concat!(
+            "timestamp=2025-01-09T12:34:56Z level=INFO run=r1 message=event event.id=evt_1 event.type=session.created sessionID=ses-001 role=server\n",
+            "timestamp=2025-01-09T12:35:00Z level=INFO run=r1 message=event event.id=evt_2 event.type=provider.updated sessionID=ses-001 role=server\n",
+            "timestamp=2025-01-09T12:35:10Z level=INFO run=r1 message=event event.id=evt_3 event.type=session.updated sessionID=ses-999 role=server\n",
+            "timestamp=2025-01-09T12:36:00Z level=INFO run=r1 message=unreverting sessionID=ses-001\n",
+            "timestamp=2025-01-09T12:36:10Z level=INFO run=r1 message=event event.id=evt_legacy event.type=session.updated session_id=ses-001\n",
+            "timestamp=2025-01-09T12:36:20Z level=INFO run=r1 message=created id=ses-001 slug=legacy\n",
+        );
         fs::write(log_dir.join("opencode.log"), content)?;
         Ok(())
     }
@@ -1580,34 +1337,29 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
             OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
 
         let events = provider.host_events("ses-001").ok_or("events")?;
-        assert_eq!(events.len(), 3, "created, loop, evaluated");
-        assert_eq!(events[0].kind, "created");
+        assert_eq!(events.len(), 3, "two event lines and one fallback");
+        assert_eq!(events[0].kind, "event");
         assert_eq!(
             events[0].timestamp,
             crate::iso_to_epoch_ms("2025-01-09T12:34:56Z")
         );
-        assert!(
-            events[0].summary.contains("my-session"),
-            "summary: {}",
-            events[0].summary
-        );
+        assert_eq!(events[0].summary, "Event session.created");
         assert_eq!(events[0].data["type"], "session");
-        assert_eq!(events[0].data["detail"]["slug"], "my-session");
+        assert_eq!(events[0].data["detail"]["event_type"], "session.created");
+        assert_eq!(events[0].data["detail"]["session_id"], "ses-001");
 
-        assert_eq!(events[1].kind, "loop");
-        assert_eq!(events[1].summary, "Loop step=1");
+        assert_eq!(events[1].kind, "event");
+        assert_eq!(events[1].summary, "Event provider.updated");
+        assert_eq!(events[1].data["type"], "hook");
 
-        assert_eq!(events[2].kind, "evaluated");
-        assert_eq!(events[2].data["type"], "tool_read");
-        let dur = events[2].data["detail"]["duration_sec"]
-            .as_f64()
-            .ok_or("missing duration_sec")?;
-        assert!((dur - 1.5).abs() < 0.001);
+        assert_eq!(events[2].kind, "unreverting");
+        assert_eq!(events[2].summary, "opencode: unreverting");
+        assert_eq!(events[2].data["type"], "hook");
 
         // The other session's line is filtered out.
         let other = provider.host_events("ses-999").ok_or("events")?;
         assert_eq!(other.len(), 1);
-        assert_eq!(other[0].kind, "created");
+        assert_eq!(other[0].kind, "event");
 
         // Log exists but no line matches this id.
         assert_eq!(
@@ -1633,13 +1385,19 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
 
     #[test]
     fn test_parse_opencode_line_dot_normalization() -> TestResult {
-        let entry = parse_opencode_line("session.id=ses-001 message=loop")
-            .ok_or("parse")?;
+        let entry = parse_opencode_line(
+            "event.type=session.updated event.data.sessionID=ses-001 message=event",
+        )
+        .ok_or("parse")?;
         assert_eq!(
-            entry.get("session_id").map(String::as_str),
+            entry.get("event_type").map(String::as_str),
+            Some("session.updated")
+        );
+        assert_eq!(
+            entry.get("event_data_sessionID").map(String::as_str),
             Some("ses-001")
         );
-        assert_eq!(entry.get("message"), Some(&"loop".to_string()));
+        assert_eq!(entry.get("message"), Some(&"event".to_string()));
         Ok(())
     }
 
@@ -1653,9 +1411,10 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
         for (path, id) in [(&first, "ses-first"), (&second, "ses-second")] {
             let conn = Connection::open(path)?;
             create_common_tables(&conn)?;
-            create_part_table(&conn)?;
             conn.execute(
-                "INSERT INTO session (id) VALUES (?1)",
+                "INSERT INTO session_v2 (id, project_id, slug, directory, \
+                 version, time_created, time_updated) \
+                 VALUES (?1, 'proj', 'slug', '/app', '2.4.1', 0, 0)",
                 rusqlite::params![id],
             )?;
             conn.close().map_err(|(_, err)| err)?;
@@ -1717,10 +1476,23 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
             ]
         );
 
-        // A step-finish part id only produces a `Usage` event, which
-        // carries no id: the session contributes nothing.
+        // Matching a message with only Usage (no id) contributes nothing:
+        // msg-004 has only tokens, no parts.
+        let conn = Connection::open(
+            std::path::Path::new(&db_path).join("opencode.db"),
+        )?;
+        insert_message(
+            &conn,
+            "msg-usage-only",
+            "ses-001",
+            "assistant",
+            4,
+            1_715_000_060_000,
+            r#"{"content":[],"tokens":{"input":1,"output":1}}"#,
+        )?;
+        conn.close().map_err(|(_, err)| err)?;
         assert_eq!(
-            provider.find_events(&["part-003".into()], 10)?,
+            provider.find_events(&["msg-usage-only".into()], 10)?,
             [] as [(SessionMeta, Vec<SessionEvent>); 0]
         );
 
@@ -1772,17 +1544,19 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
     }
 
     #[test]
-    fn test_message_model_structured_and_flat() {
-        // Structured `model` object → "providerID/modelID".
+    fn test_message_model_v2() {
+        // Structured `model` object → "providerID/id".
         let obj = serde_json::json!({
-            "model": {"providerID": "openai", "modelID": "gpt-4"},
+            "model": {"providerID": "openai", "id": "gpt-4"},
         });
         assert_eq!(message_model(&obj).as_deref(), Some("openai/gpt-4"));
-        // Flat `modelID` string → the bare model id.
-        let flat = serde_json::json!({"modelID": "gpt-4"});
-        assert_eq!(message_model(&flat).as_deref(), Some("gpt-4"));
+        // Structured object without providerID → bare id.
+        let no_prov = serde_json::json!({
+            "model": {"id": "gpt-4"},
+        });
+        assert_eq!(message_model(&no_prov).as_deref(), Some("gpt-4"));
         // No model recorded at all.
-        assert_eq!(message_model(&serde_json::json!({"role": "user"})), None);
+        assert_eq!(message_model(&serde_json::json!({"text": "hi"})), None);
         // A partial structured object with no model id.
         let partial = serde_json::json!({"model": {"providerID": "openai"}});
         assert_eq!(message_model(&partial), None);
@@ -1818,6 +1592,453 @@ timestamp=2025-01-09T12:36:00Z level=info message="evaluated" session_id=ses-001
                 .to_string_lossy(),
         );
         assert!(provider.host_events("ses-001").is_none());
+        Ok(())
+    }
+
+    fn seed_v2_mixed_parts_db(
+        dir: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let conn = Connection::open(dir.join("opencode.db"))?;
+        create_common_tables(&conn)?;
+        insert_session(
+            &conn,
+            &SessionRow {
+                id: "ses_v2_001",
+                parent_id: None,
+                title: "v2 session",
+                slug: "v2-session",
+                agent: "dolphin",
+                directory: "/repo",
+                model: r#"{"id":"k3.1-pro","providerID":"MoonShot"}"#,
+                time_created: 1_790_000_000_000,
+                time_updated: 1_790_000_050_000,
+                cost: 0.01,
+                tokens_input: 100,
+                tokens_output: 50,
+                tokens_reasoning: 20,
+                tokens_cache_read: 10,
+                tokens_cache_write: 5,
+            },
+        )?;
+        seed_v2_messages(&conn)?;
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(())
+    }
+
+    fn seed_v2_messages(conn: &Connection) -> rusqlite::Result<()> {
+        for (id, mtype, seq, ts, data) in [
+            (
+                "msg_u1",
+                "user",
+                1,
+                1_790_000_001_000_i64,
+                r#"{"time":{"created":1790000001000},"text":"check v2","files":[],"agents":[]}"#,
+            ),
+            (
+                "msg_sys1",
+                "system",
+                2,
+                1_790_000_002_000,
+                r#"{"time":{"created":1790000002000},"text":"tools renamed"}"#,
+            ),
+            (
+                "msg_syn1",
+                "synthetic",
+                3,
+                1_790_000_003_000,
+                r#"{"time":{"created":1790000003000},"text":"file context"}"#,
+            ),
+        ] {
+            insert_message(conn, id, "ses_v2_001", mtype, seq, ts, data)?;
+        }
+        insert_message(
+            conn,
+            "msg_a1",
+            "ses_v2_001",
+            "assistant",
+            4,
+            1_790_000_010_000,
+            concat!(
+                r#"{"time":{"created":1790000010000,"completed":1790000015000},"#,
+                r#""agent":"dolphin","model":{"id":"k3.1-pro","providerID":"MoonShot"},"#,
+                r#""content":[],"finish":"tool-calls","cost":0.004,"#,
+                r#""tokens":{"input":60,"output":30,"reasoning":10,"cache":{"read":10,"write":0}}}"#,
+            ),
+        )?;
+        insert_part(
+            conn,
+            &PartRow {
+                message_id: "msg_a1",
+                session_id: "ses_v2_001",
+                ordinal: 0,
+                part_type: "reasoning",
+                call_id: None,
+                time_created: 1_790_000_010_500,
+                time_updated: 1_790_000_011_000,
+                data: r#"{"type":"reasoning","text":"thinking v2","time":{"created":1790000010500,"completed":1790000011000}}"#,
+            },
+        )?;
+        insert_part(
+            conn,
+            &PartRow {
+                message_id: "msg_a1",
+                session_id: "ses_v2_001",
+                ordinal: 1,
+                part_type: "tool",
+                call_id: Some("tool_v2_1"),
+                time_created: 1_790_000_011_000,
+                time_updated: 1_790_000_014_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"tool_v2_1","name":"execute","#,
+                    r#""state":{"status":"completed","input":{"code":"ls"},"#,
+                    r#""content":[{"type":"text","text":"fileA"},{"type":"text","text":"fileB"}]},"#,
+                    r#""time":{"created":1790000011000,"ran":1790000011500,"completed":1790000014000}}"#,
+                ),
+            },
+        )?;
+        seed_v2_assistant_a2(conn)?;
+        insert_message(
+            conn,
+            "msg_idle1",
+            "ses_v2_001",
+            "idle",
+            6,
+            1_790_000_026_000,
+            r#"{"time":{"created":1790000026000},"outcome":"succeeded"}"#,
+        )
+    }
+
+    fn seed_v2_assistant_a2(conn: &Connection) -> rusqlite::Result<()> {
+        insert_message(
+            conn,
+            "msg_a2",
+            "ses_v2_001",
+            "assistant",
+            5,
+            1_790_000_020_000,
+            concat!(
+                r#"{"time":{"created":1790000020000,"completed":1790000025000},"#,
+                r#""agent":"dolphin","model":{"id":"k3.1-pro","providerID":"MoonShot"},"#,
+                r#""content":[],"finish":"stop","cost":0.006,"#,
+                r#""tokens":{"input":40,"output":20,"reasoning":10,"cache":{"read":0,"write":5}}}"#,
+            ),
+        )?;
+        insert_part(
+            conn,
+            &PartRow {
+                message_id: "msg_a2",
+                session_id: "ses_v2_001",
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 1_790_000_020_000,
+                time_updated: 1_790_000_020_000,
+                data: r#"{"type":"text","text":"part reply","time":{"created":1790000020000}}"#,
+            },
+        )?;
+        insert_part(
+            conn,
+            &PartRow {
+                message_id: "msg_a2",
+                session_id: "ses_v2_001",
+                ordinal: 1,
+                part_type: "tool",
+                call_id: Some("tool_v2_2"),
+                time_created: 1_790_000_021_000,
+                time_updated: 1_790_000_024_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"tool_v2_2","name":"webfetch","#,
+                    r#""state":{"status":"error","input":{"url":"https://x"},"error":{"type":"tool.execution","message":"Request timed out"}},"#,
+                    r#""time":{"created":1790000021000,"completed":1790000024000}}"#,
+                ),
+            },
+        )
+    }
+
+    #[test]
+    fn test_v2_open_reads_session_part_events() -> TestResult {
+        let dir = test_support::temp_dir("zutil-opencode-v2")?;
+        seed_v2_mixed_parts_db(&dir)?;
+
+        let provider = OpenCodeSessionProvider::with_data_dir(
+            dir.to_string_lossy().to_string(),
+        );
+        let session = provider.open("ses_v2_001")?;
+        assert_eq!(session.meta.model.as_deref(), Some("MoonShot/k3.1-pro"));
+        assert_eq!(session.meta.agent.as_deref(), Some("dolphin"));
+        assert_eq!(
+            session.events,
+            vec![
+                SessionEvent::Message {
+                    id: Some("msg_u1".to_string()),
+                    role: "user".to_string(),
+                    text: "check v2".to_string(),
+                    timestamp: 1_790_000_001_000,
+                },
+                SessionEvent::Message {
+                    id: Some("msg_sys1".to_string()),
+                    role: "system".to_string(),
+                    text: "tools renamed".to_string(),
+                    timestamp: 1_790_000_002_000,
+                },
+                SessionEvent::Message {
+                    id: Some("msg_syn1".to_string()),
+                    role: "synthetic".to_string(),
+                    text: "file context".to_string(),
+                    timestamp: 1_790_000_003_000,
+                },
+                SessionEvent::Reasoning {
+                    text: "thinking v2".to_string(),
+                    timestamp: 1_790_000_010_500,
+                    id: Some("msg_a1-part-0".to_string()),
+                },
+                SessionEvent::ToolUse {
+                    id: Some("tool_v2_1".to_string()),
+                    name: "execute".to_string(),
+                    input: serde_json::json!({"code": "ls"}),
+                    timestamp: 1_790_000_011_500,
+                },
+                SessionEvent::ToolResult {
+                    id: Some("tool_v2_1".to_string()),
+                    name: "execute".to_string(),
+                    output: "fileA\nfileB".to_string(),
+                    is_error: false,
+                    timestamp: 1_790_000_014_000,
+                },
+                SessionEvent::Usage {
+                    input: 60,
+                    output: 30,
+                    cache_read: 10,
+                    cache_write: 0,
+                    cost: Some(0.004),
+                    timestamp: 1_790_000_015_000,
+                    reasoning: 10,
+                    reason: Some("tool-calls".to_string()),
+                    message_id: Some("msg_a1".to_string()),
+                    duration_ms: Some(5_000),
+                    model: Some("MoonShot/k3.1-pro".to_string()),
+                },
+                SessionEvent::Message {
+                    id: Some("msg_a2".to_string()),
+                    role: "assistant".to_string(),
+                    text: "part reply".to_string(),
+                    timestamp: 1_790_000_020_000,
+                },
+                SessionEvent::ToolUse {
+                    id: Some("tool_v2_2".to_string()),
+                    name: "webfetch".to_string(),
+                    input: serde_json::json!({"url": "https://x"}),
+                    timestamp: 1_790_000_021_000,
+                },
+                SessionEvent::ToolResult {
+                    id: Some("tool_v2_2".to_string()),
+                    name: "webfetch".to_string(),
+                    output: "Request timed out".to_string(),
+                    is_error: true,
+                    timestamp: 1_790_000_024_000,
+                },
+                SessionEvent::Usage {
+                    input: 40,
+                    output: 20,
+                    cache_read: 0,
+                    cache_write: 5,
+                    cost: Some(0.006),
+                    timestamp: 1_790_000_025_000,
+                    reasoning: 10,
+                    reason: Some("stop".to_string()),
+                    message_id: Some("msg_a2".to_string()),
+                    duration_ms: Some(5_000),
+                    model: Some("MoonShot/k3.1-pro".to_string()),
+                },
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn test_v2_host_events_parses_event_and_ignores_legacy_keys() -> TestResult
+    {
+        let dir = test_support::temp_dir("zutil-opencode-v2-log")?;
+        let log_dir = dir.join("log");
+        fs::create_dir_all(&log_dir)?;
+        let content = concat!(
+            "timestamp=2026-12-12T10:00:00Z level=INFO run=r1 msg=\"loading plugin\" id=/Users/teapot/Code/ZooKeeper role=server\n",
+            "timestamp=2026-12-12T10:00:01Z level=INFO run=r1 msg=event event.id=evt_msg event.type=session.updated sessionID=ses_v2_001 role=server\n",
+            "timestamp=2026-12-12T10:00:02Z level=INFO run=r1 message=event event.id=evt_1 event.type=session.updated session_id=ses_v2_001 role=server\n",
+            "timestamp=2026-12-12T10:00:03Z level=INFO run=r1 message=event event.id=evt_2 event.type=provider.updated sessionID=ses_v2_001 event.data.sessionID=ses_v2_001 role=server\n",
+            "timestamp=2026-12-12T10:00:04Z level=INFO run=r1 message=created id=ses_v2_001 sessionID=ses_v2_001 slug=v2-slug\n",
+        );
+        fs::write(log_dir.join("opencode.log"), content)?;
+
+        let provider =
+            OpenCodeSessionProvider::with_data_dir(dir.to_string_lossy());
+        assert_eq!(
+            provider
+                .host_events("/Users/teapot/Code/ZooKeeper")
+                .ok_or("events")?,
+            [] as [HostEvent; 0],
+            "plugin path id must not be treated as a session id"
+        );
+
+        let events = provider.host_events("ses_v2_001").ok_or("events")?;
+        assert_eq!(events.len(), 3);
+
+        // `msg=event` is not recognized (`message` only) -> fallback.
+        assert_eq!(events[0].kind, "");
+        assert_eq!(events[0].data["type"], "hook");
+        assert_eq!(events[0].summary, "opencode event");
+
+        // `message=event` with `sessionID` -> classified event.
+        assert_eq!(events[1].kind, "event");
+        assert_eq!(events[1].data["type"], "hook");
+        assert_eq!(events[1].summary, "Event provider.updated");
+        assert_eq!(events[1].data["detail"]["event_type"], "provider.updated");
+        assert_eq!(events[1].data["detail"]["session_id"], "ses_v2_001");
+
+        // Removed V1 `created` classifier -> generic fallback hook.
+        assert_eq!(events[2].kind, "created");
+        assert_eq!(events[2].data["type"], "hook");
+        assert_eq!(events[2].summary, "opencode: created");
+
+        // Also check `classify_opencode_event` reads `event_data_sessionID`
+        // when `sessionID` is absent.
+        let mut entry = HashMap::new();
+        entry.insert("message".to_string(), "event".to_string());
+        entry.insert("event_type".to_string(), "session.idle".to_string());
+        entry.insert(
+            "event_data_sessionID".to_string(),
+            "ses_v2_002".to_string(),
+        );
+        let ev = classify_opencode(&entry);
+        assert_eq!(ev["type"], "session");
+        assert_eq!(ev["detail"]["session_id"], "ses_v2_002");
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    fn seed_inline_vs_part_db(
+        dir: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let conn = Connection::open(dir.join("opencode.db"))?;
+        create_common_tables(&conn)?;
+        insert_session(
+            &conn,
+            &SessionRow {
+                id: "ses_part_1",
+                parent_id: None,
+                title: "part v2",
+                slug: "part-v2",
+                agent: "dolphin",
+                directory: "/repo",
+                model: r#"{"id":"gpt-6","providerID":"openai"}"#,
+                time_created: 1_790_000_000_000,
+                time_updated: 1_790_000_010_000,
+                cost: 0.0,
+                tokens_input: 0,
+                tokens_output: 0,
+                tokens_reasoning: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
+            },
+        )?;
+        let inline_data = serde_json::json!({
+            "agent": "dolphin",
+            "content": [{
+                "type": "tool",
+                "id": "tool_inline_1",
+                "name": "bash",
+                "state": {
+                    "status": "completed",
+                    "input": {"cmd": "echo"},
+                    "content": [{"type": "text", "text": "needle-in-inline-output"}]
+                }
+            }]
+        })
+        .to_string();
+        insert_message(
+            &conn,
+            "msg_inline_a1",
+            "ses_part_1",
+            "assistant",
+            1,
+            1_790_000_005_000,
+            &inline_data,
+        )?;
+        let part_data = serde_json::json!({
+            "type": "tool",
+            "id": "tool_part_1",
+            "name": "bash",
+            "state": {
+                "status": "completed",
+                "input": {"cmd": "echo"},
+                "content": [{"type": "text", "text": "needle-in-session-part"}]
+            }
+        })
+        .to_string();
+        insert_part(
+            &conn,
+            &PartRow {
+                message_id: "msg_inline_a1",
+                session_id: "ses_part_1",
+                ordinal: 0,
+                part_type: "tool",
+                call_id: Some("tool_part_1"),
+                time_created: 1_790_000_006_000,
+                time_updated: 1_790_000_007_000,
+                data: &part_data,
+            },
+        )?;
+        conn.close().map_err(|(_, err)| err)?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_v2_ignores_inline_content_and_searches_session_part() -> TestResult
+    {
+        let dir = test_support::temp_dir("zutil-opencode-v2-part-only")?;
+        seed_inline_vs_part_db(&dir)?;
+
+        let provider = OpenCodeSessionProvider::with_data_dir(
+            dir.to_string_lossy().to_string(),
+        );
+        // Inline `data.content[]` must not be read when `session_part` exists
+        // or when searching/finding events.
+        let session = provider.open("ses_part_1")?;
+        assert!(
+            session.events.iter().all(|ev| match ev {
+                SessionEvent::ToolUse { id, .. }
+                | SessionEvent::ToolResult { id, .. } => {
+                    id.as_deref() != Some("tool_inline_1")
+                }
+                _ => true,
+            }),
+            "inline data.content[] must not produce events"
+        );
+        assert_eq!(
+            provider.search("needle-in-inline-output")?,
+            [] as [SessionMeta; 0]
+        );
+        assert_eq!(
+            provider.find_events(&["tool_inline_".to_string()], 5)?,
+            [] as [(SessionMeta, Vec<SessionEvent>); 0]
+        );
+
+        let hits = provider.search("needle-in-session-part")?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "ses_part_1");
+
+        // JSON key names must not match.
+        assert_eq!(provider.search("status")?, [] as [SessionMeta; 0]);
+
+        let ev_hits = provider.find_events(&["tool_part_".to_string()], 5)?;
+        assert_eq!(ev_hits.len(), 1);
+        assert_eq!(ev_hits[0].0.id, "ses_part_1");
+        assert_eq!(ev_hits[0].1.len(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
         Ok(())
     }
 }

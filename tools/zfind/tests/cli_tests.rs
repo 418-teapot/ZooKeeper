@@ -322,79 +322,58 @@ impl TestFixture {
         cmd
     }
 
-    fn insert_part(
-        conn: &Connection,
-        id: &str,
-        msg_id: &str,
-        ses_id: &str,
-        ts: i64,
-        data: &str,
-    ) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![id, msg_id, ses_id, ts, ts, data],
-        )?;
-        Ok(())
-    }
-
     fn seed_ses_002(conn: &Connection) -> rusqlite::Result<()> {
         zutil::test_db::insert_message(
             conn,
             "msg-003",
             "ses-002",
+            "user",
+            1,
             1_715_000_210_000,
-            r#"{"role":"user","agent":"lynx"}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-004",
-            "msg-003",
-            "ses-002",
-            1_715_000_210_000,
-            r#"{"type":"text","text":"how does the migration work?"}"#,
+            r#"{"time":{"created":1715000210000},"text":"how does the migration work?"}"#,
         )?;
 
         zutil::test_db::insert_message(
             conn,
             "msg-004",
             "ses-002",
+            "assistant",
+            2,
             1_715_000_220_000,
-            r#"{"role":"assistant","agent":"lynx","tokens":{"input":100,"output":50}}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-005",
-            "msg-004",
-            "ses-002",
-            1_715_000_220_000,
-            r#"{"type":"text","text":"Here is the summary of the migration process..."}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-006",
-            "msg-004",
-            "ses-002",
-            1_715_000_221_000,
-            r#"{"type":"tool","tool":"migrate","state":{"input":{"from":"v2","to":"v3"},"output":{"status":"completed","rows_affected":150}}}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-007",
-            "msg-004",
-            "ses-002",
-            1_715_000_222_000,
             concat!(
-                r#"{"type":"step-finish","#,
+                r#"{"agent":"lynx","content":[],"#,
                 r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}},"cost":0.005}"#,
             ),
         )?;
-        Self::insert_part(
+        zutil::test_db::insert_part(
             conn,
-            "part-008",
-            "msg-004",
-            "ses-002",
-            1_715_000_223_000,
-            r#"{"type":"custom_event","data":"something"}"#,
+            &zutil::test_db::PartRow {
+                message_id: "msg-004",
+                session_id: "ses-002",
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 1_715_000_220_000,
+                time_updated: 1_715_000_220_000,
+                data: r#"{"type":"text","text":"Here is the summary of the migration process..."}"#,
+            },
+        )?;
+        zutil::test_db::insert_part(
+            conn,
+            &zutil::test_db::PartRow {
+                message_id: "msg-004",
+                session_id: "ses-002",
+                ordinal: 1,
+                part_type: "tool",
+                call_id: Some("part-006"),
+                time_created: 1_715_000_221_000,
+                time_updated: 1_715_000_221_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"part-006","name":"migrate","#,
+                    r#""state":{"status":"completed","input":{"from":"v2","to":"v3"},"#,
+                    r#""content":[{"type":"text","text":"150 rows migrated"}]}}"#,
+                ),
+            },
         )?;
         Ok(())
     }
@@ -403,47 +382,56 @@ impl TestFixture {
         let conn = Connection::open(path)?;
 
         zutil::test_db::create_common_tables(&conn)?;
-        zutil::test_db::create_part_table(&conn)?;
         zutil::test_db::seed_common_sessions(&conn)?;
 
         zutil::test_db::insert_message(
             &conn,
             "msg-001",
             "ses-001",
+            "user",
+            1,
             1_715_000_010_000,
-            r#"{"role":"user","agent":"beaver"}"#,
-        )?;
-        Self::insert_part(
-            &conn,
-            "part-001",
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            r#"{"type":"text","text":"fix the auth middleware bug"}"#,
+            r#"{"time":{"created":1715000010000},"text":"fix the auth middleware bug"}"#,
         )?;
 
         zutil::test_db::insert_message(
             &conn,
             "msg-002",
             "ses-001",
+            "assistant",
+            2,
             1_715_000_020_000,
-            r#"{"role":"assistant","agent":"beaver","model":{"providerID":"openai","modelID":"gpt-5"}}"#,
+            r#"{"agent":"beaver","model":{"providerID":"openai","id":"gpt-5"},"content":[]}"#,
         )?;
-        Self::insert_part(
+        zutil::test_db::insert_part(
             &conn,
-            "part-002",
-            "msg-002",
-            "ses-001",
-            1_715_000_020_000,
-            r#"{"type":"reasoning","text":"I need to read the auth file"}"#,
+            &zutil::test_db::PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "reasoning",
+                call_id: None,
+                time_created: 1_715_000_020_000,
+                time_updated: 1_715_000_020_000,
+                data: r#"{"type":"reasoning","id":"part-002","text":"I need to read the auth file"}"#,
+            },
         )?;
-        Self::insert_part(
+        zutil::test_db::insert_part(
             &conn,
-            "part-003",
-            "msg-002",
-            "ses-001",
-            1_715_000_021_000,
-            r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts","limit":50},"output":{"content":"// auth middleware"}}}"#,
+            &zutil::test_db::PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 1,
+                part_type: "tool",
+                call_id: Some("part-003"),
+                time_created: 1_715_000_021_000,
+                time_updated: 1_715_000_021_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"part-003","name":"read","#,
+                    r#""state":{"status":"completed","input":{"filePath":"src/auth.ts","limit":50},"#,
+                    r#""content":[{"type":"text","text":"// auth middleware"}]}}"#,
+                ),
+            },
         )?;
 
         Self::seed_ses_002(&conn)?;
@@ -457,15 +445,15 @@ impl TestFixture {
                 slug: "auth-retry",
                 agent: "beaver",
                 directory: "/app",
-                model: r#"{"name":"deepseek-v4"}"#,
+                model: r#"{"id":"deepseek-v4","providerID":"deepseek"}"#,
                 time_created: 1_715_000_400_000,
                 time_updated: 1_715_000_500_000,
                 cost: 0.004,
-                tokens_input: 100.0,
-                tokens_output: 50.0,
-                tokens_reasoning: 0.0,
-                tokens_cache_read: 0.0,
-                tokens_cache_write: 0.0,
+                tokens_input: 100,
+                tokens_output: 50,
+                tokens_reasoning: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
             },
         )?;
 

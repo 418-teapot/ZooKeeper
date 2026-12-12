@@ -774,52 +774,32 @@ impl TestFixture {
 
     // ── Database setup ────────────────────────────────────────────────────
 
-    fn insert_part(
-        conn: &Connection,
-        id: &str,
-        msg_id: &str,
-        ses_id: &str,
-        created: i64,
-        updated: i64,
-        data: &str,
-    ) -> rusqlite::Result<()> {
-        conn.execute(
-            "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-            rusqlite::params![id, msg_id, ses_id, created, updated, data],
-        )?;
-        Ok(())
-    }
-
     fn seed_ses_001_messages(
         conn: &Connection,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // msg-001 (user role, text part + step-finish)
+        // msg-000 (user prompt)
+        zutil::test_db::insert_message(
+            conn,
+            "msg-000",
+            "ses-001",
+            "user",
+            1,
+            1_715_000_009_000,
+            r#"{"time":{"created":1715000009000},"text":"fix the auth middleware bug"}"#,
+        )?;
+
+        // msg-001 (assistant usage step 1, no model recorded)
         zutil::test_db::insert_message(
             conn,
             "msg-001",
             "ses-001",
+            "assistant",
+            2,
             1_715_000_010_000,
-            r#"{"role":"user","agent":"beaver","time":{"created":1715000010000,"completed":1715000015000}}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-001",
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            1_715_000_010_000,
-            r#"{"type":"text","text":"fix the auth middleware bug"}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-002",
-            "msg-001",
-            "ses-001",
-            1_715_000_010_000,
-            1_715_000_015_000,
             concat!(
-                r#"{"type":"step-finish","#,
-                r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10},"reasoning":5},"cost":0.005,"reason":"completed"}"#,
+                r#"{"agent":"beaver","time":{"created":1715000010000,"completed":1715000015000},"#,
+                r#""content":[],"finish":"completed","cost":0.005,"#,
+                r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10},"reasoning":5}}"#,
             ),
         )?;
 
@@ -828,38 +808,46 @@ impl TestFixture {
             conn,
             "msg-002",
             "ses-001",
+            "assistant",
+            3,
             1_715_000_020_000,
-            r#"{"role":"assistant","agent":"beaver","modelID":"gpt-4","time":{"created":1715000020000,"completed":1715000025000}}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-003",
-            "msg-002",
-            "ses-001",
-            1_715_000_020_000,
-            1_715_000_020_000,
-            r#"{"type":"text","text":"Let me check the middleware file for auth issues"}"#,
-        )?;
-        Self::insert_part(
-            conn,
-            "part-004",
-            "msg-002",
-            "ses-001",
-            1_715_000_020_000,
-            1_715_000_025_000,
             concat!(
-                r#"{"type":"step-finish","#,
-                r#""tokens":{"input":200,"output":100,"cache":{"read":80,"write":20},"reasoning":12},"cost":0.008,"reason":"tool_use"}"#,
+                r#"{"agent":"beaver","model":{"id":"gpt-4"},"#,
+                r#""time":{"created":1715000020000,"completed":1715000025000},"#,
+                r#""content":[],"finish":"tool_use","cost":0.008,"#,
+                r#""tokens":{"input":200,"output":100,"cache":{"read":80,"write":20},"reasoning":12}}"#,
             ),
         )?;
-        Self::insert_part(
+        zutil::test_db::insert_part(
             conn,
-            "part-005",
-            "msg-002",
-            "ses-001",
-            1_715_000_021_000,
-            1_715_000_021_000,
-            r#"{"type":"tool","tool":"read","state":{"input":{"filePath":"src/auth.ts"},"output":{"content":"// auth middleware code"}}}"#,
+            &zutil::test_db::PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 1_715_000_020_000,
+                time_updated: 1_715_000_020_000,
+                data: r#"{"type":"text","text":"Let me check the middleware file for auth issues"}"#,
+            },
+        )?;
+        zutil::test_db::insert_part(
+            conn,
+            &zutil::test_db::PartRow {
+                message_id: "msg-002",
+                session_id: "ses-001",
+                ordinal: 1,
+                part_type: "tool",
+                call_id: Some("part-005"),
+                time_created: 1_715_000_021_000,
+                time_updated: 1_715_000_021_000,
+                data: concat!(
+                    r#"{"type":"tool","id":"part-005","name":"read","#,
+                    r#""state":{"status":"completed","input":{"filePath":"src/auth.ts"},"#,
+                    r#""content":[{"type":"text","text":"// auth middleware code"}]},"#,
+                    r#""time":{"created":1715000021000,"completed":1715000021000}}"#,
+                ),
+            },
         )?;
         Ok(())
     }
@@ -868,7 +856,6 @@ impl TestFixture {
         let conn = Connection::open(path)?;
 
         zutil::test_db::create_common_tables(&conn)?;
-        zutil::test_db::create_part_table(&conn)?;
 
         // ── ses-001 (root, "auth middleware debug") ───────────────────────
         zutil::test_db::seed_common_sessions(&conn)?;
@@ -879,35 +866,34 @@ impl TestFixture {
             &conn,
             "msg-003",
             "ses-001",
+            "assistant",
+            4,
             1_715_000_030_000,
-            r#"{"role":"assistant","agent":"beaver","modelID":"gpt-4"}"#,
+            r#"{"agent":"beaver","model":{"id":"gpt-4"},"content":[]}"#,
         )?;
-        Self::insert_part(
+        zutil::test_db::insert_part(
             &conn,
-            "part-006",
-            "msg-003",
-            "ses-001",
-            1_715_000_030_000,
-            1_715_000_030_000,
-            r#"{"type":"text","text":"I found the issue in the auth middleware ordering"}"#,
+            &zutil::test_db::PartRow {
+                message_id: "msg-003",
+                session_id: "ses-001",
+                ordinal: 0,
+                part_type: "text",
+                call_id: None,
+                time_created: 1_715_000_030_000,
+                time_updated: 1_715_000_030_000,
+                data: r#"{"type":"text","text":"I found the issue in the auth middleware ordering"}"#,
+            },
         )?;
 
-        // msg-004 (tool role → "tool_result" role_class)
+        // msg-004 (synthetic message)
         zutil::test_db::insert_message(
             &conn,
             "msg-004",
             "ses-001",
+            "synthetic",
+            5,
             1_715_000_040_000,
-            r#"{"role":"tool","agent":"beaver"}"#,
-        )?;
-        Self::insert_part(
-            &conn,
-            "part-007",
-            "msg-004",
-            "ses-001",
-            1_715_000_040_000,
-            1_715_000_040_000,
-            r#"{"type":"text","text":"The auth middleware fix has been applied"}"#,
+            r#"{"time":{"created":1715000040000},"text":"The auth middleware fix has been applied"}"#,
         )?;
 
         // ── ses-003 (child of ses-001, no messages) ───────────────────────
@@ -920,15 +906,15 @@ impl TestFixture {
                 slug: "auth-retry",
                 agent: "beaver",
                 directory: "/app",
-                model: r#"{"name":"deepseek-v4"}"#,
+                model: r#"{"id":"deepseek-v4","providerID":"deepseek"}"#,
                 time_created: 1_715_000_400_000,
                 time_updated: 1_715_000_500_000,
                 cost: 0.004,
-                tokens_input: 100.0,
-                tokens_output: 50.0,
-                tokens_reasoning: 0.0,
-                tokens_cache_read: 0.0,
-                tokens_cache_write: 0.0,
+                tokens_input: 100,
+                tokens_output: 50,
+                tokens_reasoning: 0,
+                tokens_cache_read: 0,
+                tokens_cache_write: 0,
             },
         )?;
 
@@ -969,58 +955,24 @@ impl TestFixture {
 
     /// Create the main opencode `key=value` log file at the expected path.
     ///
-    /// Format: `shlex`-compatible `key=value` tokens (NOT JSON).
+    /// Format: `shlex`-compatible `key=value` tokens matching `OpenCode` 2.5.1.
     /// Timestamps align with the fixture DB and zoo JSONL log:
     ///   step 1 (part-002):   2024-05-06T12:53:30.000000Z
     ///   step 2 (part-004):   2024-05-06T12:53:40.000000Z
     ///   zoo events:          12:53:25Z / 12:53:36Z / 12:53:45Z
     fn create_opencode_log_file(path: &Path) -> std::io::Result<()> {
-        // ── Alignment guide ─────────────────────────────────────────────
-        // 12:53:20  message=created         id=ses-001
-        // 12:53:28  llm runtime selected    ses-001
-        // 12:53:30  stream                  ses-001
-        // 12:53:31  loop step=1             ses-001
-        // 12:53:32  process msg-001         ses-001
-        // 12:53:30  [DB] msg-001 user
-        // 12:53:35  evaluated (read: src/auth.ts)  ses-001
-        // 12:53:36  [zoo] json-error-nudge
-        // 12:53:40  [DB] msg-002 assistant
-        // 12:53:42  touching file           ses-001
-        // 12:53:45  [zoo] context-metrics
-        // 12:53:50  exiting loop            ses-001
-        // ────────────────────────────────────────────────────────────────
         let content = concat!(
-            r#"message=created id=ses-001 run=run-001 "#,
-            r#"slug=auth-middleware-debug agent=beaver "#,
-            r#"model_id=deepseek-v4 model_providerID=deepseek "#,
-            r#"title="auth middleware debug" "#,
-            r#"cost=0.012 tokens_input=500 tokens_output=300 "#,
-            r#"timestamp=2024-05-06T12:53:20Z"#,
+            r#"timestamp=2024-05-06T12:53:20Z level=INFO run=run-001 "#,
+            r#"message=event event.id=evt-001 event.type=session.created "#,
+            r#"sessionID=ses-001 role=server"#,
             "\n",
-            r#"message="llm runtime selected" "#,
-            r#"timestamp=2024-05-06T12:53:28Z "#,
-            r#"llm_provider=deepseek llm_model=deepseek-v4 "#,
-            r#"llm_runtime=opencode session_id=ses-001"#,
+            r#"timestamp=2024-05-06T12:53:35Z level=INFO run=run-001 "#,
+            r#"message=event event.id=evt-002 event.type=session.updated "#,
+            r#"sessionID=ses-001 role=server"#,
             "\n",
-            r#"message=stream timestamp=2024-05-06T12:53:30Z "#,
-            r#"providerID=deepseek modelID=deepseek-v4 "#,
-            r#"agent=beaver mode=full session_id=ses-001"#,
-            "\n",
-            r#"message=loop step=1 timestamp=2024-05-06T12:53:31Z "#,
-            r#"session_id=ses-001"#,
-            "\n",
-            r#"message=process timestamp=2024-05-06T12:53:32Z "#,
-            r#"messageID=msg-001 session_id=ses-001"#,
-            "\n",
-            r#"message=evaluated timestamp=2024-05-06T12:53:35Z "#,
-            r#"permission=read pattern="src/auth.ts" "#,
-            r#"action_action=allow duration=1.2 session_id=ses-001"#,
-            "\n",
-            r#"message="touching file" timestamp=2024-05-06T12:53:42Z "#,
-            r#"file="src/auth.ts" action=edit session_id=ses-001"#,
-            "\n",
-            r#"message="exiting loop" timestamp=2024-05-06T12:53:50Z "#,
-            r#"session_id=ses-001"#,
+            r#"timestamp=2024-05-06T12:53:50Z level=INFO run=run-001 "#,
+            r#"message=event event.id=evt-003 event.type=session.idle "#,
+            r#"sessionID=ses-001 role=server"#,
             "\n",
         );
         fs::write(path, content)
@@ -1358,10 +1310,10 @@ fn test_show_basic() -> TestResult {
         output.status.code()
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // Session panel should show the slug
+    // Session panel should show the session id
     assert!(
-        stdout.contains("auth-middleware-debug"),
-        "output should contain session slug, got: {stdout}"
+        stdout.contains("Session (ses-001)"),
+        "output should contain session header, got: {stdout}"
     );
     // Ops summary should contain tool/event statistics
     assert!(
@@ -1406,10 +1358,10 @@ fn test_show_verbose() -> TestResult {
         stdout.contains("12:53:20"),
         "verbose output should contain timeline time, got: {stdout}"
     );
-    // Timeline should show session created summary
+    // Timeline should show session.created event summary
     assert!(
-        stdout.contains("Session"),
-        "verbose output should contain 'Session', got: {stdout}"
+        stdout.contains("Event session.created"),
+        "verbose output should contain 'Event session.created', got: {stdout}"
     );
     Ok(())
 }
@@ -1949,70 +1901,40 @@ fn test_steps_table_hides_model_column_when_absent() -> TestResult {
     let env = TestEnv::new()?;
     let db_path = env.opencode_data().join("opencode.db");
     let conn = Connection::open(&db_path)?;
-    conn.execute_batch(
-        "CREATE TABLE session (
-            id TEXT PRIMARY KEY,
-            parent_id TEXT, title TEXT, slug TEXT, agent TEXT,
-            directory TEXT, model TEXT, time_created INTEGER,
-            time_updated INTEGER, cost REAL, tokens_input REAL,
-            tokens_output REAL, tokens_reasoning REAL,
-            tokens_cache_read REAL, tokens_cache_write REAL
-        );
-        CREATE TABLE message (
-            id TEXT PRIMARY KEY,
-            session_id TEXT NOT NULL,
-            time_created INTEGER,
-            data TEXT
-        );
-        CREATE TABLE part (
-            id TEXT PRIMARY KEY,
-            message_id TEXT NOT NULL,
-            session_id TEXT NOT NULL,
-            time_created INTEGER,
-            time_updated INTEGER,
-            data TEXT
-        );",
-    )?;
-    conn.execute(
-        concat!(
-            "INSERT INTO session VALUES ",
-            "(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
-        ),
-        rusqlite::params![
-            "ses-x",
-            Option::<&str>::None,
-            "no model session",
-            "no-model",
-            "beaver",
-            "/w",
-            r#"{"name":"deepseek-v4"}"#,
-            1_715_000_000_000_i64,
-            1_715_000_100_000_i64,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-        ],
+    zutil::test_db::create_common_tables(&conn)?;
+    zutil::test_db::insert_session(
+        &conn,
+        &zutil::test_db::SessionRow {
+            id: "ses-x",
+            parent_id: None,
+            title: "no model session",
+            slug: "no-model",
+            agent: "beaver",
+            directory: "/w",
+            model: "",
+            time_created: 1_715_000_000_000,
+            time_updated: 1_715_000_100_000,
+            cost: 0.0,
+            tokens_input: 0,
+            tokens_output: 0,
+            tokens_reasoning: 0,
+            tokens_cache_read: 0,
+            tokens_cache_write: 0,
+        },
     )?;
     // The assistant message carries no model field at all.
-    conn.execute(
-        "INSERT INTO message VALUES (?1,?2,?3,?4)",
-        rusqlite::params![
-            "msg-x",
-            "ses-x",
-            1_715_000_010_000_i64,
-            r#"{"role":"assistant","agent":"beaver"}"#,
-        ],
-    )?;
-    conn.execute(
-        "INSERT INTO part VALUES (?1,?2,?3,?4,?5,?6)",
-        rusqlite::params![
-            "part-x", "msg-x", "ses-x",
-            1_715_000_010_000_i64, 1_715_000_015_000_i64,
-            r#"{"type":"step-finish","tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}},"cost":0.005,"reason":"completed"}"#,
-        ],
+    zutil::test_db::insert_message(
+        &conn,
+        "msg-x",
+        "ses-x",
+        "assistant",
+        1,
+        1_715_000_010_000,
+        concat!(
+            r#"{"agent":"beaver","time":{"created":1715000010000,"completed":1715000015000},"#,
+            r#""content":[],"finish":"completed","cost":0.005,"#,
+            r#""tokens":{"input":100,"output":50,"cache":{"read":30,"write":10}}}"#,
+        ),
     )?;
     conn.close().map_err(|(_, e)| e)?;
 

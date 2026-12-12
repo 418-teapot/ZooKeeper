@@ -82,59 +82,37 @@ function fakeEmitter(): {
 }
 
 describe("createOpenCodeHistoryFetcher", () => {
-  it("unwraps { data: [...] } from session.context and projects to lens", async () => {
+  it("projects bare SessionMessageInfo[] from session.context to lens", async () => {
     const calls: Array<{ sessionID: string }> = [];
     const fetchHistory = createOpenCodeHistoryFetcher(
       fakeSession({
         context: (input) => {
           calls.push(input);
-          return { data: [v2UserMessage("Hello")] };
+          return [v2UserMessage("Hello"), v2AssistantMessage("Hi")];
         },
       }),
     );
 
     const snapshot = await fetchHistory("sess-1");
     assert.deepEqual(calls, [{ sessionID: "sess-1" }]);
-    assert.equal(snapshot.messages.length, 1);
+    assert.equal(snapshot.messages.length, 2);
     assert.equal(snapshot.messages[0].role, "user");
     assert.equal(snapshot.messages[0].hidden, false);
     assert.equal(snapshot.messages[0].regions[0].get(), "Hello");
-  });
-
-  it("accepts a bare array response from session.context", async () => {
-    const fetchHistory = createOpenCodeHistoryFetcher(
-      fakeSession({ context: () => [v2AssistantMessage("Hi")] }),
-    );
-    const snapshot = await fetchHistory("sess-1");
-    assert.equal(snapshot.messages.length, 1);
-    assert.equal(snapshot.messages[0].role, "assistant");
-    assert.equal(snapshot.messages[0].regions[0].get(), "Hi");
+    assert.equal(snapshot.messages[1].role, "assistant");
+    assert.equal(snapshot.messages[1].regions[0].get(), "Hi");
   });
 
   it("maps an empty array to an empty transcript", async () => {
     const fetchHistory = createOpenCodeHistoryFetcher(
-      fakeSession({ context: () => ({ data: [] }) }),
+      fakeSession({ context: () => [] }),
     );
     const snapshot = await fetchHistory("sess-1");
     assert.deepEqual(snapshot.messages, []);
     assert.deepEqual(snapshot.invocations, []);
   });
 
-  it("rejects on envelope error, rejection, missing API, empty, or non-array", async () => {
-    await assert.rejects(
-      createOpenCodeHistoryFetcher(
-        fakeSession({ context: () => ({ error: { message: "boom" } }) }),
-      )("sess-1"),
-      /获取会话消息失败：boom/,
-    );
-
-    await assert.rejects(
-      createOpenCodeHistoryFetcher(
-        fakeSession({ context: () => ({ error: "raw error" }) }),
-      )("sess-1"),
-      /获取会话消息失败：raw error/,
-    );
-
+  it("rejects on rejection, missing API, empty, or non-array (including { data } envelope)", async () => {
     await assert.rejects(
       createOpenCodeHistoryFetcher(
         fakeSession({
@@ -165,7 +143,7 @@ describe("createOpenCodeHistoryFetcher", () => {
 
     await assert.rejects(
       createOpenCodeHistoryFetcher(
-        fakeSession({ context: () => ({ data: "nope" }) }),
+        fakeSession({ context: () => ({ data: [v2UserMessage("Wrapped")] }) }),
       )("sess-1"),
       /会话消息格式异常：期望数组/,
     );
@@ -277,7 +255,7 @@ describe("resolveSessionAgent", () => {
     assert.equal(result, "beaver");
   });
 
-  it("falls back to V2 session.get({ sessionID }) for direct or { data } results", async () => {
+  it("falls back to V2 session.get({ sessionID }) directly without unwrapping { data }", async () => {
     const calls: Array<{ sessionID: string }> = [];
     const direct = await resolveSessionAgent(
       "ses_direct",
@@ -299,7 +277,7 @@ describe("resolveSessionAgent", () => {
       }),
       NO_AGENT,
     );
-    assert.equal(wrapped, "mola");
+    assert.equal(wrapped, undefined);
   });
 
   it("does not write back to the cache and returns undefined on missing/error", async () => {
