@@ -1567,3 +1567,122 @@ fn test_impact_pi_session_tool_counts() -> TestResult {
     assert_eq!(usage[0]["tools"]["bash"]["duration_ms"], 15000);
     Ok(())
 }
+
+// ── antigravity host tests ──────────────────────────────────────────────────
+
+const AG_UUID: &str = "22222222-3333-4444-5555-666666666666";
+
+fn write_ag_zoo_log(
+    env: &TestEnv,
+    sid: &str,
+    events: &[Value],
+) -> std::io::Result<()> {
+    let log_dir = env.zoo_log_dir();
+    fs::create_dir_all(&log_dir)?;
+    let content: Vec<String> = events.iter().map(Value::to_string).collect();
+    fs::write(
+        log_dir.join(format!("antigravity-{sid}.log")),
+        content.join("\n"),
+    )
+}
+
+#[test]
+fn test_stats_antigravity_single_and_multi_and_impact() -> TestResult {
+    let env = TestEnv::new()?;
+    let steps = vec![
+        ztest::antigravity::user_input(
+            0,
+            1_715_000_000_000,
+            "run inspect checks",
+        ),
+        ztest::antigravity::planner_response(
+            1,
+            1_715_000_010_000,
+            Some("gemini-4-pro"),
+            Some("thinking"),
+            Some("calling bash"),
+            &[("bash", json!({"command": "ls"}))],
+            Some((120, 40, 60)),
+        ),
+        ztest::antigravity::generic_result(2, 1_715_000_022_000, "done", false),
+    ];
+    ztest::antigravity::data_dir(env.antigravity_data(), &[(AG_UUID, &steps)])?;
+    write_ag_zoo_log(
+        &env,
+        AG_UUID,
+        &[json!({
+            "hook": "subagent-prompt",
+            "event": "validate",
+            "level": "info",
+            "timestamp": "2024-05-06T12:53:35Z",
+            "sessionId": AG_UUID,
+        })],
+    )?;
+
+    // Single-session stats with explicit --host antigravity
+    let stats_out = env
+        .command(ZINSPECT_BIN)
+        .args([
+            "--host",
+            "antigravity",
+            "stats",
+            AG_UUID,
+            "--json",
+            "--no-color",
+        ])
+        .output()?;
+    assert!(
+        stats_out.status.success(),
+        "antigravity stats failed: {}",
+        String::from_utf8_lossy(&stats_out.stderr)
+    );
+    let parsed = parse_stdout_json(&stats_out)?;
+    assert_eq!(parsed["session_id"], AG_UUID);
+    assert_eq!(parsed["token_summary"]["total_input"], 120.0);
+    assert_eq!(parsed["token_summary"]["total_output"], 40.0);
+    assert_eq!(parsed["token_summary"]["total_cache_read"], 60.0);
+
+    // Multi-session stats with --host antigravity
+    let multi_out = env
+        .command(ZINSPECT_BIN)
+        .args([
+            "--host",
+            "antigravity",
+            "stats",
+            "--sessions",
+            "5",
+            "--json",
+            "--no-color",
+        ])
+        .output()?;
+    assert!(multi_out.status.success());
+    let multi_parsed = parse_stdout_json(&multi_out)?;
+    let sessions =
+        multi_parsed["sessions"].as_array().ok_or("sessions array")?;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["id"], AG_UUID);
+    assert_eq!(sessions[0]["input"], 120.0);
+    assert_eq!(sessions[0]["output"], 40.0);
+
+    // Impact with tool usage duration
+    let impact_out = env
+        .command(ZINSPECT_BIN)
+        .args([
+            "--host",
+            "antigravity",
+            "impact",
+            AG_UUID,
+            "--json",
+            "--no-color",
+        ])
+        .output()?;
+    assert!(impact_out.status.success());
+    let impact_parsed = parse_stdout_json(&impact_out)?;
+    let usage =
+        impact_parsed["tool_usage"].as_array().ok_or("tool_usage array")?;
+    assert_eq!(usage[0]["session_id"], AG_UUID);
+    assert_eq!(usage[0]["tools"]["bash"]["calls"], 1);
+    assert_eq!(usage[0]["tools"]["bash"]["duration_ms"], 12_000);
+
+    Ok(())
+}

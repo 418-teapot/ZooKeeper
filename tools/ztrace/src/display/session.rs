@@ -25,28 +25,29 @@ fn build_verbose_session_lines(
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!("Session ID: [cyan]{session_id}[/cyan]"));
 
-    if let Some(ref info) = info {
-        if let Some(slug) =
+    if let Some(ref info) = info
+        && let Some(slug) =
             info.get("slug").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
-        {
-            lines.push(format!("Slug:       [bold]{slug}[/bold]"));
-        }
-        let agent = info
-            .get("agent")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .or(meta_agent);
-        if let Some(agent) = agent {
-            lines.push(format!("Agent:      [green]{agent}[/green]"));
-        }
-        let model = info
-            .get("model")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .or(meta_model);
-        if let Some(model) = model {
-            lines.push(format!("Model:      [blue]{model}[/blue]"));
-        }
+    {
+        lines.push(format!("Slug:       [bold]{slug}[/bold]"));
+    }
+    let agent = info
+        .as_ref()
+        .and_then(|v| v.get("agent").and_then(|s| s.as_str()))
+        .filter(|s| !s.is_empty())
+        .or(meta_agent);
+    if let Some(agent) = agent {
+        lines.push(format!("Agent:      [green]{agent}[/green]"));
+    }
+    let model = info
+        .as_ref()
+        .and_then(|v| v.get("model").and_then(|s| s.as_str()))
+        .filter(|s| !s.is_empty())
+        .or(meta_model);
+    if let Some(model) = model {
+        lines.push(format!("Model:      [blue]{model}[/blue]"));
+    }
+    if let Some(ref info) = info {
         if let Some(provider) = info
             .get("provider")
             .and_then(|v| v.as_str())
@@ -114,6 +115,7 @@ fn build_compact_session_panel(
     stats: &Value,
     meta_model: Option<&str>,
     meta_agent: Option<&str>,
+    host_events_provided: bool,
 ) {
     let width = get_terminal_width();
     let info = find_session_info(timeline);
@@ -165,19 +167,16 @@ fn build_compact_session_panel(
     if !model.is_empty() {
         content_parts.push(format!("Model: [blue]{model}[/blue]"));
     }
-    // total_turns counts OpenCode host lifecycle events, which pi does not
-    // provide; surface that instead of a misleading 0.
+    // total_turns counts host lifecycle events, which pi and Antigravity
+    // do not provide; surface that instead of a misleading 0.
     let turns = stats
         .get("total_turns")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
-    let is_pi = timeline
-        .iter()
-        .any(|e| e.get("source").and_then(|v| v.as_str()) == Some("pi"));
-    if is_pi {
-        content_parts.push("Turns: [dim]该 host 不提供[/dim]".to_string());
-    } else {
+    if host_events_provided {
         content_parts.push(format!("Turns: [cyan]{turns}[/cyan]"));
+    } else {
+        content_parts.push("Turns: [dim]该 host 不提供[/dim]".to_string());
     }
     if !dur_str.is_empty() {
         content_parts.push(format!("Duration: [yellow]{dur_str}[/yellow]"));
@@ -301,12 +300,18 @@ pub fn render_session_panel(
     compact: bool,
     meta_model: Option<&str>,
     meta_agent: Option<&str>,
+    host_events_provided: bool,
 ) {
     let width = get_terminal_width();
 
     if compact {
         build_compact_session_panel(
-            session_id, timeline, stats, meta_model, meta_agent,
+            session_id,
+            timeline,
+            stats,
+            meta_model,
+            meta_agent,
+            host_events_provided,
         );
         return;
     }

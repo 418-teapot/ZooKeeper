@@ -382,6 +382,73 @@ pub fn seed_common_sessions(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// Create the `conversation_summaries` table matching Antigravity's
+/// summary database.
+///
+/// # Errors
+///
+/// Returns a `rusqlite::Error` if the SQL table creation fails.
+pub fn create_antigravity_summaries_table(
+    conn: &Connection,
+) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            preview TEXT NOT NULL DEFAULT '',
+            last_modified_time TEXT NOT NULL DEFAULT '',
+            workspace_uris TEXT NOT NULL DEFAULT '',
+            agent_name TEXT NOT NULL DEFAULT '',
+            parent_conversation_id TEXT NOT NULL DEFAULT ''
+        );",
+    )
+}
+
+/// Row fields for inserting into Antigravity `conversation_summaries`.
+pub struct AntigravitySummaryRow<'a> {
+    /// Conversation UUID.
+    pub conversation_id: &'a str,
+    /// Conversation title.
+    pub title: &'a str,
+    /// Preview fallback when title is empty.
+    pub preview: &'a str,
+    /// Modified timestamp text (`YYYY-MM-DD HH:MM:SS.ffffff+00:00`).
+    pub last_modified_time: &'a str,
+    /// JSON-encoded array of workspace URIs.
+    pub workspace_uris: &'a str,
+    /// Agent name (`""` when none).
+    pub agent_name: &'a str,
+    /// Parent conversation UUID (`""` for root sessions).
+    pub parent_conversation_id: &'a str,
+}
+
+/// Insert a row into Antigravity's `conversation_summaries` table.
+///
+/// # Errors
+///
+/// Returns a `rusqlite::Error` if the SQL insert fails.
+pub fn insert_antigravity_summary(
+    conn: &Connection,
+    row: &AntigravitySummaryRow<'_>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO conversation_summaries (
+            conversation_id, title, preview, last_modified_time,
+            workspace_uris, agent_name, parent_conversation_id
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            row.conversation_id,
+            row.title,
+            row.preview,
+            row.last_modified_time,
+            row.workspace_uris,
+            row.agent_name,
+            row.parent_conversation_id,
+        ],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

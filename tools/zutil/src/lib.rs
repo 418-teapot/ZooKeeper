@@ -74,9 +74,10 @@ pub fn expand_tilde(path: &str) -> String {
 /// Host prefixes for session log files, in deterministic precedence order.
 ///
 /// Session log files are named `<host>-<session_id>.log` where host is one
-/// of these values. Host-level files (`opencode.log` / `pi.log`) are not
-/// session files and are never matched by session lookups.
-const SESSION_HOST_PREFIXES: &[&str] = &["opencode", "pi"];
+/// of these values. Host-level files (`opencode.log` / `pi.log` /
+/// `antigravity.log`) are not session files and are never matched by session
+/// lookups.
+const SESSION_HOST_PREFIXES: &[&str] = &["opencode", "pi", "antigravity"];
 
 /// Extract the session ID from a `<host>-<session_id>.log` file name.
 ///
@@ -87,7 +88,8 @@ const SESSION_HOST_PREFIXES: &[&str] = &["opencode", "pi"];
 /// Note: session lookups glob `<host>-<session_id>*.log`, so a `.log.N`
 /// backup is never matched in practice — this extraction only strips the
 /// suffix defensively for callers that hand over backup file names.
-fn session_id_from_filename(name: &str) -> Option<&str> {
+#[must_use]
+pub fn session_id_from_filename(name: &str) -> Option<&str> {
     for prefix in SESSION_HOST_PREFIXES {
         if let Some(stripped) = name.strip_prefix(&format!("{prefix}-")) {
             // A rotated backup is `<base>.log.N`: split off the numeric tail
@@ -113,10 +115,10 @@ fn session_id_from_filename(name: &str) -> Option<&str> {
 
 /// Resolve a session ID (or prefix) to the full log file path.
 ///
-/// Globs for `<host>-<session_id>*.log` (host ∈ {opencode, pi}) in
-/// `log_dir`. Host-level files (`opencode.log` / `pi.log`) never match.
-/// Returns the path when exactly one distinct session file matches, `None`
-/// otherwise.
+/// Globs for `<host>-<session_id>*.log` (host ∈ {opencode, pi, antigravity})
+/// in `log_dir`. Host-level files (`opencode.log` / `pi.log` /
+/// `antigravity.log`) never match. Returns the path when exactly one
+/// distinct session file matches, `None` otherwise.
 ///
 /// When a concrete session ID exists under multiple hosts (e.g. both
 /// `opencode-<sid>.log` and `pi-<sid>.log`), the `opencode` file wins per
@@ -805,6 +807,25 @@ mod tests {
         // Host-level files never match a session lookup.
         assert_eq!(session_id_from_filename("opencode.log"), None);
         assert_eq!(session_id_from_filename("pi.log"), None);
+        assert_eq!(session_id_from_filename("antigravity.log"), None);
+    }
+
+    #[test]
+    fn test_resolve_session_path_antigravity_prefix() -> TestResult {
+        let dir = session_resolve_dir("antigravity")?;
+        std::fs::write(dir.join("antigravity-ses-004.log"), "x")?;
+        std::fs::write(dir.join("antigravity.log"), "x")?;
+
+        let dir_str = dir.to_str().ok_or("non-utf8 temp dir")?;
+        let result = resolve_session_path("ses-004", dir_str);
+        let expected = dir.join("antigravity-ses-004.log");
+        assert_eq!(result.as_deref(), expected.to_str());
+        assert_eq!(
+            session_id_from_filename("antigravity-ses-004.log"),
+            Some("ses-004")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

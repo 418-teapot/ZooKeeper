@@ -16,10 +16,16 @@ use zutil::resolve_session_path;
 #[must_use]
 pub fn tool_type_and_icon(tool_id: &str) -> (String, String) {
     match tool_id {
-        "read" | "grep" | "glob" => ("tool_read".to_string(), "▶".to_string()),
-        "edit" | "write" => ("tool_write".to_string(), "◀".to_string()),
-        "bash" => ("tool_exec".to_string(), "⚙".to_string()),
-        "task" => ("tool_orch".to_string(), "◈".to_string()),
+        "read" | "grep" | "glob" | "read_file" | "search_web" => {
+            ("tool_read".to_string(), "▶".to_string())
+        }
+        "edit" | "write" | "edit_file" | "write_file" => {
+            ("tool_write".to_string(), "◀".to_string())
+        }
+        "bash" | "run_command" => ("tool_exec".to_string(), "⚙".to_string()),
+        "task" | "invoke_subagent" | "send_message" | "manage_subagents" => {
+            ("tool_orch".to_string(), "◈".to_string())
+        }
         _ => ("tool_other".to_string(), "◆".to_string()),
     }
 }
@@ -27,8 +33,9 @@ pub fn tool_type_and_icon(tool_id: &str) -> (String, String) {
 /// Resolve the zoo log path for a given session ID.
 ///
 /// Delegates to `zutil::resolve_session_path`, which finds
-/// `<host>-<session_id>.log` (host ∈ {opencode, pi}) in the zoo log dir.
-/// Returns `None` when no unique log file exists for the session.
+/// `<host>-<session_id>.log` (host ∈ {opencode, pi, antigravity}) in the
+/// zoo log dir. Returns `None` when no unique log file exists for the
+/// session.
 #[must_use]
 pub fn resolve_log_path(session_id: &str) -> Option<String> {
     let dir = get_zoo_log_dir();
@@ -43,7 +50,7 @@ mod tests {
 
     #[test]
     fn test_tool_type_and_icon_read() {
-        for tool in &["read", "grep", "glob"] {
+        for tool in &["read", "grep", "glob", "read_file", "search_web"] {
             let (ty, icon) = tool_type_and_icon(tool);
             assert_eq!(ty, "tool_read");
             assert_eq!(icon, "▶");
@@ -52,7 +59,7 @@ mod tests {
 
     #[test]
     fn test_tool_type_and_icon_write() {
-        for tool in &["edit", "write"] {
+        for tool in &["edit", "write", "edit_file", "write_file"] {
             let (ty, icon) = tool_type_and_icon(tool);
             assert_eq!(ty, "tool_write");
             assert_eq!(icon, "◀");
@@ -61,27 +68,38 @@ mod tests {
 
     #[test]
     fn test_tool_type_and_icon_exec() {
-        let (ty, icon) = tool_type_and_icon("bash");
-        assert_eq!(ty, "tool_exec");
-        assert_eq!(icon, "⚙");
+        for tool in &["bash", "run_command"] {
+            let (ty, icon) = tool_type_and_icon(tool);
+            assert_eq!(ty, "tool_exec");
+            assert_eq!(icon, "⚙");
+        }
     }
 
     #[test]
     fn test_tool_type_and_icon_orch() {
-        let (ty, icon) = tool_type_and_icon("task");
-        assert_eq!(ty, "tool_orch");
-        assert_eq!(icon, "◈");
+        for tool in
+            &["task", "invoke_subagent", "send_message", "manage_subagents"]
+        {
+            let (ty, icon) = tool_type_and_icon(tool);
+            assert_eq!(ty, "tool_orch");
+            assert_eq!(icon, "◈");
+        }
     }
 
     #[test]
     fn test_tool_type_and_icon_other() {
-        let (ty, icon) = tool_type_and_icon("unknown_tool");
-        assert_eq!(ty, "tool_other");
-        assert_eq!(icon, "◆");
-
-        let (ty2, icon2) = tool_type_and_icon("webfetch");
-        assert_eq!(ty2, "tool_other");
-        assert_eq!(icon2, "◆");
+        for tool in &[
+            "unknown_tool",
+            "webfetch",
+            "update_steps",
+            "ask_question",
+            "manage_task",
+            "mcp_github_search",
+        ] {
+            let (ty, icon) = tool_type_and_icon(tool);
+            assert_eq!(ty, "tool_other");
+            assert_eq!(icon, "◆");
+        }
     }
 
     // ── resolve_log_path ───────────────────────────────────────────────────

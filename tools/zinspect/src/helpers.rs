@@ -101,19 +101,12 @@ pub fn hit_rate_bar(rate: f64) -> String {
 
 /// Extract the session ID from a `<host>-<id>.log` path.
 ///
-/// Strips either the `opencode-` or `pi-` host prefix. Returns the full
-/// basename when no known host prefix is present.
+/// Strips any known host prefix (`opencode-`, `pi-`, or `antigravity-`).
+/// Returns the full basename when no known host prefix is present.
 pub fn session_id_from_path(path: &str) -> String {
     // file-name component of the path
     let basename = path.rsplit('/').next().unwrap_or(path);
-    for prefix in ["opencode-", "pi-"] {
-        if let Some(stripped) =
-            basename.strip_prefix(prefix).and_then(|s| s.strip_suffix(".log"))
-        {
-            return stripped.to_string();
-        }
-    }
-    basename.to_string()
+    zutil::session_id_from_filename(basename).unwrap_or(basename).to_string()
 }
 
 /// Format the context-metrics hook details.
@@ -326,6 +319,12 @@ mod tests {
     fn test_session_id_from_path_pi_prefix() {
         let path = "/home/user/.zoo/log/pi-ses-002.log";
         assert_eq!(session_id_from_path(path), "ses-002");
+    }
+
+    #[test]
+    fn test_session_id_from_path_antigravity_prefix() {
+        let path = "/home/user/.zoo/log/antigravity-ses-003.log";
+        assert_eq!(session_id_from_path(path), "ses-003");
     }
 
     #[test]

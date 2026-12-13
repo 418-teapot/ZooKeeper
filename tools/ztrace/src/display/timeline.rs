@@ -186,6 +186,11 @@ fn op_label(etype: &str) -> &str {
     }
 }
 
+/// True when `source` identifies a provider-backed session stream.
+fn is_session_source(source: &str) -> bool {
+    matches!(source, "db" | "pi" | "antigravity")
+}
+
 /// Collect ops from timeline for the summary view.
 fn collect_sorted_ops(timeline: &[Value], verbose: bool) -> Vec<Value> {
     let mut ops: Vec<Value> = Vec::new();
@@ -194,8 +199,7 @@ fn collect_sorted_ops(timeline: &[Value], verbose: bool) -> Vec<Value> {
         let source = e.get("source").and_then(|v| v.as_str()).unwrap_or("");
         let include = etype.starts_with("tool_")
             || source == "zoo"
-            || source == "db"
-            || source == "pi"
+            || is_session_source(source)
             || ((etype == "llm" || etype == "llm_stream") && verbose);
         if include {
             let mut op = Map::new();
@@ -228,9 +232,7 @@ fn build_op_tag_labels(ops: &[Value], verbose: bool) -> Vec<String> {
                 "🤖 LLM stream".to_string()
             } else if source == "zoo" {
                 "zoo".to_string()
-            } else if (source == "db" || source == "pi")
-                && !etype.starts_with("tool_")
-            {
+            } else if is_session_source(source) && !etype.starts_with("tool_") {
                 match etype {
                     "user_msg" => "User".to_string(),
                     "assistant_reply" => {
@@ -597,8 +599,7 @@ fn push_op_line(
             &segs.sep,
             depth_content_offset,
         ));
-    } else if (source == "db" || source == "pi") && !etype.starts_with("tool_")
-    {
+    } else if is_session_source(source) && !etype.starts_with("tool_") {
         match etype {
             "user_msg" => lines.push(format_user_msg_op_line(
                 cfg,
@@ -912,4 +913,43 @@ pub fn render_ops_summary(timeline: &[Value], stats: &Value, verbose: bool) {
     print_ops_summary_footer(timeline, stats);
     println!();
     msg_print(&format_ops_stats_line(stats));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_is_session_source_and_collect_sorted_ops_includes_antigravity() {
+        assert!(is_session_source("db"));
+        assert!(is_session_source("pi"));
+        assert!(is_session_source("antigravity"));
+        assert!(!is_session_source("zoo"));
+
+        let timeline = vec![
+            json!({
+                "timestamp": "2026-12-10T07:26:31Z",
+                "source": "antigravity",
+                "type": "user_msg",
+                "summary": "hello",
+                "content": "hello",
+                "depth": 0,
+                "session_id": "ag-1",
+            }),
+            json!({
+                "timestamp": "2026-12-10T07:26:32Z",
+                "source": "antigravity",
+                "type": "assistant_reply",
+                "summary": "hi",
+                "content": "hi",
+                "depth": 0,
+                "session_id": "ag-1",
+            }),
+        ];
+        let ops = collect_sorted_ops(&timeline, false);
+        assert_eq!(ops.len(), 2);
+        let tags = build_op_tag_labels(&ops, false);
+        assert_eq!(tags, vec!["User", "assistant:"]);
+    }
 }

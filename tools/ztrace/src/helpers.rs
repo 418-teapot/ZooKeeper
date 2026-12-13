@@ -147,65 +147,113 @@ pub fn match_hooks_to_steps(
 
 // ── build_model_map ─────────────────────────────────────────────────────────
 
+/// True when `etype` is an LLM-generated step row whose model can come from
+/// the step's trailing `usage` event.
+fn is_step_output_event(etype: &str) -> bool {
+    matches!(etype, "assistant_reply" | "assistant_reasoning")
+        || etype.starts_with("tool_")
+}
+
+/// Find the model recorded by the upcoming `usage` event of the same step.
+///
+/// Looks ahead within `sid` up to the first `usage`, stopping at a `user_msg`
+/// or `llm` boundary. Matches when `cur` is empty, when `message_id` matches
+/// `detail.message_id`, or when both carry the same non-empty timestamp.
+fn step_usage_model(
+    timeline: &[Value],
+    idx: usize,
+    sid: &str,
+    cur: &str,
+) -> Option<String> {
+    let ev = timeline.get(idx)?;
+    let ev_ts = ev.get("timestamp").and_then(Value::as_str).unwrap_or("");
+    let ev_mid = ev.get("message_id").and_then(Value::as_str).unwrap_or("");
+
+    for next in &timeline[idx + 1..] {
+        let next_sid =
+            next.get("session_id").and_then(Value::as_str).unwrap_or("");
+        if next_sid != sid {
+            continue;
+        }
+        let next_type = next.get("type").and_then(Value::as_str).unwrap_or("");
+        if matches!(next_type, "user_msg" | "llm") {
+            break;
+        }
+        if next_type == "usage" {
+            let detail = next.get("detail").and_then(Value::as_object)?;
+            let model = detail
+                .get("model")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())?;
+            let next_ts =
+                next.get("timestamp").and_then(Value::as_str).unwrap_or("");
+            let usage_msg_id =
+                detail.get("message_id").and_then(Value::as_str).unwrap_or("");
+            let matches_step = cur.is_empty()
+                || (!ev_mid.is_empty() && ev_mid == usage_msg_id)
+                || (!ev_ts.is_empty() && ev_ts == next_ts);
+            return matches_step.then(|| model.to_string());
+        }
+    }
+    None
+}
+
 /// Build a parallel list of active model names for each timeline index.
 ///
-/// Walks the timeline and tracks the most recent LLM model name.
-/// For LLM events: uses `detail.model`.  For session events: uses
-/// `detail.model_id` or `detail.model`.  Returns parallel `Vec` of active
-/// model names for each index (empty string before any model is known).
+/// Walks the timeline per `session_id` and tracks the most recent LLM model
+/// name. For `llm` and `usage` events: uses `detail.model`. For `session`
+/// events: uses `detail.model_id` or `detail.model`. Step output events
+/// (`assistant_reply`, `assistant_reasoning`, `tool_*`) resolve from their
+/// step's trailing `usage` event so step 1 rows are populated without leaking
+/// onto preceding `user_msg` rows.
 #[must_use]
 pub fn build_model_map(timeline: &[Value]) -> Vec<String> {
-    let mut current = String::new();
+    let mut current_by_sid: HashMap<String, String> = HashMap::new();
     let mut models: Vec<String> = Vec::with_capacity(timeline.len());
 
-    for e in timeline {
-        let etype = e.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    for (i, e) in timeline.iter().enumerate() {
+        let sid = e.get("session_id").and_then(Value::as_str).unwrap_or("");
+        let etype = e.get("type").and_then(Value::as_str).unwrap_or("");
+
         match etype {
-            "llm" => {
-                if let Some(detail) =
-                    e.get("detail").and_then(|v| v.as_object())
+            "llm" | "usage" => {
+                if let Some(detail) = e.get("detail").and_then(Value::as_object)
                     && let Some(m) = detail
                         .get("model")
-                        .and_then(|v| v.as_str())
+                        .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                 {
-                    current = m.to_string();
+                    current_by_sid.insert(sid.to_string(), m.to_string());
                 }
             }
             "session" => {
-                if let Some(detail) =
-                    e.get("detail").and_then(|v| v.as_object())
+                if let Some(detail) = e.get("detail").and_then(Value::as_object)
                 {
                     let m = detail
                         .get("model_id")
-                        .and_then(|v| v.as_str())
+                        .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            detail.get("model").and_then(|v| v.as_str())
-                        })
+                        .or_else(|| detail.get("model").and_then(Value::as_str))
                         .unwrap_or("");
-                    if !m.is_empty() && current.is_empty() {
-                        current = m.to_string();
+                    let cur_empty =
+                        current_by_sid.get(sid).is_none_or(String::is_empty);
+                    if !m.is_empty() && cur_empty {
+                        current_by_sid.insert(sid.to_string(), m.to_string());
                     }
-                }
-            }
-            // A usage event records the model that produced one concrete
-            // LLM turn, so it both seeds the column for host-less sessions
-            // (pi) and tracks mid-session model switches.
-            "usage" => {
-                if let Some(detail) =
-                    e.get("detail").and_then(|v| v.as_object())
-                    && let Some(m) = detail
-                        .get("model")
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                {
-                    current = m.to_string();
                 }
             }
             _ => {}
         }
-        models.push(current.clone());
+
+        let cur = current_by_sid.get(sid).map_or("", String::as_str);
+        let resolved = if is_step_output_event(etype)
+            && let Some(step_model) = step_usage_model(timeline, i, sid, cur)
+        {
+            step_model
+        } else {
+            cur.to_string()
+        };
+        models.push(resolved);
     }
 
     models
@@ -848,6 +896,154 @@ mod tests {
         assert_eq!(result[0], "MoonShot/k3-256k");
         assert_eq!(result[1], "MoonShot/k3-256k");
         assert_eq!(result[2], "MoonShot/k3-1024k");
+    }
+
+    fn make_session_typed_event(
+        etype: &str,
+        sid: &str,
+        ts: &str,
+        message_id: Option<&str>,
+    ) -> Value {
+        let mut m = Map::new();
+        m.insert("type".to_string(), Value::String(etype.to_string()));
+        m.insert("session_id".to_string(), Value::String(sid.to_string()));
+        m.insert("timestamp".to_string(), Value::String(ts.to_string()));
+        if let Some(mid) = message_id {
+            m.insert("message_id".to_string(), Value::String(mid.to_string()));
+        }
+        Value::Object(m)
+    }
+
+    fn make_session_usage_event(
+        sid: &str,
+        ts: &str,
+        message_id: Option<&str>,
+        model: &str,
+    ) -> Value {
+        let mut detail = Map::new();
+        detail.insert("model".to_string(), Value::String(model.to_string()));
+        if let Some(mid) = message_id {
+            detail.insert(
+                "message_id".to_string(),
+                Value::String(mid.to_string()),
+            );
+        }
+        let mut m = Map::new();
+        m.insert("type".to_string(), Value::String("usage".to_string()));
+        m.insert("session_id".to_string(), Value::String(sid.to_string()));
+        m.insert("timestamp".to_string(), Value::String(ts.to_string()));
+        m.insert("detail".to_string(), Value::Object(detail));
+        Value::Object(m)
+    }
+
+    #[test]
+    fn test_build_model_map_step_usage_covers_step_not_user() {
+        let ts = "2026-12-13T06:35:34.000000Z";
+        let timeline = vec![
+            make_session_typed_event("user_msg", "p", ts, Some("step-0")),
+            make_session_typed_event(
+                "assistant_reply",
+                "p",
+                ts,
+                Some("step-1"),
+            ),
+            make_session_typed_event("tool_orch", "p", ts, None),
+            make_session_usage_event(
+                "p",
+                ts,
+                Some("step-1"),
+                "gemini-4-hydrogen-low",
+            ),
+        ];
+        let result = build_model_map(&timeline);
+        assert_eq!(
+            result,
+            vec![
+                "",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_model_map_isolates_parent_and_child_sessions() {
+        let t1 = "2026-12-13T06:35:34.000000Z";
+        let t2 = "2026-12-13T06:35:38.000000Z";
+        let t3 = "2026-12-13T06:35:43.000000Z";
+        let timeline = vec![
+            make_session_typed_event("user_msg", "p", t1, Some("step-0")),
+            make_session_typed_event(
+                "assistant_reply",
+                "p",
+                t1,
+                Some("step-1"),
+            ),
+            make_session_typed_event("tool_orch", "p", t1, None),
+            make_session_usage_event(
+                "p",
+                t1,
+                Some("step-1"),
+                "gemini-4-hydrogen-low",
+            ),
+            make_session_typed_event("tool_read", "c", t2, None),
+            make_session_usage_event(
+                "c",
+                t2,
+                Some("step-1"),
+                "gemini-4-hydrogen-tiered-high",
+            ),
+            make_session_typed_event(
+                "assistant_reply",
+                "p",
+                t3,
+                Some("step-5"),
+            ),
+            make_session_usage_event(
+                "p",
+                t3,
+                Some("step-5"),
+                "gemini-4-hydrogen-low",
+            ),
+        ];
+        let result = build_model_map(&timeline);
+        assert_eq!(
+            result,
+            vec![
+                "",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-tiered-high",
+                "gemini-4-hydrogen-tiered-high",
+                "gemini-4-hydrogen-low",
+                "gemini-4-hydrogen-low",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_model_map_mid_session_switch_covers_same_step() {
+        let t1 = "2026-12-13T06:35:34.000000Z";
+        let t2 = "2026-12-13T06:35:40.000000Z";
+        let timeline = vec![
+            make_session_usage_event("p", t1, Some("step-1"), "model-a"),
+            make_session_typed_event("user_msg", "p", t2, Some("step-2")),
+            make_session_typed_event(
+                "assistant_reply",
+                "p",
+                t2,
+                Some("step-3"),
+            ),
+            make_session_typed_event("tool_read", "p", t2, None),
+            make_session_usage_event("p", t2, Some("step-3"), "model-b"),
+        ];
+        let result = build_model_map(&timeline);
+        assert_eq!(
+            result,
+            vec!["model-a", "model-a", "model-b", "model-b", "model-b"]
+        );
     }
 
     // ── find_session_info ───────────────────────────────────────────────

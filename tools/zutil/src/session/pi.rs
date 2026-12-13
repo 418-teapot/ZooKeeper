@@ -1704,7 +1704,7 @@ mod tests {
         assert_eq!(detect_host("ses_abc"), DetectedHost::OpenCode);
         assert_eq!(
             detect_host("01a04bc0-fa14-76d5-95ec-a8d5ee80f706"),
-            DetectedHost::Pi
+            DetectedHost::Uuid
         );
         assert_eq!(detect_host("whatever"), DetectedHost::Unknown);
         assert_eq!(Host::Pi.name(), "pi");

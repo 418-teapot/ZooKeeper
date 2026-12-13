@@ -14,6 +14,9 @@ pub enum Host {
     OpenCode,
     /// pi host — session ids are `UUID`s, storage is `JSONL` files.
     Pi,
+    /// Antigravity host — session ids are `UUID`s, storage is `JSONL` logs
+    /// and optional `SQLite` summaries.
+    Antigravity,
 }
 
 impl Host {
@@ -23,6 +26,7 @@ impl Host {
         match self {
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
+            Self::Antigravity => "antigravity",
         }
     }
 }
@@ -33,10 +37,10 @@ impl Host {
 pub enum DetectedHost {
     /// The id carries the `OpenCode` `ses_` prefix.
     OpenCode,
-    /// The id has `UUID` shape (pi host).
-    Pi,
-    /// The id matches neither shape; callers fall back to probing both
-    /// sources.
+    /// The id has `UUID` shape (shared by pi and Antigravity).
+    Uuid,
+    /// The id matches neither shape; callers fall back to probing all
+    /// hosts.
     Unknown,
 }
 
@@ -51,22 +55,22 @@ pub enum HostFilter {
 
 /// Detect the host that owns a session id.
 ///
-/// A `ses_` prefix means `OpenCode`, a `UUID`-shaped id means pi. Anything
-/// else yields [`DetectedHost::Unknown`] so callers can fall back to
-/// probing both sources.
+/// A `ses_` prefix means `OpenCode`, a `UUID`-shaped id means a UUID host
+/// (pi or Antigravity). Anything else yields [`DetectedHost::Unknown`] so
+/// callers can fall back to probing all hosts.
 #[must_use]
 pub fn detect_host(id: &str) -> DetectedHost {
     if id.starts_with("ses_") {
         DetectedHost::OpenCode
     } else if is_uuid(id) {
-        DetectedHost::Pi
+        DetectedHost::Uuid
     } else {
         DetectedHost::Unknown
     }
 }
 
 /// True when `id` has canonical `UUID` shape: 8-4-4-4-12 hex groups.
-fn is_uuid(id: &str) -> bool {
+pub(crate) fn is_uuid(id: &str) -> bool {
     let parts: Vec<&str> = id.split('-').collect();
     parts.len() == 5
         && parts[0].len() == 8
@@ -243,7 +247,7 @@ mod tests {
         assert_eq!(detect_host("ses_"), DetectedHost::OpenCode);
         assert_eq!(
             detect_host("01a04bc0-fa14-76d5-95ec-a8d5ee80f706"),
-            DetectedHost::Pi
+            DetectedHost::Uuid
         );
         assert_eq!(detect_host("not-an-id"), DetectedHost::Unknown);
         assert_eq!(detect_host(""), DetectedHost::Unknown);
@@ -254,7 +258,7 @@ mod tests {
     fn test_detect_host_uuid_is_case_insensitive() {
         assert_eq!(
             detect_host("01A04BC0-FA14-76D5-95EC-A8D5EE80F706"),
-            DetectedHost::Pi
+            DetectedHost::Uuid
         );
     }
 
@@ -262,5 +266,6 @@ mod tests {
     fn test_host_name() {
         assert_eq!(Host::OpenCode.name(), "opencode");
         assert_eq!(Host::Pi.name(), "pi");
+        assert_eq!(Host::Antigravity.name(), "antigravity");
     }
 }

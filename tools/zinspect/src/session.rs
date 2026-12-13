@@ -27,6 +27,8 @@ pub enum HostArg {
     OpenCode,
     /// pi sessions (UUID ids)
     Pi,
+    /// Antigravity sessions (UUID ids)
+    Antigravity,
 }
 
 impl FromStr for HostArg {
@@ -36,7 +38,10 @@ impl FromStr for HostArg {
         match s {
             "opencode" => Ok(Self::OpenCode),
             "pi" => Ok(Self::Pi),
-            _ => Err(format!("invalid host '{s}' (expected opencode or pi)")),
+            "antigravity" => Ok(Self::Antigravity),
+            _ => Err(format!(
+                "invalid host '{s}' (expected opencode, pi, or antigravity)"
+            )),
         }
     }
 }
@@ -48,6 +53,7 @@ impl HostArg {
         match self {
             Self::OpenCode => Host::OpenCode,
             Self::Pi => Host::Pi,
+            Self::Antigravity => Host::Antigravity,
         }
     }
 }
@@ -297,6 +303,10 @@ mod tests {
         assert_eq!(
             host_filter(Some(HostArg::Pi), None),
             HostFilter::Only(Host::Pi)
+        );
+        assert_eq!(
+            host_filter(Some(HostArg::Antigravity), None),
+            HostFilter::Only(Host::Antigravity)
         );
     }
 

@@ -6,12 +6,17 @@
 //! Adding a new host is purely additive: existing tools keep working
 //! unchanged.
 
+pub mod antigravity;
 pub mod model;
 #[cfg(feature = "db-helpers")]
 pub mod opencode;
 pub mod pi;
 pub mod provider;
 pub mod resolve;
+
+pub use antigravity::{
+    AntigravitySessionProvider, ZOO_ANTIGRAVITY_DATA_DIR, antigravity_data_dir,
+};
 
 pub use model::{
     DetectedHost, Host, HostEvent, HostFilter, Session, SessionEvent,

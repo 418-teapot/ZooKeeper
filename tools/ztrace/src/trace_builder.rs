@@ -26,33 +26,42 @@ use crate::parser::tool_type_and_icon;
 
 // ── event stream → timeline ───────────────────────────────────────────────────
 
+/// Extract a non-empty string field from a JSON object by key priority.
+fn first_str_field<'a>(
+    obj: &'a Map<String, Value>,
+    keys: &[&str],
+) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        obj.get(*key).and_then(Value::as_str).filter(|s| !s.is_empty())
+    })
+}
+
 /// Extract the primary input field of a tool call for summary display.
 ///
-/// Priority: `filePath` > `pattern` > `command` (first 50 chars) >
-/// `description` > first non-empty value > `""`.
+/// Priority: `filePath`/`Path` > `pattern` > `command`/`CommandLine` (first 50
+/// chars) > `TypeName` (+ `Role`) > `description` > first non-empty string >
+/// `""`.
 fn primary_tool_input(input: &Value) -> String {
     let Some(obj) = input.as_object() else {
         return String::new();
     };
 
-    if let Some(fp) =
-        obj.get("filePath").and_then(Value::as_str).filter(|s| !s.is_empty())
-    {
+    if let Some(fp) = first_str_field(obj, &["filePath", "Path"]) {
         return fp.to_string();
     }
-    if let Some(pattern) =
-        obj.get("pattern").and_then(Value::as_str).filter(|s| !s.is_empty())
-    {
+    if let Some(pattern) = first_str_field(obj, &["pattern"]) {
         return pattern.to_string();
     }
-    if let Some(cmd) =
-        obj.get("command").and_then(Value::as_str).filter(|s| !s.is_empty())
-    {
+    if let Some(cmd) = first_str_field(obj, &["command", "CommandLine"]) {
         return cmd.chars().take(50).collect();
     }
-    if let Some(desc) =
-        obj.get("description").and_then(Value::as_str).filter(|s| !s.is_empty())
-    {
+    if let Some(type_name) = first_str_field(obj, &["TypeName"]) {
+        if let Some(role) = first_str_field(obj, &["Role"]) {
+            return format!("{type_name} ({role})");
+        }
+        return type_name.to_string();
+    }
+    if let Some(desc) = first_str_field(obj, &["description"]) {
         return desc.to_string();
     }
     for val in obj.values() {
@@ -394,10 +403,13 @@ fn convert_session_events(
 /// Each `ToolResult` is paired with the still-unpaired tool use carrying
 /// the same tool-call id, which keeps interleaved same-name calls correct
 /// (results may arrive out of order). Results without an id are paired
-/// with the first still-unpaired use of the same name (FIFO per tool);
-/// results whose id matches no recorded use are dropped rather than
-/// risked on a mismatched FIFO pair.
+/// with the first still-unpaired use of the same name (FIFO per tool).
+/// On an id miss, `Host::Antigravity` falls back to name-FIFO pairing
+/// (its tool results carry their own `step-N` id rather than
+/// `step-S-tc-i`); other hosts drop unmatched id results rather than risk
+/// a mismatched FIFO pair.
 fn attach_tool_results(
+    host: Host,
     events: &[SessionEvent],
     tool_uses: &[ToolUseInfo],
     out: &mut [Value],
@@ -416,13 +428,25 @@ fn attach_tool_results(
                     .enumerate()
                     .find(|(i, info)| !used[*i] && info.name == *name)
             },
-            // Results carrying a call id pair exactly by it; an id that
-            // matches no recorded use is dropped rather than risked on a
-            // mismatched FIFO pair.
+            // Results carrying a call id pair by it; Antigravity tool results
+            // carry their own step id (`step-N`) instead of `step-S-tc-i`, so
+            // they fall back to name-FIFO pairing on id miss.
             |call_id| {
-                tool_uses.iter().enumerate().find(|(i, info)| {
-                    !used[*i] && info.id.as_deref() == Some(call_id)
-                })
+                tool_uses
+                    .iter()
+                    .enumerate()
+                    .find(|(i, info)| {
+                        !used[*i] && info.id.as_deref() == Some(call_id)
+                    })
+                    .or_else(|| {
+                        (host == Host::Antigravity)
+                            .then(|| {
+                                tool_uses.iter().enumerate().find(
+                                    |(i, info)| !used[*i] && info.name == *name,
+                                )
+                            })
+                            .flatten()
+                    })
             },
         );
         let Some((index, info)) = hit else {
@@ -679,7 +703,12 @@ pub fn build_timeline(
             *depth,
             session_agents,
         );
-        attach_tool_results(&session.events, &tool_uses, &mut session_events);
+        attach_tool_results(
+            host,
+            &session.events,
+            &tool_uses,
+            &mut session_events,
+        );
         timeline.append(&mut session_events);
     }
 
@@ -696,16 +725,15 @@ pub fn build_timeline(
     let host_events_provided =
         add_host_events(provider, sessions, session_agents, &mut timeline);
 
-    // Sort by timestamp (missing timestamps last)
+    // Sort stably by timestamp then source so same-second events from the
+    // same session stream keep their causal emission order.
     timeline.sort_by(|a, b| {
         let ts_a = a.get("timestamp").and_then(|v| v.as_str()).unwrap_or("");
         let ts_b = b.get("timestamp").and_then(|v| v.as_str()).unwrap_or("");
         let src_a = a.get("source").and_then(|v| v.as_str()).unwrap_or("");
         let src_b = b.get("source").and_then(|v| v.as_str()).unwrap_or("");
-        let type_a = a.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let type_b = b.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
-        ts_a.cmp(ts_b).then(src_a.cmp(src_b)).then(type_a.cmp(type_b))
+        ts_a.cmp(ts_b).then(src_a.cmp(src_b))
     });
 
     BuiltTimeline { events: timeline, host_events_provided }
@@ -1333,6 +1361,50 @@ mod tests {
     }
 
     #[test]
+    fn test_primary_tool_input_antigravity_fields() {
+        let path_input = serde_json::json!({"Path": "/tmp/sample.txt"});
+        assert_eq!(primary_tool_input(&path_input), "/tmp/sample.txt");
+
+        let both_paths = serde_json::json!({
+            "Path": "/tmp/ag.txt",
+            "filePath": "src/oc.ts",
+        });
+        assert_eq!(primary_tool_input(&both_paths), "src/oc.ts");
+
+        let cmd_input = serde_json::json!({
+            "CommandLine": "01234567890123456789012345678901234567890123456789EXTRA",
+        });
+        assert_eq!(
+            primary_tool_input(&cmd_input),
+            "01234567890123456789012345678901234567890123456789"
+        );
+
+        let subagent_with_role = serde_json::json!({
+            "Prompt": "**SUMMARY:** Read sample.txt",
+            "Role": "Probe Reader",
+            "TypeName": "lynx",
+            "description": "fallback desc",
+        });
+        assert_eq!(
+            primary_tool_input(&subagent_with_role),
+            "lynx (Probe Reader)"
+        );
+
+        let subagent_no_role = serde_json::json!({
+            "Prompt": "**SUMMARY:** Read sample.txt",
+            "Role": "",
+            "TypeName": "beaver",
+        });
+        assert_eq!(primary_tool_input(&subagent_no_role), "beaver");
+
+        let desc_input = serde_json::json!({
+            "Prompt": "ignored",
+            "description": "run unit tests",
+        });
+        assert_eq!(primary_tool_input(&desc_input), "run unit tests");
+    }
+
+    #[test]
     fn test_attach_tool_results_sets_duration_and_status() -> ztest::TestResult
     {
         let events = vec![
@@ -1344,7 +1416,7 @@ mod tests {
         let (mut out, tools) =
             convert_session_events(Host::OpenCode, &events, sid, 0, &agents);
         assert_eq!(out.len(), 1);
-        attach_tool_results(&events, &tools, &mut out);
+        attach_tool_results(Host::OpenCode, &events, &tools, &mut out);
         let detail =
             out[0]["detail"].as_object().ok_or("expected detail object")?;
         assert_eq!(
@@ -1374,7 +1446,7 @@ mod tests {
             0,
             &agents,
         );
-        attach_tool_results(&events, &tools, &mut out);
+        attach_tool_results(Host::OpenCode, &events, &tools, &mut out);
         let detail =
             out[0]["detail"].as_object().ok_or("expected detail object")?;
         assert_eq!(
@@ -1430,7 +1502,7 @@ mod tests {
             &agents,
         );
         assert_eq!(out.len(), 2);
-        attach_tool_results(&events, &tools, &mut out);
+        attach_tool_results(Host::OpenCode, &events, &tools, &mut out);
         // call-1 → error, duration 1.5s (2500 - 1000).
         let d0 =
             out[0]["detail"].as_object().ok_or("expected d0 detail object")?;
@@ -1474,7 +1546,7 @@ mod tests {
             0,
             &agents,
         );
-        attach_tool_results(&events, &tools, &mut out);
+        attach_tool_results(Host::OpenCode, &events, &tools, &mut out);
         let d0 =
             out[0]["detail"].as_object().ok_or("expected d0 detail object")?;
         assert_eq!(
@@ -1532,6 +1604,39 @@ mod tests {
             assert_eq!(ev["depth"].as_i64().ok_or("expected depth")?, 0);
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_build_timeline_preserves_same_second_stream_order() {
+        let same_ts = 1_787_977_334_000_i64;
+        let events = vec![
+            msg_event("user", "delegate task", same_ts),
+            msg_event("assistant", "calling subagent", same_ts),
+            tool_use_event("invoke_subagent", same_ts),
+            usage_event(same_ts),
+        ];
+        let root = session("ag-001", events);
+        let mut session_map = HashMap::new();
+        session_map.insert("ag-001".to_string(), root);
+        let sessions = vec![("ag-001".to_string(), 0_i64)];
+
+        let built = build_timeline(
+            &NoHost,
+            Host::Antigravity,
+            &sessions,
+            &session_map,
+            &HashMap::new(),
+            "ag-001",
+        );
+        let types: Vec<&str> = built
+            .events
+            .iter()
+            .filter_map(|e| e.get("type").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            types,
+            vec!["user_msg", "assistant_reply", "tool_orch", "usage"]
+        );
     }
 
     // ── classify_zoo tests ─────────────────────────────────────────────────

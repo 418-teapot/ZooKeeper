@@ -12,6 +12,7 @@
 use std::fmt;
 use std::io;
 
+use crate::session::antigravity::AntigravitySessionProvider;
 use crate::session::model::{
     DetectedHost, Host, HostFilter, Session, SessionEvent, SessionMeta,
     detect_host,
@@ -84,11 +85,11 @@ impl From<io::Error> for ResolveError {
 /// Construct the providers selected by `filter`, each paired with its
 /// host, in probe order.
 ///
-/// `Auto` yields `OpenCode` first, then pi — the same precedence the
-/// crate-wide [`crate::resolve_session_path`] applies to log-file host
-/// collisions. `Only` yields the single matching provider; an `Only`
-/// request for a host that is not compiled in (the `OpenCode` provider
-/// needs the `db-helpers` feature) yields an empty list.
+/// `Auto` yields `OpenCode`, then pi, then `Antigravity` — the same
+/// precedence the crate-wide [`crate::resolve_session_path`] applies to
+/// log-file host collisions. `Only` yields the single matching provider; an
+/// `Only` request for a host that is not compiled in (the `OpenCode`
+/// provider needs the `db-helpers` feature) yields an empty list.
 #[must_use]
 pub fn providers(filter: HostFilter) -> Vec<(Host, Box<dyn SessionProvider>)> {
     let mut out: Vec<(Host, Box<dyn SessionProvider>)> = Vec::new();
@@ -100,6 +101,10 @@ pub fn providers(filter: HostFilter) -> Vec<(Host, Box<dyn SessionProvider>)> {
                 Box::new(OpenCodeSessionProvider::new()),
             ));
             out.push((Host::Pi, Box::new(PiSessionProvider::new())));
+            out.push((
+                Host::Antigravity,
+                Box::new(AntigravitySessionProvider::new()),
+            ));
         }
         HostFilter::Only(Host::OpenCode) => {
             #[cfg(feature = "db-helpers")]
@@ -111,6 +116,12 @@ pub fn providers(filter: HostFilter) -> Vec<(Host, Box<dyn SessionProvider>)> {
         HostFilter::Only(Host::Pi) => {
             out.push((Host::Pi, Box::new(PiSessionProvider::new())));
         }
+        HostFilter::Only(Host::Antigravity) => {
+            out.push((
+                Host::Antigravity,
+                Box::new(AntigravitySessionProvider::new()),
+            ));
+        }
     }
     out
 }
@@ -119,10 +130,11 @@ pub fn providers(filter: HostFilter) -> Vec<(Host, Box<dyn SessionProvider>)> {
 ///
 /// `Auto` first applies the id-shape fast path via [`detect_host`]: a
 /// `ses_`-prefixed id is tried against `OpenCode` only, a `UUID`-shaped
-/// id against pi only. Ids matching neither shape probe both hosts in
-/// [`providers`] order, and the first successful open wins. `Only`
-/// probes its single host regardless of id shape, so a mismatched shape
-/// still yields `NotFound` instead of falling through.
+/// id against pi then `Antigravity` (without falling back to `OpenCode`).
+/// Ids matching neither shape probe all hosts in [`providers`] order, and
+/// the first successful open wins. `Only` probes its single host regardless
+/// of id shape, so a mismatched shape still yields `NotFound` instead of
+/// falling through.
 ///
 /// # Errors
 ///
@@ -162,8 +174,10 @@ pub fn open_with(
         HostFilter::Only(host) => vec![host],
         HostFilter::Auto => match detect_host(id_or_prefix) {
             DetectedHost::OpenCode => vec![Host::OpenCode],
-            DetectedHost::Pi => vec![Host::Pi],
-            DetectedHost::Unknown => vec![Host::OpenCode, Host::Pi],
+            DetectedHost::Uuid => vec![Host::Pi, Host::Antigravity],
+            DetectedHost::Unknown => {
+                vec![Host::OpenCode, Host::Pi, Host::Antigravity]
+            }
         },
     };
     let mut tried: Vec<&'static str> = Vec::new();
@@ -288,6 +302,7 @@ mod tests {
     #[cfg(feature = "db-helpers")]
     use rusqlite::Connection;
 
+    use crate::session::antigravity::AntigravitySessionProvider;
     use crate::session::model::{Host, HostFilter};
     #[cfg(feature = "db-helpers")]
     use crate::session::opencode::OpenCodeSessionProvider;
@@ -388,6 +403,70 @@ mod tests {
         Ok(dir)
     }
 
+    /// Build a temp antigravity data dir with one transcript per
+    /// `(uuid, started_ms, user_text)`.
+    fn ag_fixture(
+        tag: &str,
+        sessions: &[(&str, i64, Option<&str>)],
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let dir = test_support::temp_dir(&format!("zutil-resolve-ag-{tag}"))?;
+        for (id, started_at, text) in sessions {
+            let log_dir = dir
+                .join("brain")
+                .join(id)
+                .join(".system_generated")
+                .join("logs");
+            std::fs::create_dir_all(&log_dir)?;
+            let mut lines = Vec::new();
+            if let Some(text) = text {
+                lines.push(format!(
+                    r#"{{"step_index":0,"type":"USER_INPUT","created_at":"{}","content":"{text}"}}"#,
+                    crate::epoch_ms_to_iso(*started_at)
+                ));
+            } else {
+                lines.push(format!(
+                    r#"{{"step_index":0,"type":"SYSTEM_MESSAGE","created_at":"{}","content":"init"}}"#,
+                    crate::epoch_ms_to_iso(*started_at)
+                ));
+            }
+            std::fs::write(
+                log_dir.join("transcript_full.jsonl"),
+                lines.join("\n"),
+            )?;
+        }
+        Ok(dir)
+    }
+
+    /// Provider list shaped like the production one — `OpenCode`, pi,
+    /// `Antigravity` — rooted at the given fixture dirs.
+    #[cfg(feature = "db-helpers")]
+    fn fixture_providers_3(
+        oc_root: &Path,
+        pi_root: &Path,
+        ag_root: &Path,
+    ) -> Vec<(Host, Box<dyn SessionProvider>)> {
+        vec![
+            (
+                Host::OpenCode,
+                Box::new(OpenCodeSessionProvider::with_data_dir(
+                    oc_root.to_string_lossy(),
+                )),
+            ),
+            (
+                Host::Pi,
+                Box::new(PiSessionProvider::with_data_dir(
+                    pi_root.to_string_lossy(),
+                )),
+            ),
+            (
+                Host::Antigravity,
+                Box::new(AntigravitySessionProvider::with_data_dir(
+                    ag_root.to_string_lossy(),
+                )),
+            ),
+        ]
+    }
+
     /// Provider list shaped like the production one — `OpenCode` first,
     /// then pi — rooted at the given fixture dirs.
     #[cfg(feature = "db-helpers")]
@@ -428,18 +507,18 @@ mod tests {
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn providers_auto_orders_opencode_before_pi() {
+    fn providers_auto_orders_opencode_pi_antigravity() {
         let hosts: Vec<Host> =
             providers(HostFilter::Auto).into_iter().map(|(h, _)| h).collect();
-        assert_eq!(hosts, [Host::OpenCode, Host::Pi]);
+        assert_eq!(hosts, [Host::OpenCode, Host::Pi, Host::Antigravity]);
     }
 
     #[cfg(not(feature = "db-helpers"))]
     #[test]
-    fn providers_auto_is_pi_only_without_db_helpers() {
+    fn providers_auto_is_pi_and_antigravity_without_db_helpers() {
         let hosts: Vec<Host> =
             providers(HostFilter::Auto).into_iter().map(|(h, _)| h).collect();
-        assert_eq!(hosts, [Host::Pi]);
+        assert_eq!(hosts, [Host::Pi, Host::Antigravity]);
     }
 
     #[cfg(feature = "db-helpers")]
@@ -455,6 +534,11 @@ mod tests {
             .map(|(h, _)| h)
             .collect();
         assert_eq!(pi, [Host::Pi]);
+        let ag: Vec<Host> = providers(HostFilter::Only(Host::Antigravity))
+            .into_iter()
+            .map(|(h, _)| h)
+            .collect();
+        assert_eq!(ag, [Host::Antigravity]);
     }
 
     #[cfg(not(feature = "db-helpers"))]
@@ -466,6 +550,11 @@ mod tests {
             .map(|(h, _)| h)
             .collect();
         assert_eq!(pi, [Host::Pi]);
+        let ag: Vec<Host> = providers(HostFilter::Only(Host::Antigravity))
+            .into_iter()
+            .map(|(h, _)| h)
+            .collect();
+        assert_eq!(ag, [Host::Antigravity]);
     }
 
     // ── open fast paths ─────────────────────────────────────────────
@@ -541,22 +630,107 @@ mod tests {
 
     #[cfg(feature = "db-helpers")]
     #[test]
-    fn open_uuid_id_missing_in_pi_does_not_fall_back_to_opencode() -> TestResult
-    {
+    fn open_uuid_id_missing_in_pi_and_ag_does_not_fall_back_to_opencode()
+    -> TestResult {
         let uuid = "01a04bc0-fa14-76d5-95ec-a8d5ee80f706";
-        // The UUID lives only in the opencode store; the shape fast path
-        // still reports NotFound because pi alone is consulted.
+        // The UUID lives only in the opencode store; the UUID path probes
+        // pi and antigravity only, never opencode.
         let oc = oc_fixture("fast-uuid-miss", &[(uuid, 1_000, Some("oc"))])?;
         let pi = pi_fixture("fast-uuid-miss", &[])?;
-        let list = fixture_providers(&oc, &pi);
+        let ag = ag_fixture("fast-uuid-miss", &[])?;
+        let list = fixture_providers_3(&oc, &pi, &ag);
 
         let err = open_with(&list, HostFilter::Auto, uuid)
             .err()
-            .ok_or("uuid fast path must not double-probe")?;
-        assert_not_found(err, uuid, &["pi"])?;
+            .ok_or("uuid fast path must not probe opencode")?;
+        assert_not_found(err, uuid, &["pi", "antigravity"])?;
 
         let _ = std::fs::remove_dir_all(&oc);
         let _ = std::fs::remove_dir_all(&pi);
+        let _ = std::fs::remove_dir_all(&ag);
+        Ok(())
+    }
+
+    #[cfg(feature = "db-helpers")]
+    #[test]
+    fn open_uuid_id_hits_antigravity_when_absent_in_pi() -> TestResult {
+        let uuid = "22222222-3333-4444-5555-666666666666";
+        let ag_only_uuid = "44444444-3333-4444-5555-666666666666";
+        let oc = oc_fixture("ag-uuid-hit", &[(uuid, 1_000, Some("oc"))])?;
+        let pi = pi_fixture("ag-uuid-hit", &[])?;
+        let ag = ag_fixture(
+            "ag-uuid-hit",
+            &[
+                (uuid, 3_000, Some("ag")),
+                (ag_only_uuid, 4_000, Some("ag-only")),
+            ],
+        )?;
+        let list = fixture_providers_3(&oc, &pi, &ag);
+
+        let (host, session) = open_with(&list, HostFilter::Auto, uuid)?;
+        assert_eq!(host, Host::Antigravity);
+        assert_eq!(session.meta.id, uuid);
+        assert_eq!(session.meta.started_at, 3_000);
+
+        // Unique short prefix (Unknown shape) probes all hosts and hits
+        // Antigravity when absent from OpenCode and pi.
+        let (host_p, session_p) =
+            open_with(&list, HostFilter::Auto, "44444444-3333")?;
+        assert_eq!(host_p, Host::Antigravity);
+        assert_eq!(session_p.meta.id, ag_only_uuid);
+
+        let _ = std::fs::remove_dir_all(&oc);
+        let _ = std::fs::remove_dir_all(&pi);
+        let _ = std::fs::remove_dir_all(&ag);
+        Ok(())
+    }
+
+    #[cfg(feature = "db-helpers")]
+    #[test]
+    fn open_antigravity_ambiguous_prefix_passthrough() -> TestResult {
+        let u1 = "33333333-1111-2222-3333-444444444444";
+        let u2 = "33333333-1111-2222-3333-555555555555";
+        let oc = oc_fixture("ag-amb", &[])?;
+        let pi = pi_fixture("ag-amb", &[])?;
+        let ag = ag_fixture("ag-amb", &[(u1, 1_000, None), (u2, 2_000, None)])?;
+        let list = fixture_providers_3(&oc, &pi, &ag);
+
+        let err = open_with(&list, HostFilter::Auto, "33333333-1111")
+            .err()
+            .ok_or("ambiguous antigravity prefix must surface")?;
+        assert_ambiguous(err, "33333333-1111", &[u1, u2])?;
+
+        let _ = std::fs::remove_dir_all(&oc);
+        let _ = std::fs::remove_dir_all(&pi);
+        let _ = std::fs::remove_dir_all(&ag);
+        Ok(())
+    }
+
+    #[cfg(not(feature = "db-helpers"))]
+    #[test]
+    fn open_uuid_hits_antigravity_without_db_helpers() -> TestResult {
+        let uuid = "22222222-3333-4444-5555-666666666666";
+        let pi = pi_fixture("ag-nodb", &[])?;
+        let ag = ag_fixture("ag-nodb", &[(uuid, 3_000, Some("ag"))])?;
+        let list: Vec<(Host, Box<dyn SessionProvider>)> = vec![
+            (
+                Host::Pi,
+                Box::new(PiSessionProvider::with_data_dir(
+                    pi.to_string_lossy(),
+                )),
+            ),
+            (
+                Host::Antigravity,
+                Box::new(AntigravitySessionProvider::with_data_dir(
+                    ag.to_string_lossy(),
+                )),
+            ),
+        ];
+        let (host, session) = open_with(&list, HostFilter::Auto, uuid)?;
+        assert_eq!(host, Host::Antigravity);
+        assert_eq!(session.meta.id, uuid);
+        let _ = std::fs::remove_dir_all(&pi);
+        let _ = std::fs::remove_dir_all(&ag);
         Ok(())
     }
 

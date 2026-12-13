@@ -1,4 +1,5 @@
-//! `ZooKeeper` session finder — search `OpenCode` and pi sessions and messages.
+//! `ZooKeeper` session finder — search `OpenCode`, pi, and Antigravity
+//! sessions and messages.
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -29,13 +30,13 @@ const DEFAULT_LIST_LIMIT: usize = 5000;
 fn build_cli() -> CommandSpec {
     CommandSpec::new("zfind")
         .about(
-            "ZooKeeper session finder -- search OpenCode and pi sessions \
-             and messages.",
+            "ZooKeeper session finder -- search OpenCode, pi, and Antigravity \
+             sessions and messages.",
         )
         .options([
             opt_json(),
             opt_db(),
-            opt_host(&["opencode", "pi"], None),
+            opt_host(&["opencode", "pi", "antigravity"], None),
             opt_no_color(),
         ])
         .subcommands([
@@ -78,7 +79,7 @@ fn build_cli() -> CommandSpec {
             CommandSpec::new("message")
                 .about(
                     "Retrieve one or more messages by ID (supports prefix \
-                     matching across both hosts)",
+                     matching across all hosts)",
                 )
                 .arg(
                     ArgSpec::variadic("ids", true, "Message ID(s) to retrieve")
@@ -410,6 +411,17 @@ mod tests {
         assert_eq!(m_list.opt_parse::<HostArg>("host")?, Some(HostArg::Pi));
         let (_, sub_list) = m_list.subcommand().ok_or("expected list")?;
         assert!(sub_list.flag("all"));
+
+        // --host antigravity
+        let ParseAction::Parsed(m_ag) =
+            cli.parse(["--host", "antigravity", "list"])?
+        else {
+            return Err("expected Parsed for --host antigravity".into());
+        };
+        assert_eq!(
+            m_ag.opt_parse::<HostArg>("host")?,
+            Some(HostArg::Antigravity)
+        );
 
         // message variadic ids + --session + default scan 200
         let ParseAction::Parsed(m_msg) =

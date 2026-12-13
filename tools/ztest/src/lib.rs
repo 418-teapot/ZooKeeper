@@ -8,6 +8,7 @@
 //! environment on every command it builds, and drops (and so removes) its
 //! temp dirs at the end of the test.
 
+pub mod antigravity;
 pub mod pi;
 
 use std::ffi::OsStr;
@@ -44,15 +45,20 @@ const ZOO_OPENCODE_DATA_DIR: &str = "ZOO_OPENCODE_DATA_DIR";
 /// Mirrors `zutil::session::ZOO_PI_DATA_DIR`.
 const ZOO_PI_DATA_DIR: &str = "ZOO_PI_DATA_DIR";
 
+/// Mirrors `zutil::session::ZOO_ANTIGRAVITY_DATA_DIR`.
+const ZOO_ANTIGRAVITY_DATA_DIR: &str = "ZOO_ANTIGRAVITY_DATA_DIR";
+
 /// A hermetic environment for spawning CLI processes under test.
 ///
 /// The struct owns the temporary directories backing `HOME`,
-/// `ZOO_OPENCODE_DATA_DIR` and `ZOO_PI_DATA_DIR`, so a fixture that keeps
-/// the `TestEnv` alive keeps those directories alive too.
+/// `ZOO_OPENCODE_DATA_DIR`, `ZOO_PI_DATA_DIR` and
+/// `ZOO_ANTIGRAVITY_DATA_DIR`, so a fixture that keeps the `TestEnv` alive
+/// keeps those directories alive too.
 pub struct TestEnv {
     home: TempDir,
     opencode_data: TempDir,
     pi_data: TempDir,
+    antigravity_data: TempDir,
     columns: u16,
 }
 
@@ -67,6 +73,7 @@ impl TestEnv {
             home: TempDir::new()?,
             opencode_data: TempDir::new()?,
             pi_data: TempDir::new()?,
+            antigravity_data: TempDir::new()?,
             columns: DEFAULT_COLUMNS,
         })
     }
@@ -97,6 +104,12 @@ impl TestEnv {
         self.pi_data.path()
     }
 
+    /// The temporary directory used as `ZOO_ANTIGRAVITY_DATA_DIR`.
+    #[must_use]
+    pub fn antigravity_data(&self) -> &Path {
+        self.antigravity_data.path()
+    }
+
     /// The `~/.zoo/log` directory under this environment's `HOME`.
     ///
     /// This is the default log directory the CLI tools read.  The
@@ -110,16 +123,18 @@ impl TestEnv {
     /// Build a `Command` for `program` with the environment pinned.
     ///
     /// The pinned variables are `HOME`, `ZOO_OPENCODE_DATA_DIR`,
-    /// `ZOO_PI_DATA_DIR` and `COLUMNS`.  A test that needs a different value
-    /// — a home directory seeded with log files, a wider terminal, a data
-    /// directory holding fixtures — overrides the variable with its own
-    /// `Command::env` call; the last value set for a key wins.
+    /// `ZOO_PI_DATA_DIR`, `ZOO_ANTIGRAVITY_DATA_DIR` and `COLUMNS`.  A test
+    /// that needs a different value — a home directory seeded with log
+    /// files, a wider terminal, a data directory holding fixtures — overrides
+    /// the variable with its own `Command::env` call; the last value set for
+    /// a key wins.
     #[must_use]
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut cmd = Command::new(program);
         cmd.env(HOME, self.home.path())
             .env(ZOO_OPENCODE_DATA_DIR, self.opencode_data.path())
             .env(ZOO_PI_DATA_DIR, self.pi_data.path())
+            .env(ZOO_ANTIGRAVITY_DATA_DIR, self.antigravity_data.path())
             .env(COLUMNS, self.columns.to_string());
         cmd
     }

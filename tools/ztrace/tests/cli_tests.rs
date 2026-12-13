@@ -2161,3 +2161,202 @@ fn test_pi_ambiguous_prefix_exits_2() -> TestResult {
     );
     Ok(())
 }
+
+// ── Antigravity host tests ──────────────────────────────────────────────────
+
+const AG_UUID: &str = "22222222-3333-4444-5555-666666666666";
+const AG_CHILD_UUID: &str = "22222222-3333-4444-5555-777777777777";
+
+struct AgFixture {
+    env: TestEnv,
+}
+
+impl AgFixture {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let env = TestEnv::new()?.with_columns(200);
+
+        let root_steps = vec![
+            ztest::antigravity::system_message(
+                0,
+                1_787_977_330_000,
+                "Follow instructions",
+            ),
+            ztest::antigravity::user_input(
+                1,
+                1_787_977_333_000,
+                "build antigravity trace support",
+            ),
+            ztest::antigravity::planner_response(
+                2,
+                1_787_977_337_000,
+                Some("gemini-4-pro"),
+                Some("inspecting module layout"),
+                Some("Running cargo test."),
+                &[("bash", serde_json::json!({"command": "cargo test"}))],
+                Some((300, 50, 20)),
+            ),
+            ztest::antigravity::generic_result(
+                3,
+                1_787_977_340_000,
+                "all tests passed",
+                false,
+            ),
+        ];
+
+        let child_steps = vec![
+            ztest::antigravity::user_input(
+                0,
+                1_787_977_338_000,
+                "explore codebase",
+            ),
+            ztest::antigravity::planner_response(
+                1,
+                1_787_977_339_000,
+                Some("gemini-4-flash"),
+                None,
+                Some("Found target files."),
+                &[],
+                Some((100, 25, 10)),
+            ),
+        ];
+
+        ztest::antigravity::data_dir(
+            env.antigravity_data(),
+            &[(AG_UUID, &root_steps), (AG_CHILD_UUID, &child_steps)],
+        )?;
+
+        let db_path = env.antigravity_data().join("conversation_summaries.db");
+        let conn = rusqlite::Connection::open(&db_path)?;
+        zutil::test_db::create_antigravity_summaries_table(&conn)?;
+        zutil::test_db::insert_antigravity_summary(
+            &conn,
+            &zutil::test_db::AntigravitySummaryRow {
+                conversation_id: AG_UUID,
+                title: "Antigravity Trace",
+                preview: "",
+                last_modified_time: "2026-08-29 04:22:20.000000+00:00",
+                workspace_uris: r#"["file:///Users/teapot/Code/ZooKeeper"]"#,
+                agent_name: "beaver",
+                parent_conversation_id: "",
+            },
+        )?;
+        zutil::test_db::insert_antigravity_summary(
+            &conn,
+            &zutil::test_db::AntigravitySummaryRow {
+                conversation_id: AG_CHILD_UUID,
+                title: "Child Explore",
+                preview: "",
+                last_modified_time: "2026-08-29 04:22:19.000000+00:00",
+                workspace_uris: r#"["file:///Users/teapot/Code/ZooKeeper"]"#,
+                agent_name: "lynx",
+                parent_conversation_id: AG_UUID,
+            },
+        )?;
+        conn.close().map_err(|(_, e)| e)?;
+
+        let zoo_dir = env.zoo_log_dir();
+        fs::create_dir_all(&zoo_dir)?;
+        fs::write(
+            zoo_dir.join(format!("antigravity-{AG_UUID}.log")),
+            format!(
+                r#"{{"hook":"subagent-prompt","event":"trigger","level":"info","timestamp":"2026-08-29T04:22:14.000Z","sessionId":"{AG_UUID}"}}"#
+            ),
+        )?;
+
+        Ok(Self { env })
+    }
+
+    fn ztrace(&self) -> Command {
+        let mut cmd = self.env.command(ZTRACE_BIN);
+        cmd.arg("--no-color");
+        cmd
+    }
+}
+
+#[test]
+fn test_antigravity_show_json_and_all_children() -> TestResult {
+    let agf = AgFixture::new()?;
+    let output =
+        agf.ztrace().args(["show", AG_UUID, "-a", "--json"]).output()?;
+    assert!(
+        output.status.success(),
+        "show antigravity -a --json failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed = ztest::parse_stdout_json(&output)?;
+    let events = parsed.as_array().ok_or("timeline array")?;
+    let types: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e.get("type").and_then(|v| v.as_str()))
+        .collect();
+    for expected in [
+        "user_msg",
+        "assistant_reply",
+        "assistant_reasoning",
+        "tool_exec",
+        "usage",
+        "hook",
+    ] {
+        assert!(types.contains(&expected), "missing {expected} in {types:?}");
+    }
+    let sources: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e.get("source").and_then(|v| v.as_str()))
+        .collect();
+    assert!(sources.contains(&"antigravity"));
+    assert!(sources.contains(&"zoo"));
+
+    let sids: Vec<&str> = events
+        .iter()
+        .filter_map(|e| e.get("session_id").and_then(|v| v.as_str()))
+        .collect();
+    assert!(sids.contains(&AG_UUID));
+    assert!(sids.contains(&AG_CHILD_UUID));
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("does not provide host lifecycle events"));
+    Ok(())
+}
+
+#[test]
+fn test_antigravity_show_table_steps_tokens_and_host_flag() -> TestResult {
+    let agf = AgFixture::new()?;
+
+    // Compact table view: shows user message, model, agent, and Turns notice.
+    let show_out = agf
+        .ztrace()
+        .args(["--host", "antigravity", "show", AG_UUID, "-a"])
+        .output()?;
+    assert!(show_out.status.success());
+    let stdout = String::from_utf8_lossy(&show_out.stdout);
+    assert!(
+        stdout.contains("build antigravity trace support"),
+        "got: {stdout}"
+    );
+    assert!(stdout.contains("gemini-4-pro"), "got: {stdout}");
+    assert!(stdout.contains("该 host 不提供"), "got: {stdout}");
+    assert!(stdout.contains("子 sessions"), "got: {stdout}");
+
+    // Steps --all --json includes both root and child steps.
+    let steps_out = agf
+        .ztrace()
+        .args(["--host", "antigravity", "steps", AG_UUID, "-a", "--json"])
+        .output()?;
+    assert!(steps_out.status.success());
+    let steps_json = ztest::parse_stdout_json(&steps_out)?;
+    let steps = steps_json["steps"].as_array().ok_or("steps array")?;
+    assert_eq!(steps.len(), 2);
+
+    // Tokens --json
+    let tokens_out =
+        agf.ztrace().args(["tokens", AG_UUID, "--json"]).output()?;
+    assert!(tokens_out.status.success());
+    let tokens_json = ztest::parse_stdout_json(&tokens_out)?;
+    let msgs = tokens_json["messages"].as_array().ok_or("messages array")?;
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0]["role"], "assistant");
+    assert_eq!(msgs[0]["tokens"], 350);
+    assert_eq!(tokens_json["summary"]["total_tokens"], 350.0);
+
+    Ok(())
+}

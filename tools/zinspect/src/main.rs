@@ -32,12 +32,13 @@ fn build_cli() -> CommandSpec {
     CommandSpec::new("zinspect")
         .about(
             "ZooKeeper session inspector -- stats, timeline, \
-             and impact analysis for OpenCode and pi sessions.",
+             and impact analysis for OpenCode, pi, and Antigravity sessions.",
         )
         .options([
             opt_json(),
             opt_db(),
-            opt_host(&["opencode", "pi"], None).value_name("opencode|pi"),
+            opt_host(&["opencode", "pi", "antigravity"], None)
+                .value_name("opencode|pi|antigravity"),
             opt_no_color(),
         ])
         .subcommands([
@@ -360,6 +361,11 @@ fn cmd_stats(
                 Host::Pi => msg_print(
                     "[yellow]No token usage records found in pi session \
                      storage for this session. Token summary will be \
+                     empty.[/yellow]",
+                ),
+                Host::Antigravity => msg_print(
+                    "[yellow]No token usage records found in Antigravity \
+                     session storage for this session. Token summary will be \
                      empty.[/yellow]",
                 ),
                 Host::OpenCode => msg_print(
@@ -1286,6 +1292,16 @@ mod tests {
             return Err("expected Parsed for --host opencode".into());
         };
         assert_eq!(m_oc.opt_parse::<HostArg>("host")?, Some(HostArg::OpenCode));
+
+        let ParseAction::Parsed(m_ag) =
+            cli.parse(["--host", "antigravity", "stats", "ses-001"])?
+        else {
+            return Err("expected Parsed for --host antigravity".into());
+        };
+        assert_eq!(
+            m_ag.opt_parse::<HostArg>("host")?,
+            Some(HostArg::Antigravity)
+        );
 
         let ParseAction::Parsed(m_none) = cli.parse(["stats", "ses-001"])?
         else {

@@ -12,8 +12,8 @@ use zutil::cli::{
 };
 use zutil::color::{COLOR, msg_print};
 use zutil::session::{
-    Host, HostFilter, OpenCodeSessionProvider, PiSessionProvider, ResolveError,
-    Session, SessionProvider, open_with,
+    AntigravitySessionProvider, Host, HostFilter, OpenCodeSessionProvider,
+    PiSessionProvider, ResolveError, Session, SessionProvider, open_with,
 };
 
 mod display;
@@ -51,6 +51,7 @@ enum HostChoice {
     Auto,
     OpenCode,
     Pi,
+    Antigravity,
 }
 
 impl FromStr for HostChoice {
@@ -61,8 +62,9 @@ impl FromStr for HostChoice {
             "auto" => Ok(Self::Auto),
             "opencode" => Ok(Self::OpenCode),
             "pi" => Ok(Self::Pi),
+            "antigravity" => Ok(Self::Antigravity),
             _ => Err(format!(
-                "invalid host '{s}' (expected auto, opencode, or pi)"
+                "invalid host '{s}' (expected auto, opencode, pi, or antigravity)"
             )),
         }
     }
@@ -81,6 +83,7 @@ impl HostChoice {
                 Self::Auto => HostFilter::Auto,
                 Self::OpenCode => HostFilter::Only(Host::OpenCode),
                 Self::Pi => HostFilter::Only(Host::Pi),
+                Self::Antigravity => HostFilter::Only(Host::Antigravity),
             }
         }
     }
@@ -97,12 +100,12 @@ fn build_cli() -> CommandSpec {
     CommandSpec::new("ztrace")
         .about(
             "ZooKeeper trace -- full orchestration trace with timeline \
-             merging for OpenCode and pi sessions.",
+             merging for OpenCode, pi, and Antigravity sessions.",
         )
         .options([
             opt_json(),
             opt_db(),
-            opt_host(&["auto", "opencode", "pi"], Some("auto")),
+            opt_host(&["auto", "opencode", "pi", "antigravity"], Some("auto")),
             opt_no_color(),
         ])
         .subcommands([
@@ -197,12 +200,19 @@ fn build_providers(
         HostFilter::Auto => vec![
             (Host::OpenCode, opencode()),
             (Host::Pi, Box::new(PiSessionProvider::new())),
+            (Host::Antigravity, Box::new(AntigravitySessionProvider::new())),
         ],
         HostFilter::Only(Host::OpenCode) => {
             vec![(Host::OpenCode, opencode())]
         }
         HostFilter::Only(Host::Pi) => {
             vec![(Host::Pi, Box::new(PiSessionProvider::new()))]
+        }
+        HostFilter::Only(Host::Antigravity) => {
+            vec![(
+                Host::Antigravity,
+                Box::new(AntigravitySessionProvider::new()),
+            )]
         }
     }
 }
@@ -292,6 +302,32 @@ fn open_session_tree(
     Ok((sessions, session_map))
 }
 
+/// Resolve `session_id → agent` from host lifecycle events with session
+/// metadata fallback.
+///
+/// Backfills `sess.meta.agent` whenever a session is missing or only has an
+/// empty placeholder (`""`).
+fn resolve_session_agents(
+    provider: &dyn SessionProvider,
+    sessions: &[(String, i64)],
+    session_map: &HashMap<String, Session>,
+) -> HashMap<String, String> {
+    let sids: std::collections::HashSet<&str> =
+        sessions.iter().map(|(sid, _)| sid.as_str()).collect();
+    let mut session_agents =
+        trace_builder::build_session_agents(provider, &sids);
+    for (sid, sess) in session_map {
+        let Some(agent) = sess.meta.agent.as_deref().filter(|a| !a.is_empty())
+        else {
+            continue;
+        };
+        if session_agents.get(sid).is_none_or(String::is_empty) {
+            session_agents.insert(sid.clone(), agent.to_string());
+        }
+    }
+    session_agents
+}
+
 // ── Command Handlers ─────────────────────────────────────────────────────────
 
 fn print_host_events_notice(host: Host) {
@@ -316,9 +352,8 @@ fn cmd_show(args: &Args, session_id: &str, all: bool, verbose: bool) {
             }
         };
 
-    let sids: std::collections::HashSet<&str> =
-        sessions.iter().map(|(sid, _)| sid.as_str()).collect();
-    let session_agents = trace_builder::build_session_agents(provider, &sids);
+    let session_agents =
+        resolve_session_agents(provider, &sessions, &session_map);
 
     let built = trace_builder::build_timeline(
         provider,
@@ -367,6 +402,7 @@ fn cmd_show(args: &Args, session_id: &str, all: bool, verbose: bool) {
             false,
             session.meta.model.as_deref(),
             session.meta.agent.as_deref(),
+            built.host_events_provided,
         );
         display::render_timeline_rich(&timeline);
     } else {
@@ -377,6 +413,7 @@ fn cmd_show(args: &Args, session_id: &str, all: bool, verbose: bool) {
             true,
             session.meta.model.as_deref(),
             session.meta.agent.as_deref(),
+            built.host_events_provided,
         );
         display::render_ops_summary(&timeline, &stats, false);
     }
@@ -404,9 +441,8 @@ fn cmd_export(
             }
         };
 
-    let sids: std::collections::HashSet<&str> =
-        sessions.iter().map(|(sid, _)| sid.as_str()).collect();
-    let session_agents = trace_builder::build_session_agents(provider, &sids);
+    let session_agents =
+        resolve_session_agents(provider, &sessions, &session_map);
 
     let built = trace_builder::build_timeline(
         provider,
@@ -893,6 +929,7 @@ mod tests {
         for (value, expected) in [
             ("opencode", HostChoice::OpenCode),
             ("pi", HostChoice::Pi),
+            ("antigravity", HostChoice::Antigravity),
             ("auto", HostChoice::Auto),
         ] {
             let ParseAction::Parsed(m) = cli.parse([
@@ -950,6 +987,14 @@ mod tests {
             HostFilter::Only(Host::OpenCode)
         );
         assert_eq!(HostChoice::Pi.filter(None), HostFilter::Only(Host::Pi));
+        assert_eq!(
+            HostChoice::Antigravity.filter(None),
+            HostFilter::Only(Host::Antigravity)
+        );
+        assert_eq!(
+            HostChoice::Antigravity.filter(Some("x.db")),
+            HostFilter::Only(Host::OpenCode)
+        );
     }
 
     // ── apply_filter (zoo events reuse) ─────────────────────────────────────
@@ -1033,6 +1078,109 @@ mod tests {
         })];
         compute_step_metrics(&mut steps);
         assert!(steps[0]["duration"].is_null());
+    }
+
+    #[test]
+    fn test_resolve_session_agents_overwrites_empty_and_preserves_non_empty() {
+        use zutil::session::{HostEvent, SessionEvent, SessionMeta};
+
+        struct StubProvider;
+        impl SessionProvider for StubProvider {
+            fn list(&self) -> std::io::Result<Vec<SessionMeta>> {
+                Ok(vec![])
+            }
+            fn open(&self, _: &str) -> Result<Session, ResolveError> {
+                Err(ResolveError::Io(std::io::Error::other("unused")))
+            }
+            fn search(&self, _: &str) -> std::io::Result<Vec<SessionMeta>> {
+                Ok(vec![])
+            }
+            fn find_events(
+                &self,
+                _: &[String],
+                _: usize,
+            ) -> std::io::Result<Vec<(SessionMeta, Vec<SessionEvent>)>>
+            {
+                Ok(vec![])
+            }
+            fn host_events(&self, session_id: &str) -> Option<Vec<HostEvent>> {
+                match session_id {
+                    "sid_empty" | "sid_both_empty" => Some(vec![HostEvent {
+                        timestamp: 1,
+                        kind: "created".to_string(),
+                        summary: String::new(),
+                        data: serde_json::json!({ "detail": {} }),
+                    }]),
+                    "sid_present" => Some(vec![HostEvent {
+                        timestamp: 1,
+                        kind: "created".to_string(),
+                        summary: String::new(),
+                        data: serde_json::json!({
+                            "detail": { "agent": "owl" }
+                        }),
+                    }]),
+                    _ => None,
+                }
+            }
+        }
+
+        let make_session = |id: &str, agent: Option<&str>| Session {
+            meta: SessionMeta {
+                id: id.to_string(),
+                parent_id: None,
+                cwd: "/tmp".to_string(),
+                started_at: 1,
+                label: None,
+                title: None,
+                updated_at: None,
+                model: None,
+                agent: agent.map(str::to_string),
+            },
+            events: vec![],
+        };
+
+        let sessions = vec![
+            ("sid_empty".to_string(), 0),
+            ("sid_absent".to_string(), 1),
+            ("sid_present".to_string(), 1),
+            ("sid_both_empty".to_string(), 1),
+        ];
+        let mut session_map = HashMap::new();
+        session_map.insert(
+            "sid_empty".to_string(),
+            make_session("sid_empty", Some("beaver")),
+        );
+        session_map.insert(
+            "sid_absent".to_string(),
+            make_session("sid_absent", Some("lynx")),
+        );
+        session_map.insert(
+            "sid_present".to_string(),
+            make_session("sid_present", Some("fallback")),
+        );
+        session_map.insert(
+            "sid_both_empty".to_string(),
+            make_session("sid_both_empty", Some("")),
+        );
+
+        let resolved =
+            resolve_session_agents(&StubProvider, &sessions, &session_map);
+        assert_eq!(
+            resolved.get("sid_empty").map(String::as_str),
+            Some("beaver")
+        );
+        assert_eq!(
+            resolved.get("sid_absent").map(String::as_str),
+            Some("lynx")
+        );
+        assert_eq!(
+            resolved.get("sid_present").map(String::as_str),
+            Some("owl")
+        );
+        assert_eq!(
+            resolved.get("sid_both_empty").map(String::as_str),
+            Some("")
+        );
     }
 
     #[test]

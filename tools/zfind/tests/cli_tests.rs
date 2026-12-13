@@ -1351,3 +1351,152 @@ fn test_db_implies_opencode_even_with_host_pi() -> TestResult {
     );
     Ok(())
 }
+
+// ── Antigravity host tests ──────────────────────────────────────────────────
+
+const AG_UUID: &str = "22222222-3333-4444-5555-666666666666";
+const AG_CHILD_UUID: &str = "22222222-3333-4444-5555-777777777777";
+
+fn ag_sample_steps() -> Vec<Value> {
+    vec![
+        ztest::antigravity::system_message(
+            0,
+            1_787_977_330_000,
+            "System instruction",
+        ),
+        ztest::antigravity::user_input(
+            1,
+            1_787_977_333_000,
+            "audit the antigravity parser",
+        ),
+        ztest::antigravity::planner_response(
+            2,
+            1_787_977_337_000,
+            Some("gemini-4-pro"),
+            Some("checking transcript"),
+            Some("Running checks now."),
+            &[("bash", serde_json::json!({"command": "cargo test"}))],
+            Some((300, 50, 20)),
+        ),
+        ztest::antigravity::generic_result(
+            3,
+            1_787_977_340_000,
+            "antigravity tests passed",
+            false,
+        ),
+    ]
+}
+
+#[test]
+fn test_antigravity_list_search_show_message_and_auto_uuid() -> TestResult {
+    let env = TestEnv::new()?;
+    let steps = ag_sample_steps();
+    let child_steps = vec![ztest::antigravity::user_input(
+        0,
+        1_787_977_350_000,
+        "child task prompt",
+    )];
+    ztest::antigravity::data_dir(
+        env.antigravity_data(),
+        &[(AG_UUID, &steps), (AG_CHILD_UUID, &child_steps)],
+    )?;
+
+    // Add conversation_summaries.db so child session has parent_id.
+    let db_path = env.antigravity_data().join("conversation_summaries.db");
+    let conn = rusqlite::Connection::open(&db_path)?;
+    zutil::test_db::create_antigravity_summaries_table(&conn)?;
+    zutil::test_db::insert_antigravity_summary(
+        &conn,
+        &zutil::test_db::AntigravitySummaryRow {
+            conversation_id: AG_UUID,
+            title: "Antigravity Audit",
+            preview: "",
+            last_modified_time: "2026-08-29 04:22:20.000000+00:00",
+            workspace_uris: r#"["file:///Users/teapot/Code/ZooKeeper"]"#,
+            agent_name: "beaver",
+            parent_conversation_id: "",
+        },
+    )?;
+    zutil::test_db::insert_antigravity_summary(
+        &conn,
+        &zutil::test_db::AntigravitySummaryRow {
+            conversation_id: AG_CHILD_UUID,
+            title: "Child Audit",
+            preview: "",
+            last_modified_time: "2026-08-29 04:22:30.000000+00:00",
+            workspace_uris: r#"["file:///Users/teapot/Code/ZooKeeper"]"#,
+            agent_name: "lynx",
+            parent_conversation_id: AG_UUID,
+        },
+    )?;
+    conn.close().map_err(|(_, e)| e)?;
+
+    // --host antigravity list (root only, then -a)
+    let list_root = env
+        .command(ZFIND_BIN)
+        .args(["--host", "antigravity", "list", "--json"])
+        .output()?;
+    assert!(
+        list_root.status.success(),
+        "antigravity list failed: {}",
+        String::from_utf8_lossy(&list_root.stderr)
+    );
+    let parsed_list = parse_stdout_json(&list_root)?;
+    let sessions =
+        parsed_list["sessions"].as_array().ok_or("sessions array")?;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["id"], AG_UUID);
+    assert_eq!(sessions[0]["host"], "antigravity");
+
+    let list_all = env
+        .command(ZFIND_BIN)
+        .args(["--host", "antigravity", "list", "-a", "--json"])
+        .output()?;
+    assert!(list_all.status.success());
+    let parsed_all = parse_stdout_json(&list_all)?;
+    assert_eq!(
+        parsed_all["sessions"].as_array().ok_or("sessions array")?.len(),
+        2
+    );
+
+    // --host antigravity search
+    let search_out = env
+        .command(ZFIND_BIN)
+        .args([
+            "--host",
+            "antigravity",
+            "search",
+            "antigravity tests",
+            "--json",
+        ])
+        .output()?;
+    assert!(search_out.status.success());
+    let parsed_search = parse_stdout_json(&search_out)?;
+    assert_eq!(parsed_search["sessions"][0]["id"], AG_UUID);
+
+    // Auto-detect UUID without --host -> show
+    let show_out =
+        env.command(ZFIND_BIN).args(["show", AG_UUID, "--json"]).output()?;
+    assert!(
+        show_out.status.success(),
+        "auto-detect show failed: {}",
+        String::from_utf8_lossy(&show_out.stderr)
+    );
+    let parsed_show = parse_stdout_json(&show_out)?;
+    let msgs = parsed_show["messages"].as_array().ok_or("messages array")?;
+    assert_ne!(msgs.as_slice(), &[] as &[Value]);
+    assert_eq!(msgs[0]["host"], "antigravity");
+
+    // --host antigravity message lookup
+    let msg_out = env
+        .command(ZFIND_BIN)
+        .args(["--host", "antigravity", "message", "step-2-tc-0", "--json"])
+        .output()?;
+    assert!(msg_out.status.success());
+    let parsed_msg = parse_stdout_json(&msg_out)?;
+    assert_eq!(parsed_msg["matches"], 1);
+    assert_eq!(parsed_msg["messages"][0]["host"], "antigravity");
+    assert_eq!(parsed_msg["messages"][0]["id"], "step-2-tc-0");
+
+    Ok(())
+}
