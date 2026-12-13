@@ -4,6 +4,7 @@ import {
   resolveAgentHookSpec,
   resolveDelegatedSubagents,
   resolveExportableAgents,
+  resolveSelectedAntigravityHooks,
 } from "./agents.js";
 import { PLUGIN_NAME } from "./manifest.js";
 import type {
@@ -20,6 +21,9 @@ const AGENT_HOOKS_DIR = "agent-hooks";
 const HOOKS_DIR = "hooks";
 const HOOK_SCRIPT_REL = `${HOOKS_DIR}/zoo-hook.js`;
 const HOOK_CLI_ENTRY = fileURLToPath(new URL("./hook-cli.ts", import.meta.url));
+const JSON_ERROR_POST_TOOL_MATCHER =
+  "^(write_file|edit_file|ask_question|update_steps|manage_task|manage_subagents|send_message|mcp_.*)$";
+const EDIT_TOOL_MATCHER = "^(write_file|edit_file)$";
 
 interface BunBuildOutput {
   readonly success: boolean;
@@ -45,16 +49,18 @@ function getBunBuilder(): BunGlobal["build"] {
   return bun.build.bind(bun);
 }
 
+function makeHookCommand(agentName: string) {
+  return {
+    type: "command",
+    command: `bun ../${HOOK_SCRIPT_REL} --agent ${agentName}`,
+    timeout: 10,
+  };
+}
+
 function makeCommandEntry(agentName: string, matcher: string) {
   return {
     matcher,
-    hooks: [
-      {
-        type: "command",
-        command: `bun ../${HOOK_SCRIPT_REL} --agent ${agentName}`,
-        timeout: 10,
-      },
-    ],
+    hooks: [makeHookCommand(agentName)],
   };
 }
 
@@ -71,14 +77,29 @@ export function renderAgentHookConfig(
     preToolUse.push(makeCommandEntry(agentName, "^run_command$"));
   }
   if (spec.editRules.length > 0) {
-    preToolUse.push(makeCommandEntry(agentName, "^(write_file|edit_file)$"));
+    preToolUse.push(makeCommandEntry(agentName, EDIT_TOOL_MATCHER));
   }
 
+  const postToolUse = [];
+  if (spec.jsonErrorNudge) {
+    postToolUse.push(makeCommandEntry(agentName, JSON_ERROR_POST_TOOL_MATCHER));
+  } else if (spec.directWorkNudge) {
+    postToolUse.push(makeCommandEntry(agentName, EDIT_TOOL_MATCHER));
+  }
+
+  const preInvocation = spec.postSubagentNudge
+    ? [makeHookCommand(agentName)]
+    : [];
+
+  const group: Record<string, unknown> = {
+    enabled: true,
+    ...(preToolUse.length > 0 ? { PreToolUse: preToolUse } : {}),
+    ...(postToolUse.length > 0 ? { PostToolUse: postToolUse } : {}),
+    ...(preInvocation.length > 0 ? { PreInvocation: preInvocation } : {}),
+  };
+
   const config = {
-    [`${PLUGIN_NAME}-${agentName}`]: {
-      enabled: true,
-      PreToolUse: preToolUse,
-    },
+    [`${PLUGIN_NAME}-${agentName}`]: group,
   };
   return `${JSON.stringify(config, null, 2)}\n`;
 }
@@ -123,8 +144,9 @@ export const hooksComponent: PluginComponent = {
     const exportedSubagents = exportable
       .filter((entry) => entry.mode === "subagent")
       .map((entry) => entry.name);
-    const subagentPromptSelected =
-      ctx.selection.report.selected.includes("subagent-prompt");
+    const selectedHooks = resolveSelectedAntigravityHooks(
+      ctx.selection.report.selected,
+    );
 
     const writes: Record<string, string> = {};
     const agentsConfig: Record<string, AntigravityAgentHookConfig> = {};
@@ -134,7 +156,7 @@ export const hooksComponent: PluginComponent = {
       const delegated = resolveDelegatedSubagents(agent, exportedSubagents);
       const spec = resolveAgentHookSpec(
         agent,
-        subagentPromptSelected,
+        selectedHooks,
         delegated.length > 0,
         (index) => {
           if (index < 0) {
@@ -156,6 +178,9 @@ export const hooksComponent: PluginComponent = {
       );
       agentsConfig[agent.name] = {
         ...(spec.subagentPrompt ? { subagentPrompt: true } : {}),
+        ...(spec.jsonErrorNudge ? { jsonErrorNudge: true } : {}),
+        ...(spec.directWorkNudge ? { directWorkNudge: true } : {}),
+        ...(spec.postSubagentNudge ? { postSubagentNudge: true } : {}),
         ...(spec.shellRules.length > 0 ? { shellRules: spec.shellRules } : {}),
         ...(spec.editRules.length > 0 ? { editRules: spec.editRules } : {}),
       };

@@ -13,6 +13,7 @@ import {
   flushLogs,
   initLogger,
   log,
+  silenceLogger,
 } from "../../../src/utils/logger.js";
 import { restoreEnv, saveEnv } from "../../testkits/env.js";
 import { makeTmpDir } from "../../testkits/tmp.js";
@@ -1446,6 +1447,30 @@ describe("logger", () => {
       log.info({ hook: "h", event: "e", sessionId: "s" });
       _flushForTesting();
       assert.ok(true);
+    });
+  });
+
+  describe("silenceLogger", () => {
+    it("suppresses stderr warning and buffering until initLogger is called", () => {
+      const stderrChunks: string[] = [];
+      const origWrite = process.stderr.write.bind(process.stderr);
+      process.stderr.write = ((chunk: string | Uint8Array) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      }) as typeof process.stderr.write;
+
+      try {
+        silenceLogger();
+        log.info({ hook: "h", event: "e", sessionId: "s1" });
+        assert.deepEqual(_getBufferForTesting(), []);
+        assert.deepEqual(stderrChunks, []);
+
+        initLogger("opencode", { logDir: testDir });
+        log.info({ hook: "h", event: "e2", sessionId: "s1" });
+        assert.equal(_getBufferForTesting().length, 1);
+      } finally {
+        process.stderr.write = origWrite;
+      }
     });
   });
 });

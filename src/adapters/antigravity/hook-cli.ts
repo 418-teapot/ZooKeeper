@@ -7,9 +7,25 @@ import type {
   ShellRule,
 } from "../../core/permissions/permission-rules.js";
 import { evaluateShellRules } from "../../core/permissions/shell-rules.js";
+import {
+  JSON_ERROR_REMINDER,
+  JSON_ERROR_REMINDER_MARKER,
+} from "../../core/prompts.js";
 import { isRecord } from "../../core/records.js";
+import { recoverJsonError } from "../../core/recovery.js";
+import type { TodoSource } from "../../core/todo/source.js";
+import { nudgeDirectWork } from "../../hooks/direct-work-nudge/hook.js";
+import { nudgePostSubagent } from "../../hooks/post-subagent-nudge/hook.js";
 import { judgeSubagentPrompt } from "../../hooks/subagent-prompt/hook.js";
-import type { AntigravityHookConfig } from "./types.js";
+import { silenceLogger } from "../../utils/logger.js";
+import {
+  hasTrailingSubagentMessage,
+  readLatestTodosFromTranscript,
+} from "./transcript.js";
+import type {
+  AntigravityAgentHookConfig,
+  AntigravityHookConfig,
+} from "./types.js";
 
 declare const __ZOO_HOOK_CONFIG__: AntigravityHookConfig | undefined;
 
@@ -32,11 +48,43 @@ export type HookDecision =
   | HookDecisionAsk
   | HookDecisionDeny;
 
+export interface PostToolUseResult {
+  readonly overwriteResult?: string;
+}
+
+export interface PreInvocationInjectStep {
+  readonly systemMessage: {
+    readonly systemMessage: string;
+  };
+}
+
+export interface PreInvocationResult {
+  readonly injectSteps?: readonly PreInvocationInjectStep[];
+}
+
+export type HookEventOutput =
+  | HookDecision
+  | PostToolUseResult
+  | PreInvocationResult;
+
 const ALLOW_DECISION: HookDecisionAllow = { decision: "allow" };
+const EMPTY_RESULT: Record<string, never> = {};
 
 const DEFAULT_HOOK_CONFIG: AntigravityHookConfig = {
   limits: {},
   agents: {},
+};
+
+const DIRECT_WORK_TOOL_MAP: Readonly<Record<string, string>> = {
+  edit_file: "edit",
+  write_file: "write",
+};
+
+const JSON_ERROR_TOOL_MAP: Readonly<Record<string, string>> = {
+  run_command: "bash",
+  read_file: "read",
+  search_web: "websearch",
+  invoke_subagent: "subagent",
 };
 
 export function isDirectEntrypoint(
@@ -68,6 +116,20 @@ function readEmbeddedHookConfig(): AntigravityHookConfig {
   return typeof __ZOO_HOOK_CONFIG__ !== "undefined"
     ? __ZOO_HOOK_CONFIG__
     : DEFAULT_HOOK_CONFIG;
+}
+
+function resolveAgentConfig(
+  agentName: string | null,
+  config: AntigravityHookConfig,
+): AntigravityAgentHookConfig | null {
+  if (
+    agentName === null ||
+    agentName.length === 0 ||
+    !Object.hasOwn(config.agents, agentName)
+  ) {
+    return null;
+  }
+  return config.agents[agentName];
 }
 
 function toRuleHookDecision(
@@ -133,6 +195,164 @@ function evaluateEditTool(
   );
 }
 
+function evaluatePreToolUsePayload(
+  parsed: Record<string, unknown>,
+  agentName: string | null,
+  config: AntigravityHookConfig,
+  onError: (err: unknown) => void,
+): HookDecision {
+  const toolCall = parsed.toolCall;
+  if (!isRecord(toolCall)) {
+    onError(new Error("PreToolUse payload missing toolCall object"));
+    return ALLOW_DECISION;
+  }
+
+  const agentCfg = resolveAgentConfig(agentName, config);
+  if (agentCfg === null) {
+    return ALLOW_DECISION;
+  }
+
+  if (toolCall.name === "invoke_subagent") {
+    if (!agentCfg.subagentPrompt) {
+      return ALLOW_DECISION;
+    }
+    const args = isRecord(toolCall.args) ? toolCall.args : undefined;
+    const rawPrompt = args?.Prompt;
+    const prompt = typeof rawPrompt === "string" ? rawPrompt : undefined;
+    const refusal = judgeSubagentPrompt({ prompt }, config.limits);
+    if (refusal !== null) {
+      return { decision: "deny", reason: refusal.reason };
+    }
+    return ALLOW_DECISION;
+  }
+
+  if (toolCall.name === "run_command") {
+    return evaluateRunCommand(toolCall, agentCfg.shellRules ?? []);
+  }
+
+  if (toolCall.name === "write_file" || toolCall.name === "edit_file") {
+    return evaluateEditTool(parsed, toolCall, agentCfg.editRules ?? []);
+  }
+
+  return ALLOW_DECISION;
+}
+
+function createTranscriptTodoSource(transcriptPath: string): TodoSource {
+  return async () => readLatestTodosFromTranscript(transcriptPath);
+}
+
+async function evaluatePostToolUsePayload(
+  parsed: Record<string, unknown>,
+  agentName: string | null,
+  config: AntigravityHookConfig,
+  onError: (err: unknown) => void,
+): Promise<PostToolUseResult> {
+  const toolCall = parsed.toolCall;
+  if (!isRecord(toolCall)) {
+    onError(new Error("PostToolUse payload missing toolCall object"));
+    return EMPTY_RESULT;
+  }
+
+  const agentCfg = resolveAgentConfig(agentName, config);
+  if (agentCfg === null) return EMPTY_RESULT;
+
+  const toolName = typeof toolCall.name === "string" ? toolCall.name : "";
+  const callID = typeof toolCall.id === "string" ? toolCall.id : undefined;
+  const sessionID =
+    typeof parsed.conversationId === "string" ? parsed.conversationId : "";
+  const cwd = typeof parsed.cwd === "string" ? parsed.cwd : "";
+  const transcriptPath =
+    typeof parsed.transcriptPath === "string" ? parsed.transcriptPath : "";
+  const resultText = typeof parsed.result === "string" ? parsed.result : "";
+  const errorText = typeof parsed.error === "string" ? parsed.error : "";
+  const baseOutput = resultText.length > 0 ? resultText : errorText;
+  const out: { output?: string } = { output: baseOutput };
+
+  const mappedDirectTool = Object.hasOwn(DIRECT_WORK_TOOL_MAP, toolName)
+    ? DIRECT_WORK_TOOL_MAP[toolName]
+    : undefined;
+  if (agentCfg.directWorkNudge && mappedDirectTool !== undefined) {
+    await nudgeDirectWork({ tool: mappedDirectTool, sessionID, callID }, out, {
+      todoSource: createTranscriptTodoSource(transcriptPath),
+      planDir: cwd,
+    });
+  }
+
+  if (agentCfg.jsonErrorNudge && toolName.length > 0) {
+    const mappedJsonTool = Object.hasOwn(JSON_ERROR_TOOL_MAP, toolName)
+      ? JSON_ERROR_TOOL_MAP[toolName]
+      : toolName;
+    recoverJsonError({ tool: mappedJsonTool, sessionID, callID }, out);
+
+    if (
+      resultText.length > 0 &&
+      errorText.length > 0 &&
+      !(out.output ?? "").includes(JSON_ERROR_REMINDER_MARKER)
+    ) {
+      const errorProbe: { output?: string } = { output: errorText };
+      recoverJsonError({ tool: mappedJsonTool, sessionID, callID }, errorProbe);
+      if (errorProbe.output !== errorText) {
+        out.output = `${out.output ?? ""}\n\n${JSON_ERROR_REMINDER}`;
+      }
+    }
+  }
+
+  if (out.output !== undefined && out.output !== baseOutput) {
+    return { overwriteResult: out.output };
+  }
+  return EMPTY_RESULT;
+}
+
+async function evaluatePreInvocationPayload(
+  parsed: Record<string, unknown>,
+  agentName: string | null,
+  config: AntigravityHookConfig,
+): Promise<PreInvocationResult> {
+  const agentCfg = resolveAgentConfig(agentName, config);
+  if (agentCfg === null || !agentCfg.postSubagentNudge) {
+    return EMPTY_RESULT;
+  }
+
+  const transcriptPath =
+    typeof parsed.transcriptPath === "string" ? parsed.transcriptPath : "";
+  const sessionID =
+    typeof parsed.conversationId === "string" ? parsed.conversationId : "";
+  const rootConversationId =
+    typeof parsed.rootConversationId === "string"
+      ? parsed.rootConversationId
+      : "";
+  const excludeSenderId =
+    rootConversationId.length > 0 && sessionID !== rootConversationId
+      ? rootConversationId
+      : undefined;
+  if (
+    !hasTrailingSubagentMessage(
+      transcriptPath,
+      excludeSenderId !== undefined ? { excludeSenderId } : undefined,
+    )
+  ) {
+    return EMPTY_RESULT;
+  }
+
+  const cwd = typeof parsed.cwd === "string" ? parsed.cwd : "";
+  const out: { output?: string } = { output: "" };
+
+  await nudgePostSubagent(
+    createTranscriptTodoSource(transcriptPath),
+    { tool: "subagent", sessionID },
+    out,
+    cwd,
+  );
+
+  const text = (out.output ?? "").replace(/^\n+/, "");
+  if (text.length === 0) {
+    return EMPTY_RESULT;
+  }
+  return {
+    injectSteps: [{ systemMessage: { systemMessage: text } }],
+  };
+}
+
 /**
  * Evaluates a PreToolUse hook payload for one agent; fails open on parse or
  * runtime errors because Antigravity treats non-zero exit as tool denial.
@@ -149,67 +369,75 @@ export function evaluatePreToolUse(
       onError(new Error("PreToolUse payload must be a JSON object"));
       return ALLOW_DECISION;
     }
-
     if (parsed.hookEventName !== "PreToolUse") {
       return ALLOW_DECISION;
     }
-
-    const toolCall = parsed.toolCall;
-    if (!isRecord(toolCall)) {
-      onError(new Error("PreToolUse payload missing toolCall object"));
-      return ALLOW_DECISION;
-    }
-
-    if (
-      agentName === null ||
-      agentName.length === 0 ||
-      !Object.hasOwn(config.agents, agentName)
-    ) {
-      return ALLOW_DECISION;
-    }
-    const agentCfg = config.agents[agentName];
-
-    if (toolCall.name === "invoke_subagent") {
-      if (!agentCfg.subagentPrompt) {
-        return ALLOW_DECISION;
-      }
-      const args = isRecord(toolCall.args) ? toolCall.args : undefined;
-      const rawPrompt = args?.Prompt;
-      const prompt = typeof rawPrompt === "string" ? rawPrompt : undefined;
-      const refusal = judgeSubagentPrompt({ prompt }, config.limits);
-      if (refusal !== null) {
-        return { decision: "deny", reason: refusal.reason };
-      }
-      return ALLOW_DECISION;
-    }
-
-    if (toolCall.name === "run_command") {
-      return evaluateRunCommand(toolCall, agentCfg.shellRules ?? []);
-    }
-
-    if (toolCall.name === "write_file" || toolCall.name === "edit_file") {
-      return evaluateEditTool(parsed, toolCall, agentCfg.editRules ?? []);
-    }
-
-    return ALLOW_DECISION;
+    return evaluatePreToolUsePayload(parsed, agentName, config, onError);
   } catch (err) {
     onError(err);
     return ALLOW_DECISION;
   }
 }
 
-if (isDirectEntrypoint(import.meta.url, process.argv[1])) {
+/**
+ * Evaluates any Antigravity hook event for one agent and returns the
+ * corresponding fail-open response object.
+ */
+export async function evaluateHookEvent(
+  rawStdin: string,
+  agentName: string | null = null,
+  config: AntigravityHookConfig = DEFAULT_HOOK_CONFIG,
+  onError: (err: unknown) => void = writeStderrError,
+): Promise<HookEventOutput> {
+  let eventName: unknown;
   try {
+    const parsed: unknown = JSON.parse(rawStdin);
+    if (!isRecord(parsed)) {
+      onError(new Error("Hook payload must be a JSON object"));
+      return ALLOW_DECISION;
+    }
+
+    eventName = parsed.hookEventName;
+    if (eventName === "PreToolUse") {
+      return evaluatePreToolUsePayload(parsed, agentName, config, onError);
+    }
+    if (eventName === "PostToolUse") {
+      return await evaluatePostToolUsePayload(
+        parsed,
+        agentName,
+        config,
+        onError,
+      );
+    }
+    if (eventName === "PreInvocation") {
+      return await evaluatePreInvocationPayload(parsed, agentName, config);
+    }
+    return EMPTY_RESULT;
+  } catch (err) {
+    onError(err);
+    return typeof eventName === "string" && eventName !== "PreToolUse"
+      ? EMPTY_RESULT
+      : ALLOW_DECISION;
+  }
+}
+
+async function runCli(): Promise<void> {
+  try {
+    silenceLogger();
     const raw = readFileSync(0, "utf-8");
     const agentName = parseAgentArg(process.argv.slice(2));
-    const decision = evaluatePreToolUse(
+    const output = await evaluateHookEvent(
       raw,
       agentName,
       readEmbeddedHookConfig(),
     );
-    process.stdout.write(`${JSON.stringify(decision)}\n`);
+    process.stdout.write(`${JSON.stringify(output)}\n`);
   } catch (err) {
     writeStderrError(err);
     process.stdout.write(`${JSON.stringify(ALLOW_DECISION)}\n`);
   }
+}
+
+if (isDirectEntrypoint(import.meta.url, process.argv[1])) {
+  await runCli();
 }

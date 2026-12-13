@@ -142,7 +142,14 @@ export async function compileAntigravityBundle(
       `[runtime.validation].${key} 的值无效（${JSON.stringify(value)}），跳过字数限制`,
     );
   });
-  const bindings = capabilityBindings({ values: { limits } });
+  const hooksEnabled = components.some(
+    (component) => component.name === "hooks",
+  );
+  const bindings = capabilityBindings({
+    values: hooksEnabled
+      ? { limits, directory: "", resolveAgent: () => undefined }
+      : { limits },
+  });
   const profile = extractProfile(input.runtimeState);
   const selection = planSelection({
     profile: scopeProfileToComponents(profile, components),
@@ -158,9 +165,6 @@ export async function compileAntigravityBundle(
   }
 
   const composed = buildComposition(selection, bindings.bind());
-  const hooksEnabled = components.some(
-    (component) => component.name === "hooks",
-  );
   const ctx = { input, selection, composed, limits, hooksEnabled };
 
   for (const component of components) {

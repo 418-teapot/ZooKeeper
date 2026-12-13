@@ -40,6 +40,7 @@ let _testLogPathOverride: string | null = null;
 const _logFilePaths = new Map<string, string>();
 let _primarySessionId: string | null = null;
 let _warnedUseBeforeInit = false;
+let _silenced = false;
 
 function isDebugEnabled(): boolean {
   const val = process.env.ZOO_DEBUG;
@@ -222,6 +223,7 @@ function startFlushTimer(): void {
 /** Initializes the logger for a host and resets all previous options. */
 export function initLogger(host: string, opts?: Partial<LoggerOptions>): void {
   const sameHost = host === _host;
+  _silenced = false;
   _host = host;
   _logDir = DEFAULT_LOG_DIR;
   _maxFileSize = undefined;
@@ -254,10 +256,15 @@ export function ensureLogger(host: string): void {
   initLogger(host);
 }
 
+/** Disables logging without filesystem or stderr side effects. */
+export function silenceLogger(): void {
+  _silenced = true;
+}
+
 const RESERVED_FIELDS = new Set(["timestamp", "level", "host"]);
 
 function writeEntry(lvl: LogLevel, entry: LogEntry): void {
-  if (!shouldLog(lvl)) return;
+  if (_silenced || !shouldLog(lvl)) return;
 
   const { hook, event, sessionId = "", callId, ...fields } = entry;
 
@@ -350,4 +357,5 @@ export function _resetForTesting(): void {
   _logFilePaths.clear();
   _primarySessionId = null;
   _warnedUseBeforeInit = false;
+  _silenced = false;
 }

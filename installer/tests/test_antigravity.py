@@ -715,14 +715,23 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         "kiwi.json",
         "lynx.json",
         "mola.json",
+        "spider.json",
     ]
-    assert "hooks:" not in (plugin_dir / "subagents" / "spider.md").read_text(
-        encoding="utf-8"
+    assert "hooks:\n  - ../agent-hooks/spider.json" in (
+        plugin_dir / "subagents" / "spider.md"
+    ).read_text(encoding="utf-8")
+
+    json_err_matcher = (
+        "^(write_file|edit_file|ask_question|update_steps|"
+        "manage_task|manage_subagents|send_message|mcp_.*)$"
     )
 
-    def _matchers(name: str) -> list[str]:
+    def _group(name: str) -> dict:
         cfg = json.loads((agent_hooks_dir / f"{name}.json").read_text("utf-8"))
-        return [e["matcher"] for e in cfg[f"zookeeper-{name}"]["PreToolUse"]]
+        return cfg[f"zookeeper-{name}"]
+
+    def _matchers(name: str, event: str = "PreToolUse") -> list[str]:
+        return [e["matcher"] for e in _group(name).get(event, [])]
 
     assert _matchers("dolphin") == ["^invoke_subagent$", "^run_command$"]
     assert _matchers("mola") == [
@@ -730,7 +739,33 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         "^run_command$",
         "^(write_file|edit_file)$",
     ]
+    assert _matchers("beaver") == ["^invoke_subagent$", "^run_command$"]
     assert _matchers("lynx") == ["^run_command$"]
+    assert _matchers("eagle") == ["^run_command$"]
+    assert _matchers("kiwi") == ["^run_command$"]
+    assert "PreToolUse" not in _group("spider")
+
+    for name in (
+        "dolphin",
+        "mola",
+        "beaver",
+        "lynx",
+        "eagle",
+        "kiwi",
+        "spider",
+    ):
+        assert _matchers(name, "PostToolUse") == [json_err_matcher]
+
+    for name in ("dolphin", "mola", "beaver"):
+        assert _group(name)["PreInvocation"] == [
+            {
+                "type": "command",
+                "command": f"bun ../hooks/zoo-hook.js --agent {name}",
+                "timeout": 10,
+            }
+        ]
+    for name in ("lynx", "eagle", "kiwi", "spider"):
+        assert "PreInvocation" not in _group(name)
 
     hook_cmd_res = subprocess.run(
         ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
@@ -809,6 +844,96 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     )
     assert mola_edit_allow.returncode == 0
     assert json.loads(mola_edit_allow.stdout)["decision"] == "allow"
+
+    transcript_file = tmp_path / "transcript_full.jsonl"
+    transcript_file.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "tool_calls": [
+                            {
+                                "name": "invoke_subagent",
+                                "args": {"TypeName": "beaver"},
+                            }
+                        ],
+                    }
+                ),
+                json.dumps(
+                    {
+                        "type": "SYSTEM_MESSAGE",
+                        "content": "[Message] sender=beaver-1 content=done",
+                    }
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    dolphin_post = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PostToolUse",
+                "cwd": str(tmp_path),
+                "transcriptPath": str(transcript_file),
+                "result": "Updated file",
+                "error": "",
+                "toolCall": {"id": "5", "name": "edit_file", "args": {}},
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert dolphin_post.returncode == 0
+    assert dolphin_post.stderr == ""
+    assert (
+        "你刚刚直接修改了文件"
+        in json.loads(dolphin_post.stdout)["overwriteResult"]
+    )
+
+    mola_post = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "mola"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PostToolUse",
+                "cwd": str(tmp_path),
+                "transcriptPath": str(transcript_file),
+                "result": "Updated file",
+                "error": "",
+                "toolCall": {"id": "6", "name": "edit_file", "args": {}},
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert mola_post.returncode == 0
+    assert mola_post.stderr == ""
+    assert json.loads(mola_post.stdout) == {}
+
+    dolphin_pre_inv = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PreInvocation",
+                "cwd": str(tmp_path),
+                "transcriptPath": str(transcript_file),
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert dolphin_pre_inv.returncode == 0
+    assert dolphin_pre_inv.stderr == ""
+    pre_inv_data = json.loads(dolphin_pre_inv.stdout)
+    assert (
+        "子 agent 声称完成了工作"
+        in (pre_inv_data["injectSteps"][0]["systemMessage"]["systemMessage"])
+    )
     _assert_agy_strict_valid(plugin_dir)
 
     loaded_mono = load_spec(
@@ -831,6 +956,26 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     ]
     assert _matchers("dolphin") == ["^run_command$"]
     assert _matchers("mola") == ["^run_command$", "^(write_file|edit_file)$"]
+    for name in ("dolphin", "mola"):
+        assert _matchers(name, "PostToolUse") == [json_err_matcher]
+        assert "PreInvocation" not in _group(name)
+    mono_dolphin_post = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PostToolUse",
+                "cwd": str(tmp_path),
+                "result": "Updated file",
+                "error": "",
+                "toolCall": {"id": "7", "name": "edit_file", "args": {}},
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert mono_dolphin_post.returncode == 0
+    assert json.loads(mono_dolphin_post.stdout) == {}
     _assert_agy_strict_valid(plugin_dir)
     assert sorted(p.name for p in (plugin_dir / "agents").iterdir()) == [
         "dolphin.md",

@@ -79,6 +79,9 @@ export interface CompileContext {
 
 export interface AntigravityAgentHookConfig {
   readonly subagentPrompt?: boolean;
+  readonly jsonErrorNudge?: boolean;
+  readonly directWorkNudge?: boolean;
+  readonly postSubagentNudge?: boolean;
   readonly shellRules?: readonly ShellRule[];
   readonly editRules?: readonly EditRule[];
 }

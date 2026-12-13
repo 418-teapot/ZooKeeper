@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { isDelegationAllowed } from "../../core/delegation.js";
+import { ORCHESTRATOR_AGENT_NAME } from "../../core/orchestrator.js";
 import {
   type EditRule,
   parseAgentPermissionRules,
@@ -212,10 +213,32 @@ export function resolveExportableAgents(
   return exportable;
 }
 
+export interface SelectedAntigravityHooks {
+  readonly subagentPrompt: boolean;
+  readonly jsonErrorNudge: boolean;
+  readonly directWorkNudge: boolean;
+  readonly postSubagentNudge: boolean;
+}
+
 export interface AgentHookSpec {
   readonly subagentPrompt: boolean;
+  readonly jsonErrorNudge: boolean;
+  readonly directWorkNudge: boolean;
+  readonly postSubagentNudge: boolean;
   readonly shellRules: readonly ShellRule[];
   readonly editRules: readonly EditRule[];
+}
+
+/** Extracts Antigravity-supported hook toggles from selected unit names. */
+export function resolveSelectedAntigravityHooks(
+  selected: readonly string[],
+): SelectedAntigravityHooks {
+  return {
+    subagentPrompt: selected.includes("subagent-prompt"),
+    jsonErrorNudge: selected.includes("json-error-nudge"),
+    directWorkNudge: selected.includes("direct-work-nudge"),
+    postSubagentNudge: selected.includes("post-subagent-nudge"),
+  };
 }
 
 /** Resolves which exported subagents an agent may delegate to. */
@@ -234,13 +257,22 @@ export function resolveDelegatedSubagents(
 /** Derives per-agent hook gates, or `null` when no hook is needed. */
 export function resolveAgentHookSpec(
   agent: ExportableAgent,
-  subagentPromptSelected: boolean,
+  selectedHooks: SelectedAntigravityHooks,
   hasDelegated: boolean,
   onInvalidRule?: (index: number, item: unknown) => void,
 ): AgentHookSpec | null {
   const denied = getDeniedVerbs(agent.cfg.permissions);
   const subagentPrompt =
-    subagentPromptSelected && !denied.has("subagent") && hasDelegated;
+    selectedHooks.subagentPrompt && !denied.has("subagent") && hasDelegated;
+  const jsonErrorNudge = selectedHooks.jsonErrorNudge;
+  const directWorkNudge =
+    selectedHooks.directWorkNudge &&
+    agent.name === ORCHESTRATOR_AGENT_NAME &&
+    agent.mode === "primary" &&
+    !denied.has("edit") &&
+    hasDelegated;
+  const postSubagentNudge =
+    selectedHooks.postSubagentNudge && !denied.has("subagent") && hasDelegated;
 
   const allowShell = !denied.has("shell");
   const allowEdit = !denied.has("edit");
@@ -251,10 +283,24 @@ export function resolveAgentHookSpec(
   const shellRules = allowShell ? parsed.shell : [];
   const editRules = allowEdit ? parsed.edit : [];
 
-  if (!subagentPrompt && shellRules.length === 0 && editRules.length === 0) {
+  if (
+    !subagentPrompt &&
+    !jsonErrorNudge &&
+    !directWorkNudge &&
+    !postSubagentNudge &&
+    shellRules.length === 0 &&
+    editRules.length === 0
+  ) {
     return null;
   }
-  return { subagentPrompt, shellRules, editRules };
+  return {
+    subagentPrompt,
+    jsonErrorNudge,
+    directWorkNudge,
+    postSubagentNudge,
+    shellRules,
+    editRules,
+  };
 }
 
 export const agentsComponent: PluginComponent = {
@@ -285,8 +331,9 @@ export const agentsComponent: PluginComponent = {
     const exportedSubagents = exportable
       .filter((entry) => entry.mode === "subagent")
       .map((entry) => entry.name);
-    const subagentPromptSelected =
-      ctx.selection.report.selected.includes("subagent-prompt");
+    const selectedHooks = resolveSelectedAntigravityHooks(
+      ctx.selection.report.selected,
+    );
     const hooksEnabled = ctx.hooksEnabled === true;
     const selectedSkills = ctx.composed.skills.map((skill) => skill.name);
     const referencedSkills = new Set<string>();
@@ -315,11 +362,8 @@ export const agentsComponent: PluginComponent = {
       );
       const hookPaths =
         hooksEnabled &&
-        resolveAgentHookSpec(
-          entry,
-          subagentPromptSelected,
-          delegated.length > 0,
-        ) !== null
+        resolveAgentHookSpec(entry, selectedHooks, delegated.length > 0) !==
+          null
           ? [`../${AGENT_HOOKS_DIR}/${name}.json`]
           : undefined;
 
