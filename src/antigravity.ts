@@ -7,6 +7,7 @@ import type {
   BundlePlan,
 } from "./adapters/antigravity/types.js";
 import { isRecord } from "./core/records.js";
+import { silenceLogger } from "./utils/logger.js";
 
 export { compileAntigravityBundle } from "./adapters/antigravity/compile.js";
 export type {
@@ -68,6 +69,7 @@ export async function runAntigravityCompileJson(
 }
 
 if (isDirectEntrypoint(import.meta.url, process.argv[1])) {
+  silenceLogger();
   const raw = readFileSync(0, "utf-8");
   const output = await runAntigravityCompileJson(raw);
   process.stdout.write(`${JSON.stringify(output)}\n`);

@@ -218,6 +218,13 @@ export interface SelectedAntigravityHooks {
   readonly jsonErrorNudge: boolean;
   readonly directWorkNudge: boolean;
   readonly postSubagentNudge: boolean;
+  readonly todoContinuation: boolean;
+  readonly autoDebug: boolean;
+}
+
+export interface StopHookBudgets {
+  readonly continuationMaxWakes?: number;
+  readonly autoDebugMaxWakes?: number;
 }
 
 export interface AgentHookSpec {
@@ -225,6 +232,8 @@ export interface AgentHookSpec {
   readonly jsonErrorNudge: boolean;
   readonly directWorkNudge: boolean;
   readonly postSubagentNudge: boolean;
+  readonly todoContinuationMaxWakes?: number;
+  readonly autoDebugMaxWakes?: number;
   readonly shellRules: readonly ShellRule[];
   readonly editRules: readonly EditRule[];
 }
@@ -238,6 +247,8 @@ export function resolveSelectedAntigravityHooks(
     jsonErrorNudge: selected.includes("json-error-nudge"),
     directWorkNudge: selected.includes("direct-work-nudge"),
     postSubagentNudge: selected.includes("post-subagent-nudge"),
+    todoContinuation: selected.includes("todo-continuation"),
+    autoDebug: selected.includes("auto-debug"),
   };
 }
 
@@ -260,6 +271,7 @@ export function resolveAgentHookSpec(
   selectedHooks: SelectedAntigravityHooks,
   hasDelegated: boolean,
   onInvalidRule?: (index: number, item: unknown) => void,
+  stopBudgets?: StopHookBudgets,
 ): AgentHookSpec | null {
   const denied = getDeniedVerbs(agent.cfg.permissions);
   const subagentPrompt =
@@ -273,6 +285,18 @@ export function resolveAgentHookSpec(
     hasDelegated;
   const postSubagentNudge =
     selectedHooks.postSubagentNudge && !denied.has("subagent") && hasDelegated;
+  const todoContinuationMaxWakes =
+    selectedHooks.todoContinuation &&
+    agent.mode === "primary" &&
+    stopBudgets?.continuationMaxWakes !== undefined
+      ? stopBudgets.continuationMaxWakes
+      : undefined;
+  const autoDebugMaxWakes =
+    selectedHooks.autoDebug &&
+    agent.mode === "primary" &&
+    stopBudgets?.autoDebugMaxWakes !== undefined
+      ? stopBudgets.autoDebugMaxWakes
+      : undefined;
 
   const allowShell = !denied.has("shell");
   const allowEdit = !denied.has("edit");
@@ -288,6 +312,8 @@ export function resolveAgentHookSpec(
     !jsonErrorNudge &&
     !directWorkNudge &&
     !postSubagentNudge &&
+    todoContinuationMaxWakes === undefined &&
+    autoDebugMaxWakes === undefined &&
     shellRules.length === 0 &&
     editRules.length === 0
   ) {
@@ -298,6 +324,10 @@ export function resolveAgentHookSpec(
     jsonErrorNudge,
     directWorkNudge,
     postSubagentNudge,
+    ...(todoContinuationMaxWakes !== undefined
+      ? { todoContinuationMaxWakes }
+      : {}),
+    ...(autoDebugMaxWakes !== undefined ? { autoDebugMaxWakes } : {}),
     shellRules,
     editRules,
   };
@@ -335,6 +365,10 @@ export const agentsComponent: PluginComponent = {
       ctx.selection.report.selected,
     );
     const hooksEnabled = ctx.hooksEnabled === true;
+    const stopBudgets: StopHookBudgets = {
+      continuationMaxWakes: ctx.continuationConfig?.maxWakes,
+      autoDebugMaxWakes: ctx.autoDebugConfig?.maxWakes,
+    };
     const selectedSkills = ctx.composed.skills.map((skill) => skill.name);
     const referencedSkills = new Set<string>();
     const writes: Record<string, string> = {};
@@ -362,8 +396,13 @@ export const agentsComponent: PluginComponent = {
       );
       const hookPaths =
         hooksEnabled &&
-        resolveAgentHookSpec(entry, selectedHooks, delegated.length > 0) !==
-          null
+        resolveAgentHookSpec(
+          entry,
+          selectedHooks,
+          delegated.length > 0,
+          undefined,
+          stopBudgets,
+        ) !== null
           ? [`../${AGENT_HOOKS_DIR}/${name}.json`]
           : undefined;
 

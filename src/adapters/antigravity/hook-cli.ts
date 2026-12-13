@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultAutoDebugFs } from "../../core/autodebug/workspace-fs.js";
+import { defaultZdebugExec } from "../../core/autodebug/zdebug-exec.js";
 import { evaluateEditRules } from "../../core/permissions/edit-rules.js";
 import type {
   EditRule,
@@ -14,9 +16,14 @@ import {
 import { isRecord } from "../../core/records.js";
 import { recoverJsonError } from "../../core/recovery.js";
 import type { TodoSource } from "../../core/todo/source.js";
+import {
+  type AutoDebugPorts,
+  decide as decideAutoDebug,
+} from "../../hooks/auto-debug/decide.js";
 import { nudgeDirectWork } from "../../hooks/direct-work-nudge/hook.js";
 import { nudgePostSubagent } from "../../hooks/post-subagent-nudge/hook.js";
 import { judgeSubagentPrompt } from "../../hooks/subagent-prompt/hook.js";
+import { decide as decideTodoContinuation } from "../../hooks/todo-continuation/decide.js";
 import { silenceLogger } from "../../utils/logger.js";
 import {
   hasTrailingSubagentMessage,
@@ -43,10 +50,17 @@ export interface HookDecisionDeny {
   readonly reason: string;
 }
 
+export interface HookDecisionContinue {
+  readonly decision: "continue";
+  readonly reason: string;
+}
+
 export type HookDecision =
   | HookDecisionAllow
   | HookDecisionAsk
   | HookDecisionDeny;
+
+export type StopDecision = HookDecisionAllow | HookDecisionContinue;
 
 export interface PostToolUseResult {
   readonly overwriteResult?: string;
@@ -64,11 +78,21 @@ export interface PreInvocationResult {
 
 export type HookEventOutput =
   | HookDecision
+  | StopDecision
   | PostToolUseResult
   | PreInvocationResult;
 
 const ALLOW_DECISION: HookDecisionAllow = { decision: "allow" };
 const EMPTY_RESULT: Record<string, never> = {};
+
+const DEFAULT_AUTO_DEBUG_PORTS: AutoDebugPorts = {
+  fs: defaultAutoDebugFs,
+  zdebugExec: defaultZdebugExec,
+};
+
+export interface StopHookDeps {
+  readonly autoDebugPorts?: AutoDebugPorts;
+}
 
 const DEFAULT_HOOK_CONFIG: AntigravityHookConfig = {
   limits: {},
@@ -353,6 +377,73 @@ async function evaluatePreInvocationPayload(
   };
 }
 
+/** Evaluates a Stop hook payload for one agent, returning allow or continue. */
+export async function evaluateStopPayload(
+  parsed: Record<string, unknown>,
+  agentName: string | null,
+  config: AntigravityHookConfig,
+  deps: StopHookDeps = {},
+): Promise<StopDecision> {
+  const agentCfg = resolveAgentConfig(agentName, config);
+  if (
+    agentCfg === null ||
+    (agentCfg.todoContinuationMaxWakes === undefined &&
+      agentCfg.autoDebugMaxWakes === undefined)
+  ) {
+    return ALLOW_DECISION;
+  }
+
+  if (
+    parsed.fullyIdle !== true ||
+    parsed.terminationReason !== "NO_TOOL_CALL"
+  ) {
+    return ALLOW_DECISION;
+  }
+
+  if (
+    typeof parsed.executionNum !== "number" ||
+    !Number.isInteger(parsed.executionNum) ||
+    parsed.executionNum < 0
+  ) {
+    return ALLOW_DECISION;
+  }
+  const executionNum = parsed.executionNum;
+
+  if (
+    agentCfg.todoContinuationMaxWakes !== undefined &&
+    executionNum < agentCfg.todoContinuationMaxWakes
+  ) {
+    const transcriptPath =
+      typeof parsed.transcriptPath === "string" ? parsed.transcriptPath : "";
+    const tasks = readLatestTodosFromTranscript(transcriptPath);
+    const decision = decideTodoContinuation(tasks);
+    if (decision.kind === "wake") {
+      return { decision: "continue", reason: decision.text };
+    }
+  }
+
+  const cwd = typeof parsed.cwd === "string" ? parsed.cwd : "";
+  if (
+    agentCfg.autoDebugMaxWakes !== undefined &&
+    executionNum < agentCfg.autoDebugMaxWakes &&
+    cwd.length > 0
+  ) {
+    const sessionID =
+      typeof parsed.conversationId === "string" ? parsed.conversationId : "";
+    const ports = deps.autoDebugPorts ?? DEFAULT_AUTO_DEBUG_PORTS;
+    const decision = await decideAutoDebug(ports, {
+      workspace: cwd,
+      sessionID,
+      signal: new AbortController().signal,
+    });
+    if (decision.kind === "wake") {
+      return { decision: "continue", reason: decision.text };
+    }
+  }
+
+  return ALLOW_DECISION;
+}
+
 /**
  * Evaluates a PreToolUse hook payload for one agent; fails open on parse or
  * runtime errors because Antigravity treats non-zero exit as tool denial.
@@ -388,6 +479,7 @@ export async function evaluateHookEvent(
   agentName: string | null = null,
   config: AntigravityHookConfig = DEFAULT_HOOK_CONFIG,
   onError: (err: unknown) => void = writeStderrError,
+  deps: StopHookDeps = {},
 ): Promise<HookEventOutput> {
   let eventName: unknown;
   try {
@@ -412,10 +504,15 @@ export async function evaluateHookEvent(
     if (eventName === "PreInvocation") {
       return await evaluatePreInvocationPayload(parsed, agentName, config);
     }
+    if (eventName === "Stop") {
+      return await evaluateStopPayload(parsed, agentName, config, deps);
+    }
     return EMPTY_RESULT;
   } catch (err) {
     onError(err);
-    return typeof eventName === "string" && eventName !== "PreToolUse"
+    return typeof eventName === "string" &&
+      eventName !== "PreToolUse" &&
+      eventName !== "Stop"
       ? EMPTY_RESULT
       : ALLOW_DECISION;
   }

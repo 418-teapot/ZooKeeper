@@ -1241,6 +1241,104 @@ describe("compileAntigravityBundle", () => {
       ["^(write_file|edit_file)$"],
     );
   });
+
+  it("mounts per-agent Stop hook for primary agents only and activates auto-debug skill when configs are valid", async () => {
+    const base = polyInput();
+    const out = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          skills: ["auto-debug", "compress-usage", "git-commit"],
+          hooks: ["auto-debug", "json-error-nudge", "todo-continuation"],
+        },
+        runtime: {
+          continuation: { max_wakes: 3 },
+          autodebug: { max_wakes: 2 },
+        },
+      },
+    });
+
+    assert.deepEqual(out.warnings, []);
+    assert.ok(Object.hasOwn(out.copies, "agent-skills/auto-debug"));
+    assert.ok(!Object.hasOwn(out.copies, "agent-skills/compress-usage"));
+    assert.ok(
+      out.writes["agents/dolphin.md"].includes("../agent-skills/auto-debug"),
+    );
+    assert.ok(!out.writes["agents/dolphin.md"].includes("compress-usage"));
+    assert.ok(!out.writes["agents/mola.md"].includes("auto-debug"));
+
+    for (const primary of ["dolphin", "mola"] as const) {
+      const parsed = JSON.parse(out.writes[`agent-hooks/${primary}.json`]) as {
+        [k: string]: {
+          Stop?: Array<{ type: string; command: string; timeout: number }>;
+        };
+      };
+      assert.deepEqual(parsed[`zookeeper-${primary}`].Stop, [
+        {
+          type: "command",
+          command: `bun ../hooks/zoo-hook.js --agent ${primary}`,
+          timeout: 300,
+        },
+      ]);
+    }
+
+    for (const sub of ["beaver", "eagle", "kiwi", "lynx", "spider"] as const) {
+      const parsed = JSON.parse(out.writes[`agent-hooks/${sub}.json`]) as {
+        [k: string]: { Stop?: unknown };
+      };
+      assert.equal(parsed[`zookeeper-${sub}`].Stop, undefined);
+    }
+
+    const todoOnly = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin", "beaver"],
+          skills: ["auto-debug", "git-commit"],
+          hooks: ["todo-continuation"],
+        },
+        agents: {
+          dolphin: {
+            mode: "primary",
+            tier: "whale",
+            permissions: { deny: ["websearch"] },
+          },
+          beaver: base.runtimeState.agents.beaver,
+        },
+        runtime: {
+          continuation: { max_wakes: 2 },
+        },
+      },
+    });
+
+    assert.deepEqual(todoOnly.warnings, []);
+    assert.ok(!Object.hasOwn(todoOnly.copies, "agent-skills/auto-debug"));
+    assert.ok(!Object.hasOwn(todoOnly.writes, "agent-hooks/beaver.json"));
+    assert.ok(!todoOnly.writes["subagents/beaver.md"].includes("hooks:"));
+    assert.ok(
+      todoOnly.writes["agents/dolphin.md"].includes(
+        "hooks:\n  - ../agent-hooks/dolphin.json",
+      ),
+    );
+    const todoDolphin = JSON.parse(
+      todoOnly.writes["agent-hooks/dolphin.json"],
+    ) as {
+      "zookeeper-dolphin": {
+        Stop?: Array<{ type: string; command: string; timeout: number }>;
+      };
+    };
+    assert.deepEqual(todoDolphin["zookeeper-dolphin"].Stop, [
+      {
+        type: "command",
+        command: "bun ../hooks/zoo-hook.js --agent dolphin",
+        timeout: 10,
+      },
+    ]);
+  });
 });
 
 describe("src/antigravity.ts entrypoint", () => {
@@ -1400,6 +1498,54 @@ describe("src/antigravity.ts entrypoint", () => {
         (w) => w.includes("[runtime.validation]") && w.includes("配置无效"),
       ),
     );
+  });
+
+  it("warns and skips todo-continuation/auto-debug without stderr noise when runtime configs are invalid", async () => {
+    const base = polyInput();
+    const invalidStopCfg: AntigravityCompileInput = {
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          skills: ["auto-debug", "git-commit"],
+          hooks: ["auto-debug", "json-error-nudge", "todo-continuation"],
+        },
+        runtime: {
+          continuation: { max_wakes: 0 },
+          autodebug: "bad",
+        },
+      },
+    };
+
+    const entryPath = fileURLToPath(
+      new URL("../../../../src/antigravity.ts", import.meta.url),
+    );
+    const cliRes = spawnSync("bun", ["run", entryPath], {
+      input: JSON.stringify(invalidStopCfg),
+      encoding: "utf-8",
+    });
+    assert.equal(cliRes.status, 0);
+    assert.equal(cliRes.stderr, "");
+    const plan = JSON.parse(cliRes.stdout) as BundlePlan;
+    assert.ok(
+      plan.warnings.some(
+        (w) =>
+          w.includes("[runtime.continuation]") &&
+          w.includes("todo-continuation"),
+      ),
+    );
+    assert.ok(
+      plan.warnings.some(
+        (w) => w.includes("[runtime.autodebug]") && w.includes("auto-debug"),
+      ),
+    );
+    assert.ok(!Object.hasOwn(plan.copies, "agent-skills/auto-debug"));
+    assert.ok(!plan.writes["agents/dolphin.md"].includes("auto-debug"));
+    const dolphinHook = JSON.parse(plan.writes["agent-hooks/dolphin.json"]) as {
+      "zookeeper-dolphin": { Stop?: unknown };
+    };
+    assert.equal(dolphinHook["zookeeper-dolphin"].Stop, undefined);
   });
 
   it("throws when Bun.build is missing or fails to produce hook bundle output", async () => {

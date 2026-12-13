@@ -5,6 +5,7 @@ import {
   resolveDelegatedSubagents,
   resolveExportableAgents,
   resolveSelectedAntigravityHooks,
+  type StopHookBudgets,
 } from "./agents.js";
 import { PLUGIN_NAME } from "./manifest.js";
 import type {
@@ -24,6 +25,8 @@ const HOOK_CLI_ENTRY = fileURLToPath(new URL("./hook-cli.ts", import.meta.url));
 const JSON_ERROR_POST_TOOL_MATCHER =
   "^(write_file|edit_file|ask_question|update_steps|manage_task|manage_subagents|send_message|mcp_.*)$";
 const EDIT_TOOL_MATCHER = "^(write_file|edit_file)$";
+const DEFAULT_HOOK_TIMEOUT_SECONDS = 10;
+const AUTO_DEBUG_STOP_TIMEOUT_SECONDS = 300;
 
 interface BunBuildOutput {
   readonly success: boolean;
@@ -49,11 +52,14 @@ function getBunBuilder(): BunGlobal["build"] {
   return bun.build.bind(bun);
 }
 
-function makeHookCommand(agentName: string) {
+function makeHookCommand(
+  agentName: string,
+  timeout = DEFAULT_HOOK_TIMEOUT_SECONDS,
+) {
   return {
     type: "command",
     command: `bun ../${HOOK_SCRIPT_REL} --agent ${agentName}`,
-    timeout: 10,
+    timeout,
   };
 }
 
@@ -91,11 +97,21 @@ export function renderAgentHookConfig(
     ? [makeHookCommand(agentName)]
     : [];
 
+  const hasStopHook =
+    spec.todoContinuationMaxWakes !== undefined ||
+    spec.autoDebugMaxWakes !== undefined;
+  const stopTimeout =
+    spec.autoDebugMaxWakes !== undefined
+      ? AUTO_DEBUG_STOP_TIMEOUT_SECONDS
+      : DEFAULT_HOOK_TIMEOUT_SECONDS;
+  const stop = hasStopHook ? [makeHookCommand(agentName, stopTimeout)] : [];
+
   const group: Record<string, unknown> = {
     enabled: true,
     ...(preToolUse.length > 0 ? { PreToolUse: preToolUse } : {}),
     ...(postToolUse.length > 0 ? { PostToolUse: postToolUse } : {}),
     ...(preInvocation.length > 0 ? { PreInvocation: preInvocation } : {}),
+    ...(stop.length > 0 ? { Stop: stop } : {}),
   };
 
   const config = {
@@ -147,6 +163,10 @@ export const hooksComponent: PluginComponent = {
     const selectedHooks = resolveSelectedAntigravityHooks(
       ctx.selection.report.selected,
     );
+    const stopBudgets: StopHookBudgets = {
+      continuationMaxWakes: ctx.continuationConfig?.maxWakes,
+      autoDebugMaxWakes: ctx.autoDebugConfig?.maxWakes,
+    };
 
     const writes: Record<string, string> = {};
     const agentsConfig: Record<string, AntigravityAgentHookConfig> = {};
@@ -169,6 +189,7 @@ export const hooksComponent: PluginComponent = {
             );
           }
         },
+        stopBudgets,
       );
       if (spec === null) continue;
 
@@ -181,6 +202,12 @@ export const hooksComponent: PluginComponent = {
         ...(spec.jsonErrorNudge ? { jsonErrorNudge: true } : {}),
         ...(spec.directWorkNudge ? { directWorkNudge: true } : {}),
         ...(spec.postSubagentNudge ? { postSubagentNudge: true } : {}),
+        ...(spec.todoContinuationMaxWakes !== undefined
+          ? { todoContinuationMaxWakes: spec.todoContinuationMaxWakes }
+          : {}),
+        ...(spec.autoDebugMaxWakes !== undefined
+          ? { autoDebugMaxWakes: spec.autoDebugMaxWakes }
+          : {}),
         ...(spec.shellRules.length > 0 ? { shellRules: spec.shellRules } : {}),
         ...(spec.editRules.length > 0 ? { editRules: spec.editRules } : {}),
       };

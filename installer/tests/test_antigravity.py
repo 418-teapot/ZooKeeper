@@ -677,14 +677,18 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         "lynx.md",
         "spider.md",
     ]
-    gated_skills = {"auto-debug", "compress-usage"}
+    gated_skills = {"compress-usage"}
     assert gated_skills <= set(loaded.spec.profile.skills)
+    assert "auto-debug" in loaded.spec.profile.skills
     skill_dirs = sorted(
         p.name for p in (plugin_dir / "agent-skills").iterdir()
     )
     assert skill_dirs == sorted(
         s for s in loaded.spec.profile.skills if s not in gated_skills
     )
+    assert "../agent-skills/auto-debug" in (
+        plugin_dir / "agents" / "dolphin.md"
+    ).read_text(encoding="utf-8")
     for gated in gated_skills:
         assert not (plugin_dir / "agent-skills" / gated).exists()
         assert gated not in (plugin_dir / "agents" / "dolphin.md").read_text(
@@ -766,6 +770,17 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         ]
     for name in ("lynx", "eagle", "kiwi", "spider"):
         assert "PreInvocation" not in _group(name)
+
+    for name in ("dolphin", "mola"):
+        assert _group(name)["Stop"] == [
+            {
+                "type": "command",
+                "command": f"bun ../hooks/zoo-hook.js --agent {name}",
+                "timeout": 300,
+            }
+        ]
+    for name in ("beaver", "lynx", "eagle", "kiwi", "spider"):
+        assert "Stop" not in _group(name)
 
     hook_cmd_res = subprocess.run(
         ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
@@ -934,6 +949,68 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         "子 agent 声称完成了工作"
         in (pre_inv_data["injectSteps"][0]["systemMessage"]["systemMessage"])
     )
+
+    stop_transcript = tmp_path / "stop_transcript.jsonl"
+    stop_transcript.write_text(
+        json.dumps(
+            {
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {
+                        "name": "update_steps",
+                        "args": {
+                            "steps": [
+                                {"title": "Real step", "status": "pending"}
+                            ]
+                        },
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    dolphin_stop_continue = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "Stop",
+                "executionNum": 2,
+                "fullyIdle": True,
+                "terminationReason": "NO_TOOL_CALL",
+                "cwd": str(tmp_path),
+                "transcriptPath": str(stop_transcript),
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert dolphin_stop_continue.returncode == 0
+    assert dolphin_stop_continue.stderr == ""
+    stop_data = json.loads(dolphin_stop_continue.stdout)
+    assert stop_data["decision"] == "continue"
+    assert "Real step" in stop_data["reason"]
+
+    dolphin_stop_allow = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "Stop",
+                "executionNum": 3,
+                "fullyIdle": True,
+                "terminationReason": "NO_TOOL_CALL",
+                "cwd": str(tmp_path),
+                "transcriptPath": str(stop_transcript),
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert dolphin_stop_allow.returncode == 0
+    assert dolphin_stop_allow.stderr == ""
+    assert json.loads(dolphin_stop_allow.stdout) == {"decision": "allow"}
     _assert_agy_strict_valid(plugin_dir)
 
     loaded_mono = load_spec(
@@ -959,6 +1036,13 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     for name in ("dolphin", "mola"):
         assert _matchers(name, "PostToolUse") == [json_err_matcher]
         assert "PreInvocation" not in _group(name)
+        assert _group(name)["Stop"] == [
+            {
+                "type": "command",
+                "command": f"bun ../hooks/zoo-hook.js --agent {name}",
+                "timeout": 300,
+            }
+        ]
     mono_dolphin_post = subprocess.run(
         ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
         cwd=str(agent_hooks_dir),

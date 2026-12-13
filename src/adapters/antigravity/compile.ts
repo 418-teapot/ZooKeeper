@@ -1,6 +1,10 @@
 import { resolve } from "node:path";
 import { buildComposition, capabilityBindings } from "../../core/compose.js";
-import { parseLimits } from "../../core/config-parse.js";
+import {
+  parseAutoDebugConfig,
+  parseContinuationConfig,
+  parseLimits,
+} from "../../core/config-parse.js";
 import type { AgentModeMap, ModeProfile } from "../../core/config-types.js";
 import { isRecord } from "../../core/records.js";
 import { planSelection, type SelectionCategory } from "../../core/selection.js";
@@ -126,9 +130,10 @@ export async function compileAntigravityBundle(
   const copies: Record<string, string> = {};
   const cleans: CleanSpec[] = [];
 
-  const rawValidation = isRecord(input.runtimeState.runtime)
-    ? input.runtimeState.runtime.validation
+  const rawRuntime = isRecord(input.runtimeState.runtime)
+    ? input.runtimeState.runtime
     : undefined;
+  const rawValidation = rawRuntime?.validation;
   let validation: Record<string, unknown> | undefined;
   if (isRecord(rawValidation)) {
     validation = rawValidation;
@@ -142,12 +147,26 @@ export async function compileAntigravityBundle(
       `[runtime.validation].${key} 的值无效（${JSON.stringify(value)}），跳过字数限制`,
     );
   });
+  const continuationConfig = parseContinuationConfig(rawRuntime);
+  if (rawRuntime?.continuation != null && continuationConfig === undefined) {
+    warnings.push("[runtime.continuation] 配置无效，跳过 todo-continuation");
+  }
+  const autoDebugConfig = parseAutoDebugConfig(rawRuntime);
+  if (rawRuntime?.autodebug != null && autoDebugConfig === undefined) {
+    warnings.push("[runtime.autodebug] 配置无效，跳过 auto-debug");
+  }
   const hooksEnabled = components.some(
     (component) => component.name === "hooks",
   );
   const bindings = capabilityBindings({
     values: hooksEnabled
-      ? { limits, directory: "", resolveAgent: () => undefined }
+      ? {
+          limits,
+          directory: "",
+          resolveAgent: () => undefined,
+          ...(continuationConfig !== undefined ? { continuationConfig } : {}),
+          ...(autoDebugConfig !== undefined ? { autoDebugConfig } : {}),
+        }
       : { limits },
   });
   const profile = extractProfile(input.runtimeState);
@@ -165,7 +184,15 @@ export async function compileAntigravityBundle(
   }
 
   const composed = buildComposition(selection, bindings.bind());
-  const ctx = { input, selection, composed, limits, hooksEnabled };
+  const ctx = {
+    input,
+    selection,
+    composed,
+    limits,
+    hooksEnabled,
+    continuationConfig,
+    autoDebugConfig,
+  };
 
   for (const component of components) {
     const delta = await component.compile(ctx);

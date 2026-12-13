@@ -1,5 +1,9 @@
 import type { ComposedResult } from "../../core/compose.js";
 import type {
+  AutoDebugConfig,
+  ContinuationConfig,
+} from "../../core/config-types.js";
+import type {
   EditRule,
   ShellRule,
 } from "../../core/permissions/permission-rules.js";
@@ -75,6 +79,8 @@ export interface CompileContext {
   readonly composed: ComposedResult;
   readonly limits: ValidationLimits;
   readonly hooksEnabled?: boolean;
+  readonly continuationConfig?: ContinuationConfig;
+  readonly autoDebugConfig?: AutoDebugConfig;
 }
 
 export interface AntigravityAgentHookConfig {
@@ -82,6 +88,8 @@ export interface AntigravityAgentHookConfig {
   readonly jsonErrorNudge?: boolean;
   readonly directWorkNudge?: boolean;
   readonly postSubagentNudge?: boolean;
+  readonly todoContinuationMaxWakes?: number;
+  readonly autoDebugMaxWakes?: number;
   readonly shellRules?: readonly ShellRule[];
   readonly editRules?: readonly EditRule[];
 }
