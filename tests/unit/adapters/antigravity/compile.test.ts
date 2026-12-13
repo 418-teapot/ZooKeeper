@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   agentsComponent,
@@ -22,6 +22,18 @@ import {
   runAntigravityCompileJson,
 } from "../../../../src/antigravity.js";
 import { definePromptAgent, defineSkill } from "../../../../src/core/unit.js";
+import {
+  _resetForTesting,
+  silenceLogger,
+} from "../../../../src/utils/logger.js";
+
+beforeEach(() => {
+  silenceLogger();
+});
+
+afterEach(() => {
+  _resetForTesting();
+});
 
 const REPO_ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 
@@ -241,6 +253,10 @@ describe("compileAntigravityBundle", () => {
     >;
     assert.equal(manifest.$schema, PLUGIN_SCHEMA);
     assert.equal(manifest.name, "zookeeper");
+    assert.equal(
+      manifest.description,
+      "ZooKeeper multi-agent orchestration plugin exported from config.toml.",
+    );
     assert.equal(manifest.version, "0.2.21");
 
     const dolphinMd = out.writes["agents/dolphin.md"];
@@ -369,11 +385,58 @@ describe("compileAntigravityBundle", () => {
       string,
       string
     >;
+    assert.equal(
+      manifest.description,
+      "ZooKeeper multi-agent orchestration plugin exported from config.toml.",
+    );
     assert.equal(manifest.version, undefined);
+  });
+
+  it("exports nothing and emits a clear warning when orchestrator selection is invalid", async () => {
+    const base = polyInput();
+    const missingOrchestrator = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["mola"],
+          skills: ["wiki-query"],
+        },
+      },
+    });
+    assert.deepEqual(missingOrchestrator.writes, {});
+    assert.deepEqual(missingOrchestrator.copies, {});
+    assert.deepEqual(missingOrchestrator.cleans, []);
+    assert.deepEqual(missingOrchestrator.notices, []);
+    assert.ok(missingOrchestrator.warnings.some((w) => w.includes("dolphin")));
+
+    const nonPrimaryOrchestrator = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin"],
+          skills: [],
+        },
+        agents: {
+          dolphin: { mode: "subagent", tier: "whale", permissions: {} },
+        },
+      },
+    });
+    assert.deepEqual(nonPrimaryOrchestrator.writes, {});
+    assert.deepEqual(nonPrimaryOrchestrator.copies, {});
+    assert.deepEqual(nonPrimaryOrchestrator.cleans, []);
+    assert.deepEqual(nonPrimaryOrchestrator.notices, []);
+    assert.ok(
+      nonPrimaryOrchestrator.warnings.some((w) => w.includes("dolphin")),
+    );
   });
 
   it("warns and skips invalid configs, fails closed on bad skill rules, and copies only referenced skills", async () => {
     const units = [
+      definePromptAgent("dolphin", "Dolphin prompt", "Orchestrator"),
       definePromptAgent("good", "Good prompt", "Good role"),
       definePromptAgent("no-model", "No model prompt", "No model"),
       definePromptAgent("deny-all", "Deny all prompt", "Deny all"),
@@ -394,6 +457,7 @@ describe("compileAntigravityBundle", () => {
           mode: "poly",
           profile: {
             agents: [
+              "dolphin",
               "good",
               "no-model",
               "deny-all",
@@ -410,6 +474,11 @@ describe("compileAntigravityBundle", () => {
             commands: [],
           },
           agents: {
+            dolphin: {
+              mode: "primary",
+              tier: null,
+              permissions: { skills: "deny" },
+            },
             good: {
               mode: "primary",
               tier: "bad_tier",
@@ -456,6 +525,7 @@ describe("compileAntigravityBundle", () => {
     );
 
     assert.deepEqual(Object.keys(out.writes).sort(), [
+      "agents/dolphin.md",
       "agents/good.md",
       "plugin.json",
       "subagents/bad-skill.md",
@@ -493,23 +563,33 @@ describe("compileAntigravityBundle", () => {
   });
 
   it("omits plugin.json, copies, and cleans when no agents are exported", async () => {
-    const out = await compileAntigravityBundle({
-      projectDir: REPO_ROOT,
-      runtimeState: {
-        schemaVersion: 2,
-        mode: "poly",
-        profile: {
-          agents: ["dolphin"],
-          skills: ["git-commit", "nonexistent-skill"],
-          hooks: [],
-          tools: [],
-          commands: [],
+    const out = await compileAntigravityBundle(
+      {
+        projectDir: REPO_ROOT,
+        runtimeState: {
+          schemaVersion: 2,
+          mode: "poly",
+          profile: {
+            agents: ["dolphin"],
+            skills: ["git-commit", "nonexistent-skill"],
+            hooks: [],
+            tools: [],
+            commands: [],
+          },
+          agents: {
+            dolphin: { mode: "primary", tier: null, permissions: {} },
+          },
         },
-        agents: {},
+        tierMap: null,
+        version: null,
       },
-      tierMap: null,
-      version: null,
-    });
+      {
+        units: [
+          definePromptAgent("dolphin", "Prompt without description"),
+          makeSkillUnit("git-commit"),
+        ],
+      },
+    );
     assert.deepEqual(out.writes, {});
     assert.deepEqual(out.copies, {});
     assert.deepEqual(out.cleans, []);
@@ -696,9 +776,19 @@ describe("compileAntigravityBundle", () => {
         ...base.runtimeState,
         profile: {
           ...base.runtimeState.profile,
-          agents: ["mola"],
-          skills: ["mola-plan"],
+          agents: ["dolphin"],
+          skills: ["git-commit"],
           hooks: [],
+        },
+        agents: {
+          ...base.runtimeState.agents,
+          dolphin: {
+            ...base.runtimeState.agents.dolphin,
+            permissions: {
+              ...base.runtimeState.agents.dolphin.permissions,
+              rules: [{ action: "shell", resource: "rm *", effect: "deny" }],
+            },
+          },
         },
       },
     });

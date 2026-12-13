@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  type AntigravityRuntimeState,
+  compileAntigravityBundle,
+} from "../../src/antigravity.js";
 import { initPluginLogger } from "../../src/core/config-parse.js";
 import { buildPlugin } from "../../src/opencode.js";
 import {
@@ -17,6 +22,8 @@ import {
 afterEach(() => {
   resetPiTestState();
 });
+
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const PROFILE = {
   agents: ["mola"],
@@ -115,42 +122,65 @@ function observePi(raw: Record<string, unknown>): Promise<Observed> {
   });
 }
 
+function observeAntigravity(raw: Record<string, unknown>): Promise<Observed> {
+  return observe(async () => {
+    initPluginLogger({}, "antigravity");
+    const plan = await compileAntigravityBundle({
+      projectDir: REPO_ROOT,
+      runtimeState: raw as unknown as AntigravityRuntimeState,
+      tierMap: null,
+      version: null,
+    });
+    return {
+      capabilities: [...Object.keys(plan.writes), ...Object.keys(plan.copies)],
+      resident: [],
+    };
+  });
+}
+
 describe("host contract — disabled selection", () => {
-  it("closes every profile-driven capability on both hosts", async () => {
+  it("closes every profile-driven capability on all hosts", async () => {
     const openCode = await observeOpenCode({});
     const pi = await observePi({});
+    const antigravity = await observeAntigravity({});
 
     assert.deepEqual(openCode.capabilities, []);
     assert.deepEqual(pi.capabilities, []);
+    assert.deepEqual(antigravity.capabilities, []);
     assert.deepEqual(openCode.resident, ["session:context", "rpc", "event"]);
     assert.ok(pi.resident.includes("zoo-notice"));
     assert.ok(pi.resident.includes("event-handlers"));
   });
 
-  it("records no invalid reason on either host", async () => {
+  it("records no invalid reason on any host", async () => {
     const openCode = await observeOpenCode({});
     const pi = await observePi({});
+    const antigravity = await observeAntigravity({});
 
     assert.equal(openCode.reason, null);
     assert.equal(pi.reason, null);
+    assert.equal(antigravity.reason, null);
   });
 });
 
 describe("host contract — invalid selection (orchestrator not enabled)", () => {
-  it("closes every profile-driven capability on both hosts", async () => {
+  it("closes every profile-driven capability on all hosts", async () => {
     const openCode = await observeOpenCode(RAW);
     const pi = await observePi(RAW);
+    const antigravity = await observeAntigravity(RAW);
 
     assert.deepEqual(openCode.capabilities, []);
     assert.deepEqual(pi.capabilities, []);
+    assert.deepEqual(antigravity.capabilities, []);
     assert.deepEqual(openCode.resident, ["session:context", "rpc", "event"]);
     assert.ok(pi.resident.includes("zoo-notice"));
     assert.ok(pi.resident.includes("event-handlers"));
   });
 
-  it("records the same structured reason on both hosts", async () => {
+  it("records the same structured reason on all hosts", async () => {
     const openCode = await observeOpenCode(RAW);
     const pi = await observePi(RAW);
+    const antigravity = await observeAntigravity(RAW);
 
     const expected: Reason = {
       orchestrator: "dolphin",
@@ -159,6 +189,7 @@ describe("host contract — invalid selection (orchestrator not enabled)", () =>
     };
     assert.deepEqual(openCode.reason, expected);
     assert.deepEqual(pi.reason, expected);
+    assert.deepEqual(antigravity.reason, expected);
     assert.deepEqual(openCode.reason, pi.reason);
   });
 });

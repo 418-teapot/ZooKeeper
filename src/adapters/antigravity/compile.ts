@@ -1,13 +1,14 @@
 import { resolve } from "node:path";
-import { buildComposition, capabilityBindings } from "../../core/compose.js";
+import { assemble, capabilityBindings } from "../../core/compose.js";
 import {
   parseAutoDebugConfig,
   parseContinuationConfig,
   parseLimits,
 } from "../../core/config-parse.js";
 import type { AgentModeMap, ModeProfile } from "../../core/config-types.js";
+import { ORCHESTRATOR_AGENT_NAME } from "../../core/orchestrator.js";
 import { isRecord } from "../../core/records.js";
-import { planSelection, type SelectionCategory } from "../../core/selection.js";
+import type { Selection, SelectionCategory } from "../../core/selection.js";
 import type { UnitDescriptor } from "../../core/unit.js";
 import { discoverSkillUnits, REGISTRY } from "../../registry.js";
 import { DECLARED_SKILL_UNITS } from "../../skills/index.js";
@@ -37,14 +38,18 @@ function readStringList(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
-function extractProfile(runtimeState: AntigravityRuntimeState): ModeProfile {
-  const rawProfile: Record<string, unknown> = isRecord(runtimeState.profile)
-    ? (runtimeState.profile as unknown as Record<string, unknown>)
-    : {};
+function extractProfile(
+  runtimeState: AntigravityRuntimeState,
+): ModeProfile | null {
+  if (!isRecord(runtimeState) || !isRecord(runtimeState.profile)) {
+    return null;
+  }
   const mode =
     typeof runtimeState.mode === "string" && runtimeState.mode.trim().length > 0
       ? runtimeState.mode.trim()
       : "";
+  if (mode.length === 0) return null;
+  const rawProfile = runtimeState.profile as unknown as Record<string, unknown>;
   return {
     name: mode,
     agents: readStringList(rawProfile.agents),
@@ -53,6 +58,21 @@ function extractProfile(runtimeState: AntigravityRuntimeState): ModeProfile {
     tools: readStringList(rawProfile.tools),
     commands: readStringList(rawProfile.commands),
   };
+}
+
+function formatInvalidSelectionWarning(
+  mode: string,
+  selection: Selection,
+): string {
+  const invalid = selection.report.invalid;
+  const prefix = `[profiles.${mode}]`;
+  if (invalid?.cause === "not-enabled") {
+    return `${prefix} 未启用主代理 ${invalid.orchestrator}，跳过 Antigravity 插件导出`;
+  }
+  if (invalid?.cause === "not-primary") {
+    return `${prefix} 中的 ${invalid.orchestrator} 未配置为 primary 模式，跳过 Antigravity 插件导出`;
+  }
+  return `${prefix} 主代理配置无效（${invalid?.cause ?? "unknown"}），跳过 Antigravity 插件导出`;
 }
 
 function buildAgentModes(agents: unknown): AgentModeMap {
@@ -170,20 +190,36 @@ export async function compileAntigravityBundle(
       : { limits },
   });
   const profile = extractProfile(input.runtimeState);
-  const selection = planSelection({
-    profile: scopeProfileToComponents(profile, components),
+  const hasAgentsCategory = components.some((component) =>
+    component.categories?.includes("agents"),
+  );
+  const scopedProfile =
+    profile === null ? null : scopeProfileToComponents(profile, components);
+  const { selection, composed } = assemble({
+    profile: scopedProfile,
     units,
-    available: bindings.keys,
+    bindings,
     agentModes: buildAgentModes(input.runtimeState.agents),
+    ...(hasAgentsCategory ? { orchestrator: ORCHESTRATOR_AGENT_NAME } : {}),
   });
+
+  if (selection.status === "disabled") {
+    return { writes: {}, copies: {}, cleans: [], warnings, notices: [] };
+  }
 
   for (const entry of selection.report.unknown) {
     warnings.push(
-      `[profiles.${profile.name}] 中未知的 ${entry.category} 项: ${entry.name}，跳过`,
+      `[profiles.${profile?.name ?? ""}] 中未知的 ${entry.category} 项: ${entry.name}，跳过`,
     );
   }
 
-  const composed = buildComposition(selection, bindings.bind());
+  if (selection.status === "invalid") {
+    warnings.push(
+      formatInvalidSelectionWarning(profile?.name ?? "", selection),
+    );
+    return { writes: {}, copies: {}, cleans: [], warnings, notices: [] };
+  }
+
   const ctx = {
     input,
     selection,
