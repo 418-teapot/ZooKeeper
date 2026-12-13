@@ -195,6 +195,55 @@ describe("composePi — profile-driven selection", () => {
     );
   });
 
+  it("retains compress-usage and auto-debug skills when companions and capabilities are present and skips otherwise", async () => {
+    const skillsProfile = {
+      ...POLY_PROFILE,
+      skills: ["auto-debug", "compress-usage", "git-commit"],
+      hooks: [...POLY_PROFILE.hooks, "auto-debug"],
+    };
+    const full = await compose(
+      piScope(
+        { ...POLY_RUNTIME, autodebug: { max_wakes: 3 } },
+        { ...MODES_RAW, profile: skillsProfile },
+      ),
+      { toolHost: fakePiToolHost() },
+    );
+    assert.deepEqual(
+      full.composed.skills.map((s) => s.name),
+      ["auto-debug", "compress-usage", "git-commit"],
+    );
+
+    const withoutCompanions = await compose(
+      piScope(
+        { ...POLY_RUNTIME, autodebug: { max_wakes: 3 } },
+        {
+          ...MODES_RAW,
+          profile: {
+            ...skillsProfile,
+            hooks: POLY_PROFILE.hooks,
+            tools: ["compress"],
+          },
+        },
+      ),
+      { toolHost: fakePiToolHost() },
+    );
+    assert.deepEqual(
+      withoutCompanions.composed.skills.map((s) => s.name),
+      ["git-commit"],
+    );
+
+    const limited = await compose(
+      piScope(
+        { ...POLY_RUNTIME, context: undefined },
+        { ...MODES_RAW, profile: skillsProfile },
+      ),
+    );
+    assert.deepEqual(
+      limited.composed.skills.map((s) => s.name),
+      ["git-commit"],
+    );
+  });
+
   it("wires the todo tool from todoStore and skips it without todoStore", async () => {
     const todoRaw = {
       ...MODES_RAW,

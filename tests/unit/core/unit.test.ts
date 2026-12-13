@@ -294,6 +294,75 @@ describe("define* — needs declaration", () => {
 
     assert.equal(definitions.length, 5);
   });
+
+  it("defaults omitted requires to empty and preserves declared requires", () => {
+    const refs = [{ kind: "tool" as const, name: "compress" }];
+    const defaulted = [
+      defineAgent({ name: "a", needs: [], create: () => ({ prompt: "p" }) }),
+      definePromptAgent("pa", "p"),
+      defineSkill({
+        name: "s",
+        needs: [],
+        create: () => ({ kind: "skill", skills: [] }),
+      }),
+      defineHook({ name: "h", needs: [], create: () => ({}) }),
+      defineTool({
+        name: "t",
+        needs: [],
+        create: () => ({
+          description: "d",
+          execute: async () => ({ text: "ok" }),
+        }),
+      }),
+      defineCommand({
+        name: "c",
+        needs: [],
+        create: () => ({ kind: "command", commands: [] }),
+      }),
+    ];
+    for (const unit of defaulted) {
+      assert.deepEqual(unit.requires, []);
+    }
+
+    const declared = [
+      defineAgent({
+        name: "a",
+        needs: [],
+        requires: refs,
+        create: () => ({ prompt: "p" }),
+      }),
+      defineSkill({
+        name: "s",
+        needs: [],
+        requires: refs,
+        create: () => ({ kind: "skill", skills: [] }),
+      }),
+      defineHook({
+        name: "h",
+        needs: [],
+        requires: refs,
+        create: () => ({}),
+      }),
+      defineTool({
+        name: "t",
+        needs: [],
+        requires: refs,
+        create: () => ({
+          description: "d",
+          execute: async () => ({ text: "ok" }),
+        }),
+      }),
+      defineCommand({
+        name: "c",
+        needs: [],
+        requires: refs,
+        create: () => ({ kind: "command", commands: [] }),
+      }),
+    ];
+    for (const unit of declared) {
+      assert.deepEqual(unit.requires, refs);
+    }
+  });
 });
 
 describe("capability ports — consumer surface", () => {

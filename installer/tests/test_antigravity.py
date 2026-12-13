@@ -376,10 +376,19 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         "lynx.md",
         "spider.md",
     ]
+    gated_skills = {"auto-debug", "compress-usage"}
+    assert gated_skills <= set(loaded.spec.profile.skills)
     skill_dirs = sorted(
         p.name for p in (plugin_dir / "agent-skills").iterdir()
     )
-    assert skill_dirs == sorted(loaded.spec.profile.skills)
+    assert skill_dirs == sorted(
+        s for s in loaded.spec.profile.skills if s not in gated_skills
+    )
+    for gated in gated_skills:
+        assert not (plugin_dir / "agent-skills" / gated).exists()
+        assert gated not in (plugin_dir / "agents" / "dolphin.md").read_text(
+            encoding="utf-8"
+        )
     assert all(
         (plugin_dir / "agent-skills" / name).is_dir()
         and not (plugin_dir / "agent-skills" / name).is_symlink()
@@ -442,9 +451,12 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
         "mola.md",
     ]
     assert list((plugin_dir / "subagents").iterdir()) == []
+    assert gated_skills <= set(loaded_mono.spec.profile.skills)
     assert sorted(
         p.name for p in (plugin_dir / "agent-skills").iterdir()
-    ) == sorted(loaded_mono.spec.profile.skills)
+    ) == sorted(
+        s for s in loaded_mono.spec.profile.skills if s not in gated_skills
+    )
     assert (REPO_ROOT / "skills" / "beaver-tdd" / "SKILL.md").is_file()
     _assert_frontmatter_refs_exist(plugin_dir)
 

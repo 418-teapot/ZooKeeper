@@ -188,7 +188,7 @@ After the plan file is written and self-review passes, output:
 [Plan approved and written. Ready for handoff to build orchestrator.]
 ```
 
-The plan-lifecycle hook detects this signal. Do NOT proceed further. Do NOT begin implementation.
+Do NOT proceed further. Do NOT begin implementation.
 
 ## Hard Rules
 

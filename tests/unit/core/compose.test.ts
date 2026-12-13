@@ -146,7 +146,15 @@ function mockUnit(
   wants: readonly (keyof Capabilities)[] = [],
   uses: readonly (keyof SelectionFacts)[] = [],
 ): UnitDescriptor {
-  return { name, kind, needs, wants, uses, create } as UnitDescriptor;
+  return {
+    name,
+    kind,
+    needs,
+    wants,
+    uses,
+    requires: [],
+    create,
+  } as UnitDescriptor;
 }
 
 function mockHookUnit(

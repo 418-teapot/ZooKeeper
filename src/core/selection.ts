@@ -189,6 +189,47 @@ function missingNeeds(
   return unit.needs.filter((key) => !available.has(key));
 }
 
+function indexChosen(
+  chosen: readonly UnitDescriptor[],
+): Map<UnitKind, Set<string>> {
+  const index = new Map<UnitKind, Set<string>>();
+  for (const unit of chosen) {
+    let names = index.get(unit.kind);
+    if (names === undefined) {
+      names = new Set<string>();
+      index.set(unit.kind, names);
+    }
+    names.add(unit.name);
+  }
+  return index;
+}
+
+function pruneMissingRequires(
+  initial: UnitDescriptor[],
+  skipped: SkippedUnit[],
+): UnitDescriptor[] {
+  let chosen = initial;
+  for (;;) {
+    const present = indexChosen(chosen);
+    const next: UnitDescriptor[] = [];
+    for (const unit of chosen) {
+      const missing = unit.requires.filter(
+        (ref) => !present.get(ref.kind)?.has(ref.name),
+      );
+      if (missing.length > 0) {
+        skipped.push({
+          name: unit.name,
+          missing: missing.map((ref) => `${ref.kind}:${ref.name}`),
+        });
+        continue;
+      }
+      next.push(unit);
+    }
+    if (next.length === chosen.length) return next;
+    chosen = next;
+  }
+}
+
 function invalidCause(
   orchestrator: string,
   units: readonly UnitDescriptor[],
@@ -249,14 +290,13 @@ function unansweredFact(
   };
 }
 
-/** Picks enabled units whose needs are met; the result is frozen. */
+/** Picks enabled units whose needs and requires are met; the result is frozen. */
 export function planSelection(input: SelectionInput): Selection {
   const { profile, units, available, agentModes, orchestrator } = input;
   const materialisation = input.materialisation;
   if (profile === null) return emptySelection();
 
-  const chosen: UnitDescriptor[] = [];
-  const selected: string[] = [];
+  const candidates: UnitDescriptor[] = [];
   const skipped: SkippedUnit[] = [];
   const unknown: UnknownName[] = [];
 
@@ -268,9 +308,11 @@ export function planSelection(input: SelectionInput): Selection {
       skipped.push({ name: unit.name, missing });
       continue;
     }
-    chosen.push(unit);
-    selected.push(unit.name);
+    candidates.push(unit);
   }
+
+  const chosen = pruneMissingRequires(candidates, skipped);
+  const selected = chosen.map((unit) => unit.name);
 
   const knownByCategory = new Map<SelectionCategory, Set<string>>(
     SELECTION_CATEGORIES.map((category) => [category, new Set<string>()]),

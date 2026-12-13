@@ -28,6 +28,7 @@ function probeAgent(runs: string[]): UnitDescriptor {
     needs: ["limits"],
     wants: [],
     uses: [],
+    requires: [],
     create: () => {
       runs.push(ROLE);
       return { kind: "agent", agents: [{ name: ROLE, prompt: "probe" }] };
@@ -41,6 +42,7 @@ const NEEDY: UnitDescriptor = {
   needs: ["agentPermissions"],
   wants: [],
   uses: [],
+  requires: [],
   create: () => {
     throw new Error("a skipped unit must never run its factory");
   },

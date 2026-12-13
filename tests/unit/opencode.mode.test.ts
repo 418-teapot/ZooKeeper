@@ -807,6 +807,60 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
       await empty.publication.cleanup();
     }
   });
+
+  it("retains compress-usage and auto-debug skills when companions and capabilities are available and skips otherwise", async () => {
+    const pairedProfile = {
+      ...POLY_PROFILE,
+      agents: ["dolphin"],
+      skills: ["auto-debug", "compress-usage", "git-commit"],
+      hooks: [...POLY_PROFILE.hooks, "auto-debug"],
+    };
+    const enabled = await makePlugin(
+      { ...POLY_RUNTIME, autodebug: { max_wakes: 3 } },
+      { ...POLY_RAW, profile: pairedProfile },
+    );
+    try {
+      assert.deepEqual(
+        [...enabled.fake.skills.keys()],
+        ["auto-debug", "compress-usage", "git-commit"],
+      );
+    } finally {
+      await enabled.publication.cleanup();
+    }
+
+    const withoutCompanions = await makePlugin(
+      { ...POLY_RUNTIME, autodebug: { max_wakes: 3 } },
+      {
+        ...POLY_RAW,
+        profile: {
+          ...pairedProfile,
+          hooks: POLY_PROFILE.hooks,
+          tools: ["compress"],
+        },
+      },
+    );
+    try {
+      assert.deepEqual(
+        [...withoutCompanions.fake.skills.keys()],
+        ["git-commit"],
+      );
+    } finally {
+      await withoutCompanions.publication.cleanup();
+    }
+
+    const withoutCaps = await makePlugin(
+      { ...POLY_RUNTIME, autodebug: undefined },
+      { ...POLY_RAW, profile: pairedProfile },
+    );
+    try {
+      assert.deepEqual(
+        [...withoutCaps.fake.skills.keys()],
+        ["compress-usage", "git-commit"],
+      );
+    } finally {
+      await withoutCaps.publication.cleanup();
+    }
+  });
 });
 
 describe("buildPlugin — invalid selection, ready selection, and null profile", () => {
@@ -833,6 +887,7 @@ describe("buildPlugin — invalid selection, ready selection, and null profile",
       needs: [],
       wants: [],
       uses: [],
+      requires: [],
       create() {
         runs += 1;
         return { kind: "agent", agents: [] };

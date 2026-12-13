@@ -205,6 +205,12 @@ function completeHookContributions(
 /** Unit type; it fixes the profile category and the contribution shape. */
 export type UnitKind = "agent" | "skill" | "hook" | "tool" | "command";
 
+/** Cross-unit reference; kind disambiguates units that share a name. */
+export interface UnitRef {
+  readonly kind: UnitKind;
+  readonly name: string;
+}
+
 /** Name of one host capability a unit may require or accept. */
 export type CapabilityKey = keyof Capabilities;
 
@@ -215,6 +221,7 @@ export interface AgentUnitDescriptor {
   needs: readonly CapabilityKey[];
   wants: readonly CapabilityKey[];
   uses: readonly SelectionFactKey[];
+  readonly requires: readonly UnitRef[];
   create(
     caps: Partial<Capabilities>,
     facts: SelectionFacts,
@@ -228,6 +235,7 @@ export interface SkillUnitDescriptor {
   needs: readonly CapabilityKey[];
   wants: readonly CapabilityKey[];
   uses: readonly SelectionFactKey[];
+  readonly requires: readonly UnitRef[];
   create(
     caps: Partial<Capabilities>,
     facts: SelectionFacts,
@@ -241,6 +249,7 @@ export interface HookUnitDescriptor {
   needs: readonly CapabilityKey[];
   wants: readonly CapabilityKey[];
   uses: readonly SelectionFactKey[];
+  readonly requires: readonly UnitRef[];
   create(
     caps: Partial<Capabilities>,
     facts: SelectionFacts,
@@ -254,6 +263,7 @@ export interface ToolUnitDescriptor {
   needs: readonly CapabilityKey[];
   wants: readonly CapabilityKey[];
   uses: readonly SelectionFactKey[];
+  readonly requires: readonly UnitRef[];
   create(
     caps: Partial<Capabilities>,
     facts: SelectionFacts,
@@ -267,6 +277,7 @@ export interface CommandUnitDescriptor {
   needs: readonly CapabilityKey[];
   wants: readonly CapabilityKey[];
   uses: readonly SelectionFactKey[];
+  readonly requires: readonly UnitRef[];
   create(
     caps: Partial<Capabilities>,
     facts: SelectionFacts,
@@ -301,6 +312,7 @@ function defineUnit<
     needs: N;
     wants?: W;
     uses?: U;
+    requires?: readonly UnitRef[];
     create(caps: UnitCaps<N, W>, uses: UnitUses<U>): R;
   },
 ): {
@@ -309,6 +321,7 @@ function defineUnit<
   needs: readonly CapabilityKey[];
   wants: readonly CapabilityKey[];
   uses: readonly SelectionFactKey[];
+  readonly requires: readonly UnitRef[];
   create(caps: Partial<Capabilities>, facts: SelectionFacts): R;
 } {
   const uses: readonly SelectionFactKey[] = d.uses ?? [];
@@ -318,6 +331,7 @@ function defineUnit<
     needs: d.needs,
     wants: d.wants ?? [],
     uses,
+    requires: d.requires ?? [],
     create(caps, facts) {
       return d.create(
         caps as UnitCaps<N, W>,
@@ -354,6 +368,7 @@ export function defineAgent<
   needs: N;
   wants?: W;
   uses?: U;
+  requires?: readonly UnitRef[];
   create(caps: UnitCaps<N, W>, uses: UnitUses<U>): AgentDefinition;
 }): AgentUnitDescriptor {
   return defineUnit("agent", {
@@ -361,6 +376,7 @@ export function defineAgent<
     needs: d.needs,
     wants: d.wants,
     uses: d.uses,
+    requires: d.requires,
     create(caps, uses) {
       const { description, prompt } = d.create(caps, uses);
       return {
@@ -405,6 +421,7 @@ export function defineSkill<
   needs: N;
   wants?: W;
   uses?: U;
+  requires?: readonly UnitRef[];
   create(caps: UnitCaps<N, W>, uses: UnitUses<U>): SkillUnitContributions;
 }): SkillUnitDescriptor {
   return defineUnit("skill", d);
@@ -420,6 +437,7 @@ export function defineHook<
   needs: N;
   wants?: W;
   uses?: U;
+  requires?: readonly UnitRef[];
   create(
     caps: UnitCaps<N, W>,
     uses: UnitUses<U>,
@@ -430,6 +448,7 @@ export function defineHook<
     needs: d.needs,
     wants: d.wants,
     uses: d.uses,
+    requires: d.requires,
     create(caps, uses) {
       return completeHookContributions(d.create(caps, uses));
     },
@@ -446,6 +465,7 @@ export function defineTool<
   needs: N;
   wants?: W;
   uses?: U;
+  requires?: readonly UnitRef[];
   create(caps: UnitCaps<N, W>, uses: UnitUses<U>): ToolDefinition;
 }): ToolUnitDescriptor {
   return defineUnit("tool", {
@@ -453,6 +473,7 @@ export function defineTool<
     needs: d.needs,
     wants: d.wants,
     uses: d.uses,
+    requires: d.requires,
     create(caps, uses) {
       return {
         kind: "tool" as const,
@@ -472,6 +493,7 @@ export function defineCommand<
   needs: N;
   wants?: W;
   uses?: U;
+  requires?: readonly UnitRef[];
   create(caps: UnitCaps<N, W>, uses: UnitUses<U>): CommandUnitContributions;
 }): CommandUnitDescriptor {
   return defineUnit("command", d);

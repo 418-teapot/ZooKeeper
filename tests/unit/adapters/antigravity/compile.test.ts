@@ -272,6 +272,31 @@ describe("compileAntigravityBundle", () => {
     assert.ok(kiwiMd.includes("skills:\n  - ../agent-skills/kiwi-distill"));
   });
 
+  it("skips compress-usage and auto-debug skills when companion units or capabilities are absent", async () => {
+    const base = polyInput();
+    const out = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin"],
+          skills: ["auto-debug", "compress-usage", "git-commit"],
+          tools: ["compress", "decompress"],
+        },
+      },
+    });
+    assert.deepEqual(out.warnings, []);
+    assert.deepEqual(out.notices, ["Antigravity 插件: 1 agent, 1 skill"]);
+    assert.deepEqual(out.copies, {
+      "agent-skills/git-commit": resolve(REPO_ROOT, "skills", "git-commit"),
+    });
+    const dolphinMd = out.writes["agents/dolphin.md"];
+    assert.ok(dolphinMd.includes("skills:\n  - ../agent-skills/git-commit"));
+    assert.ok(!dolphinMd.includes("auto-debug"));
+    assert.ok(!dolphinMd.includes("compress-usage"));
+  });
+
   it("compiles mono profile without subagents, agents list, or invoke_subagent", async () => {
     const base = polyInput();
     const out = await compileAntigravityBundle({

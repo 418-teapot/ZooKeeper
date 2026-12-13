@@ -6,7 +6,14 @@ import { fileURLToPath } from "node:url";
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../src");
 
-const HOST_AGNOSTIC_DIRS = ["core", "tools", "hooks", "commands", "agents"];
+const HOST_AGNOSTIC_DIRS = [
+  "core",
+  "tools",
+  "hooks",
+  "commands",
+  "agents",
+  "skills",
+];
 
 const HOST_PACKAGE_PREFIXES = [
   "@earendil-works/",

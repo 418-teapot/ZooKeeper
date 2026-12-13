@@ -6,12 +6,14 @@ import type {
   CapabilityKey,
   UnitDescriptor,
   UnitKind,
+  UnitRef,
 } from "../../../src/core/unit.js";
 
 function mockUnit(
   name: string,
   kind: UnitKind,
   needs: readonly CapabilityKey[] = [],
+  requires: readonly UnitRef[] = [],
 ): UnitDescriptor {
   return {
     name,
@@ -19,6 +21,7 @@ function mockUnit(
     needs,
     wants: [],
     uses: [],
+    requires,
     create() {
       throw new Error("the planner must never instantiate a unit");
     },
@@ -200,6 +203,7 @@ describe("planSelection — needs", () => {
         needs: [],
         wants: ["toolHost", "contextConfig"],
         uses: [],
+        requires: [],
         create: () => {
           throw new Error("never called");
         },
@@ -801,6 +805,202 @@ describe("planSelection — immutability", () => {
       (selection.agents as string[]).push("late");
     });
     assert.deepEqual(selection.agents, ["mola", "dolphin"]);
+  });
+});
+
+describe("planSelection — requires", () => {
+  it("skips a unit when a required unit is not enabled in the profile", () => {
+    const units = [
+      mockUnit("compress", "tool"),
+      mockUnit(
+        "compress-usage",
+        "skill",
+        [],
+        [{ kind: "tool", name: "compress" }],
+      ),
+    ];
+    const profile: ModeProfile = {
+      name: "p",
+      agents: [],
+      skills: ["compress-usage"],
+      hooks: [],
+      tools: [],
+      commands: [],
+    };
+
+    const selection = planSelection({
+      profile,
+      units,
+      available: new Set<CapabilityKey>(),
+      agentModes: {},
+    });
+
+    assert.deepEqual(selection.chosen, []);
+    assert.deepEqual(selection.report.selected, []);
+    assert.deepEqual(selection.report.skipped, [
+      { name: "compress-usage", missing: ["tool:compress"] },
+    ]);
+    assert.deepEqual(selection.report.unknown, []);
+  });
+
+  it("skips a unit when a required unit was skipped for missing needs and drops it from facts", () => {
+    const units = [
+      mockUnit("helper", "tool", ["toolHost"]),
+      mockUnit("worker", "agent", [], [{ kind: "tool", name: "helper" }]),
+      mockUnit("companion", "tool", [], [{ kind: "agent", name: "worker" }]),
+    ];
+    const profile: ModeProfile = {
+      name: "p",
+      agents: ["worker"],
+      skills: [],
+      hooks: [],
+      tools: ["helper", "companion"],
+      commands: [],
+    };
+
+    const selection = planSelection({
+      profile,
+      units,
+      available: new Set<CapabilityKey>(),
+      agentModes: { worker: "primary" },
+    });
+
+    assert.deepEqual(selection.chosen, []);
+    assert.deepEqual(selection.agents, []);
+    assert.deepEqual(selection.primaries, []);
+    assert.deepEqual(selection.tools, []);
+    assert.deepEqual(selection.report.selected, []);
+    assert.deepEqual(selection.report.skipped, [
+      { name: "helper", missing: ["toolHost"] },
+      { name: "worker", missing: ["tool:helper"] },
+      { name: "companion", missing: ["agent:worker"] },
+    ]);
+  });
+
+  it("prunes transitive dependency chains regardless of registry order", () => {
+    const units = [
+      mockUnit("unit-a", "skill", [], [{ kind: "skill", name: "unit-b" }]),
+      mockUnit("unit-b", "skill", [], [{ kind: "tool", name: "unit-c" }]),
+      mockUnit("unit-c", "tool", ["toolHost"]),
+    ];
+    const profile: ModeProfile = {
+      name: "p",
+      agents: [],
+      skills: ["unit-a", "unit-b"],
+      hooks: [],
+      tools: ["unit-c"],
+      commands: [],
+    };
+
+    const selection = planSelection({
+      profile,
+      units,
+      available: new Set<CapabilityKey>(),
+      agentModes: {},
+    });
+
+    assert.deepEqual(selection.chosen, []);
+    assert.deepEqual(selection.report.selected, []);
+    assert.deepEqual(selection.report.skipped, [
+      { name: "unit-c", missing: ["toolHost"] },
+      { name: "unit-b", missing: ["tool:unit-c"] },
+      { name: "unit-a", missing: ["skill:unit-b"] },
+    ]);
+    assert.deepEqual(selection.report.unknown, []);
+  });
+
+  it("disambiguates unit kind when hook and skill share the same name", () => {
+    const units = [
+      mockUnit("auto-debug", "hook"),
+      mockUnit(
+        "auto-debug",
+        "skill",
+        [],
+        [{ kind: "hook", name: "auto-debug" }],
+      ),
+    ];
+
+    const withoutHook = planSelection({
+      profile: {
+        name: "p",
+        agents: [],
+        skills: ["auto-debug"],
+        hooks: [],
+        tools: [],
+        commands: [],
+      },
+      units,
+      available: new Set<CapabilityKey>(),
+      agentModes: {},
+    });
+
+    assert.deepEqual(withoutHook.chosen, []);
+    assert.deepEqual(withoutHook.report.selected, []);
+    assert.deepEqual(withoutHook.report.skipped, [
+      { name: "auto-debug", missing: ["hook:auto-debug"] },
+    ]);
+    assert.deepEqual(withoutHook.report.unknown, []);
+
+    const withHook = planSelection({
+      profile: {
+        name: "p",
+        agents: [],
+        skills: ["auto-debug"],
+        hooks: ["auto-debug"],
+        tools: [],
+        commands: [],
+      },
+      units,
+      available: new Set<CapabilityKey>(),
+      agentModes: {},
+    });
+
+    assert.deepEqual(
+      withHook.chosen.map((u) => `${u.kind}:${u.name}`),
+      ["hook:auto-debug", "skill:auto-debug"],
+    );
+    assert.deepEqual(withHook.report.selected, ["auto-debug", "auto-debug"]);
+    assert.deepEqual(withHook.report.skipped, []);
+    assert.deepEqual(withHook.report.unknown, []);
+  });
+
+  it("selects a unit when all required units are enabled and present", () => {
+    const units = [
+      mockUnit("compress", "tool"),
+      mockUnit("decompress", "tool"),
+      mockUnit(
+        "compress-usage",
+        "skill",
+        [],
+        [
+          { kind: "tool", name: "compress" },
+          { kind: "tool", name: "decompress" },
+        ],
+      ),
+    ];
+    const profile: ModeProfile = {
+      name: "p",
+      agents: [],
+      skills: ["compress-usage"],
+      hooks: [],
+      tools: ["compress", "decompress"],
+      commands: [],
+    };
+
+    const selection = planSelection({
+      profile,
+      units,
+      available: new Set<CapabilityKey>(),
+      agentModes: {},
+    });
+
+    assert.deepEqual(selection.report.selected, [
+      "compress",
+      "decompress",
+      "compress-usage",
+    ]);
+    assert.deepEqual(selection.report.skipped, []);
+    assert.deepEqual(selection.report.unknown, []);
   });
 });
 

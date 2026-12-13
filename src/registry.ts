@@ -22,6 +22,7 @@ import { unit as replyStripUnit } from "./hooks/reply-strip/index.js";
 import { unit as subagentDelegationUnit } from "./hooks/subagent-delegation/index.js";
 import { unit as subagentPromptUnit } from "./hooks/subagent-prompt/index.js";
 import { unit as todoContinuationUnit } from "./hooks/todo-continuation/index.js";
+import { DECLARED_SKILL_UNITS } from "./skills/index.js";
 import { unit as askToolUnit } from "./tools/ask.js";
 import { unit as compressToolUnit } from "./tools/compress.js";
 import { unit as decompressToolUnit } from "./tools/decompress.js";
@@ -39,7 +40,11 @@ function sourceDir(): string {
 }
 
 /** Skill units from the skill dir; an unreadable dir yields an empty list. */
-export function discoverSkillUnits(skillsDir: string): SkillUnitDescriptor[] {
+export function discoverSkillUnits(
+  skillsDir: string,
+  declared: readonly SkillUnitDescriptor[] = [],
+): SkillUnitDescriptor[] {
+  const declaredByName = new Map(declared.map((unit) => [unit.name, unit]));
   try {
     return readdirSync(skillsDir, { withFileTypes: true })
       .filter((entry) => {
@@ -53,7 +58,7 @@ export function discoverSkillUnits(skillsDir: string): SkillUnitDescriptor[] {
       })
       .map((entry) => entry.name)
       .sort()
-      .map((name) => makeSkillUnit(name));
+      .map((name) => declaredByName.get(name) ?? makeSkillUnit(name));
   } catch {
     return [];
   }
@@ -71,6 +76,7 @@ function makeSkillUnit(name: string): SkillUnitDescriptor {
 
 const skillUnits: SkillUnitDescriptor[] = discoverSkillUnits(
   resolve(sourceDir(), "../skills"),
+  DECLARED_SKILL_UNITS,
 );
 
 /** All units the runtime can select: agents, skills, hooks, tools, commands. */

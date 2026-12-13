@@ -6,6 +6,7 @@ import { isRecord } from "../../core/records.js";
 import { planSelection, type SelectionCategory } from "../../core/selection.js";
 import type { UnitDescriptor } from "../../core/unit.js";
 import { discoverSkillUnits, REGISTRY } from "../../registry.js";
+import { DECLARED_SKILL_UNITS } from "../../skills/index.js";
 import { agentsComponent } from "./agents.js";
 import { hooksComponent } from "./hooks.js";
 import { renderPluginManifest } from "./manifest.js";
@@ -112,7 +113,10 @@ export async function compileAntigravityBundle(
 ): Promise<BundlePlan> {
   const units = options.units ?? [
     ...NON_SKILL_UNITS,
-    ...discoverSkillUnits(resolve(input.projectDir, "skills")),
+    ...discoverSkillUnits(
+      resolve(input.projectDir, "skills"),
+      DECLARED_SKILL_UNITS,
+    ),
   ];
   const components = options.components ?? ANTIGRAVITY_COMPONENTS;
 
