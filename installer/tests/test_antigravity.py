@@ -1,4 +1,4 @@
-"""Tests for installer.hosts.antigravity: component-blind TS bridge."""
+"""Tests for installer.hosts.antigravity: TS bridge and MCP export."""
 
 from __future__ import annotations
 
@@ -22,37 +22,40 @@ from installer.hosts.antigravity import (
     resolve_plugin_version,
     validate_plugin_dir,
 )
-from installer.plan import InstallPlan, Skip
+from installer.plan import CleanRule, InstallPlan, Skip
 from installer.runtime_state import build_runtime_state
 from installer.spec import build_spec, load_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_spec(tmp_path: Path):
-    spec, _warnings, err = build_spec(
-        {
-            "hosts": {"antigravity": {"tier_map": {"whale": "pro"}}},
-            "profiles": {
-                "poly": {
-                    "agents": ["dolphin"],
-                    "hooks": ["subagent-prompt"],
-                }
-            },
-            "runtime": {
-                "validation": {
-                    "context_word_limit": 200,
-                    "prompt_word_limit": 500,
-                },
-            },
-            "agents": {
-                "dolphin": {
-                    "mode": "primary",
-                    "tier": "whale",
-                    "permissions": {"deny": ["websearch"]},
-                }
+def _make_spec(tmp_path: Path, *, mcp: dict | None = None):
+    raw: dict = {
+        "hosts": {"antigravity": {"tier_map": {"whale": "pro"}}},
+        "profiles": {
+            "poly": {
+                "agents": ["dolphin"],
+                "hooks": ["subagent-prompt"],
+            }
+        },
+        "runtime": {
+            "validation": {
+                "context_word_limit": 200,
+                "prompt_word_limit": 500,
             },
         },
+        "agents": {
+            "dolphin": {
+                "mode": "primary",
+                "tier": "whale",
+                "permissions": {"deny": ["websearch"]},
+            }
+        },
+    }
+    if mcp is not None:
+        raw["mcp"] = mcp
+    spec, _warnings, err = build_spec(
+        raw,
         {},
         project_dir=str(tmp_path / "repo"),
         home_dir=str(tmp_path / "home"),
@@ -118,13 +121,277 @@ def test_antigravity_target_maps_bundle_into_install_plan(tmp_path) -> None:
     }
     assert plan.notices == ("Antigravity 插件: 1 agent",)
     assert plan.warnings == ("compiler note",)
-    assert len(plan.clean_rules) == 4
+    assert len(plan.clean_rules) == 5
     assert plan.clean_rules[2].directory == str(plugin_dir)
     assert plan.clean_rules[2].suffix == "hooks.json"
     assert plan.clean_rules[3].directory == str(plugin_dir / "hooks")
     assert plan.clean_rules[3].suffix is None
+    assert plan.clean_rules[4] == CleanRule(
+        directory=str(plugin_dir),
+        suffix="mcp_config.json",
+        backup=True,
+    )
     assert not hasattr(plan, "backup_dirs")
     assert plan.checks[0].run() is None
+
+
+def test_antigravity_target_exports_remote_mcp_and_omits_empty_headers(
+    tmp_path,
+) -> None:
+    spec = _make_spec(
+        tmp_path,
+        mcp={
+            "gitlab": {
+                "transport": "remote",
+                "url": "https://gitlab.example.com/mcp",
+                "headers": {"Private-Token": "secret-tok"},
+                "extra_key": "ignored",
+            },
+            "public": {
+                "url": "https://public.example.com/mcp",
+                "headers": {},
+            },
+        },
+    )
+    captured_payload: dict = {}
+
+    def _fake_compiler(_project_dir: str, payload: dict):
+        captured_payload.update(payload)
+        return (
+            CompiledBundle(
+                writes={"plugin.json": '{"name":"zookeeper"}\n'},
+                copies={},
+                cleans=(),
+                warnings=(),
+                notices=("Antigravity 插件: 1 agent",),
+            ),
+            None,
+        )
+
+    target = AntigravityTarget(
+        compiler=_fake_compiler,
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    plan = target.plan(spec)
+    assert isinstance(plan, InstallPlan)
+    assert "mcp" not in captured_payload
+    assert "mcp" not in captured_payload["runtimeState"]
+
+    plugin_dir = (
+        tmp_path / "home" / ".gemini" / "config" / "plugins" / "zookeeper"
+    )
+    mcp_path = str(plugin_dir / "mcp_config.json")
+    assert mcp_path in plan.writes
+    assert json.loads(plan.writes[mcp_path]) == {
+        "mcpServers": {
+            "gitlab": {
+                "serverUrl": "https://gitlab.example.com/mcp",
+                "headers": {"Private-Token": "secret-tok"},
+            },
+            "public": {
+                "serverUrl": "https://public.example.com/mcp",
+            },
+        }
+    }
+    assert plan.notices == (
+        "Antigravity 插件: 1 agent",
+        "Antigravity MCP: 2 servers",
+    )
+    assert (
+        CleanRule(
+            directory=str(plugin_dir),
+            suffix="mcp_config.json",
+            backup=True,
+        )
+        in plan.clean_rules
+    )
+
+
+def test_antigravity_target_exports_stdio_local_mcp_and_common_fields(
+    tmp_path,
+) -> None:
+    spec = _make_spec(
+        tmp_path,
+        mcp={
+            "fs": {
+                "transport": "stdio",
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-filesystem"],
+                "env": {"NODE_ENV": "production"},
+                "cwd": "/tmp",
+                "disabled": False,
+                "disabledTools": ["delete_file"],
+                "timeout": 30,
+            },
+            "local_inferred": {
+                "command": "python3",
+                "args": [],
+                "env": {},
+                "disabled": True,
+                "disabledTools": [],
+            },
+            "local_explicit": {
+                "transport": "local",
+                "command": "uvx",
+                "args": ["mcp-server-git"],
+            },
+        },
+    )
+    target = AntigravityTarget(
+        compiler=lambda _d, _p: (
+            CompiledBundle(
+                writes={"plugin.json": '{"name":"zookeeper"}\n'},
+                copies={},
+                cleans=(),
+                warnings=(),
+                notices=(),
+            ),
+            None,
+        ),
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    plan = target.plan(spec)
+    assert isinstance(plan, InstallPlan)
+    assert plan.warnings == ()
+
+    plugin_dir = (
+        tmp_path / "home" / ".gemini" / "config" / "plugins" / "zookeeper"
+    )
+    mcp_path = str(plugin_dir / "mcp_config.json")
+    assert json.loads(plan.writes[mcp_path]) == {
+        "mcpServers": {
+            "fs": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-filesystem"],
+                "env": {"NODE_ENV": "production"},
+                "cwd": "/tmp",
+                "disabled": False,
+                "disabledTools": ["delete_file"],
+            },
+            "local_inferred": {
+                "command": "python3",
+                "disabled": True,
+            },
+            "local_explicit": {
+                "command": "uvx",
+                "args": ["mcp-server-git"],
+            },
+        }
+    }
+    assert plan.notices == ("Antigravity MCP: 3 servers",)
+
+
+def test_antigravity_target_warns_and_skips_invalid_mcp_entries(
+    tmp_path,
+) -> None:
+    spec = _make_spec(
+        tmp_path,
+        mcp={
+            "bad_remote": {"transport": "remote", "url": "   "},
+            "bad_stdio": {"transport": "stdio", "command": ""},
+            "bad_transport": {"transport": "sse", "url": "https://x.test"},
+            "bad_transport_type": {"transport": 123, "url": "https://x.test"},
+            "empty_entry": {},
+            "partial_stdio": {
+                "transport": "stdio",
+                "command": "node",
+                "args": ["ok", 1],
+                "env": {"GOOD": "1", "BAD": 2},
+                "cwd": "  ",
+                "disabled": "yes",
+                "disabledTools": "toolA",
+            },
+            "bad_env_table": {
+                "transport": "stdio",
+                "command": "python3",
+                "env": "not-a-dict",
+            },
+        },
+    )
+    target = AntigravityTarget(
+        compiler=lambda _d, _p: (
+            CompiledBundle(
+                writes={"plugin.json": '{"name":"zookeeper"}\n'},
+                copies={},
+                cleans=(),
+                warnings=(),
+                notices=(),
+            ),
+            None,
+        ),
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    plan = target.plan(spec)
+    assert isinstance(plan, InstallPlan)
+
+    plugin_dir = (
+        tmp_path / "home" / ".gemini" / "config" / "plugins" / "zookeeper"
+    )
+    mcp_path = str(plugin_dir / "mcp_config.json")
+    assert json.loads(plan.writes[mcp_path]) == {
+        "mcpServers": {
+            "partial_stdio": {
+                "command": "node",
+                "env": {"GOOD": "1"},
+            },
+            "bad_env_table": {
+                "command": "python3",
+            },
+        }
+    }
+    assert plan.notices == ("Antigravity MCP: 2 servers",)
+    joined_warnings = "\n".join(plan.warnings)
+    assert "mcp.bad_remote" in joined_warnings
+    assert "mcp.bad_stdio" in joined_warnings
+    assert "mcp.bad_transport" in joined_warnings
+    assert "mcp.bad_transport_type" in joined_warnings
+    assert "mcp.empty_entry" in joined_warnings
+    assert "mcp.partial_stdio.args" in joined_warnings
+    assert "mcp.partial_stdio.env.BAD" in joined_warnings
+    assert "mcp.partial_stdio.cwd" in joined_warnings
+    assert "mcp.partial_stdio.disabled " in joined_warnings
+    assert "mcp.partial_stdio.disabledTools" in joined_warnings
+    assert "mcp.bad_env_table.env" in joined_warnings
+
+
+def test_antigravity_target_omits_mcp_config_when_all_mcp_invalid(
+    tmp_path,
+) -> None:
+    spec = _make_spec(tmp_path, mcp={"broken": {"transport": "remote"}})
+    target = AntigravityTarget(
+        compiler=lambda _d, _p: (
+            CompiledBundle(
+                writes={"plugin.json": '{"name":"zookeeper"}\n'},
+                copies={},
+                cleans=(),
+                warnings=(),
+                notices=("Antigravity 插件: 1 agent",),
+            ),
+            None,
+        ),
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    plan = target.plan(spec)
+    assert isinstance(plan, InstallPlan)
+    plugin_dir = (
+        tmp_path / "home" / ".gemini" / "config" / "plugins" / "zookeeper"
+    )
+    assert str(plugin_dir / "mcp_config.json") not in plan.writes
+    assert plan.notices == ("Antigravity 插件: 1 agent",)
+    assert len(plan.warnings) == 1
+    assert "mcp.broken" in plan.warnings[0]
+    assert (
+        CleanRule(
+            directory=str(plugin_dir),
+            suffix="mcp_config.json",
+            backup=True,
+        )
+        in plan.clean_rules
+    )
 
 
 def test_antigravity_target_skips_on_compile_failure_or_empty_bundle(
@@ -157,6 +424,16 @@ def test_antigravity_target_skips_on_compile_failure_or_empty_bundle(
     outcome2 = empty.plan(spec)
     assert isinstance(outcome2, Skip)
     assert outcome2.warnings == ("skipped",)
+
+    spec_with_mcp = _make_spec(
+        tmp_path,
+        mcp={"gitlab": {"transport": "remote", "url": "https://x.test"}},
+    )
+    outcome3 = empty.plan(spec_with_mcp)
+    assert isinstance(outcome3, Skip)
+    assert outcome3.warnings[0] == "skipped"
+    assert len(outcome3.warnings) == 2
+    assert "MCP" in outcome3.warnings[1]
 
 
 def test_compile_bundle_via_bun_and_version_error_paths(
@@ -560,3 +837,186 @@ def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
         assert f"{prefix}/agents/dolphin.md" in names
         assert f"{prefix}/subagents/beaver.md" in names
         assert f"{prefix}/agent-skills/beaver-tdd/SKILL.md" in names
+
+
+def test_antigravity_run_install_backs_up_and_cleans_stale_mcp_config(
+    tmp_path, monkeypatch
+) -> None:
+    """Reinstalling without MCP backs up and removes old mcp_config.json."""
+    home = tmp_path / "home"
+    plugin_dir = home / ".gemini" / "config" / "plugins" / "zookeeper"
+    backup_root = home / ".zoo" / "backups" / "antigravity"
+
+    env_with_mcp = tmp_path / "with_mcp.env"
+    env_with_mcp.write_text(
+        "\n".join(
+            [
+                "GITLAB_MCP_URL=https://gitlab.example.test/mcp",
+                "GITLAB_ACCESS_TOKEN=glpat-test-secret",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    empty_env = tmp_path / "empty.env"
+    empty_env.write_text("", encoding="utf-8")
+
+    target = AntigravityTarget(
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    monkeypatch.setattr(target, "detect", lambda: True)
+
+    stamps = iter(["20261213010101", "20261213010102"])
+
+    class _FakeDatetime:
+        @staticmethod
+        def now() -> datetime:
+            return datetime.strptime(next(stamps), "%Y%m%d%H%M%S")
+
+    monkeypatch.setattr(backup_mod, "datetime", _FakeDatetime)
+
+    assert (
+        run_install(
+            toml_path=str(REPO_ROOT / "config.toml"),
+            env_path=str(env_with_mcp),
+            project_dir=str(REPO_ROOT),
+            home_dir=str(home),
+            selected_mode="poly",
+            targets=[target],
+        )
+        is True
+    )
+    mcp_file = plugin_dir / "mcp_config.json"
+    assert mcp_file.is_file()
+    written_mcp = mcp_file.read_text(encoding="utf-8")
+    assert "glpat-test-secret" in written_mcp
+
+    assert (
+        run_install(
+            toml_path=str(REPO_ROOT / "config.toml"),
+            env_path=str(empty_env),
+            project_dir=str(REPO_ROOT),
+            home_dir=str(home),
+            selected_mode="poly",
+            targets=[target],
+        )
+        is True
+    )
+    assert not mcp_file.exists()
+
+    snap = backup_root / "20261213010101.tar.gz"
+    assert snap.is_file()
+    mcp_member = ".gemini/config/plugins/zookeeper/mcp_config.json"
+    with tarfile.open(snap, "r:gz") as tar:
+        assert mcp_member in tar.getnames()
+        archived = tar.extractfile(mcp_member).read().decode("utf-8")
+        assert archived == written_mcp
+
+
+def test_real_config_mcp_integration_isolates_secrets_and_validates_agy(
+    tmp_path,
+) -> None:
+    """Real config.toml + .env exports mcp_config.json without leaking to TS."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "GITLAB_MCP_URL=https://gitlab.example.test/mcp",
+                "GITLAB_ACCESS_TOKEN=secret-gitlab-tok",
+                "JIRA_MCP_URL=https://jira.example.test/mcp",
+                "JIRA_ACCESS_TOKEN=secret-jira-tok",
+                "WIKI_MCP_URL=https://wiki.example.test/mcp",
+                "WIKI_BASIC_AUTH=secret-wiki-auth",
+                "JSD_MCP_URL=https://jsd.example.test/mcp",
+                "JSD_BASIC_AUTH=secret-jsd-auth",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    loaded = load_spec(
+        str(REPO_ROOT / "config.toml"),
+        str(env_file),
+        project_dir=str(REPO_ROOT),
+        home_dir=str(tmp_path / "home"),
+        selected_mode="poly",
+    )
+    assert loaded.spec is not None
+
+    captured_payloads: list[dict] = []
+
+    def _spy_compiler(project_dir: str, payload: dict):
+        captured_payloads.append(payload)
+        return compile_bundle_via_bun(project_dir, payload)
+
+    target = AntigravityTarget(
+        compiler=_spy_compiler,
+        version_resolver=lambda _dir: ("0.2.21", None),
+        plugin_validator=lambda _dir: None,
+    )
+    plan = target.plan(loaded.spec)
+    assert isinstance(plan, InstallPlan)
+    assert len(captured_payloads) == 1
+    payload_text = json.dumps(captured_payloads[0], ensure_ascii=False)
+    for secret in (
+        "secret-gitlab-tok",
+        "secret-jira-tok",
+        "secret-wiki-auth",
+        "secret-jsd-auth",
+        "gitlab.example.test",
+    ):
+        assert secret not in payload_text
+    assert "mcp" not in captured_payloads[0]
+    assert "mcp" not in captured_payloads[0]["runtimeState"]
+
+    assert apply_plan(plan) is None
+    plugin_dir = (
+        tmp_path / "home" / ".gemini" / "config" / "plugins" / "zookeeper"
+    )
+    mcp_data = json.loads(
+        (plugin_dir / "mcp_config.json").read_text(encoding="utf-8")
+    )
+    assert mcp_data == {
+        "mcpServers": {
+            "gitlab": {
+                "serverUrl": "https://gitlab.example.test/mcp",
+                "headers": {"Private-Token": "secret-gitlab-tok"},
+            },
+            "jira": {
+                "serverUrl": "https://jira.example.test/mcp",
+                "headers": {"Authorization": "Token secret-jira-tok"},
+            },
+            "wiki": {
+                "serverUrl": "https://wiki.example.test/mcp",
+                "headers": {"Authorization": "Basic secret-wiki-auth"},
+            },
+            "jsd": {
+                "serverUrl": "https://jsd.example.test/mcp",
+                "headers": {"Authorization": "Basic secret-jsd-auth"},
+            },
+        }
+    }
+    assert "Antigravity MCP: 4 servers" in plan.notices
+
+    if shutil.which("agy") is not None:
+        res = subprocess.run(
+            [
+                "agy",
+                "plugin",
+                "validate",
+                "--strict",
+                "--json",
+                str(plugin_dir),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stderr or res.stdout
+        report = json.loads(res.stdout)
+        assert report["components"]["mcpServers"] == 4
+        findings = report.get("findings", [])
+        for finding in findings:
+            assert finding["severity"] == "note"
+            assert "no logo" in finding["message"]

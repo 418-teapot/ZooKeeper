@@ -1,7 +1,8 @@
-"""Component-blind Antigravity host target bridging InstallSpec to TS."""
+"""Antigravity host target bridging TS plugin compilation and MCP config."""
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -16,9 +17,10 @@ from installer.plan import (
     InstallPlan,
     PlanOutcome,
     Skip,
+    format_json,
 )
 from installer.runtime_state import build_runtime_state
-from installer.spec import InstallSpec
+from installer.spec import InstallSpec, McpSpec
 
 PLUGIN_NAME = "zookeeper"
 _COMPILER_ENTRY_REL = os.path.join("src", "antigravity.ts")
@@ -250,8 +252,137 @@ def _build_compile_payload(
     }
 
 
+def _apply_common_mcp_fields(
+    mcp: McpSpec,
+    entry: dict[str, Any],
+    warnings: list[str],
+) -> None:
+    if "disabled" in mcp.raw:
+        disabled = mcp.raw["disabled"]
+        if isinstance(disabled, bool):
+            entry["disabled"] = disabled
+        else:
+            warnings.append(f"mcp.{mcp.name}.disabled 需为布尔值，已忽略")
+
+    if "disabledTools" in mcp.raw:
+        disabled_tools = mcp.raw["disabledTools"]
+        if isinstance(disabled_tools, list) and all(
+            isinstance(item, str) for item in disabled_tools
+        ):
+            if disabled_tools:
+                entry["disabledTools"] = list(disabled_tools)
+        else:
+            warnings.append(
+                f"mcp.{mcp.name}.disabledTools 需为字符串数组，已忽略"
+            )
+
+
+def _emit_stdio_mcp(
+    mcp: McpSpec,
+    warnings: list[str],
+) -> dict[str, Any] | None:
+    command = mcp.raw.get("command")
+    if not isinstance(command, str) or not command.strip():
+        warnings.append(
+            f"mcp.{mcp.name} 缺少有效的 command，跳过该 MCP 服务器"
+        )
+        return None
+    entry: dict[str, Any] = {"command": command}
+
+    if "args" in mcp.raw:
+        raw_args = mcp.raw["args"]
+        if isinstance(raw_args, list) and all(
+            isinstance(item, str) for item in raw_args
+        ):
+            if raw_args:
+                entry["args"] = list(raw_args)
+        else:
+            warnings.append(f"mcp.{mcp.name}.args 需为字符串数组，已忽略")
+
+    if "env" in mcp.raw:
+        raw_env = mcp.raw["env"]
+        if not isinstance(raw_env, dict):
+            warnings.append(f"mcp.{mcp.name}.env 需为表，已忽略")
+        else:
+            env_out: dict[str, str] = {}
+            for key, val in raw_env.items():
+                if isinstance(key, str) and isinstance(val, str):
+                    env_out[key] = val
+                else:
+                    warnings.append(
+                        f"mcp.{mcp.name}.env.{key} 的值需为字符串，已忽略"
+                    )
+            if env_out:
+                entry["env"] = env_out
+
+    if "cwd" in mcp.raw:
+        raw_cwd = mcp.raw["cwd"]
+        if isinstance(raw_cwd, str) and raw_cwd.strip():
+            entry["cwd"] = raw_cwd
+        else:
+            warnings.append(f"mcp.{mcp.name}.cwd 需为非空字符串，已忽略")
+
+    return entry
+
+
+def _emit_mcp_server(
+    mcp: McpSpec,
+    warnings: list[str],
+) -> dict[str, Any] | None:
+    if "transport" in mcp.raw and not isinstance(mcp.raw["transport"], str):
+        warnings.append(f"mcp.{mcp.name}.transport 无效，跳过该 MCP 服务器")
+        return None
+
+    is_remote = mcp.transport == "remote" or (
+        mcp.transport is None and mcp.url is not None
+    )
+    is_stdio = mcp.transport in ("stdio", "local") or (
+        mcp.transport is None and mcp.url is None and "command" in mcp.raw
+    )
+
+    if is_remote:
+        if not mcp.url or not mcp.url.strip():
+            warnings.append(
+                f"mcp.{mcp.name} 缺少有效的 url，跳过该 MCP 服务器"
+            )
+            return None
+        entry: dict[str, Any] | None = {"serverUrl": mcp.url}
+        if mcp.headers:
+            entry["headers"] = copy.deepcopy(mcp.headers)
+    elif is_stdio:
+        entry = _emit_stdio_mcp(mcp, warnings)
+    else:
+        if mcp.transport is not None:
+            warnings.append(
+                f"mcp.{mcp.name}.transport '{mcp.transport}' 不受支持，"
+                "跳过该 MCP 服务器"
+            )
+        else:
+            warnings.append(
+                f"mcp.{mcp.name} 缺少 url 或 command，跳过该 MCP 服务器"
+            )
+        return None
+
+    if entry is None:
+        return None
+    _apply_common_mcp_fields(mcp, entry, warnings)
+    return entry
+
+
+def _build_mcp_servers(
+    mcps: dict[str, McpSpec],
+    warnings: list[str],
+) -> dict[str, dict[str, Any]]:
+    servers: dict[str, dict[str, Any]] = {}
+    for name, mcp in mcps.items():
+        emitted = _emit_mcp_server(mcp, warnings)
+        if emitted is not None:
+            servers[name] = emitted
+    return servers
+
+
 class AntigravityTarget:
-    """Component-blind HostTarget delegating plugin compilation to TS."""
+    """HostTarget compiling plugin assets via TS and MCP config in Python."""
 
     name = "antigravity"
     binary = "agy"
@@ -272,7 +403,7 @@ class AntigravityTarget:
         return shutil.which(self.binary) is not None
 
     def plan(self, spec: InstallSpec) -> PlanOutcome:
-        """Compile the Antigravity bundle via TS and wrap into InstallPlan."""
+        """Compile the Antigravity bundle and project MCP config into a plan."""
         warnings: list[str] = []
         version, ver_warning = self._version_resolver(spec.project_dir)
         if ver_warning is not None:
@@ -289,6 +420,10 @@ class AntigravityTarget:
 
         warnings.extend(bundle.warnings)
         if not bundle.writes and not bundle.copies:
+            if spec.mcps:
+                warnings.append(
+                    "未导出 Antigravity 插件主体，跳过 MCP 配置导出"
+                )
             return Skip(
                 host=self.name,
                 reason="没有可导出的 Antigravity 插件内容",
@@ -306,7 +441,7 @@ class AntigravityTarget:
             os.path.join(plugin_dir, rel_path): source
             for rel_path, source in bundle.copies.items()
         }
-        clean_rules = tuple(
+        clean_rules = [
             CleanRule(
                 directory=os.path.normpath(
                     os.path.join(plugin_dir, clean.dir)
@@ -315,21 +450,37 @@ class AntigravityTarget:
                 backup=clean.backup,
             )
             for clean in bundle.cleans
+        ]
+        clean_rules.append(
+            CleanRule(
+                directory=plugin_dir,
+                suffix="mcp_config.json",
+                backup=True,
+            )
         )
+
+        notices = list(bundle.notices)
+        mcp_servers = _build_mcp_servers(spec.mcps, warnings)
+        if mcp_servers:
+            writes[os.path.join(plugin_dir, "mcp_config.json")] = format_json(
+                {"mcpServers": mcp_servers}
+            )
+            unit = "server" if len(mcp_servers) == 1 else "servers"
+            notices.append(f"Antigravity MCP: {len(mcp_servers)} {unit}")
 
         validator = self._plugin_validator
         return InstallPlan(
             host=self.name,
             writes=writes,
             copies=copies,
-            clean_rules=clean_rules,
+            clean_rules=tuple(clean_rules),
             checks=(
                 Check(
                     label="Antigravity 插件校验",
                     run=lambda: validator(plugin_dir),
                 ),
             ),
-            notices=bundle.notices,
+            notices=tuple(notices),
             warnings=tuple(warnings),
             tips=(
                 f"{bold('验证:')}  agy agents",
