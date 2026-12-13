@@ -1,4 +1,8 @@
 import type { ComposedResult } from "../../core/compose.js";
+import type {
+  EditRule,
+  ShellRule,
+} from "../../core/permissions/permission-rules.js";
 import type { Selection, SelectionCategory } from "../../core/selection.js";
 import type { ValidationLimits } from "../../core/validate.js";
 
@@ -70,6 +74,18 @@ export interface CompileContext {
   readonly selection: Selection;
   readonly composed: ComposedResult;
   readonly limits: ValidationLimits;
+  readonly hooksEnabled?: boolean;
+}
+
+export interface AntigravityAgentHookConfig {
+  readonly subagentPrompt?: boolean;
+  readonly shellRules?: readonly ShellRule[];
+  readonly editRules?: readonly EditRule[];
+}
+
+export interface AntigravityHookConfig {
+  readonly limits: ValidationLimits;
+  readonly agents: Readonly<Record<string, AntigravityAgentHookConfig>>;
 }
 
 export interface PluginComponent {

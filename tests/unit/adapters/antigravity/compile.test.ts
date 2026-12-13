@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  agentsComponent,
   renderAgentMarkdown,
   resolveAntigravityTools,
 } from "../../../../src/adapters/antigravity/agents.js";
@@ -170,7 +171,7 @@ describe("resolveAntigravityTools", () => {
 });
 
 describe("renderAgentMarkdown", () => {
-  it("serializes frontmatter fields, agents, skills, and prompt body", () => {
+  it("serializes frontmatter fields, agents, skills, hooks, and prompt body", () => {
     const md = renderAgentMarkdown({
       name: "beaver",
       description: "代码实现",
@@ -181,24 +182,30 @@ describe("renderAgentMarkdown", () => {
       tools: ["read_file", "invoke_subagent"],
       agents: ["./lynx.md", "./spider.md"],
       skills: ["../agent-skills/beaver-tdd"],
+      hooks: ["../agent-hooks/beaver.json"],
     });
     assert.ok(md.includes('description: "代码实现"'));
     assert.ok(md.includes("mainAgent: false\nsubagent: true\nmodel: flash"));
     assert.ok(md.includes("tools:\n  - read_file\n  - invoke_subagent"));
     assert.ok(md.includes("agents:\n  - ./lynx.md\n  - ./spider.md"));
     assert.ok(md.includes("skills:\n  - ../agent-skills/beaver-tdd"));
+    assert.ok(md.includes("hooks:\n  - ../agent-hooks/beaver.json"));
     assert.ok(md.endsWith("Body text\n"));
   });
 });
 
 describe("compileAntigravityBundle", () => {
-  it("splits primary agents and subagents with isolated delegation and skills", async () => {
+  it("splits primary agents and subagents with isolated delegation, skills, and per-agent edit hooks", async () => {
     const out = await compileAntigravityBundle(polyInput());
     assert.deepEqual(out.warnings, []);
-    assert.deepEqual(out.notices, ["Antigravity 插件: 7 agents, 5 skills"]);
+    assert.deepEqual(out.notices, [
+      "Antigravity 插件: 7 agents, 5 skills, 1 hook",
+    ]);
     assert.deepEqual(Object.keys(out.writes).sort(), [
+      "agent-hooks/mola.json",
       "agents/dolphin.md",
       "agents/mola.md",
+      "hooks/zoo-hook.js",
       "plugin.json",
       "subagents/beaver.md",
       "subagents/eagle.md",
@@ -218,6 +225,7 @@ describe("compileAntigravityBundle", () => {
       { dir: "subagents", suffix: ".md", backup: true },
       { dir: "agent-skills", suffix: null, backup: true },
       { dir: ".", suffix: "hooks.json", backup: true },
+      { dir: "agent-hooks", suffix: null, backup: true },
       { dir: "hooks", suffix: null, backup: true },
     ]);
 
@@ -313,8 +321,10 @@ describe("compileAntigravityBundle", () => {
       version: null,
     });
     assert.deepEqual(Object.keys(out.writes).sort(), [
+      "agent-hooks/mola.json",
       "agents/dolphin.md",
       "agents/mola.md",
+      "hooks/zoo-hook.js",
       "plugin.json",
     ]);
     assert.deepEqual(out.copies, {});
@@ -323,17 +333,24 @@ describe("compileAntigravityBundle", () => {
       { dir: "subagents", suffix: ".md", backup: true },
       { dir: "agent-skills", suffix: null, backup: true },
       { dir: ".", suffix: "hooks.json", backup: true },
+      { dir: "agent-hooks", suffix: null, backup: true },
       { dir: "hooks", suffix: null, backup: true },
     ]);
-    assert.deepEqual(out.notices, ["Antigravity 插件: 2 agents"]);
+    assert.deepEqual(out.notices, ["Antigravity 插件: 2 agents, 1 hook"]);
     assert.ok(!out.writes["agents/dolphin.md"].includes("<Agents>"));
     assert.ok(out.writes["agents/dolphin.md"].includes("独立交付代理"));
     assert.ok(!out.writes["agents/dolphin.md"].includes("invoke_subagent"));
     assert.ok(!out.writes["agents/dolphin.md"].includes("agents:"));
     assert.ok(!out.writes["agents/dolphin.md"].includes("skills:"));
+    assert.ok(!out.writes["agents/dolphin.md"].includes("hooks:"));
     assert.ok(!out.writes["agents/mola.md"].includes("<Agents>"));
     assert.ok(!out.writes["agents/mola.md"].includes("invoke_subagent"));
     assert.ok(out.writes["agents/mola.md"].includes("write_file"));
+    assert.ok(
+      out.writes["agents/mola.md"].includes(
+        "hooks:\n  - ../agent-hooks/mola.json",
+      ),
+    );
 
     const manifest = JSON.parse(out.writes["plugin.json"]) as Record<
       string,
@@ -488,7 +505,7 @@ describe("compileAntigravityBundle", () => {
     assert.ok(out.warnings.some((w) => w.includes("nonexistent-skill")));
   });
 
-  it("exports hooks.json and self-contained hooks/zoo-hook.js when subagent-prompt is enabled", async () => {
+  it("exports per-agent agent-hooks/*.json and hooks/zoo-hook.js without root hooks.json", async () => {
     const base = polyInput();
     const out = await compileAntigravityBundle({
       ...base,
@@ -515,18 +532,21 @@ describe("compileAntigravityBundle", () => {
     });
     assert.deepEqual(out.warnings, []);
     assert.deepEqual(out.notices, [
-      "Antigravity 插件: 7 agents, 5 skills, 1 hook",
+      "Antigravity 插件: 7 agents, 5 skills, 3 hooks",
     ]);
-    assert.ok(Object.hasOwn(out.writes, "hooks.json"));
+    assert.ok(!Object.hasOwn(out.writes, "hooks.json"));
+    assert.ok(Object.hasOwn(out.writes, "agent-hooks/dolphin.json"));
+    assert.ok(Object.hasOwn(out.writes, "agent-hooks/mola.json"));
+    assert.ok(Object.hasOwn(out.writes, "agent-hooks/beaver.json"));
+    assert.ok(!Object.hasOwn(out.writes, "agent-hooks/spider.json"));
     assert.ok(Object.hasOwn(out.writes, "hooks/zoo-hook.js"));
     assert.ok(!Object.hasOwn(out.writes, "hooks/config.json"));
 
-    const hooksConfig = JSON.parse(out.writes["hooks.json"]) as Record<
-      string,
-      unknown
-    >;
-    assert.deepEqual(hooksConfig, {
-      zookeeper: {
+    const dolphinHook = JSON.parse(
+      out.writes["agent-hooks/dolphin.json"],
+    ) as Record<string, unknown>;
+    assert.deepEqual(dolphinHook, {
+      "zookeeper-dolphin": {
         enabled: true,
         PreToolUse: [
           {
@@ -534,7 +554,7 @@ describe("compileAntigravityBundle", () => {
             hooks: [
               {
                 type: "command",
-                command: "bun ./hooks/zoo-hook.js",
+                command: "bun ../hooks/zoo-hook.js --agent dolphin",
                 timeout: 10,
               },
             ],
@@ -543,23 +563,54 @@ describe("compileAntigravityBundle", () => {
       },
     });
 
+    const molaHook = JSON.parse(out.writes["agent-hooks/mola.json"]) as {
+      "zookeeper-mola": { PreToolUse: Array<{ matcher: string }> };
+    };
+    assert.deepEqual(
+      molaHook["zookeeper-mola"].PreToolUse.map((entry) => entry.matcher),
+      ["^invoke_subagent$", "^(write_file|edit_file)$"],
+    );
+
+    assert.ok(
+      out.writes["agents/dolphin.md"].includes(
+        "hooks:\n  - ../agent-hooks/dolphin.json",
+      ),
+    );
+    assert.ok(
+      out.writes["subagents/beaver.md"].includes(
+        "hooks:\n  - ../agent-hooks/beaver.json",
+      ),
+    );
+    assert.ok(!out.writes["subagents/spider.md"].includes("hooks:"));
+
     const scratch = mkdtempSync(join(tmpdir(), "zoo-hook-test-"));
     try {
-      const hookPath = join(scratch, "zoo-hook.js");
-      writeFileSync(hookPath, out.writes["hooks/zoo-hook.js"], "utf-8");
+      const hooksDir = join(scratch, "hooks");
+      const agentHooksDir = join(scratch, "agent-hooks");
+      mkdirSync(hooksDir, { recursive: true });
+      mkdirSync(agentHooksDir, { recursive: true });
+      writeFileSync(
+        join(hooksDir, "zoo-hook.js"),
+        out.writes["hooks/zoo-hook.js"],
+        "utf-8",
+      );
 
-      const denyRes = spawnSync("bun", [hookPath], {
-        cwd: scratch,
-        input: JSON.stringify({
-          hookEventName: "PreToolUse",
-          toolCall: {
-            id: "1",
-            name: "invoke_subagent",
-            args: { Prompt: "**SUMMARY:** Only summary" },
-          },
-        }),
-        encoding: "utf-8",
-      });
+      const denyRes = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "dolphin"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "1",
+              name: "invoke_subagent",
+              args: { Prompt: "**SUMMARY:** Only summary" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
       assert.equal(denyRes.status, 0);
       assert.equal(denyRes.stderr, "");
       const denyJson = JSON.parse(denyRes.stdout) as {
@@ -569,21 +620,25 @@ describe("compileAntigravityBundle", () => {
       assert.equal(denyJson.decision, "deny");
       assert.ok(denyJson.reason?.includes("CONTEXT"));
 
-      const allowRes = spawnSync("bun", [hookPath], {
-        cwd: scratch,
-        input: JSON.stringify({
-          hookEventName: "PreToolUse",
-          toolCall: {
-            id: "2",
-            name: "invoke_subagent",
-            args: {
-              Prompt:
-                "**SUMMARY:** Find file.\n\n**CONTEXT:** Context.\n\n**ACCEPTANCE:** Report path.",
+      const allowRes = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "dolphin"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "2",
+              name: "invoke_subagent",
+              args: {
+                Prompt:
+                  "**SUMMARY:** Find file.\n\n**CONTEXT:** Context.\n\n**ACCEPTANCE:** Report path.",
+              },
             },
-          },
-        }),
-        encoding: "utf-8",
-      });
+          }),
+          encoding: "utf-8",
+        },
+      );
       assert.equal(allowRes.status, 0);
       assert.equal(allowRes.stderr, "");
       assert.deepEqual(JSON.parse(allowRes.stdout), { decision: "allow" });
@@ -604,9 +659,9 @@ describe("compileAntigravityBundle", () => {
         ...base.runtimeState,
         profile: {
           ...base.runtimeState.profile,
-          agents: ["dolphin"],
-          skills: ["git-commit"],
-          hooks: ["subagent-prompt"],
+          agents: ["mola"],
+          skills: ["mola-plan"],
+          hooks: [],
         },
       },
     });
@@ -626,7 +681,8 @@ describe("compileAntigravityBundle", () => {
         },
       },
     });
-    assert.deepEqual(hooksOnly.notices, ["Antigravity 插件: 1 hook"]);
+    assert.deepEqual(hooksOnly.writes, {});
+    assert.deepEqual(hooksOnly.notices, []);
 
     const custom = await compileAntigravityBundle(base, {
       components: [
@@ -673,6 +729,377 @@ describe("compileAntigravityBundle", () => {
     });
     assert.deepEqual(emptyWrites.notices, []);
   });
+
+  it("emits isolated per-agent hooks for subagent-prompt, shell, and edit in poly mode", async () => {
+    const base = polyInput();
+    const askAll = [
+      { action: "shell", resource: "git checkout *", effect: "ask" },
+      { action: "shell", resource: "git clean *", effect: "ask" },
+      { action: "shell", resource: "git commit *", effect: "ask" },
+      { action: "shell", resource: "git reset *", effect: "ask" },
+      { action: "shell", resource: "git restore *", effect: "ask" },
+      { action: "shell", resource: "git stash", effect: "ask" },
+      { action: "shell", resource: "rm *", effect: "ask" },
+    ];
+    const strictMix = [
+      { action: "shell", resource: "git checkout *", effect: "ask" },
+      { action: "shell", resource: "git clean *", effect: "deny" },
+      { action: "shell", resource: "git commit *", effect: "deny" },
+      { action: "shell", resource: "git reset *", effect: "deny" },
+      { action: "shell", resource: "git restore *", effect: "deny" },
+      { action: "shell", resource: "git stash", effect: "ask" },
+      { action: "shell", resource: "rm *", effect: "deny" },
+    ];
+    const denyAll = askAll.map((r) => ({ ...r, effect: "deny" }));
+
+    const out = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        profile: {
+          ...base.runtimeState.profile,
+          hooks: [...base.runtimeState.profile.hooks, "subagent-prompt"],
+        },
+        agents: {
+          ...base.runtimeState.agents,
+          dolphin: {
+            ...base.runtimeState.agents.dolphin,
+            permissions: {
+              ...base.runtimeState.agents.dolphin.permissions,
+              rules: askAll,
+            },
+          },
+          mola: {
+            ...base.runtimeState.agents.mola,
+            permissions: {
+              ...base.runtimeState.agents.mola.permissions,
+              rules: [
+                ...strictMix,
+                { action: "edit", resource: "*", effect: "deny" },
+                { action: "edit", resource: "**/*.md", effect: "allow" },
+              ],
+            },
+          },
+          beaver: {
+            ...base.runtimeState.agents.beaver,
+            permissions: {
+              ...base.runtimeState.agents.beaver.permissions,
+              rules: askAll,
+            },
+          },
+          lynx: {
+            ...base.runtimeState.agents.lynx,
+            permissions: {
+              ...base.runtimeState.agents.lynx.permissions,
+              rules: strictMix,
+            },
+          },
+          kiwi: {
+            ...base.runtimeState.agents.kiwi,
+            permissions: {
+              ...base.runtimeState.agents.kiwi.permissions,
+              rules: denyAll,
+            },
+          },
+        },
+      },
+    });
+
+    assert.deepEqual(out.warnings, []);
+    assert.deepEqual(out.notices, [
+      "Antigravity 插件: 7 agents, 5 skills, 5 hooks",
+    ]);
+    assert.ok(!Object.hasOwn(out.writes, "hooks.json"));
+    assert.ok(!Object.hasOwn(out.writes, "agent-hooks/spider.json"));
+    assert.ok(!Object.hasOwn(out.writes, "agent-hooks/eagle.json"));
+    assert.ok(!out.writes["subagents/spider.md"].includes("hooks:"));
+
+    const readMatchers = (name: string) => {
+      const parsed = JSON.parse(
+        out.writes[`agent-hooks/${name}.json`],
+      ) as Record<
+        string,
+        {
+          PreToolUse: Array<{
+            matcher: string;
+            hooks: Array<{ command: string }>;
+          }>;
+        }
+      >;
+      const group = Object.values(parsed)[0];
+      for (const entry of group.PreToolUse) {
+        assert.equal(
+          entry.hooks[0].command,
+          `bun ../hooks/zoo-hook.js --agent ${name}`,
+        );
+      }
+      return group.PreToolUse.map((entry) => entry.matcher);
+    };
+
+    assert.deepEqual(readMatchers("dolphin"), [
+      "^invoke_subagent$",
+      "^run_command$",
+    ]);
+    assert.deepEqual(readMatchers("mola"), [
+      "^invoke_subagent$",
+      "^run_command$",
+      "^(write_file|edit_file)$",
+    ]);
+    assert.deepEqual(readMatchers("beaver"), [
+      "^invoke_subagent$",
+      "^run_command$",
+    ]);
+    assert.deepEqual(readMatchers("lynx"), ["^run_command$"]);
+    assert.deepEqual(readMatchers("kiwi"), ["^run_command$"]);
+
+    const scratch = mkdtempSync(join(tmpdir(), "zoo-hook-shell-"));
+    try {
+      const hooksDir = join(scratch, "hooks");
+      const agentHooksDir = join(scratch, "agent-hooks");
+      mkdirSync(hooksDir, { recursive: true });
+      mkdirSync(agentHooksDir, { recursive: true });
+      writeFileSync(
+        join(hooksDir, "zoo-hook.js"),
+        out.writes["hooks/zoo-hook.js"],
+        "utf-8",
+      );
+
+      const dolphinAsk = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "dolphin"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "1",
+              name: "run_command",
+              args: { CommandLine: "rm -rf tmp" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(dolphinAsk.status, 0);
+      assert.equal(dolphinAsk.stderr, "");
+      assert.equal(
+        (JSON.parse(dolphinAsk.stdout) as { decision: string }).decision,
+        "ask",
+      );
+
+      const molaDenyTs = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "mola"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            cwd: "/repo",
+            toolCall: {
+              id: "2",
+              name: "edit_file",
+              args: { Path: "/repo/src/app.ts" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(molaDenyTs.status, 0);
+      assert.equal(
+        (JSON.parse(molaDenyTs.stdout) as { decision: string }).decision,
+        "deny",
+      );
+
+      const molaAllowMd = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "mola"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            cwd: "/repo",
+            toolCall: {
+              id: "3",
+              name: "write_file",
+              args: { Path: "/repo/.zoo/plans/spec.md" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(molaAllowMd.status, 0);
+      assert.deepEqual(JSON.parse(molaAllowMd.stdout), { decision: "allow" });
+
+      const kiwiDeny = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "kiwi"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "4",
+              name: "run_command",
+              args: { CommandLine: "echo ok && git checkout main" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(kiwiDeny.status, 0);
+      assert.equal(
+        (JSON.parse(kiwiDeny.stdout) as { decision: string }).decision,
+        "deny",
+      );
+
+      const beaverAsk = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "beaver"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "5",
+              name: "run_command",
+              args: { CommandLine: "rm -rf tmp" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(beaverAsk.status, 0);
+      assert.equal(
+        (JSON.parse(beaverAsk.stdout) as { decision: string }).decision,
+        "ask",
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("emits run_command hook in mono mode without subagent-prompt and skips shell-denied or invalid rules once", async () => {
+    const base = polyInput();
+    const out = await compileAntigravityBundle({
+      ...base,
+      runtimeState: {
+        ...base.runtimeState,
+        mode: "mono",
+        profile: {
+          ...base.runtimeState.profile,
+          agents: ["dolphin", "mola"],
+          skills: [],
+          hooks: ["auto-debug"],
+        },
+        agents: {
+          ...base.runtimeState.agents,
+          dolphin: {
+            ...base.runtimeState.agents.dolphin,
+            permissions: {
+              deny: ["shell"],
+              rules: [{ action: "shell", resource: "ls *", effect: "deny" }],
+            },
+          },
+          mola: {
+            ...base.runtimeState.agents.mola,
+            permissions: {
+              rules: [
+                { action: "shell", resource: "rm *", effect: "deny" },
+                { action: "shell", resource: "", effect: "deny" },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    const ruleWarnings = out.warnings.filter((w) =>
+      w.includes("[agents.mola.permissions.rules][1]"),
+    );
+    assert.equal(ruleWarnings.length, 1);
+    assert.deepEqual(out.notices, ["Antigravity 插件: 2 agents, 1 hook"]);
+    assert.ok(!Object.hasOwn(out.writes, "hooks.json"));
+    assert.ok(!Object.hasOwn(out.writes, "agent-hooks/dolphin.json"));
+    assert.ok(!out.writes["agents/dolphin.md"].includes("hooks:"));
+    assert.ok(
+      out.writes["agents/mola.md"].includes(
+        "hooks:\n  - ../agent-hooks/mola.json",
+      ),
+    );
+    const molaHook = JSON.parse(out.writes["agent-hooks/mola.json"]) as {
+      "zookeeper-mola": { PreToolUse: Array<{ matcher: string }> };
+    };
+    assert.deepEqual(
+      molaHook["zookeeper-mola"].PreToolUse.map((entry) => entry.matcher),
+      ["^run_command$"],
+    );
+
+    const scratch = mkdtempSync(join(tmpdir(), "zoo-hook-mono-"));
+    try {
+      const hooksDir = join(scratch, "hooks");
+      const agentHooksDir = join(scratch, "agent-hooks");
+      mkdirSync(hooksDir, { recursive: true });
+      mkdirSync(agentHooksDir, { recursive: true });
+      writeFileSync(
+        join(hooksDir, "zoo-hook.js"),
+        out.writes["hooks/zoo-hook.js"],
+        "utf-8",
+      );
+
+      const subagentSkipped = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "mola"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "1",
+              name: "invoke_subagent",
+              args: { Prompt: "x" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.deepEqual(JSON.parse(subagentSkipped.stdout), {
+        decision: "allow",
+      });
+
+      const molaDeny = spawnSync(
+        "bun",
+        ["../hooks/zoo-hook.js", "--agent", "mola"],
+        {
+          cwd: agentHooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: {
+              id: "2",
+              name: "run_command",
+              args: { CommandLine: "rm -rf build" },
+            },
+          }),
+          encoding: "utf-8",
+        },
+      );
+      assert.equal(
+        (JSON.parse(molaDeny.stdout) as { decision: string }).decision,
+        "deny",
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("omits hooks frontmatter when agentsComponent is compiled without hooksComponent", async () => {
+    const out = await compileAntigravityBundle(polyInput(), {
+      components: [agentsComponent],
+    });
+    assert.ok(!Object.hasOwn(out.writes, "agent-hooks/mola.json"));
+    assert.ok(!Object.hasOwn(out.writes, "hooks/zoo-hook.js"));
+    assert.ok(!out.writes["agents/mola.md"].includes("hooks:"));
+    assert.ok(!out.writes["agents/dolphin.md"].includes("hooks:"));
+  });
 });
 
 describe("src/antigravity.ts entrypoint", () => {
@@ -697,8 +1124,10 @@ describe("src/antigravity.ts entrypoint", () => {
     };
     const inProc = await runAntigravityCompileJson(JSON.stringify(mono));
     assert.deepEqual(Object.keys(inProc.writes).sort(), [
+      "agent-hooks/mola.json",
       "agents/dolphin.md",
       "agents/mola.md",
+      "hooks/zoo-hook.js",
       "plugin.json",
     ]);
     assert.deepEqual(Object.keys(inProc.copies), ["agent-skills/git-commit"]);
@@ -713,7 +1142,7 @@ describe("src/antigravity.ts entrypoint", () => {
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
     const parsed = JSON.parse(result.stdout) as BundlePlan;
-    assert.equal(Object.keys(parsed.writes).length, 8);
+    assert.equal(Object.keys(parsed.writes).length, 10);
     assert.deepEqual(Object.keys(parsed.copies).sort(), [
       "agent-skills/beaver-tdd",
       "agent-skills/git-commit",
@@ -721,7 +1150,7 @@ describe("src/antigravity.ts entrypoint", () => {
       "agent-skills/mola-plan",
       "agent-skills/wiki-query",
     ]);
-    assert.equal(parsed.cleans.length, 5);
+    assert.equal(parsed.cleans.length, 6);
   });
 
   it("reports validation warnings and emits no stderr noise for invalid validation config", async () => {
@@ -767,7 +1196,7 @@ describe("src/antigravity.ts entrypoint", () => {
       const hookPath = join(scratch, "zoo-hook.js");
       writeFileSync(hookPath, out.writes["hooks/zoo-hook.js"], "utf-8");
       const longContext = Array.from({ length: 250 }, () => "word").join(" ");
-      const allowRes = spawnSync("bun", [hookPath], {
+      const allowRes = spawnSync("bun", [hookPath, "--agent", "dolphin"], {
         cwd: scratch,
         input: JSON.stringify({
           hookEventName: "PreToolUse",
@@ -839,7 +1268,7 @@ describe("src/antigravity.ts entrypoint", () => {
         ...base.runtimeState,
         profile: {
           ...base.runtimeState.profile,
-          agents: ["dolphin"],
+          agents: ["dolphin", "beaver"],
           skills: [],
           hooks: ["subagent-prompt"],
         },

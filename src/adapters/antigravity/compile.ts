@@ -158,7 +158,10 @@ export async function compileAntigravityBundle(
   }
 
   const composed = buildComposition(selection, bindings.bind());
-  const ctx = { input, selection, composed, limits };
+  const hooksEnabled = components.some(
+    (component) => component.name === "hooks",
+  );
+  const ctx = { input, selection, composed, limits, hooksEnabled };
 
   for (const component of components) {
     const delta = await component.compile(ctx);

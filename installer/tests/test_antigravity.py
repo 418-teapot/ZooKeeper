@@ -600,20 +600,44 @@ def _assert_frontmatter_refs_exist(plugin_dir: Path) -> None:
             end = lines.index("---", 1)
             section = None
             for line in lines[1:end]:
-                if line in ("agents:", "skills:"):
+                if line in ("agents:", "skills:", "hooks:"):
                     section = line[:-1]
                 elif section and line.startswith("  - "):
                     ref = line[4:].strip()
                     target = (md_file.parent / ref).resolve()
                     assert target.is_relative_to(plugin_root)
-                    if section == "agents":
-                        assert target.is_file(), f"missing agent ref: {ref}"
+                    if section in ("agents", "hooks"):
+                        assert target.is_file(), (
+                            f"missing {section} ref: {ref}"
+                        )
                     else:
                         assert (target / "SKILL.md").is_file(), (
                             f"missing skill ref: {ref}"
                         )
                 elif not line.startswith("  "):
                     section = None
+
+
+def _assert_agy_strict_valid(plugin_dir: Path) -> None:
+    if shutil.which("agy") is None:
+        return
+    res = subprocess.run(
+        [
+            "agy",
+            "plugin",
+            "validate",
+            "--strict",
+            "--json",
+            str(plugin_dir),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr or res.stdout
+    report = json.loads(res.stdout)
+    for finding in report.get("findings", []):
+        assert finding["severity"] == "note"
+        assert "no logo" in finding["message"]
 
 
 def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
@@ -681,18 +705,36 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     assert os.stat(copied_script).st_mode & 0o111
     _assert_frontmatter_refs_exist(plugin_dir)
 
-    assert (plugin_dir / "hooks.json").is_file()
+    assert not (plugin_dir / "hooks.json").exists()
     assert (plugin_dir / "hooks" / "zoo-hook.js").is_file()
-    hooks_cfg = json.loads(
-        (plugin_dir / "hooks.json").read_text(encoding="utf-8")
+    agent_hooks_dir = plugin_dir / "agent-hooks"
+    assert sorted(p.name for p in agent_hooks_dir.iterdir()) == [
+        "beaver.json",
+        "dolphin.json",
+        "eagle.json",
+        "kiwi.json",
+        "lynx.json",
+        "mola.json",
+    ]
+    assert "hooks:" not in (plugin_dir / "subagents" / "spider.md").read_text(
+        encoding="utf-8"
     )
-    assert hooks_cfg["zookeeper"]["enabled"] is True
-    assert hooks_cfg["zookeeper"]["PreToolUse"][0]["matcher"] == (
-        "^invoke_subagent$"
-    )
+
+    def _matchers(name: str) -> list[str]:
+        cfg = json.loads((agent_hooks_dir / f"{name}.json").read_text("utf-8"))
+        return [e["matcher"] for e in cfg[f"zookeeper-{name}"]["PreToolUse"]]
+
+    assert _matchers("dolphin") == ["^invoke_subagent$", "^run_command$"]
+    assert _matchers("mola") == [
+        "^invoke_subagent$",
+        "^run_command$",
+        "^(write_file|edit_file)$",
+    ]
+    assert _matchers("lynx") == ["^run_command$"]
+
     hook_cmd_res = subprocess.run(
-        ["bun", "./hooks/zoo-hook.js"],
-        cwd=str(plugin_dir),
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
         input=json.dumps(
             {
                 "hookEventName": "PreToolUse",
@@ -709,6 +751,66 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     assert hook_cmd_res.returncode == 0
     assert json.loads(hook_cmd_res.stdout)["decision"] == "deny"
 
+    dolphin_shell_res = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "dolphin"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PreToolUse",
+                "toolCall": {
+                    "id": "2",
+                    "name": "run_command",
+                    "args": {"CommandLine": "rm -rf /tmp/x"},
+                },
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert dolphin_shell_res.returncode == 0
+    assert json.loads(dolphin_shell_res.stdout)["decision"] == "ask"
+
+    mola_edit_deny = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "mola"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PreToolUse",
+                "cwd": "/repo",
+                "toolCall": {
+                    "id": "3",
+                    "name": "write_file",
+                    "args": {"Path": "/repo/src/app.ts"},
+                },
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert mola_edit_deny.returncode == 0
+    assert json.loads(mola_edit_deny.stdout)["decision"] == "deny"
+
+    mola_edit_allow = subprocess.run(
+        ["bun", "../hooks/zoo-hook.js", "--agent", "mola"],
+        cwd=str(agent_hooks_dir),
+        input=json.dumps(
+            {
+                "hookEventName": "PreToolUse",
+                "cwd": "/repo",
+                "toolCall": {
+                    "id": "4",
+                    "name": "edit_file",
+                    "args": {"Path": "/repo/.zoo/plans/spec.md"},
+                },
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert mola_edit_allow.returncode == 0
+    assert json.loads(mola_edit_allow.stdout)["decision"] == "allow"
+    _assert_agy_strict_valid(plugin_dir)
+
     loaded_mono = load_spec(
         str(REPO_ROOT / "config.toml"),
         str(tmp_path / "empty.env"),
@@ -722,7 +824,14 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     assert apply_plan(mono_plan) is None
     assert (plugin_dir / "plugin.json").is_file()
     assert not (plugin_dir / "hooks.json").exists()
-    assert not (plugin_dir / "hooks").exists()
+    assert (plugin_dir / "hooks" / "zoo-hook.js").is_file()
+    assert sorted(p.name for p in agent_hooks_dir.iterdir()) == [
+        "dolphin.json",
+        "mola.json",
+    ]
+    assert _matchers("dolphin") == ["^run_command$"]
+    assert _matchers("mola") == ["^run_command$", "^(write_file|edit_file)$"]
+    _assert_agy_strict_valid(plugin_dir)
     assert sorted(p.name for p in (plugin_dir / "agents").iterdir()) == [
         "dolphin.md",
         "mola.md",
@@ -741,12 +850,13 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
 def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    """Antigravity install archives full tree, rotates, and backs up poly->mono."""
+    """Antigravity install cleans legacy hooks.json and rotates poly->mono."""
     home = tmp_path / "home"
     plugin_dir = home / ".gemini" / "config" / "plugins" / "zookeeper"
     for rel, body in {
         "plugin.json": '{"name":"zookeeper","version":"0.1.0"}\n',
         "hooks.json": '{"zookeeper":{"enabled":true}}\n',
+        "agent-hooks/old.json": '{"zookeeper-old":{"enabled":true}}\n',
         "agents/old-agent.md": "old-agent",
         "subagents/old-sub.md": "old-sub",
         "hooks/old-hook.js": "console.log('old');\n",
@@ -787,6 +897,8 @@ def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
         targets=[target],
     )
     assert ok is True
+    assert not (plugin_dir / "hooks.json").exists()
+    assert not (plugin_dir / "agent-hooks" / "old.json").exists()
 
     out = capsys.readouterr().out
     assert "✓ 已备份 antigravity → " in out
@@ -805,6 +917,7 @@ def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
         assert len(names) == len(set(names))
         assert f"{prefix}/plugin.json" in names
         assert f"{prefix}/hooks.json" in names
+        assert f"{prefix}/agent-hooks/old.json" in names
         assert f"{prefix}/agents/old-agent.md" in names
         assert f"{prefix}/subagents/old-sub.md" in names
         assert f"{prefix}/hooks/old-hook.js" in names
@@ -824,7 +937,11 @@ def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
     )
     assert ok_mono is True
     assert not (plugin_dir / "hooks.json").exists()
-    assert not (plugin_dir / "hooks").exists()
+    assert (plugin_dir / "hooks" / "zoo-hook.js").is_file()
+    assert sorted(p.name for p in (plugin_dir / "agent-hooks").iterdir()) == [
+        "dolphin.json",
+        "mola.json",
+    ]
 
     mono_snap = backup_root / "20261209010102.tar.gz"
     assert mono_snap.is_file()
@@ -832,7 +949,9 @@ def test_antigravity_run_install_creates_tar_snapshot_and_poly_to_mono(
         names = tar.getnames()
         assert len(names) == len(set(names))
         assert f"{prefix}/plugin.json" in names
-        assert f"{prefix}/hooks.json" in names
+        assert f"{prefix}/hooks.json" not in names
+        assert f"{prefix}/agent-hooks/beaver.json" in names
+        assert f"{prefix}/agent-hooks/dolphin.json" in names
         assert f"{prefix}/hooks/zoo-hook.js" in names
         assert f"{prefix}/agents/dolphin.md" in names
         assert f"{prefix}/subagents/beaver.md" in names

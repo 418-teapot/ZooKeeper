@@ -1,6 +1,11 @@
 import { resolve } from "node:path";
 import { isDelegationAllowed } from "../../core/delegation.js";
 import {
+  type EditRule,
+  parseAgentPermissionRules,
+  type ShellRule,
+} from "../../core/permissions/permission-rules.js";
+import {
   filterAllowedSkills,
   parseAgentSkillRules,
 } from "../../core/permissions/skill-permissions.js";
@@ -17,6 +22,7 @@ import type {
 const AGENTS_DIR = "agents";
 const SUBAGENTS_DIR = "subagents";
 const AGENT_SKILLS_DIR = "agent-skills";
+const AGENT_HOOKS_DIR = "agent-hooks";
 
 export const VALID_MODEL_TIERS: ReadonlySet<string> = new Set([
   "inherit",
@@ -58,7 +64,9 @@ function resolveModelTier(
   return tier;
 }
 
-function getDeniedVerbs(permissions: AntigravityAgentPermissions): Set<string> {
+export function getDeniedVerbs(
+  permissions: AntigravityAgentPermissions,
+): Set<string> {
   if (!Array.isArray(permissions.deny)) return new Set();
   return new Set(
     permissions.deny.filter((item): item is string => typeof item === "string"),
@@ -99,6 +107,7 @@ export function renderAgentMarkdown(params: {
   readonly tools: readonly string[];
   readonly agents?: readonly string[];
   readonly skills?: readonly string[];
+  readonly hooks?: readonly string[];
 }): string {
   const lines = [
     "---",
@@ -128,11 +137,17 @@ export function renderAgentMarkdown(params: {
       lines.push(`  - ${skillPath}`);
     }
   }
+  if (params.hooks && params.hooks.length > 0) {
+    lines.push("hooks:");
+    for (const hookPath of params.hooks) {
+      lines.push(`  - ${hookPath}`);
+    }
+  }
   lines.push("---");
   return `${lines.join("\n")}\n\n${params.prompt.replace(/\n+$/, "")}\n`;
 }
 
-interface ExportableAgent {
+export interface ExportableAgent {
   readonly name: string;
   readonly mode: "primary" | "subagent";
   readonly description: string;
@@ -140,15 +155,114 @@ interface ExportableAgent {
   readonly cfg: AntigravityAgentConfig;
 }
 
+/** Collects exported agents from selection and runtimeState config. */
+export function resolveExportableAgents(
+  ctx: CompileContext,
+  warnings?: string[],
+): ExportableAgent[] {
+  const agentConfigs = isRecord(ctx.input.runtimeState.agents)
+    ? ctx.input.runtimeState.agents
+    : {};
+  const byName = new Map(
+    ctx.composed.agents.map((agent) => [agent.name, agent]),
+  );
+  const exportable: ExportableAgent[] = [];
+
+  for (const name of ctx.selection.agents) {
+    const contribution = byName.get(name);
+    if (contribution === undefined) continue;
+
+    const rawCfg = Object.hasOwn(agentConfigs, name)
+      ? agentConfigs[name]
+      : undefined;
+    if (!isRecord(rawCfg)) {
+      warnings?.push(`config.toml 缺少 [agents.${name}] 配置，跳过导出`);
+      continue;
+    }
+    const cfg = rawCfg as unknown as AntigravityAgentConfig;
+
+    if (cfg.mode !== "primary" && cfg.mode !== "subagent") {
+      warnings?.push(
+        `agents.${name} 的 mode 缺失或无效（${JSON.stringify(cfg.mode)}），跳过导出`,
+      );
+      continue;
+    }
+
+    const description = contribution.description?.trim() ?? "";
+    if (description.length === 0) {
+      warnings?.push(`agents.${name} 缺少 description 声明，跳过导出`);
+      continue;
+    }
+
+    exportable.push({
+      name,
+      mode: cfg.mode,
+      description,
+      prompt: contribution.prompt,
+      cfg: {
+        mode: cfg.mode,
+        tier: typeof cfg.tier === "string" ? cfg.tier : null,
+        permissions: isRecord(cfg.permissions)
+          ? (cfg.permissions as AntigravityAgentPermissions)
+          : {},
+      },
+    });
+  }
+
+  return exportable;
+}
+
+export interface AgentHookSpec {
+  readonly subagentPrompt: boolean;
+  readonly shellRules: readonly ShellRule[];
+  readonly editRules: readonly EditRule[];
+}
+
+/** Resolves which exported subagents an agent may delegate to. */
+export function resolveDelegatedSubagents(
+  agent: ExportableAgent,
+  exportedSubagents: readonly string[],
+): string[] {
+  const denied = getDeniedVerbs(agent.cfg.permissions);
+  if (denied.has("subagent")) return [];
+  return exportedSubagents.filter(
+    (target) =>
+      target !== agent.name && isDelegationAllowed(agent.name, target).allowed,
+  );
+}
+
+/** Derives per-agent hook gates, or `null` when no hook is needed. */
+export function resolveAgentHookSpec(
+  agent: ExportableAgent,
+  subagentPromptSelected: boolean,
+  hasDelegated: boolean,
+  onInvalidRule?: (index: number, item: unknown) => void,
+): AgentHookSpec | null {
+  const denied = getDeniedVerbs(agent.cfg.permissions);
+  const subagentPrompt =
+    subagentPromptSelected && !denied.has("subagent") && hasDelegated;
+
+  const allowShell = !denied.has("shell");
+  const allowEdit = !denied.has("edit");
+  const parsed =
+    allowShell || allowEdit
+      ? parseAgentPermissionRules(agent.cfg.permissions.rules, onInvalidRule)
+      : { shell: [], edit: [] };
+  const shellRules = allowShell ? parsed.shell : [];
+  const editRules = allowEdit ? parsed.edit : [];
+
+  if (!subagentPrompt && shellRules.length === 0 && editRules.length === 0) {
+    return null;
+  }
+  return { subagentPrompt, shellRules, editRules };
+}
+
 export const agentsComponent: PluginComponent = {
   name: "agents",
   categories: ["agents", "skills"],
   compile(ctx: CompileContext): BundleDelta {
     const warnings: string[] = [];
-    const { runtimeState, tierMap } = ctx.input;
-    const agentConfigs = isRecord(runtimeState.agents)
-      ? runtimeState.agents
-      : {};
+    const { tierMap } = ctx.input;
     const validTiers = isRecord(tierMap) ? tierMap : null;
     if (validTiers === null && ctx.selection.agents.length > 0) {
       warnings.push(
@@ -156,51 +270,7 @@ export const agentsComponent: PluginComponent = {
       );
     }
 
-    const byName = new Map(
-      ctx.composed.agents.map((agent) => [agent.name, agent]),
-    );
-    const exportable: ExportableAgent[] = [];
-
-    for (const name of ctx.selection.agents) {
-      const contribution = byName.get(name);
-      if (contribution === undefined) continue;
-
-      const rawCfg = Object.hasOwn(agentConfigs, name)
-        ? agentConfigs[name]
-        : undefined;
-      if (!isRecord(rawCfg)) {
-        warnings.push(`config.toml 缺少 [agents.${name}] 配置，跳过导出`);
-        continue;
-      }
-      const cfg = rawCfg as unknown as AntigravityAgentConfig;
-
-      if (cfg.mode !== "primary" && cfg.mode !== "subagent") {
-        warnings.push(
-          `agents.${name} 的 mode 缺失或无效（${JSON.stringify(cfg.mode)}），跳过导出`,
-        );
-        continue;
-      }
-
-      const description = contribution.description?.trim() ?? "";
-      if (description.length === 0) {
-        warnings.push(`agents.${name} 缺少 description 声明，跳过导出`);
-        continue;
-      }
-
-      exportable.push({
-        name,
-        mode: cfg.mode,
-        description,
-        prompt: contribution.prompt,
-        cfg: {
-          mode: cfg.mode,
-          tier: typeof cfg.tier === "string" ? cfg.tier : null,
-          permissions: isRecord(cfg.permissions)
-            ? (cfg.permissions as AntigravityAgentPermissions)
-            : {},
-        },
-      });
-    }
+    const exportable = resolveExportableAgents(ctx, warnings);
 
     const cleans = [
       { dir: AGENTS_DIR, suffix: ".md", backup: true },
@@ -215,19 +285,16 @@ export const agentsComponent: PluginComponent = {
     const exportedSubagents = exportable
       .filter((entry) => entry.mode === "subagent")
       .map((entry) => entry.name);
+    const subagentPromptSelected =
+      ctx.selection.report.selected.includes("subagent-prompt");
+    const hooksEnabled = ctx.hooksEnabled === true;
     const selectedSkills = ctx.composed.skills.map((skill) => skill.name);
     const referencedSkills = new Set<string>();
     const writes: Record<string, string> = {};
 
     for (const entry of exportable) {
       const { name, mode, description, prompt, cfg } = entry;
-      const denied = getDeniedVerbs(cfg.permissions);
-      const delegated = denied.has("subagent")
-        ? []
-        : exportedSubagents.filter(
-            (target) =>
-              target !== name && isDelegationAllowed(name, target).allowed,
-          );
+      const delegated = resolveDelegatedSubagents(entry, exportedSubagents);
       const agentPaths = delegated.map((target) =>
         mode === "primary"
           ? `../${SUBAGENTS_DIR}/${target}.md`
@@ -246,6 +313,15 @@ export const agentsComponent: PluginComponent = {
       const skillPaths = allowedSkills.map(
         (skill) => `../${AGENT_SKILLS_DIR}/${skill}`,
       );
+      const hookPaths =
+        hooksEnabled &&
+        resolveAgentHookSpec(
+          entry,
+          subagentPromptSelected,
+          delegated.length > 0,
+        ) !== null
+          ? [`../${AGENT_HOOKS_DIR}/${name}.json`]
+          : undefined;
 
       const model = resolveModelTier(name, cfg, validTiers, warnings);
       const tools = resolveAntigravityTools(
@@ -264,6 +340,7 @@ export const agentsComponent: PluginComponent = {
         tools,
         agents: agentPaths,
         skills: skillPaths,
+        hooks: hookPaths,
       });
     }
 
