@@ -56,7 +56,7 @@ describe("buildDolphinPrompt", () => {
     assert.ok(poly.includes("路由判断针对完整的交付单元"));
     assert.ok(poly.includes("工具调用不是交付结果"));
     assert.ok(poly.includes("模型记忆、未经核验的 URL"));
-    assert.ok(poly.includes("当前上下文、工作区或可追溯的委派结果"));
+    assert.ok(poly.includes("当前上下文或可追溯的委派结果"));
     assert.ok(poly.includes("获取新证据"));
     assert.ok(poly.includes("路由记录：交付单元"));
     assert.ok(poly.includes("没有职责匹配的 agent"));
@@ -197,7 +197,7 @@ describe("buildDolphinPrompt", () => {
 describe("dolphin base wording", () => {
   const BASE_WORKFLOW = "- 获取新证据：委派给职责匹配的可用 agent；";
   const BASE_CONTRACT =
-    "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
+    "- 超出直接处理或局部小改动边界、且有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
   const GPT_WORKFLOW =
     "- 获取新证据：先用低成本方式确认材料的规模、范围和筛选难度；";
   const GPT_CONTRACT = "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；";

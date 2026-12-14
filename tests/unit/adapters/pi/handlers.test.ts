@@ -601,7 +601,8 @@ describe("startPi — identity-dispatch prompt injection", () => {
   });
 
   it("keeps the base dolphin prompt regardless of the context model", async () => {
-    const BASE = "- 有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
+    const BASE =
+      "- 超出直接处理或局部小改动边界、且有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
     const GPT =
       "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
 
