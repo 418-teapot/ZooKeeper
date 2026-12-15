@@ -2,7 +2,7 @@
 #
 # Builds on Debian 10 (glibc 2.28) to guarantee forward compatibility
 # with Ubuntu 20.04 / 22.04 / 24.04.
-# Uses rustup for the Rust toolchain. Source is mounted at runtime,
+# Uses rustup for the Rust toolchain. Source is streamed at runtime,
 # not COPYed — rebuild only when build deps change.
 
 FROM debian:10
