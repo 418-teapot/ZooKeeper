@@ -20,3 +20,9 @@ declare module "bun:test" {
   export function afterAll(fn: () => void | Promise<void>): void;
   export function expect(actual: unknown, message?: string): TestExpectation;
 }
+
+declare const Bun: {
+  readonly TOML: {
+    parse(input: string): Record<string, unknown>;
+  };
+};

@@ -9,7 +9,7 @@ format: py-format ts-format rust-format
 check: py-check ts-check rust-check
 build: rust
 test: py-test rust-test ts-test host-test
-clean: rust-clean release-clean
+clean:
 	rm -rf build
 release: release-package
 

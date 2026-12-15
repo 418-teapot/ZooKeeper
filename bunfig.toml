@@ -1,5 +1,4 @@
 # Bun test configuration.
-# Coverage excludes vendored upstream code (vendor/smol-toml/) and test
-# files/fixtures (tests/) — they must never be counted against our thresholds.
+# Coverage excludes test files and fixtures (tests/) from thresholds.
 [test]
-coveragePathIgnorePatterns = ["vendor/**", "tests/**"]
+coveragePathIgnorePatterns = ["tests/**"]

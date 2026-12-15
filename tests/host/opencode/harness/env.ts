@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parse } from "../../../../vendor/smol-toml/index.js";
 
 export interface IsolatedPaths {
   baseDir: string;
@@ -74,7 +73,7 @@ export function writeRuntimeConfig(
   repoRoot: string,
   runtimeOverrides?: Record<string, unknown>,
 ): void {
-  const parsed = parse(
+  const parsed = Bun.TOML.parse(
     readFileSync(join(repoRoot, "config.toml"), "utf8"),
   ) as Record<string, unknown>;
   const profiles = isRecord(parsed.profiles) ? parsed.profiles : {};
@@ -144,7 +143,7 @@ export function writeOpenCodeConfig(
   repoRoot: string,
   mockBaseUrl: string,
 ): string {
-  const parsed = parse(
+  const parsed = Bun.TOML.parse(
     readFileSync(join(repoRoot, "config.toml"), "utf8"),
   ) as Record<string, unknown>;
   const profiles = isRecord(parsed.profiles) ? parsed.profiles : {};

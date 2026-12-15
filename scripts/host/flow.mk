@@ -1,6 +1,6 @@
 .PHONY: host-test
 
-host-test: $(TS_STAMP)
+host-test: ts-deps
 	bun tests/host/pi/run.ts
 	bun tests/host/opencode/run.ts
 	bun tests/host/antigravity/run.ts

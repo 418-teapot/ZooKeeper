@@ -31,7 +31,6 @@ tar -C "$STAGING/zookeeper/build" -xf "$STAGING/build.tar"
 cp install.py config.toml .env.example package.json README.md \
   "$STAGING/zookeeper/"
 cp -r installer src skills wiki "$STAGING/zookeeper/"
-rm -rf "$STAGING/zookeeper/installer/tests"
 find "$STAGING/zookeeper/installer" -type d -name __pycache__ \
   -prune -exec rm -rf {} +
 printf '%s\n' "${VERSION#v}" > "$STAGING/zookeeper/VERSION"

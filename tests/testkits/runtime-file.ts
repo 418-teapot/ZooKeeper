@@ -2,7 +2,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse } from "../../vendor/smol-toml/index.js";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -65,7 +64,7 @@ export function buildRuntimeStateFromToml(
   } = {},
 ): Record<string, unknown> {
   const root = options.repoRoot ?? REPO_ROOT;
-  const parsed = parse(
+  const parsed = Bun.TOML.parse(
     readFileSync(join(root, "config.toml"), "utf-8"),
   ) as Record<string, any>;
   const profile = parsed.profiles?.[mode] ?? {};

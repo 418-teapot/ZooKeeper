@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { parse } from "../../../../vendor/smol-toml/index.js";
 
 export const PROVIDER_ID = "e2e";
 
@@ -58,7 +57,7 @@ function buildIsolatedRuntimeState(
   repoRoot: string,
   subagentTimeoutSeconds?: number,
 ): Record<string, unknown> {
-  const parsed = parse(
+  const parsed = Bun.TOML.parse(
     readFileSync(join(repoRoot, "config.toml"), "utf8"),
   ) as Record<string, any>;
   const profile = isPlainObject(parsed.profiles?.[ZOO_MODE])

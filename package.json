@@ -6,17 +6,6 @@
     "./tui": "./src/adapters/opencode/tui/index.tsx",
     "./rpc": "./src/adapters/opencode/rpc.ts"
   },
-  "scripts": {
-    "typecheck": "tsc --noEmit",
-    "lint": "biome lint src/ tests/",
-    "format": "biome format --write src/ tests/",
-    "check": "biome check --write src/ tests/",
-    "test:pipeline": "bun test tests/pipeline",
-    "test:pipeline:update": "ZOO_SNAPSHOT_UPDATE=1 bun test tests/pipeline",
-    "test:host:pi": "bun test tests/host/pi/harness && bun tests/host/pi/run.ts",
-    "test:host:pi:harness": "bun test tests/host/pi/harness",
-    "test:host:opencode": "bun tests/host/opencode/run.ts"
-  },
   "dependencies": {
     "@opencode/plugin": "^2.5.1"
   },
