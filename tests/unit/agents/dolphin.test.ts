@@ -58,8 +58,8 @@ describe("buildDolphinPrompt", () => {
     assert.ok(poly.includes("未经核验的 URL"));
     assert.ok(poly.includes("路由记录：交付单元"));
     assert.ok(poly.includes("自行决定执行方式"));
-    assert.ok(poly.includes("| **亲自处理** |"));
-    assert.ok(poly.includes("| **委派子 agent** |"));
+    assert.ok(poly.includes("| **当前 agent** |"));
+    assert.ok(poly.includes("| **职责匹配的子 agent** |"));
     assert.ok(poly.includes("没有职责匹配的子 agent"));
     assert.ok(poly.includes("停止条件"));
     assert.ok(poly.includes("把已消耗的材料和尝试计入成本"));
@@ -203,7 +203,7 @@ describe("buildDolphinPrompt", () => {
 describe("dolphin base wording", () => {
   const BASE_WORKFLOW = "你比较取得完整结果的总成本，自行决定执行方式：";
   const BASE_CONTRACT =
-    "- 亲自处理触及停止条件时，**必须**停下来重新路由，不得因已投入成本而继续亲自处理。";
+    "- 亲自处理触及停止条件时，**必须**停下来重新路由进行评估。";
   const GPT_WORKFLOW =
     "- 获取新证据：先用低成本方式确认材料的规模、范围和筛选难度；";
   const GPT_CONTRACT = "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；";

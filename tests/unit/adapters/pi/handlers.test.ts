@@ -600,8 +600,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
   });
 
   it("keeps the base dolphin prompt regardless of the context model", async () => {
-    const BASE =
-      "- 亲自处理触及停止条件时，**必须**停下来重新路由，不得因已投入成本而继续亲自处理。";
+    const BASE = "- 亲自处理触及停止条件时，**必须**停下来重新路由进行评估。";
     const GPT =
       "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
 
