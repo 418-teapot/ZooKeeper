@@ -62,7 +62,7 @@ describe("buildDolphinPrompt", () => {
     assert.ok(poly.includes("| **职责匹配的子 agent** |"));
     assert.ok(poly.includes("没有职责匹配的子 agent"));
     assert.ok(poly.includes("停止条件"));
-    assert.ok(poly.includes("把已消耗的材料和尝试计入成本"));
+    assert.ok(poly.includes("结合已消耗和后续预期的主上下文占用，及时止损"));
     assert.ok(poly.includes("只读探索子 agent"));
     assert.ok(poly.includes("只对关键结论做定点核验"));
     assert.ok(!poly.includes("代码库搜索示例："));
@@ -201,7 +201,7 @@ describe("buildDolphinPrompt", () => {
 });
 
 describe("dolphin base wording", () => {
-  const BASE_WORKFLOW = "你比较取得完整结果的总成本，自行决定执行方式：";
+  const BASE_WORKFLOW = "你比较取得完整结果的主上下文成本，自行决定执行方式：";
   const BASE_CONTRACT =
     "- 亲自处理触及停止条件时，**必须**停下来重新路由进行评估。";
   const GPT_WORKFLOW =
