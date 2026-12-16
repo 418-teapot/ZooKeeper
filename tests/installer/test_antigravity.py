@@ -904,10 +904,7 @@ def test_real_config_compiles_via_ts_and_applies_to_tmp_home(
     )
     assert dolphin_post.returncode == 0
     assert dolphin_post.stderr == ""
-    assert (
-        "你刚刚直接修改了文件"
-        in json.loads(dolphin_post.stdout)["overwriteResult"]
-    )
+    assert json.loads(dolphin_post.stdout) == {}
 
     mola_post = subprocess.run(
         ["bun", "../hooks/zoo-hook.js", "--agent", "mola"],

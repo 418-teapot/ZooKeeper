@@ -60,12 +60,7 @@ describe("composePi — profile-driven selection", () => {
     assert.ok(dolphin?.prompt.includes("持续维护一个交付闭环"));
     assert.deepEqual(
       composed.afterExec.map((h) => h.name),
-      [
-        "nudgeSubagentOutput",
-        "recoverJsonError",
-        "nudgeDirectWork",
-        "nudgePostSubagent",
-      ],
+      ["nudgeSubagentOutput", "recoverJsonError", "nudgePostSubagent"],
     );
     assert.deepEqual(
       composed.transform.map((h) => h.name),

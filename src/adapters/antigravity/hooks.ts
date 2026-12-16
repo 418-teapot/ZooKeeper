@@ -89,8 +89,6 @@ export function renderAgentHookConfig(
   const postToolUse = [];
   if (spec.jsonErrorNudge) {
     postToolUse.push(makeCommandEntry(agentName, JSON_ERROR_POST_TOOL_MATCHER));
-  } else if (spec.directWorkNudge) {
-    postToolUse.push(makeCommandEntry(agentName, EDIT_TOOL_MATCHER));
   }
 
   const preInvocation = spec.postSubagentNudge
@@ -200,7 +198,6 @@ export const hooksComponent: PluginComponent = {
       agentsConfig[agent.name] = {
         ...(spec.subagentPrompt ? { subagentPrompt: true } : {}),
         ...(spec.jsonErrorNudge ? { jsonErrorNudge: true } : {}),
-        ...(spec.directWorkNudge ? { directWorkNudge: true } : {}),
         ...(spec.postSubagentNudge ? { postSubagentNudge: true } : {}),
         ...(spec.todoContinuationMaxWakes !== undefined
           ? { todoContinuationMaxWakes: spec.todoContinuationMaxWakes }

@@ -225,7 +225,6 @@ impl TestFixture {
             "ses-001" => vec![
                 r#"{"hook":"subagent-prompt","event":"validate","level":"info","timestamp":"2025-01-09T12:00:00Z","sessionId":"ses-001","warnings":0,"errors":0}"#,
                 r#"{"hook":"json-error-nudge","event":"trigger","level":"warn","timestamp":"2025-01-09T12:01:00Z","sessionId":"ses-001","tool":"webfetch","pattern":"SyntaxError"}"#,
-                r#"{"hook":"direct-work-nudge","event":"trigger","level":"info","timestamp":"2025-01-09T12:02:00Z","sessionId":"ses-001","tool":"edit"}"#,
                 r#"{"hook":"post-subagent-nudge","event":"trigger","level":"info","timestamp":"2025-01-09T12:03:00Z","sessionId":"ses-001","todo_state":"pending","nudge":"beaver"}"#,
                 r#"{"hook":"context-metrics","event":"check","level":"info","timestamp":"2025-01-09T12:04:00Z","sessionId":"ses-001","estimated_tokens":1500,"message_count":3,"exact_tokens":1200,"estimated_new_tokens":300}"#,
                 r#"{"hook":"plugin","event":"load","level":"info","timestamp":"2025-01-09T12:05:00Z","sessionId":"ses-001","agents":["beaver","lynx"],"skills":["git-commit"]}"#,
@@ -476,7 +475,7 @@ fn test_stats_single_session_json() -> TestResult {
     );
     let parsed = parse_stdout_json(&output)?;
     assert_eq!(parsed["session_id"], "ses-001");
-    assert_eq!(parsed["total_events"], 7);
+    assert_eq!(parsed["total_events"], 6);
     assert!(parsed["hook_breakdown"].is_object());
     assert!(parsed["token_summary"].is_object());
     // The session-level model comes from the first assistant message.

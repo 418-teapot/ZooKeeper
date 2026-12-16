@@ -38,7 +38,7 @@ describe("buildMolaPrompt", () => {
     assert.ok(poly.includes("**lynx** — 只读代码库探索"));
     assert.ok(poly.includes("**spider** — 只读网页调研"));
     assert.ok(poly.includes("**SUMMARY:**"));
-    assert.ok(poly.includes("代码库搜索示例："));
+    assert.ok(!poly.includes("代码库搜索示例："));
     assert.ok(poly.includes("委派时遵守以下原则："));
   });
 

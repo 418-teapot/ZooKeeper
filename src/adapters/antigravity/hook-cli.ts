@@ -20,7 +20,6 @@ import {
   type AutoDebugPorts,
   decide as decideAutoDebug,
 } from "../../hooks/auto-debug/decide.js";
-import { nudgeDirectWork } from "../../hooks/direct-work-nudge/hook.js";
 import { nudgePostSubagent } from "../../hooks/post-subagent-nudge/hook.js";
 import { judgeSubagentPrompt } from "../../hooks/subagent-prompt/hook.js";
 import { decide as decideTodoContinuation } from "../../hooks/todo-continuation/decide.js";
@@ -97,11 +96,6 @@ export interface StopHookDeps {
 const DEFAULT_HOOK_CONFIG: AntigravityHookConfig = {
   limits: {},
   agents: {},
-};
-
-const DIRECT_WORK_TOOL_MAP: Readonly<Record<string, string>> = {
-  edit_file: "edit",
-  write_file: "write",
 };
 
 const JSON_ERROR_TOOL_MAP: Readonly<Record<string, string>> = {
@@ -265,12 +259,12 @@ function createTranscriptTodoSource(transcriptPath: string): TodoSource {
   return async () => readLatestTodosFromTranscript(transcriptPath);
 }
 
-async function evaluatePostToolUsePayload(
+function evaluatePostToolUsePayload(
   parsed: Record<string, unknown>,
   agentName: string | null,
   config: AntigravityHookConfig,
   onError: (err: unknown) => void,
-): Promise<PostToolUseResult> {
+): PostToolUseResult {
   const toolCall = parsed.toolCall;
   if (!isRecord(toolCall)) {
     onError(new Error("PostToolUse payload missing toolCall object"));
@@ -284,23 +278,10 @@ async function evaluatePostToolUsePayload(
   const callID = typeof toolCall.id === "string" ? toolCall.id : undefined;
   const sessionID =
     typeof parsed.conversationId === "string" ? parsed.conversationId : "";
-  const cwd = typeof parsed.cwd === "string" ? parsed.cwd : "";
-  const transcriptPath =
-    typeof parsed.transcriptPath === "string" ? parsed.transcriptPath : "";
   const resultText = typeof parsed.result === "string" ? parsed.result : "";
   const errorText = typeof parsed.error === "string" ? parsed.error : "";
   const baseOutput = resultText.length > 0 ? resultText : errorText;
   const out: { output?: string } = { output: baseOutput };
-
-  const mappedDirectTool = Object.hasOwn(DIRECT_WORK_TOOL_MAP, toolName)
-    ? DIRECT_WORK_TOOL_MAP[toolName]
-    : undefined;
-  if (agentCfg.directWorkNudge && mappedDirectTool !== undefined) {
-    await nudgeDirectWork({ tool: mappedDirectTool, sessionID, callID }, out, {
-      todoSource: createTranscriptTodoSource(transcriptPath),
-      planDir: cwd,
-    });
-  }
 
   if (agentCfg.jsonErrorNudge && toolName.length > 0) {
     const mappedJsonTool = Object.hasOwn(JSON_ERROR_TOOL_MAP, toolName)
@@ -494,12 +475,7 @@ export async function evaluateHookEvent(
       return evaluatePreToolUsePayload(parsed, agentName, config, onError);
     }
     if (eventName === "PostToolUse") {
-      return await evaluatePostToolUsePayload(
-        parsed,
-        agentName,
-        config,
-        onError,
-      );
+      return evaluatePostToolUsePayload(parsed, agentName, config, onError);
     }
     if (eventName === "PreInvocation") {
       return await evaluatePreInvocationPayload(parsed, agentName, config);

@@ -57,7 +57,6 @@ function buildPolyInput(repoRoot: string): AntigravityCompileInput {
           "wiki-query",
         ],
         hooks: [
-          "direct-work-nudge",
           "json-error-nudge",
           "post-subagent-nudge",
           "subagent-delegation",
@@ -523,7 +522,7 @@ export const SCENARIOS: readonly AntigravityScenario[] = [
         "utf-8",
       );
 
-      // PostToolUse: json-error-nudge & direct-work-nudge
+      // PostToolUse: json-error-nudge
       const jsonErr = runHookCli(
         hookScript,
         "mola",
@@ -537,44 +536,20 @@ export const SCENARIOS: readonly AntigravityScenario[] = [
         },
         ctx.env,
       );
-      const directWork = runHookCli(
-        hookScript,
-        "dolphin",
-        {
-          hookEventName: "PostToolUse",
-          cwd: fixtureDir,
-          transcriptPath: transcriptFull,
-          result: "Updated file",
-          error: "",
-          toolCall: { id: "9", name: "edit_file", args: {} },
-        },
-        ctx.env,
-      );
       const jsonOverwrite =
         isCleanHook(jsonErr) && typeof jsonErr.data.overwriteResult === "string"
           ? jsonErr.data.overwriteResult
           : "";
-      const directOverwrite =
-        isCleanHook(directWork) &&
-        typeof directWork.data.overwriteResult === "string"
-          ? directWork.data.overwriteResult
-          : "";
       const postOk =
         isCleanHook(jsonErr) &&
-        jsonOverwrite.includes(JSON_ERROR_REMINDER_MARKER) &&
-        isCleanHook(directWork) &&
-        directOverwrite.includes("你刚刚直接修改了文件");
+        jsonOverwrite.includes(JSON_ERROR_REMINDER_MARKER);
       ctx.checks.add({
         id: "posttooluse_nudges",
-        title:
-          "PostToolUse json-error-nudge 与 direct-work-nudge 返回 overwriteResult",
+        title: "PostToolUse json-error-nudge 返回 overwriteResult",
         status: postOk,
         detail: postOk
-          ? `jsonLen=${jsonOverwrite.length}, directLen=${directOverwrite.length}`
-          : formatHookDiag([
-              ["jsonErr", jsonErr],
-              ["directWork", directWork],
-            ]),
+          ? `jsonLen=${jsonOverwrite.length}`
+          : formatHookDiag([["jsonErr", jsonErr]]),
       });
 
       // PreInvocation: post-subagent-nudge

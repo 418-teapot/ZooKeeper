@@ -18,9 +18,7 @@ import type {
   ShellRule,
 } from "../../../../src/core/permissions/permission-rules.js";
 import {
-  DIRECT_WORK_NUDGE,
   JSON_ERROR_REMINDER_MARKER,
-  PLAN_PROGRESS_NUDGE,
   TODO_PROGRESS_NUDGE,
   VERIFY_REMINDER,
 } from "../../../../src/core/prompts.js";
@@ -75,7 +73,6 @@ const TEST_CONFIG: AntigravityHookConfig = {
     dolphin: {
       subagentPrompt: true,
       jsonErrorNudge: true,
-      directWorkNudge: true,
       postSubagentNudge: true,
       shellRules: DOLPHIN_SHELL,
     },
@@ -626,94 +623,6 @@ describe("evaluateHookEvent PostToolUse", () => {
       assert.deepEqual(skipped, {});
     }
   });
-
-  it("injects direct-work-nudge with plan and transcript todo progress for dolphin only", async () => {
-    const scratch = mkdtempSync(join(tmpdir(), "zoo-ag-direct-"));
-    try {
-      const plansDir = join(scratch, ".zoo", "plans");
-      mkdirSync(plansDir, { recursive: true });
-      writeFileSync(
-        join(plansDir, "active.md"),
-        "---\nstatus: executing\nslug: active\n---\n- [x] Step 1\n- [ ] Step 2\n",
-        "utf-8",
-      );
-      const transcriptPath = join(scratch, "transcript_full.jsonl");
-      writeFileSync(
-        transcriptPath,
-        JSON.stringify({
-          type: "PLANNER_RESPONSE",
-          tool_calls: [
-            {
-              name: "update_steps",
-              args: {
-                steps: [
-                  { title: "One", status: "in_progress" },
-                  { title: "Two", status: "pending" },
-                ],
-              },
-            },
-          ],
-        }),
-        "utf-8",
-      );
-
-      for (const toolName of ["edit_file", "write_file"]) {
-        const res = (await evaluateHookEvent(
-          makePostToolUsePayload(toolName, {
-            result: "Updated file",
-            cwd: scratch,
-            transcriptPath,
-          }),
-          "dolphin",
-          TEST_CONFIG,
-        )) as { overwriteResult?: string };
-        assert.ok(res.overwriteResult?.startsWith("Updated file"));
-        assert.ok(res.overwriteResult?.includes(DIRECT_WORK_NUDGE));
-        assert.ok(res.overwriteResult?.includes(TODO_PROGRESS_NUDGE));
-        assert.ok(res.overwriteResult?.includes("PLAN PROGRESS — active"));
-        assert.ok(
-          res.overwriteResult?.includes(
-            PLAN_PROGRESS_NUDGE.split("\n")[0]
-              .replace("{slug}", "active")
-              .replace(" ({done}/{total} TODOs completed)", ""),
-          ),
-        );
-      }
-
-      for (const nonOrchestrator of ["mola", "beaver"]) {
-        const skipped = await evaluateHookEvent(
-          makePostToolUsePayload("edit_file", {
-            result: "Updated file",
-            cwd: scratch,
-            transcriptPath,
-          }),
-          nonOrchestrator,
-          TEST_CONFIG,
-        );
-        assert.deepEqual(skipped, {});
-      }
-
-      const combined = (await evaluateHookEvent(
-        makePostToolUsePayload("edit_file", {
-          result: "Invalid JSON argument while editing",
-          cwd: scratch,
-          transcriptPath,
-        }),
-        "dolphin",
-        TEST_CONFIG,
-      )) as { overwriteResult?: string };
-      assert.equal(
-        combined.overwriteResult?.split(DIRECT_WORK_NUDGE).length,
-        2,
-      );
-      assert.equal(
-        combined.overwriteResult?.split(JSON_ERROR_REMINDER_MARKER).length,
-        2,
-      );
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("evaluateHookEvent PreInvocation, fail-open, and async CLI", () => {
@@ -1015,7 +924,7 @@ describe("evaluateHookEvent PreInvocation, fail-open, and async CLI", () => {
 
       const postRes = spawnSync("bun", [scriptPath, "--agent", "dolphin"], {
         input: makePostToolUsePayload("edit_file", {
-          result: "Edited file",
+          result: "Invalid JSON argument",
           cwd: scratch,
           transcriptPath,
         }),
@@ -1026,7 +935,7 @@ describe("evaluateHookEvent PreInvocation, fail-open, and async CLI", () => {
       const postJson = JSON.parse(postRes.stdout) as {
         overwriteResult?: string;
       };
-      assert.ok(postJson.overwriteResult?.includes(DIRECT_WORK_NUDGE));
+      assert.ok(postJson.overwriteResult?.includes(JSON_ERROR_REMINDER_MARKER));
 
       const preInvRes = spawnSync("bun", [scriptPath, "--agent", "dolphin"], {
         input: makePreInvocationPayload({

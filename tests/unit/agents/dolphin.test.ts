@@ -53,19 +53,20 @@ describe("buildDolphinPrompt", () => {
     assert.ok(poly.includes("全局判断和交付连续性的有限资源"));
     assert.ok(poly.includes("可验收的结果"));
     assert.ok(poly.includes("交付单元"));
-    assert.ok(poly.includes("路由判断针对完整的交付单元"));
     assert.ok(poly.includes("工具调用不是交付结果"));
-    assert.ok(poly.includes("模型记忆、未经核验的 URL"));
-    assert.ok(poly.includes("当前上下文或可追溯的委派结果"));
-    assert.ok(poly.includes("获取新证据"));
+    assert.ok(poly.includes("不要用模型记忆替代事实"));
+    assert.ok(poly.includes("未经核验的 URL"));
     assert.ok(poly.includes("路由记录：交付单元"));
-    assert.ok(poly.includes("没有职责匹配的 agent"));
+    assert.ok(poly.includes("自行决定执行方式"));
+    assert.ok(poly.includes("| **亲自处理** |"));
+    assert.ok(poly.includes("| **委派子 agent** |"));
+    assert.ok(poly.includes("没有职责匹配的子 agent"));
     assert.ok(poly.includes("停止条件"));
-    assert.ok(poly.includes("有职责匹配的 agent 时"));
-    assert.ok(poly.includes("未经核验的候选材料"));
-    assert.ok(poly.includes("之前已经在同一工作上消耗的材料和尝试仍计入判断"));
-    assert.ok(poly.includes("你只对关键结论做定点核验"));
-    assert.ok(poly.includes("代码库搜索示例："));
+    assert.ok(poly.includes("把已消耗的材料和尝试计入成本"));
+    assert.ok(poly.includes("只读探索子 agent"));
+    assert.ok(poly.includes("只对关键结论做定点核验"));
+    assert.ok(!poly.includes("代码库搜索示例："));
+    assert.ok(!poly.includes("## 判断工作类型"));
   });
 
   it("each leaf agent enables the poly variant", () => {
@@ -80,9 +81,14 @@ describe("buildDolphinPrompt", () => {
   it("poly agent inventory follows the selected agents", () => {
     const prompt = buildDolphinPrompt(["dolphin", "mola", "beaver"]);
     assert.ok(prompt.includes("**beaver** — 代码实现"));
-    assert.ok(!prompt.includes("**lynx** — 只读代码库探索"));
-    assert.ok(!prompt.includes("**eagle** — 只读代码审查"));
-    assert.ok(!prompt.includes("**kiwi** — 只读知识分析"));
+    assert.ok(!prompt.includes("lynx"));
+    assert.ok(!prompt.includes("spider"));
+    assert.ok(!prompt.includes("eagle"));
+    assert.ok(!prompt.includes("kiwi"));
+
+    const lynxOnly = buildDolphinPrompt(["dolphin", "mola", "lynx"]);
+    assert.ok(lynxOnly.includes("**lynx** — 只读代码库探索"));
+    assert.ok(!lynxOnly.includes("beaver"));
   });
 
   it("mono variant removes delegation content and tools", () => {
@@ -195,9 +201,9 @@ describe("buildDolphinPrompt", () => {
 });
 
 describe("dolphin base wording", () => {
-  const BASE_WORKFLOW = "- 获取新证据：委派给职责匹配的可用 agent；";
+  const BASE_WORKFLOW = "你比较取得完整结果的总成本，自行决定执行方式：";
   const BASE_CONTRACT =
-    "- 超出直接处理或局部小改动边界、且有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
+    "- 亲自处理触及停止条件时，**必须**停下来重新路由，不得因已投入成本而继续亲自处理。";
   const GPT_WORKFLOW =
     "- 获取新证据：先用低成本方式确认材料的规模、范围和筛选难度；";
   const GPT_CONTRACT = "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；";

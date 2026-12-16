@@ -175,11 +175,6 @@ pub fn format_details(event: &Value) -> String {
             }
             parts.join(", ")
         }
-        "direct-work-nudge" => event
-            .get("tool")
-            .and_then(|v| v.as_str())
-            .map(|tool| format!("tool={tool}"))
-            .unwrap_or_default(),
         "post-subagent-nudge" => {
             let mut parts: Vec<String> = Vec::new();
             if let Some(todo_state) =
@@ -355,16 +350,6 @@ mod tests {
         let details = format_details(&event);
         assert!(details.contains("tool=webfetch"));
         assert!(details.contains("pattern=SyntaxError"));
-    }
-
-    #[test]
-    fn test_format_details_direct_work_nudge() {
-        let event = json!({
-            "hook": "direct-work-nudge",
-            "tool": "edit"
-        });
-        let details = format_details(&event);
-        assert_eq!(details, "tool=edit");
     }
 
     #[test]

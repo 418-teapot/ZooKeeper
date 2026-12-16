@@ -26,7 +26,6 @@ import {
   type WorkPermit,
 } from "../../../../src/core/lifecycle/index.js";
 import {
-  DIRECT_WORK_NUDGE,
   JSON_ERROR_REMINDER_MARKER,
   VERIFY_REMINDER,
 } from "../../../../src/core/prompts.js";
@@ -602,7 +601,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
 
   it("keeps the base dolphin prompt regardless of the context model", async () => {
     const BASE =
-      "- 超出直接处理或局部小改动边界、且有职责匹配的 agent 时，**不得**因省事自行接管其工作；";
+      "- 亲自处理触及停止条件时，**必须**停下来重新路由，不得因已投入成本而继续亲自处理。";
     const GPT =
       "- 职责匹配只决定可以委派给谁，不决定一定委派或不委派；**不得**因为下一步动作更方便，或因为存在匹配的 agent，就跳过完整交付成本判断；";
 
@@ -690,7 +689,7 @@ describe("startPi — identity-dispatch prompt injection", () => {
       profile: {
         agents: ["beaver"],
         skills: [],
-        hooks: ["direct-work-nudge"],
+        hooks: ["json-error-nudge"],
         tools: [],
         commands: [],
       },
@@ -776,47 +775,6 @@ describe("startPi — compose-driven tool_result", () => {
     assert.equal(result, undefined);
   });
 
-  it("direct-work-nudge in hooks + primary agent → edit nudge appended", async () => {
-    const handlers = await startInstance(
-      piScope(POLY_RUNTIME, MODES_RAW),
-      undefined,
-    );
-    const result = await handlers.toolResult(
-      {
-        type: "tool_result",
-        toolName: "edit",
-        toolCallId: "call-edit",
-        content: [{ type: "text", text: "file.ts updated" }],
-        isError: false,
-      },
-      SESSION_CTX,
-    );
-    assert.ok(result, "the direct-work nudge must fire");
-    assert.ok(
-      joinedText(result).includes(DIRECT_WORK_NUDGE),
-      "output must carry the delegation reminder",
-    );
-  });
-
-  it("profile without a primary agent → direct-work nudge skipped", async () => {
-    const raw = {
-      ...MODES_RAW,
-      profile: { ...POLY_PROFILE, agents: ["mola"] },
-    };
-    const handlers = await startInstance(piScope(POLY_RUNTIME, raw), undefined);
-    const result = await handlers.toolResult(
-      {
-        type: "tool_result",
-        toolName: "edit",
-        toolCallId: "call-edit",
-        content: [{ type: "text", text: "file.ts updated" }],
-        isError: false,
-      },
-      SESSION_CTX,
-    );
-    assert.equal(result, undefined);
-  });
-
   it("subagent tool_result → post-subagent nudge fires on the canonical name", async () => {
     const handlers = await startInstance(
       piScope(POLY_RUNTIME, MODES_RAW),
@@ -859,79 +817,6 @@ describe("startPi — compose-driven tool_result", () => {
       joinedText(result).includes(JSON_ERROR_REMINDER_MARKER),
       false,
       "subagent output must be excluded from JSON recovery",
-    );
-  });
-
-  it("hooks without direct-work-nudge → no delegation nudge even for a primary", async () => {
-    const raw = {
-      ...MODES_RAW,
-      profile: {
-        ...POLY_PROFILE,
-        hooks: POLY_PROFILE.hooks.filter((h) => h !== "direct-work-nudge"),
-      },
-    };
-    const handlers = await startInstance(piScope(POLY_RUNTIME, raw), undefined);
-    const result = await handlers.toolResult(
-      {
-        type: "tool_result",
-        toolName: "edit",
-        toolCallId: "call-edit",
-        content: [{ type: "text", text: "file.ts updated" }],
-        isError: false,
-      },
-      SESSION_CTX,
-    );
-    assert.equal(result, undefined);
-  });
-});
-
-describe("subagent child session must not get the direct-work nudge", () => {
-  it("edit in a beaver child session is untouched; the root session still nudges", async () => {
-    const handlers = await startInstance(
-      piScope(POLY_RUNTIME, MODES_RAW),
-      undefined,
-    );
-    piProcess.runs.start({
-      id: "run-beaver",
-      agent: "beaver",
-      parentSession: "root-ses",
-      startedAt: 100,
-    });
-    piProcess.runs.update("run-beaver", { childSession: "child-beaver" });
-
-    const childCtx = {
-      sessionManager: { getSessionId: () => "child-beaver" },
-    };
-    const childResult = await handlers.toolResult(
-      {
-        type: "tool_result",
-        toolName: "edit",
-        toolCallId: "call-edit-child",
-        content: [{ type: "text", text: "beaver edited a file" }],
-        isError: false,
-      },
-      childCtx,
-    );
-    assert.equal(
-      childResult,
-      undefined,
-      "the subagent session must not receive the delegation nudge",
-    );
-
-    const rootResult = await handlers.toolResult(
-      {
-        type: "tool_result",
-        toolName: "edit",
-        toolCallId: "call-edit-root",
-        content: [{ type: "text", text: "dolphin edited a file" }],
-        isError: false,
-      },
-      SESSION_CTX,
-    );
-    assert.ok(rootResult, "the root session nudge must still fire");
-    assert.ok(
-      joinedText(rootResult).includes(DIRECT_WORK_NUDGE),
-      "root output must carry the delegation reminder",
     );
   });
 });

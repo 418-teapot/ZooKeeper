@@ -21,7 +21,6 @@ describe("plugin wiring", () => {
       hooks: [
         "subagent-prompt",
         "subagent-delegation",
-        "direct-work-nudge",
         "post-subagent-nudge",
         "json-error-nudge",
         "context-pruning",

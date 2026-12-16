@@ -1,22 +1,3 @@
-/** Reminder to re-check task bounds after a direct file edit. */
-export const DIRECT_WORK_NUDGE = `<internal-reminder>
-你刚刚直接修改了文件。根据当前任务的边界重新核对：
-
-- 这是范围明确、局部且可验证的结果吗？如果是，继续完成并验证，不要撤销符合请求的改动。
-- 这是仍需探索才能确定范围或验收条件的开放问题吗？如果是，**停止**改动并**回退**，重新获取必要事实，并进行委派。
-</internal-reminder>`;
-
-/** Reminder to weigh delegating a codebase search to lynx. */
-export const SEARCH_DELEGATE_NUDGE = `<internal-reminder>
-你刚刚搜索了代码库。根据搜索的目的重新判断：
-
-- 如果搜索结果本身就是用户要得到的代码位置、调用关系或结构分析，应将封闭的探索结果交给 lynx。
-- 如果搜索只是完成已明确实现或核验结果所需的局部调查，可以继续当前工作。
-- 如果搜索会决定任务范围或验收条件，先整理为可独立验收的事实结果，再继续实施。
-
-不要因为执行过搜索就自动委派，也不要用无目标的搜索代替明确的交付结果。
-</internal-reminder>`;
-
 /** Instruction to verify a subagent result against its acceptance. */
 export const VERIFY_REMINDER = `子 agent 声称完成了工作，它很可能在撒谎。先把返回的结果作为待核验结果处理，完成结论以实际验收证据为准。
 

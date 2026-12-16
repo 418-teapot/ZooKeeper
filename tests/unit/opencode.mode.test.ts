@@ -9,7 +9,6 @@ import {
 import type { OpenCodeMessage } from "../../src/adapters/opencode/types.js";
 import { DELEGATION_LEAF_AGENTS_HEADER } from "../../src/agents/parts.js";
 import type { AgentUnitDescriptor } from "../../src/core/unit.js";
-import { DIRECT_WORK_NUDGE } from "../../src/hooks/direct-work-nudge/index.js";
 import { JSON_ERROR_REMINDER } from "../../src/hooks/json-error-nudge/index.js";
 import { VERIFY_REMINDER } from "../../src/hooks/post-subagent-nudge/index.js";
 import { SUBAGENT_PROMPT_HINT } from "../../src/hooks/subagent-prompt/index.js";
@@ -50,7 +49,6 @@ const POLY_PROFILE = {
   hooks: [
     "subagent-prompt",
     "subagent-delegation",
-    "direct-work-nudge",
     "post-subagent-nudge",
     "json-error-nudge",
     "context-pruning",
@@ -614,27 +612,6 @@ describe("profile-gated hooks, commands, tools, agents, and skills", () => {
         };
         await after(afterEv);
         assert.ok(String(afterEv.result.content).includes(VERIFY_REMINDER));
-      },
-    ],
-    [
-      "direct-work-nudge",
-      async (fake: ReturnType<typeof makeFakeContext>) => {
-        const after = fake.getAfterExecuteHook();
-        assert.ok(after);
-        openCodeProcessState().sessionAgents.bind("s", "dolphin");
-        const afterEv = {
-          tool: "edit",
-          codemode: false,
-          sessionID: "s" as never,
-          agent: "dolphin" as never,
-          messageID: "m" as never,
-          id: "c" as never,
-          input: {},
-          status: "completed" as const,
-          result: { content: "result" },
-        };
-        await after(afterEv);
-        assert.ok(String(afterEv.result.content).includes(DIRECT_WORK_NUDGE));
       },
     ],
     [

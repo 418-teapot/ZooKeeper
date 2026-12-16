@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
 import { isDelegationAllowed } from "../../core/delegation.js";
-import { ORCHESTRATOR_AGENT_NAME } from "../../core/orchestrator.js";
 import {
   type EditRule,
   parseAgentPermissionRules,
@@ -216,7 +215,6 @@ export function resolveExportableAgents(
 export interface SelectedAntigravityHooks {
   readonly subagentPrompt: boolean;
   readonly jsonErrorNudge: boolean;
-  readonly directWorkNudge: boolean;
   readonly postSubagentNudge: boolean;
   readonly todoContinuation: boolean;
   readonly autoDebug: boolean;
@@ -230,7 +228,6 @@ export interface StopHookBudgets {
 export interface AgentHookSpec {
   readonly subagentPrompt: boolean;
   readonly jsonErrorNudge: boolean;
-  readonly directWorkNudge: boolean;
   readonly postSubagentNudge: boolean;
   readonly todoContinuationMaxWakes?: number;
   readonly autoDebugMaxWakes?: number;
@@ -245,7 +242,6 @@ export function resolveSelectedAntigravityHooks(
   return {
     subagentPrompt: selected.includes("subagent-prompt"),
     jsonErrorNudge: selected.includes("json-error-nudge"),
-    directWorkNudge: selected.includes("direct-work-nudge"),
     postSubagentNudge: selected.includes("post-subagent-nudge"),
     todoContinuation: selected.includes("todo-continuation"),
     autoDebug: selected.includes("auto-debug"),
@@ -277,12 +273,6 @@ export function resolveAgentHookSpec(
   const subagentPrompt =
     selectedHooks.subagentPrompt && !denied.has("subagent") && hasDelegated;
   const jsonErrorNudge = selectedHooks.jsonErrorNudge;
-  const directWorkNudge =
-    selectedHooks.directWorkNudge &&
-    agent.name === ORCHESTRATOR_AGENT_NAME &&
-    agent.mode === "primary" &&
-    !denied.has("edit") &&
-    hasDelegated;
   const postSubagentNudge =
     selectedHooks.postSubagentNudge && !denied.has("subagent") && hasDelegated;
   const todoContinuationMaxWakes =
@@ -310,7 +300,6 @@ export function resolveAgentHookSpec(
   if (
     !subagentPrompt &&
     !jsonErrorNudge &&
-    !directWorkNudge &&
     !postSubagentNudge &&
     todoContinuationMaxWakes === undefined &&
     autoDebugMaxWakes === undefined &&
@@ -322,7 +311,6 @@ export function resolveAgentHookSpec(
   return {
     subagentPrompt,
     jsonErrorNudge,
-    directWorkNudge,
     postSubagentNudge,
     ...(todoContinuationMaxWakes !== undefined
       ? { todoContinuationMaxWakes }

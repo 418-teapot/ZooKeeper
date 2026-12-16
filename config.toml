@@ -590,7 +590,6 @@ skills = [
 hooks = [
   "auto-debug",
   "context-pruning",
-  "direct-work-nudge",
   "json-error-nudge",
   "post-subagent-nudge",
   "reply-strip",

@@ -15,7 +15,6 @@ import {
 } from "./core/unit.js";
 import { unit as autoDebugUnit } from "./hooks/auto-debug/index.js";
 import { unit as contextPruningUnit } from "./hooks/context-pruning/index.js";
-import { unit as directWorkNudgeUnit } from "./hooks/direct-work-nudge/index.js";
 import { unit as jsonErrorNudgeUnit } from "./hooks/json-error-nudge/index.js";
 import { unit as postSubagentNudgeUnit } from "./hooks/post-subagent-nudge/index.js";
 import { unit as replyStripUnit } from "./hooks/reply-strip/index.js";
@@ -84,7 +83,6 @@ export const REGISTRY: UnitDescriptor[] = [
   subagentPromptUnit,
   subagentDelegationUnit,
   jsonErrorNudgeUnit,
-  directWorkNudgeUnit,
   postSubagentNudgeUnit,
   contextPruningUnit,
   replyStripUnit,

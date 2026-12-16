@@ -609,7 +609,6 @@ describe("compileAntigravityBundle", () => {
           hooks: [
             "auto-debug",
             "context-pruning",
-            "direct-work-nudge",
             "json-error-nudge",
             "post-subagent-nudge",
             "reply-strip",
@@ -1232,7 +1231,7 @@ describe("compileAntigravityBundle", () => {
     assert.ok(!out.writes["agents/dolphin.md"].includes("hooks:"));
   });
 
-  it("wires json-error-nudge, direct-work-nudge, and post-subagent-nudge per agent while keeping auto-debug gated", async () => {
+  it("wires json-error-nudge and post-subagent-nudge per agent while keeping auto-debug gated", async () => {
     const base = polyInput();
     const out = await compileAntigravityBundle({
       ...base,
@@ -1243,7 +1242,6 @@ describe("compileAntigravityBundle", () => {
           skills: ["auto-debug", "git-commit"],
           hooks: [
             "auto-debug",
-            "direct-work-nudge",
             "json-error-nudge",
             "post-subagent-nudge",
             "subagent-prompt",
@@ -1296,40 +1294,6 @@ describe("compileAntigravityBundle", () => {
     assert.equal(spiderHook["zookeeper-spider"].PreToolUse, undefined);
     assert.equal(spiderHook["zookeeper-spider"].PreInvocation, undefined);
     assert.equal(spiderHook["zookeeper-spider"].PostToolUse?.length, 1);
-
-    const directOnly = await compileAntigravityBundle({
-      ...base,
-      runtimeState: {
-        ...base.runtimeState,
-        profile: {
-          ...base.runtimeState.profile,
-          agents: ["dolphin", "mola", "beaver"],
-          skills: [],
-          hooks: ["direct-work-nudge"],
-        },
-        agents: {
-          ...base.runtimeState.agents,
-          mola: {
-            ...base.runtimeState.agents.mola,
-            permissions: {
-              skills: base.runtimeState.agents.mola.permissions.skills,
-            },
-          },
-        },
-      },
-    });
-    assert.ok(Object.hasOwn(directOnly.writes, "agent-hooks/dolphin.json"));
-    assert.ok(!Object.hasOwn(directOnly.writes, "agent-hooks/mola.json"));
-    assert.ok(!Object.hasOwn(directOnly.writes, "agent-hooks/beaver.json"));
-    const directDolphin = JSON.parse(
-      directOnly.writes["agent-hooks/dolphin.json"],
-    ) as {
-      "zookeeper-dolphin": { PostToolUse?: Array<{ matcher: string }> };
-    };
-    assert.deepEqual(
-      directDolphin["zookeeper-dolphin"].PostToolUse?.map((e) => e.matcher),
-      ["^(write_file|edit_file)$"],
-    );
   });
 
   it("mounts per-agent Stop hook for primary agents only and activates auto-debug skill when configs are valid", async () => {
